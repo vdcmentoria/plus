@@ -26,7 +26,10 @@ import {
   CheckCircle2,
   AlertCircle,
   AlignLeft,
-  AlignCenter
+  AlignCenter,
+  Film,
+  Video,
+  LayoutTemplate
 } from 'lucide-react';
 import {
   BioPageCanvas,
@@ -37,13 +40,19 @@ import {
   BioSocialItem,
   BioSocialPlatform,
   BioButtonStyle,
+  BioHeaderLayout,
   BioImageEffect,
+  BioMediaCard,
+  BioMediaCardAspect,
+  BioMediaCardKind,
   BIO_THEME_PRESETS,
   BIO_FONT_OPTIONS,
+  parseExternalVideoEmbed,
   renderBioLinkIcon,
   renderBioSocialIcon
 } from './PublicBioView';
 import { convertToWebP } from '../utils/imageOptimizer';
+import { extractVideoThumbnail, uploadFileWithProgress, isVideoFile } from '../utils/videoUtils';
 
 const LINK_ICON_OPTIONS: { value: BioLinkIcon; label: string }[] = [
   { value: 'whatsapp', label: 'WhatsApp' },
@@ -144,15 +153,18 @@ function buildDefaultBio(
     slug: cleanSlug,
     published: true,
     themePreset: 'clean-editorial',
+    headerLayout: 'classic',
+    socialsPosition: 'bottom',
     displayName: studioName.toUpperCase(),
     eyebrow: 'FOTOGRAFIA • DIREÇÃO EDITORIAL',
     bioText:
       userSite?.heroSubtitle ||
       'Transformando momentos reais e emoções autênticas em memórias inesquecíveis.',
+    tagline: '',
     avatarUrl: rawAvatar,
     avatarSize: 'lg',
     avatarPosition: '50% 15%',
-    coverBannerUrl: '',
+    coverBannerUrl: userSite?.heroBgUrl || '',
     bgImageUrl: '',
     bgImageOverlayOpacity: 0.88,
     bgColor: '#FFFFFF',
@@ -160,6 +172,7 @@ function buildDefaultBio(
     textColor: '#101828',
     mutedColor: '#667085',
     accentColor: '#475467',
+    buttonTextColor: '#101828',
     titleFont: 'Raleway',
     bodyFont: 'Poppins',
     buttonStyle: 'line',
@@ -168,6 +181,7 @@ function buildDefaultBio(
     imageEffect: 'soft_zoom',
     showFooterCredit: true,
     footerCreditText: 'Criado com Frame+',
+    cards: [],
     links: [
       {
         id: 'lnk_1',
@@ -255,11 +269,14 @@ export function LinkBioBuilderView({
   const [isSaving, setIsSaving] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-  const [activeEditorTab, setActiveEditorTab] = useState<'links' | 'perfil' | 'aparencia' | 'compartilhar'>('links');
+  const [activeEditorTab, setActiveEditorTab] = useState<'links' | 'cards' | 'perfil' | 'aparencia' | 'compartilhar'>('links');
   const [previewDevice, setPreviewDevice] = useState<'mobile' | 'desktop'>('mobile');
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [expandedLinkId, setExpandedLinkId] = useState<string | null>(null);
+  const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
   const [uploadingField, setUploadingField] = useState<'avatar' | 'cover' | 'bg' | null>(null);
+  const [uploadingCardId, setUploadingCardId] = useState<string | null>(null);
+  const [cardUploadProgress, setCardUploadProgress] = useState<number>(0);
 
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
@@ -400,23 +417,19 @@ export function LinkBioBuilderView({
       formData.append('folder', 'link-bio');
       formData.append('ownerId', ownerId);
 
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData
-      });
-      if (!res.ok) {
-        throw new Error('Falha no upload da imagem');
-      }
-      const data = await res.json();
-      const uploadedUrl = data.url || data.fileUrl;
+      const data = await uploadFileWithProgress('/api/upload', formData);
+      const uploadedUrl = data?.url || data?.fileUrl;
       if (uploadedUrl) {
         if (field === 'avatar') updateBio({ avatarUrl: uploadedUrl });
         if (field === 'cover') updateBio({ coverBannerUrl: uploadedUrl });
         if (field === 'bg') updateBio({ bgImageUrl: uploadedUrl });
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Upload error:', err);
-      setSaveFeedback({ type: 'error', text: 'Erro ao enviar imagem. Tente novamente.' });
+      setSaveFeedback({
+        type: 'error',
+        text: err?.message || 'Erro ao enviar imagem. Tente novamente.'
+      });
     } finally {
       setUploadingField(null);
     }
@@ -427,11 +440,14 @@ export function LinkBioBuilderView({
     if (!preset) return;
     updateBio({
       themePreset: preset.id,
+      headerLayout: preset.headerLayout,
+      socialsPosition: preset.socialsPosition,
       bgColor: preset.bgColor,
       surfaceColor: preset.surfaceColor,
       textColor: preset.textColor,
       mutedColor: preset.mutedColor,
       accentColor: preset.accentColor,
+      buttonTextColor: preset.buttonTextColor || preset.textColor,
       titleFont: preset.titleFont,
       bodyFont: preset.bodyFont,
       buttonStyle: preset.buttonStyle,
@@ -477,6 +493,124 @@ export function LinkBioBuilderView({
     if (!bio) return;
     updateBio({ links: bio.links.filter((l) => l.id !== id) });
     if (expandedLinkId === id) setExpandedLinkId(null);
+  };
+
+  const handleAddCard = (kind: BioMediaCardKind) => {
+    if (!bio) return;
+    const newCard: BioMediaCard = {
+      id: `crd_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      kind,
+      title: '',
+      subtitle: '',
+      mediaUrl: '',
+      thumbnailUrl: '',
+      linkUrl: '',
+      aspectRatio: kind === 'video' ? '16:9' : '4:3',
+      active: true
+    };
+    updateBio({ cards: [...(bio.cards || []), newCard] });
+    setExpandedCardId(newCard.id);
+  };
+
+  const handleUpdateCard = (id: string, patch: Partial<BioMediaCard>) => {
+    if (!bio) return;
+    updateBio({
+      cards: (bio.cards || []).map((c) => (c.id === id ? { ...c, ...patch } : c))
+    });
+  };
+
+  const handleMoveCard = (index: number, direction: -1 | 1) => {
+    if (!bio) return;
+    const list = bio.cards || [];
+    const target = index + direction;
+    if (target < 0 || target >= list.length) return;
+    const next = [...list];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    updateBio({ cards: next });
+  };
+
+  const handleDeleteCard = (id: string) => {
+    if (!bio) return;
+    updateBio({ cards: (bio.cards || []).filter((c) => c.id !== id) });
+    if (expandedCardId === id) setExpandedCardId(null);
+  };
+
+  const handleUploadCardMedia = async (
+    cardId: string,
+    file: File | undefined,
+    mode: 'media' | 'thumbnail'
+  ) => {
+    if (!file || !bio) return;
+    setUploadingCardId(cardId);
+    setCardUploadProgress(5);
+    setSaveFeedback(null);
+
+    try {
+      const isVid = mode === 'media' && isVideoFile(file);
+
+      if (isVid) {
+        let extractedThumbUrl = '';
+        const thumbResult = await extractVideoThumbnail(file);
+        if (thumbResult.thumbnailFile) {
+          try {
+            const thumbForm = new FormData();
+            thumbForm.append('file', thumbResult.thumbnailFile);
+            thumbForm.append('folder', 'link-bio/thumbs');
+            thumbForm.append('ownerId', ownerId);
+            const thumbData = await uploadFileWithProgress('/api/upload', thumbForm);
+            extractedThumbUrl = thumbData?.url || thumbData?.fileUrl || '';
+          } catch {}
+        }
+
+        const formData = new FormData();
+        formData.append('file', file);
+        formData.append('folder', 'link-bio/videos');
+        formData.append('ownerId', ownerId);
+
+        const data = await uploadFileWithProgress('/api/upload', formData, (pct) => {
+          setCardUploadProgress(pct);
+        });
+        const uploadedUrl = data.url || data.fileUrl;
+        if (uploadedUrl) {
+          handleUpdateCard(cardId, {
+            kind: 'video',
+            mediaUrl: uploadedUrl,
+            ...(extractedThumbUrl ? { thumbnailUrl: extractedThumbUrl } : {})
+          });
+        }
+      } else {
+        const optimized = await convertToWebP(file, {
+          quality: 0.9,
+          maxDimension: 2000
+        });
+        const formData = new FormData();
+        formData.append('file', optimized);
+        formData.append('folder', 'link-bio/cards');
+        formData.append('ownerId', ownerId);
+
+        const data = await uploadFileWithProgress('/api/upload', formData, (pct) => {
+          setCardUploadProgress(pct);
+        });
+        const uploadedUrl = data.url || data.fileUrl;
+        if (uploadedUrl) {
+          if (mode === 'thumbnail') {
+            handleUpdateCard(cardId, { thumbnailUrl: uploadedUrl });
+          } else {
+            handleUpdateCard(cardId, { kind: 'image', mediaUrl: uploadedUrl });
+          }
+        }
+      }
+    } catch (err: any) {
+      console.error('Card media upload error:', err);
+      setSaveFeedback({
+        type: 'error',
+        text: err?.message || 'Erro ao enviar mídia do card. Tente novamente.'
+      });
+    } finally {
+      setUploadingCardId(null);
+      setCardUploadProgress(0);
+    }
   };
 
   const handleAddSocial = () => {
@@ -656,9 +790,10 @@ export function LinkBioBuilderView({
         {/* LEFT COLUMN: Editor Controls */}
         <div className="lg:col-span-6 xl:col-span-5 bg-white dark:bg-zinc-900 rounded-2xl border border-gray-200/80 dark:border-zinc-800 shadow-xs overflow-hidden flex flex-col">
           {/* Editor Sub-tabs */}
-          <div className="grid grid-cols-4 border-b border-gray-100 dark:border-zinc-800 p-1.5 bg-gray-50/70 dark:bg-zinc-950/50 gap-1">
+          <div className="grid grid-cols-5 border-b border-gray-100 dark:border-zinc-800 p-1.5 bg-gray-50/70 dark:bg-zinc-950/50 gap-1">
             {[
               { id: 'links', label: 'Links', icon: Link2 },
+              { id: 'cards', label: 'Cards', icon: Film },
               { id: 'perfil', label: 'Perfil', icon: UserIcon },
               { id: 'aparencia', label: 'Aparência', icon: Palette },
               { id: 'compartilhar', label: 'Divulgar', icon: Share2 }
@@ -670,7 +805,7 @@ export function LinkBioBuilderView({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveEditorTab(tab.id as any)}
-                  className={`flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  className={`flex items-center justify-center gap-1 py-2.5 px-1.5 rounded-xl text-[11.5px] font-bold transition-all cursor-pointer whitespace-nowrap ${
                     isActive
                       ? 'bg-white dark:bg-zinc-800 text-[#D05634] shadow-xs border border-gray-200/70 dark:border-zinc-700'
                       : 'text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-white'
@@ -955,6 +1090,401 @@ export function LinkBioBuilderView({
                                   />
                                 </div>
                               )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 2: CARDS DE VÍDEO & IMAGEM */}
+            {activeEditorTab === 'cards' && (
+              <div className="space-y-5">
+                {/* Editorial Quote / Tagline above Cards */}
+                <div className="p-3.5 rounded-2xl border border-gray-200 dark:border-zinc-800 bg-gray-50/60 dark:bg-zinc-950/30">
+                  <label className="block text-[11px] font-bold text-gray-700 dark:text-zinc-200 mb-1">
+                    Frase de Destaque acima dos Cards (Opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={bio.tagline || ''}
+                    onChange={(e) => updateBio({ tagline: e.target.value })}
+                    placeholder="Ex: Mais do que assistir. Sentir novamente."
+                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-bold text-gray-900 dark:text-white">
+                      Cards de Vídeo e Imagem ({(bio.cards || []).length})
+                    </h2>
+                    <p className="text-xs text-gray-500 dark:text-zinc-400">
+                      Adicione filmes do YouTube/Vimeo, vídeos MP4 ou banners com fotos.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleAddCard('video')}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold transition-all active:scale-95 cursor-pointer shrink-0"
+                    >
+                      <Video className="w-3.5 h-3.5" />
+                      + Vídeo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddCard('image')}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-gray-50 text-gray-800 dark:text-zinc-100 text-xs font-bold transition-all active:scale-95 cursor-pointer shrink-0"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      + Imagem
+                    </button>
+                  </div>
+                </div>
+
+                {(bio.cards || []).length === 0 ? (
+                  <div className="border-2 border-dashed border-gray-200 dark:border-zinc-800 rounded-2xl p-8 text-center">
+                    <Film className="w-7 h-7 text-gray-300 mx-auto mb-2" />
+                    <p className="text-sm font-semibold text-gray-700 dark:text-zinc-300">
+                      Nenhum card adicionado ainda
+                    </p>
+                    <p className="text-xs text-gray-500 mt-1 mb-4">
+                      Mostre trailers do YouTube/Vimeo, vídeos diretos ou banners fotográficos clicáveis no seu Link na Bio.
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleAddCard('video')}
+                        className="px-4 py-2 rounded-xl bg-[#FFF0EB] text-[#D05634] text-xs font-bold hover:bg-[#ffe3d9] transition-colors cursor-pointer"
+                      >
+                        + Adicionar Card de Vídeo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAddCard('image')}
+                        className="px-4 py-2 rounded-xl border border-gray-200 dark:border-zinc-700 text-gray-700 dark:text-zinc-200 text-xs font-bold hover:bg-gray-50 transition-colors cursor-pointer"
+                      >
+                        + Adicionar Card de Imagem
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {(bio.cards || []).map((card, idx) => {
+                      const isExpanded = expandedCardId === card.id;
+                      const isUploading = uploadingCardId === card.id;
+                      const embed = card.kind === 'video' ? parseExternalVideoEmbed(card.mediaUrl) : null;
+                      return (
+                        <div
+                          key={card.id}
+                          className={`rounded-2xl border transition-all ${
+                            card.active
+                              ? 'border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900'
+                              : 'border-gray-100 dark:border-zinc-800 bg-gray-50/70 dark:bg-zinc-950/40 opacity-70'
+                          }`}
+                        >
+                          {/* Row Header */}
+                          <div className="flex items-center justify-between gap-2 p-3.5">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedCardId(isExpanded ? null : card.id)}
+                              className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                            >
+                              <span className="w-10 h-8 rounded-lg bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 flex items-center justify-center shrink-0 overflow-hidden">
+                                {card.kind === 'image' && card.mediaUrl ? (
+                                  <img
+                                    src={card.mediaUrl}
+                                    alt=""
+                                    className="w-full h-full object-cover"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                ) : card.kind === 'video' && (card.thumbnailUrl || embed?.posterUrl) ? (
+                                  <img
+                                    src={card.thumbnailUrl || embed?.posterUrl}
+                                    alt=""
+                                    className="w-full h-full object-cover"
+                                    referrerPolicy="no-referrer"
+                                  />
+                                ) : card.kind === 'video' ? (
+                                  <Video className="w-4 h-4" />
+                                ) : (
+                                  <ImageIcon className="w-4 h-4" />
+                                )}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-bold text-gray-900 dark:text-white truncate">
+                                  {card.title?.trim() ||
+                                    (card.kind === 'video' ? 'Card de Vídeo' : 'Card de Imagem')}
+                                </p>
+                                <p className="text-[11px] text-gray-400 truncate">
+                                  {card.kind === 'video'
+                                    ? embed
+                                      ? `${embed.provider === 'youtube' ? 'YouTube' : 'Vimeo'} • ${card.aspectRatio || '16:9'}`
+                                      : card.mediaUrl
+                                        ? `Vídeo direto • ${card.aspectRatio || '16:9'}`
+                                        : 'Clique para colar link ou enviar vídeo'
+                                    : card.mediaUrl
+                                      ? `Imagem • ${card.aspectRatio || '4:3'}`
+                                      : 'Clique para enviar foto ou colar URL'}
+                                </p>
+                              </div>
+                            </button>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleMoveCard(idx, -1)}
+                                disabled={idx === 0}
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 disabled:opacity-30 cursor-pointer"
+                                title="Mover para cima"
+                              >
+                                <ArrowUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleMoveCard(idx, 1)}
+                                disabled={idx === (bio.cards || []).length - 1}
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 disabled:opacity-30 cursor-pointer"
+                                title="Mover para baixo"
+                              >
+                                <ArrowDown className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateCard(card.id, { active: !card.active })}
+                                className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                                  card.active
+                                    ? 'text-emerald-600 hover:bg-emerald-50'
+                                    : 'text-gray-400 hover:bg-gray-100'
+                                }`}
+                                title={card.active ? 'Ocultar card' : 'Ativar card'}
+                              >
+                                {card.active ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCard(card.id)}
+                                className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                                title="Remover card"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Expanded Card Editor */}
+                          {isExpanded && (
+                            <div className="px-4 pb-4 pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-3.5">
+                              <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                  <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                    Tipo de Mídia
+                                  </label>
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleUpdateCard(card.id, { kind: 'video' })}
+                                      className={`flex items-center justify-center gap-1 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                                        card.kind === 'video'
+                                          ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
+                                          : 'border-gray-200 dark:border-zinc-700 text-gray-600'
+                                      }`}
+                                    >
+                                      <Video className="w-3.5 h-3.5" /> Vídeo
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleUpdateCard(card.id, { kind: 'image' })}
+                                      className={`flex items-center justify-center gap-1 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                                        card.kind === 'image'
+                                          ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
+                                          : 'border-gray-200 dark:border-zinc-700 text-gray-600'
+                                      }`}
+                                    >
+                                      <ImageIcon className="w-3.5 h-3.5" /> Imagem
+                                    </button>
+                                  </div>
+                                </div>
+
+                                <div>
+                                  <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                    Proporção do Card
+                                  </label>
+                                  <select
+                                    value={card.aspectRatio || (card.kind === 'video' ? '16:9' : '4:3')}
+                                    onChange={(e) =>
+                                      handleUpdateCard(card.id, {
+                                        aspectRatio: e.target.value as BioMediaCardAspect
+                                      })
+                                    }
+                                    className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                                  >
+                                    <option value="16:9">16:9 (Widescreen Cinema)</option>
+                                    <option value="4:3">4:3 (Editorial Clássico)</option>
+                                    <option value="1:1">1:1 (Quadrado)</option>
+                                    <option value="4:5">4:5 (Vertical / Retrato)</option>
+                                  </select>
+                                </div>
+                              </div>
+
+                              {card.kind === 'video' ? (
+                                <div className="space-y-3">
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                      Link do YouTube, Vimeo ou URL do Vídeo
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={card.mediaUrl}
+                                      onChange={(e) =>
+                                        handleUpdateCard(card.id, { mediaUrl: e.target.value })
+                                      }
+                                      placeholder="https://youtu.be/... ou https://vimeo.com/..."
+                                      className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                                    />
+                                    {embed && (
+                                      <p className="text-[11px] text-emerald-600 font-medium mt-1">
+                                        Player {embed.provider === 'youtube' ? 'YouTube' : 'Vimeo'} incorporado automaticamente.
+                                      </p>
+                                    )}
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FFF0EB] text-[#D05634] hover:bg-[#ffe3d9] text-xs font-bold transition-colors cursor-pointer">
+                                      {isUploading ? (
+                                        <>
+                                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                          <span>Enviando {cardUploadProgress}%</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Upload className="w-3.5 h-3.5" />
+                                          <span>Enviar Vídeo (MP4/MOV)</span>
+                                        </>
+                                      )}
+                                      <input
+                                        type="file"
+                                        accept="video/*,.mp4,.mov,.webm,.m4v,.mkv,.avi"
+                                        className="hidden"
+                                        disabled={isUploading}
+                                        onChange={(e) => {
+                                          const f = e.target.files?.[0];
+                                          e.target.value = '';
+                                          handleUploadCardMedia(card.id, f, 'media');
+                                        }}
+                                      />
+                                    </label>
+
+                                    {!embed && (
+                                      <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 dark:border-zinc-700 text-xs font-semibold text-gray-700 dark:text-zinc-200 hover:bg-gray-50 cursor-pointer">
+                                        <ImageIcon className="w-3.5 h-3.5" />
+                                        <span>
+                                          {card.thumbnailUrl ? 'Trocar Capa' : 'Enviar Capa (Opcional)'}
+                                        </span>
+                                        <input
+                                          type="file"
+                                          accept="image/*"
+                                          className="hidden"
+                                          disabled={isUploading}
+                                          onChange={(e) => {
+                                            const f = e.target.files?.[0];
+                                            e.target.value = '';
+                                            handleUploadCardMedia(card.id, f, 'thumbnail');
+                                          }}
+                                        />
+                                      </label>
+                                    )}
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="space-y-3">
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                      Imagem do Card (Upload ou URL)
+                                    </label>
+                                    <div className="flex items-center gap-2">
+                                      <input
+                                        type="text"
+                                        value={card.mediaUrl}
+                                        onChange={(e) =>
+                                          handleUpdateCard(card.id, { mediaUrl: e.target.value })
+                                        }
+                                        placeholder="https://... ou envie abaixo"
+                                        className="flex-1 px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                                      />
+                                      <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FFF0EB] text-[#D05634] hover:bg-[#ffe3d9] text-xs font-bold transition-colors cursor-pointer shrink-0">
+                                        {isUploading ? (
+                                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        ) : (
+                                          <Upload className="w-3.5 h-3.5" />
+                                        )}
+                                        <span>{isUploading ? `${cardUploadProgress}%` : 'Enviar'}</span>
+                                        <input
+                                          type="file"
+                                          accept="image/*"
+                                          className="hidden"
+                                          disabled={isUploading}
+                                          onChange={(e) => {
+                                            const f = e.target.files?.[0];
+                                            e.target.value = '';
+                                            handleUploadCardMedia(card.id, f, 'media');
+                                          }}
+                                        />
+                                      </label>
+                                    </div>
+                                  </div>
+
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                      Link ao Clicar na Imagem (opcional)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={card.linkUrl || ''}
+                                      onChange={(e) =>
+                                        handleUpdateCard(card.id, { linkUrl: e.target.value })
+                                      }
+                                      placeholder="Ex: https://seusite.com/galeria (deixe vazio para ampliar ao clicar)"
+                                      className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                  <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                    Título / Legenda (opcional)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={card.title || ''}
+                                    onChange={(e) =>
+                                      handleUpdateCard(card.id, { title: e.target.value })
+                                    }
+                                    placeholder="Ex: Teaser Casamento Serra Gaúcha"
+                                    className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                    Subtítulo (opcional)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={card.subtitle || ''}
+                                    onChange={(e) =>
+                                      handleUpdateCard(card.id, { subtitle: e.target.value })
+                                    }
+                                    placeholder="Ex: Wedding Cinema 2026"
+                                    className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                                  />
+                                </div>
+                              </div>
                             </div>
                           )}
                         </div>
@@ -1286,14 +1816,104 @@ export function LinkBioBuilderView({
 
                 {/* Layout & Button Style */}
                 <div className="space-y-3.5 pt-3 border-t border-gray-100 dark:border-zinc-800">
+                  {/* Header Layout + Social Position */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
+                        Formato do Cabeçalho
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { id: 'classic', label: 'Clássico' },
+                            { id: 'curved-cover', label: 'Capa Curva' }
+                          ] as { id: BioHeaderLayout; label: string }[]
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => updateBio({ headerLayout: opt.id })}
+                            className={`flex items-center justify-center gap-1 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                              (bio.headerLayout || 'classic') === opt.id
+                                ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
+                                : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300'
+                            }`}
+                          >
+                            <LayoutTemplate className="w-3.5 h-3.5" /> {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
+                        Posição das Redes Sociais
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => updateBio({ socialsPosition: 'top' })}
+                          className={`py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                            (bio.socialsPosition || (bio.headerLayout === 'curved-cover' ? 'top' : 'bottom')) === 'top'
+                              ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
+                              : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300'
+                          }`}
+                        >
+                          Abaixo da Bio
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateBio({ socialsPosition: 'bottom' })}
+                          className={`py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                            (bio.socialsPosition || (bio.headerLayout === 'curved-cover' ? 'top' : 'bottom')) === 'bottom'
+                              ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
+                              : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300'
+                          }`}
+                        >
+                          Abaixo dos Links
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {bio.headerLayout === 'curved-cover' && (
+                    <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-[#FFF0EB]/60 dark:bg-[#D05634]/10 border border-[#D05634]/20">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-gray-900 dark:text-white">
+                          Foto da Capa Curva Superior
+                        </p>
+                        <p className="text-[11px] text-gray-600 dark:text-zinc-400 truncate">
+                          {bio.coverBannerUrl
+                            ? 'Capa configurada • Você pode trocar quando quiser'
+                            : 'Envie uma foto horizontal para o arco curvo do topo'}
+                        </p>
+                      </div>
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold cursor-pointer shrink-0">
+                        {uploadingField === 'cover' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5" />
+                        )}
+                        <span>{bio.coverBannerUrl ? 'Trocar Capa' : 'Enviar Capa'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => handleUploadImage(e.target.files?.[0], 'cover')}
+                        />
+                      </label>
+                    </div>
+                  )}
+
                   <div>
                     <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
                       Estilo dos Botões
                     </label>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {(
                         [
                           { id: 'line', label: 'Linha Minimalista' },
+                          { id: 'cinema_soft', label: 'Cinema Suave' },
                           { id: 'minimal_outline', label: 'Contorno Fino' },
                           { id: 'soft_surface', label: 'Superfície Suave' },
                           { id: 'solid', label: 'Botão Sólido' }
@@ -1435,8 +2055,9 @@ export function LinkBioBuilderView({
                     {(
                       [
                         { key: 'bgColor', label: 'Fundo' },
-                        { key: 'surfaceColor', label: 'Superfície' },
+                        { key: 'surfaceColor', label: 'Botões / Superfície' },
                         { key: 'textColor', label: 'Texto Principal' },
+                        { key: 'buttonTextColor', label: 'Texto do Botão' },
                         { key: 'mutedColor', label: 'Texto Suave' },
                         { key: 'accentColor', label: 'Ícones / Destaque' }
                       ] as const
@@ -1447,7 +2068,7 @@ export function LinkBioBuilderView({
                       >
                         <input
                           type="color"
-                          value={(bio[item.key] as string) || '#FFFFFF'}
+                          value={(bio[item.key] as string) || bio.textColor || '#FFFFFF'}
                           onChange={(e) => updateBio({ [item.key]: e.target.value })}
                           className="w-6 h-6 rounded-md border-0 cursor-pointer bg-transparent p-0"
                         />
@@ -1456,7 +2077,7 @@ export function LinkBioBuilderView({
                             {item.label}
                           </span>
                           <span className="block text-[10px] font-mono text-gray-400 uppercase">
-                            {bio[item.key]}
+                            {(bio[item.key] as string) || bio.textColor}
                           </span>
                         </div>
                       </label>

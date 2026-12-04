@@ -6,6 +6,7 @@ import { S3Client, PutObjectCommand, DeleteObjectsCommand } from '@aws-sdk/clien
 import multer from 'multer';
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import JSZip from 'jszip';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
@@ -378,18 +379,81 @@ async function startServer() {
     return s3Client;
   }
 
-  // Set up multer with memory storage (Max file size: 100MB)
+  // Set up multer with memory storage for lightweight Lightroom endpoint
   const upload = multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: 100 * 1024 * 1024 },
   });
 
-  // Ensure public uploads directory exists and mount static route
+  // Set up disk-backed multer for gallery photos & videos (Max file size: 500MB)
+  const tempUploadDir = path.join(os.tmpdir(), 'frameplus-upload-tmp');
+  try {
+    fs.mkdirSync(tempUploadDir, { recursive: true });
+  } catch (e) {}
+
+  const mediaUpload = multer({
+    storage: multer.diskStorage({
+      destination: (_req, _file, cb) => {
+        try {
+          fs.mkdirSync(tempUploadDir, { recursive: true });
+        } catch (e) {}
+        cb(null, tempUploadDir);
+      },
+      filename: (_req, file, cb) => {
+        const ext = path.extname(file.originalname || '').slice(0, 12);
+        cb(null, `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`);
+      }
+    }),
+    limits: { fileSize: 500 * 1024 * 1024 },
+  });
+
+  const mimeToExtension = (mimetype?: string): string => {
+    const clean = (mimetype || '').toLowerCase().split(';')[0].trim();
+    const map: Record<string, string> = {
+      'image/jpeg': '.jpg',
+      'image/jpg': '.jpg',
+      'image/png': '.png',
+      'image/webp': '.webp',
+      'image/gif': '.gif',
+      'image/svg+xml': '.svg',
+      'image/avif': '.avif',
+      'image/heic': '.heic',
+      'video/mp4': '.mp4',
+      'video/quicktime': '.mov',
+      'video/webm': '.webm',
+      'video/x-m4v': '.m4v',
+      'video/x-msvideo': '.avi',
+      'video/x-matroska': '.mkv',
+      'video/ogg': '.ogv',
+      'video/3gpp': '.3gp',
+      'video/mpeg': '.mpeg'
+    };
+    if (map[clean]) return map[clean];
+    if (clean.startsWith('video/')) return '.mp4';
+    return '.jpg';
+  };
+
+  // Ensure public uploads directory exists and mount static route with proper media headers
   const publicUploadsDir = path.resolve(process.cwd(), 'public/uploads');
   try {
     fs.mkdirSync(publicUploadsDir, { recursive: true });
   } catch (e) {}
-  app.use('/uploads', express.static(publicUploadsDir));
+  app.use(
+    '/uploads',
+    express.static(publicUploadsDir, {
+      acceptRanges: true,
+      setHeaders: (res, filePath) => {
+        const ext = path.extname(filePath).toLowerCase();
+        if (ext === '.mp4' || ext === '.m4v') {
+          res.setHeader('Content-Type', 'video/mp4');
+        } else if (ext === '.mov') {
+          res.setHeader('Content-Type', 'video/quicktime');
+        } else if (ext === '.webm') {
+          res.setHeader('Content-Type', 'video/webm');
+        }
+      }
+    })
+  );
 
   // Health check endpoint
   app.get('/api/health', (req, res) => {
@@ -413,29 +477,44 @@ async function startServer() {
     });
   });
 
-  // Cloudflare R2 Upload Endpoint with automatic Local Disk fallback
-  app.post('/api/upload', upload.single('file'), async (req, res) => {
+  async function finalizeUploadedFile(params: {
+    tempPath?: string;
+    buffer?: Buffer;
+    originalname: string;
+    mimetype?: string;
+    size: number;
+  }) {
+    const { tempPath, buffer, originalname, mimetype, size } = params;
+    const cleanupTempFile = () => {
+      if (tempPath && fs.existsSync(tempPath)) {
+        fs.promises.unlink(tempPath).catch(() => {});
+      }
+    };
+
     try {
-      if (!req.file) {
-        return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
+      let fileExtension = path.extname(originalname || '').toLowerCase();
+      if (!fileExtension) {
+        fileExtension = mimeToExtension(mimetype);
       }
-
-      const file = req.file;
-
-      // Build unique filename keeping original extension with full WebP support
-      let fileExtension = path.extname(file.originalname);
-      if (!fileExtension && file.mimetype === 'image/webp') {
-        fileExtension = '.webp';
-      } else if (!fileExtension) {
-        fileExtension = '.jpg';
-      }
-      const sanitizedBaseName = path
-        .basename(file.originalname, fileExtension)
-        .replace(/[^a-zA-Z0-9_\-]/g, '_');
+      const sanitizedBaseName =
+        path
+          .basename(originalname || 'midia', path.extname(originalname || ''))
+          .replace(/[^a-zA-Z0-9_\-]/g, '_') || 'midia';
       const uniqueSuffix = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
       const uniqueFilename = `${sanitizedBaseName}-${uniqueSuffix}${fileExtension}`;
+      const resolvedContentType =
+        mimetype && mimetype !== 'application/octet-stream'
+          ? mimetype
+          : fileExtension === '.mp4' || fileExtension === '.m4v'
+            ? 'video/mp4'
+            : fileExtension === '.mov'
+              ? 'video/quicktime'
+              : fileExtension === '.webm'
+                ? 'video/webm'
+                : fileExtension === '.webp'
+                  ? 'image/webp'
+                  : 'application/octet-stream';
 
-      // Check if Cloudflare R2 has genuine configured credentials
       const accountId = (process.env.R2_ACCOUNT_ID || '').trim();
       const accessKeyId = (process.env.R2_ACCESS_KEY_ID || '').trim();
       const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || '').trim();
@@ -444,6 +523,8 @@ async function startServer() {
         accessKeyId &&
         secretAccessKey &&
         !accountId.includes('here') &&
+        !accessKeyId.includes('here') &&
+        !secretAccessKey.includes('here') &&
         !accountId.includes('seu_account_id')
       );
 
@@ -454,56 +535,232 @@ async function startServer() {
           const publicPrefix = process.env.R2_PUBLIC_URL_PREFIX || 'https://cdn.plus.framepro.click';
           const key = `uploads/${uniqueFilename}`;
 
+          const bodyStream = tempPath ? fs.createReadStream(tempPath) : buffer;
           await client.send(
             new PutObjectCommand({
               Bucket: bucketName,
               Key: key,
-              Body: file.buffer,
-              ContentType: file.mimetype,
+              Body: bodyStream,
+              ContentLength: size,
+              ContentType: resolvedContentType,
             })
           );
 
           const normalizedPrefix = publicPrefix.endsWith('/') ? publicPrefix.slice(0, -1) : publicPrefix;
           const fileUrl = `${normalizedPrefix}/${key}`;
-          console.log(` Successfully uploaded to R2: ${file.originalname} -> ${fileUrl}`);
+          console.log(`Successfully uploaded to R2: ${originalname} -> ${fileUrl}`);
+          cleanupTempFile();
 
-          return res.json({ 
+          return {
             url: fileUrl,
-            size: file.size,
-            name: file.originalname,
-            mimetype: file.mimetype
-          });
+            size,
+            name: originalname,
+            mimetype: resolvedContentType,
+          };
         } catch (r2Err) {
           console.warn('R2 upload failed, falling back to local persistent disk storage:', r2Err);
         }
       }
 
-      // Safe local disk storage fallback (persisted directly inside public/uploads)
       const localFilePath = path.join(publicUploadsDir, uniqueFilename);
-      fs.writeFileSync(localFilePath, file.buffer);
-      const localUrl = `/uploads/${uniqueFilename}`;
-      console.log(` Successfully saved file to local persistent storage: ${file.originalname} -> ${localUrl}`);
+      if (tempPath) {
+        try {
+          await fs.promises.rename(tempPath, localFilePath);
+        } catch {
+          await fs.promises.copyFile(tempPath, localFilePath);
+          cleanupTempFile();
+        }
+      } else if (buffer) {
+        await fs.promises.writeFile(localFilePath, buffer);
+      }
 
-      return res.json({
+      const localUrl = `/uploads/${uniqueFilename}`;
+      console.log(`Successfully saved file to local persistent storage: ${originalname} -> ${localUrl}`);
+
+      return {
         url: localUrl,
-        size: file.size,
-        name: file.originalname,
-        mimetype: file.mimetype
+        size,
+        name: originalname,
+        mimetype: resolvedContentType,
+      };
+    } catch (err) {
+      cleanupTempFile();
+      throw err;
+    }
+  }
+
+  // Cloudflare R2 Upload Endpoint with automatic Local Disk fallback (supports photos & videos up to 500MB)
+  app.post('/api/upload', (req, res) => {
+    mediaUpload.single('file')(req, res, async (multerErr: any) => {
+      if (multerErr) {
+        if (multerErr.code === 'LIMIT_FILE_SIZE') {
+          return res.status(413).json({
+            error: 'O arquivo excede o limite máximo de 500MB por envio.',
+          });
+        }
+        return res.status(400).json({
+          error: multerErr.message || 'Falha ao processar o arquivo enviado.',
+        });
+      }
+
+      const file = req.file;
+      if (!file) {
+        return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
+      }
+
+      try {
+        const result = await finalizeUploadedFile({
+          tempPath: file.path,
+          buffer: file.buffer,
+          originalname: file.originalname,
+          mimetype: file.mimetype,
+          size: file.size,
+        });
+        return res.json(result);
+      } catch (error: any) {
+        console.error('Error during upload:', error);
+        return res.status(500).json({
+          error: error.message || 'Erro interno ao salvar arquivo.',
+        });
+      }
+    });
+  });
+
+  // Chunked upload endpoints (prevents proxy 32MB body limit rejections on large videos)
+  const chunkSessionsDir = path.join(os.tmpdir(), 'frameplus-upload-chunks');
+  try {
+    fs.mkdirSync(chunkSessionsDir, { recursive: true });
+  } catch {}
+
+  app.post('/api/upload-chunk', (req, res) => {
+    mediaUpload.single('chunk')(req, res, async (multerErr: any) => {
+      if (multerErr) {
+        return res.status(400).json({
+          error: multerErr.message || 'Erro ao receber parte do arquivo.',
+        });
+      }
+      const file = req.file;
+      if (!file) {
+        return res.status(400).json({ error: 'Nenhum fragmento enviado.' });
+      }
+      const rawUploadId = String(req.body?.uploadId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      const chunkIndex = Number(req.body?.chunkIndex);
+      if (!rawUploadId || !Number.isInteger(chunkIndex) || chunkIndex < 0) {
+        if (file.path) fs.promises.unlink(file.path).catch(() => {});
+        return res.status(400).json({ error: 'Parâmetros de chunk inválidos.' });
+      }
+
+      try {
+        const sessionDir = path.join(chunkSessionsDir, rawUploadId);
+        await fs.promises.mkdir(sessionDir, { recursive: true });
+        const partPath = path.join(sessionDir, `part_${String(chunkIndex).padStart(6, '0')}`);
+        if (file.path) {
+          try {
+            await fs.promises.rename(file.path, partPath);
+          } catch {
+            await fs.promises.copyFile(file.path, partPath);
+            fs.promises.unlink(file.path).catch(() => {});
+          }
+        } else if (file.buffer) {
+          await fs.promises.writeFile(partPath, file.buffer);
+        }
+        return res.json({ ok: true, uploadId: rawUploadId, chunkIndex });
+      } catch (error: any) {
+        if (file.path) fs.promises.unlink(file.path).catch(() => {});
+        return res.status(500).json({ error: error.message || 'Falha ao salvar chunk.' });
+      }
+    });
+  });
+
+  app.post('/api/upload-complete', async (req, res) => {
+    const rawUploadId = String(req.body?.uploadId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const totalChunks = Number(req.body?.totalChunks);
+    const originalname = String(req.body?.filename || 'video.mp4');
+    const mimetype = String(req.body?.mimetype || 'application/octet-stream');
+
+    if (!rawUploadId || !Number.isInteger(totalChunks) || totalChunks <= 0) {
+      return res.status(400).json({ error: 'Sessão de upload inválida.' });
+    }
+
+    const sessionDir = path.join(chunkSessionsDir, rawUploadId);
+    const assembledPath = path.join(tempUploadDir, `assembled-${rawUploadId}-${Date.now()}`);
+
+    try {
+      await fs.promises.mkdir(tempUploadDir, { recursive: true });
+      const writeStream = fs.createWriteStream(assembledPath);
+
+      for (let i = 0; i < totalChunks; i++) {
+        const partPath = path.join(sessionDir, `part_${String(i).padStart(6, '0')}`);
+        if (!fs.existsSync(partPath)) {
+          writeStream.destroy();
+          fs.promises.unlink(assembledPath).catch(() => {});
+          return res.status(400).json({ error: `Parte ${i + 1} do envio está ausente.` });
+        }
+        await new Promise<void>((resolve, reject) => {
+          const rs = fs.createReadStream(partPath);
+          rs.on('error', reject);
+          rs.on('end', resolve);
+          rs.pipe(writeStream, { end: false });
+        });
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        writeStream.on('error', reject);
+        writeStream.end(() => resolve());
       });
+
+      const stats = await fs.promises.stat(assembledPath);
+      fs.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
+
+      const result = await finalizeUploadedFile({
+        tempPath: assembledPath,
+        originalname,
+        mimetype,
+        size: stats.size,
+      });
+      return res.json(result);
     } catch (error: any) {
-      console.error('Error during upload:', error);
-      return res.status(500).json({
-        error: error.message || 'Erro interno ao salvar arquivo.',
-      });
+      fs.promises.unlink(assembledPath).catch(() => {});
+      fs.promises.rm(sessionDir, { recursive: true, force: true }).catch(() => {});
+      console.error('Error assembling chunked upload:', error);
+      return res.status(500).json({ error: error.message || 'Erro ao finalizar envio em partes.' });
     }
   });
 
-  // Cloudflare R2 delete batch of files
+  // Cloudflare R2 + Local Uploads delete batch of files
   app.post('/api/delete-files', async (req, res) => {
     try {
       const { urls } = req.body;
       if (!urls || !Array.isArray(urls) || urls.length === 0) {
         return res.json({ success: true, message: 'Nenhuma URL de arquivo fornecida ou array vazio.' });
+      }
+
+      // Remove matching local files from public/uploads safely
+      for (const rawUrl of urls) {
+        if (typeof rawUrl === 'string' && rawUrl.startsWith('/uploads/')) {
+          const safeFile = path.basename(rawUrl.split('?')[0]);
+          const targetLocal = path.join(publicUploadsDir, safeFile);
+          if (fs.existsSync(targetLocal)) {
+            fs.promises.unlink(targetLocal).catch(() => {});
+          }
+        }
+      }
+
+      const accountId = (process.env.R2_ACCOUNT_ID || '').trim();
+      const accessKeyId = (process.env.R2_ACCESS_KEY_ID || '').trim();
+      const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || '').trim();
+      const hasRealR2Config = !!(
+        accountId &&
+        accessKeyId &&
+        secretAccessKey &&
+        !accountId.includes('here') &&
+        !accessKeyId.includes('here') &&
+        !secretAccessKey.includes('here') &&
+        !accountId.includes('seu_account_id')
+      );
+
+      if (!hasRealR2Config) {
+        return res.json({ success: true, deletedLocal: true });
       }
 
       console.log(`[R2 Cleanup] Solicitada remoção de ${urls.length} arquivos no Cloudflare...`);
@@ -539,7 +796,6 @@ async function startServer() {
       return res.json({ success: true, deletedCount: objectsToDelete.length });
     } catch (error: any) {
       console.error('[R2 Cleanup] Erro durante a exclusão das imagens:', error);
-      // Suppress actual throw to avoid breaking user experience when credential keys aren't added, but log it elegantly.
       return res.status(500).json({
         error: error.message || 'Erro interno ao tentar remover os arquivos do R2.',
       });

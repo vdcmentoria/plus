@@ -139,6 +139,17 @@ import {
   DISPOSABLE_EMAIL_DOMAINS
 } from './lib/disposableDomains';
 import { convertToWebP } from './utils/imageOptimizer';
+import {
+  isVideoFile,
+  isVideoUrl,
+  getMediaThumbnailUrl,
+  getMediaDuration,
+  getSafeImageCoverUrl,
+  getFilenameFromUrl,
+  extractVideoThumbnail,
+  uploadFileWithProgress
+} from './utils/videoUtils';
+import { GalleryVideoThumbnail } from './components/GalleryVideoCard';
 
 enum OperationType {
   CREATE = 'create',
@@ -2271,18 +2282,36 @@ function CollectionsView({
                         <Trash className="w-4 h-4" />
                       </button>
                     </div>
-                    {item.image ? (
-                      <img 
-                        src={item.image} 
-                        alt={item.title} 
-                        className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700 pointer-events-none" 
-                        style={{ objectPosition: `${item?.coverPositionX ?? 50}% ${item?.coverPositionY ?? 50}%` }}
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center bg-gray-50 pointer-events-none">
-                        <ImageIcon className={viewMode === 'dense' ? "w-8 h-8 text-gray-200" : "w-14 h-14 text-gray-200"} />
-                      </div>
-                    )}
+                    {(() => {
+                      const coverUrl = getSafeImageCoverUrl(item);
+                      const fallbackVideo = !coverUrl && Array.isArray(item.media) ? item.media.find((u: string) => isVideoUrl(u, item.mediaMetadata)) : null;
+                      if (coverUrl) {
+                        return (
+                          <img 
+                            src={coverUrl} 
+                            alt={item.title} 
+                            className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700 pointer-events-none" 
+                            style={{ objectPosition: `${item?.coverPositionX ?? 50}% ${item?.coverPositionY ?? 50}%` }}
+                          />
+                        );
+                      }
+                      if (fallbackVideo) {
+                        return (
+                          <video
+                            src={`${fallbackVideo}#t=0.4`}
+                            preload="metadata"
+                            muted
+                            playsInline
+                            className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700 pointer-events-none"
+                          />
+                        );
+                      }
+                      return (
+                        <div className="w-full h-full flex items-center justify-center bg-gray-50 pointer-events-none">
+                          <ImageIcon className={viewMode === 'dense' ? "w-8 h-8 text-gray-200" : "w-14 h-14 text-gray-200"} />
+                        </div>
+                      );
+                    })()}
                     <div className={`absolute ${viewMode === 'dense' ? 'bottom-2 left-2 right-2' : 'bottom-4 left-4 right-4'} z-20 translate-y-4 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-300`}>
                       <a 
                         href={`${window.location.origin}${window.location.pathname}?gallery=${item.slug || item.id || item.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
@@ -2580,11 +2609,16 @@ function EditorView({
   const [media, setMedia] = useState<string[]>(collection?.media || []);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadStatusText, setUploadStatusText] = useState('Enviando arquivos...');
+  const [uploadErrorMessage, setUploadErrorMessage] = useState<string | null>(null);
   const [currentFileIndex, setCurrentFileIndex] = useState(0);
   const [uploadQueue, setUploadQueue] = useState<File[]>([]);
   const [showToast, setShowToast] = useState(false);
+  const [toastMessage, setToastMessage] = useState('Mídia enviada com sucesso');
   const [draggedMediaIndex, setDraggedMediaIndex] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadCancelledRef = useRef(false);
+  const activeUploadAbortRef = useRef<(() => void) | null>(null);
   const lastUpdateRef = useRef<string>(JSON.stringify(collection?.media || []));
   const [isSortMenuOpen, setIsSortMenuOpen] = useState(false);
   const [currentSort, setCurrentSort] = useState('Ordem Manual');
@@ -2702,105 +2736,187 @@ function EditorView({
 
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      if (isR2Configured === false) {
-        alert(
-          "⚠️ O Cloudflare R2 não está configurado!\n\nPor favor, configure suas credenciais de R2 (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY) no painel de Configurações/Secrets do Google AI Studio para ativar uploads de arquivos grandes.\n\nConsulte o guia passo a passo em laranja exibido na parte superior da tela."
-        );
-        return;
-      }
-      
       if (userProfile && isTrialExpired(userProfile)) {
-        alert("⚠️ Seu período de teste gratuito expirou! Seu plano foi travado e novos uploads não são permitidos. Ative um plano pago para liberar espaço e novos uploads.");
+        setUploadErrorMessage('Seu período de teste gratuito expirou! Ative um plano para liberar novos uploads.');
         return;
       }
-      
+
       const files = Array.from(e.target.files);
+      uploadCancelledRef.current = false;
+      setUploadErrorMessage(null);
       setUploadQueue(files);
       setIsUploading(true);
       setUploadProgress(0);
       setCurrentFileIndex(0);
       setShowToast(false);
-      
+
       const currentSizes: Record<string, number> = { ...(collection?.mediaSizes || {}) };
+      const currentThumbnails: Record<string, string> = { ...(collection?.mediaThumbnails || {}) };
       const currentMeta: any[] = Array.isArray(collection?.mediaMetadata) ? [...collection.mediaMetadata] : [];
       const newUrls: string[] = [];
       let totalBytesAdded = 0;
       const totalFiles = files.length;
-      
-      for (let i = 0; i < totalFiles; i++) {
-        setCurrentFileIndex(i);
-        setUploadProgress(10);
-        const rawFile = files[i] as File;
-        const file = await convertToWebP(rawFile, { quality: 0.92 });
+      const failedFiles: string[] = [];
 
-        // Check remaining quota
-        if (storageInfo && (storageInfo.totalBytes + totalBytesAdded + file.size) > (storageInfo.limitMB * 1024 * 1024)) {
-          alert(`Limite de armazenamento (${storageInfo.formattedLimit}) atingido! O arquivo "${file.name}" ultrapassa sua cota disponível. Faça upgrade do seu plano para liberar mais espaço.`);
+      for (let i = 0; i < totalFiles; i++) {
+        if (uploadCancelledRef.current) break;
+
+        setCurrentFileIndex(i);
+        setUploadProgress(2);
+        const rawFile = files[i] as File;
+        const videoFile = isVideoFile(rawFile);
+
+        let fileToUpload = rawFile;
+        let thumbFile: File | null = null;
+        let videoDuration = 0;
+        let videoWidth = 0;
+        let videoHeight = 0;
+
+        if (videoFile) {
+          setUploadStatusText('Gerando thumbnail do vídeo...');
+          const thumbResult = await extractVideoThumbnail(rawFile);
+          thumbFile = thumbResult.thumbnailFile;
+          videoDuration = thumbResult.duration;
+          videoWidth = thumbResult.width;
+          videoHeight = thumbResult.height;
+        } else {
+          setUploadStatusText('Otimizando imagem...');
+          fileToUpload = await convertToWebP(rawFile, { quality: 0.92 });
+        }
+
+        if (uploadCancelledRef.current) break;
+
+        // Check max per-file limit (500MB)
+        const maxFileBytes = 500 * 1024 * 1024;
+        if (fileToUpload.size > maxFileBytes) {
+          failedFiles.push(`${rawFile.name} (excede 500MB)`);
+          continue;
+        }
+
+        // Check remaining storage quota
+        if (storageInfo && (storageInfo.totalBytes + totalBytesAdded + fileToUpload.size) > (storageInfo.limitMB * 1024 * 1024)) {
+          setUploadErrorMessage(
+            `Limite de armazenamento (${storageInfo.formattedLimit}) atingido! "${rawFile.name}" ultrapassa sua cota disponível.`
+          );
           break;
         }
-        
-        let r2Url = '';
-        let fileSize = file.size;
+
+        let uploadedUrl = '';
+        let uploadedThumbUrl = '';
+        let fileSize = fileToUpload.size;
+
         try {
+          setUploadStatusText(videoFile ? 'Enviando vídeo...' : 'Enviando imagem...');
           const formData = new FormData();
-          formData.append('file', file);
-          setUploadProgress(40);
-          const response = await fetch('/api/upload', {
-            method: 'POST',
-            body: formData,
-          });
-          setUploadProgress(85);
-          if (!response.ok) {
-            const errData = await response.json().catch(() => ({}));
-            throw new Error(errData.error || `Erro ao enviar ${file.name}`);
-          }
-          const data = await response.json();
-          r2Url = data.url;
+          formData.append('file', fileToUpload);
+
+          const data = await uploadFileWithProgress(
+            '/api/upload',
+            formData,
+            (pct) => setUploadProgress(pct),
+            (abortFn) => {
+              activeUploadAbortRef.current = abortFn;
+            }
+          );
+          activeUploadAbortRef.current = null;
+
+          uploadedUrl = data.url;
           if (typeof data.size === 'number' && data.size > 0) {
             fileSize = data.size;
           }
+
+          if (uploadedUrl && videoFile && thumbFile && !uploadCancelledRef.current) {
+            try {
+              setUploadStatusText('Salvando miniatura do vídeo...');
+              const thumbForm = new FormData();
+              thumbForm.append('file', thumbFile);
+              const thumbRes = await uploadFileWithProgress('/api/upload', thumbForm);
+              if (thumbRes?.url) {
+                uploadedThumbUrl = thumbRes.url;
+                currentThumbnails[uploadedUrl] = uploadedThumbUrl;
+              }
+            } catch (thumbErr) {
+              console.warn('Falha ao enviar miniatura do vídeo (usando frame direto):', thumbErr);
+            }
+          }
         } catch (uploadErr: any) {
-          console.error(`Erro no R2 upload de ${file.name}:`, uploadErr);
-          alert(`Erro ao fazer upload de ${file.name}: ${uploadErr?.message || 'Erro de conexão'}`);
+          activeUploadAbortRef.current = null;
+          if (uploadErr?.message === 'UPLOAD_CANCELLED' || uploadCancelledRef.current) {
+            break;
+          }
+          console.error(`Erro no upload de ${rawFile.name}:`, uploadErr);
+          failedFiles.push(`${rawFile.name} (${uploadErr?.message || 'Erro de conexão'})`);
         }
-        
+
         setUploadProgress(100);
-        if (r2Url) {
-          newUrls.push(r2Url);
-          currentSizes[r2Url] = fileSize;
+        if (uploadedUrl) {
+          newUrls.push(uploadedUrl);
+          currentSizes[uploadedUrl] = fileSize;
           currentMeta.push({
-            url: r2Url,
+            url: uploadedUrl,
             size: fileSize,
-            name: file.name,
-            type: file.type,
+            name: fileToUpload.name,
+            type: fileToUpload.type || (videoFile ? 'video/mp4' : 'image/webp'),
+            isVideo: videoFile,
+            ...(uploadedThumbUrl ? { posterUrl: uploadedThumbUrl } : {}),
+            ...(videoDuration > 0 ? { duration: videoDuration } : {}),
+            ...(videoWidth > 0 && videoHeight > 0 ? { width: videoWidth, height: videoHeight } : {}),
             uploadedAt: new Date().toISOString()
           });
           totalBytesAdded += fileSize;
         }
-        
-        // Allow UI to update
-        await new Promise(r => setTimeout(r, 40));
+
+        await new Promise((r) => setTimeout(r, 40));
       }
 
       if (newUrls.length > 0) {
         const updatedMedia = [...media, ...newUrls];
         setMedia(updatedMedia);
         const newTotalBytes = updatedMedia.reduce((sum, u) => sum + (currentSizes[u] || 3.5 * 1024 * 1024), 0);
-        onUpdateCollection(collection.id, {
+
+        const nextUpdates: any = {
           media: updatedMedia,
           mediaSizes: currentSizes,
+          mediaThumbnails: currentThumbnails,
           mediaMetadata: currentMeta,
           totalStorageBytes: newTotalBytes
-        });
+        };
+
+        // Ensure cover image is a valid image (prefer photo or generated video thumbnail)
+        if (!collection?.image) {
+          const firstPhoto = updatedMedia.find((u) => !isVideoUrl(u, currentMeta));
+          const firstThumb = updatedMedia.map((u) => currentThumbnails[u]).find(Boolean);
+          if (firstPhoto || firstThumb) {
+            nextUpdates.image = firstPhoto || firstThumb;
+          }
+        }
+
+        onUpdateCollection(collection.id, nextUpdates);
+
+        const videoCount = newUrls.filter((u) => isVideoUrl(u, currentMeta)).length;
+        setToastMessage(
+          videoCount > 0 && videoCount === newUrls.length
+            ? `${videoCount === 1 ? 'Vídeo enviado' : `${videoCount} vídeos enviados`} com sucesso`
+            : 'Mídia enviada com sucesso'
+        );
+        setShowToast(true);
+        setTimeout(() => setShowToast(false), 4000);
       }
-      
+
+      if (failedFiles.length > 0) {
+        setUploadErrorMessage(`Não foi possível enviar: ${failedFiles.join(', ')}`);
+      }
+
       setIsUploading(false);
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 4000);
     }
   };
 
   const handleCancelUpload = () => {
+    uploadCancelledRef.current = true;
+    try {
+      activeUploadAbortRef.current?.();
+    } catch {}
+    activeUploadAbortRef.current = null;
     setIsUploading(false);
     setUploadQueue([]);
     setUploadProgress(0);
@@ -2810,37 +2926,37 @@ function EditorView({
     <div className="flex flex-col min-h-[calc(100vh-73px)] border-t border-gray-200 relative">
       {/* Toast Notification */}
       {showToast && (
-        <div className="absolute top-6 left-1/2 -translate-x-1/2 z-50 bg-white border border-gray-200 shadow-lg rounded-xl px-4 py-3 flex items-center gap-3 animate-in fade-in slide-in-from-top-4 duration-300">
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[1100] bg-white border border-gray-200 shadow-lg rounded-xl px-4 py-3 flex items-center gap-3 animate-in fade-in slide-in-from-top-4 duration-300">
           <div className="bg-black text-white w-5 h-5 flex items-center justify-center rounded-full">
             <Check className="w-3.5 h-3.5" strokeWidth={3} />
           </div>
-          <span className="text-sm font-semibold text-gray-900 pr-2">Mídia enviada com sucesso</span>
+          <span className="text-sm font-semibold text-gray-900 pr-2">{toastMessage}</span>
         </div>
       )}
 
       {/* Upload Modal Overlay */}
       {isUploading && (
-        <div className="fixed inset-0 bg-white/70 z-[1000] flex items-center justify-center p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 bg-white/75 z-[1000] flex items-center justify-center p-4 backdrop-blur-sm">
           <div className="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-2xl p-6 border border-gray-100">
-            <div className="flex items-center gap-4 mb-8">
+            <div className="flex items-center gap-4 mb-6">
               <div className="p-2.5 bg-[#FFF0EB] text-[#D05634] rounded-lg">
                  <ImageIcon className="w-6 h-6"/>
               </div>
-              <div className="flex-1">
-                 <h3 className="text-gray-900 font-medium text-base mb-0.5">Enviando Imagens</h3>
+              <div className="flex-1 min-w-0">
+                 <h3 className="text-gray-900 font-semibold text-base mb-0.5 truncate">{uploadStatusText}</h3>
                  <p className="text-gray-500 text-xs">Arquivo {currentFileIndex + 1} de {uploadQueue.length}</p>
               </div>
-              <div className="font-medium text-2xl text-gray-900">{uploadProgress}%</div>
+              <div className="font-semibold text-2xl text-gray-900 tabular-nums">{uploadProgress}%</div>
             </div>
 
             <div className="w-full h-2 bg-gray-100 rounded-full overflow-hidden mb-2">
-                <div className="h-full bg-[#D05634] transition-all duration-200" style={{ width: `${uploadProgress}%` }}></div>
+                <div className="h-full bg-[#D05634] transition-all duration-150" style={{ width: `${uploadProgress}%` }}></div>
             </div>
-            <div className="text-center text-xs text-gray-400 mb-8 truncate">
+            <div className="text-center text-xs text-gray-400 mb-6 truncate">
                {uploadQueue[currentFileIndex]?.name || 'arquivo'}
             </div>
 
-            <button onClick={handleCancelUpload} className="w-full flex items-center justify-center gap-2 text-sm text-gray-500 hover:text-gray-800 font-medium">
+            <button onClick={handleCancelUpload} className="w-full flex items-center justify-center gap-2 text-sm text-gray-500 hover:text-gray-800 font-medium cursor-pointer">
                <X className="w-4 h-4"/> Cancelar Upload
             </button>
           </div>
@@ -2851,7 +2967,7 @@ function EditorView({
       <input 
         type="file" 
         multiple 
-        accept="image/*,video/*"
+        accept="image/*,video/*,.mp4,.mov,.webm,.m4v,.mkv,.avi"
         ref={fileInputRef}
         className="hidden"
         onChange={handleFileSelect}
@@ -3012,7 +3128,11 @@ function EditorView({
                   {selectedMediaIndices.length === 1 && (
                     <button 
                       onClick={() => {
-                        onUpdateCollection(collection.id, { image: media[selectedMediaIndices[0]] });
+                        const chosenUrl = media[selectedMediaIndices[0]];
+                        const coverCandidate = isVideoUrl(chosenUrl, collection?.mediaMetadata)
+                          ? getMediaThumbnailUrl(chosenUrl, collection) || chosenUrl
+                          : chosenUrl;
+                        onUpdateCollection(collection.id, { image: coverCandidate });
                         setSelectedMediaIndices([]);
                         setEditorTab('design');
                       }}
@@ -3029,7 +3149,15 @@ function EditorView({
                       const newMedia = media.filter((_, i) => !selectedMediaIndices.includes(i));
                       
                       const newMediaSizes = { ...(collection?.mediaSizes || {}) };
-                      deletedUrls.forEach(u => delete newMediaSizes[u]);
+                      const newMediaThumbnails = { ...(collection?.mediaThumbnails || {}) };
+                      const deletedThumbUrls: string[] = [];
+                      deletedUrls.forEach(u => {
+                        delete newMediaSizes[u];
+                        if (newMediaThumbnails[u]) {
+                          deletedThumbUrls.push(newMediaThumbnails[u]);
+                          delete newMediaThumbnails[u];
+                        }
+                      });
                       
                       const newMediaMetadata = Array.isArray(collection?.mediaMetadata)
                         ? collection.mediaMetadata.filter((m: any) => !deletedUrls.includes(m?.url))
@@ -3045,15 +3173,17 @@ function EditorView({
                       onUpdateCollection(collection.id, { 
                         media: newMedia,
                         mediaSizes: newMediaSizes,
+                        mediaThumbnails: newMediaThumbnails,
                         mediaMetadata: newMediaMetadata,
                         totalStorageBytes: newTotalBytes
                       });
 
-                      if (deletedUrls.length > 0) {
+                      const urlsToWipe = [...deletedUrls, ...deletedThumbUrls];
+                      if (urlsToWipe.length > 0) {
                         fetch('/api/delete-files', {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ urls: deletedUrls })
+                          body: JSON.stringify({ urls: urlsToWipe })
                         }).catch(e => console.warn('R2 delete error:', e));
                       }
                     }}
@@ -3124,34 +3254,33 @@ function EditorView({
                   <span className="text-sm text-gray-500 font-medium w-10 text-right">{editorZoom}%</span>
                 </div>
                 
-                <span className="text-xs text-gray-400 whitespace-nowrap">Máx. 100MB/arquivo</span>
+                <span className="text-xs text-gray-400 whitespace-nowrap">Máx. 500MB/arquivo</span>
               </div>
             </div>
 
+            {uploadErrorMessage && (
+              <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700 flex items-center justify-between gap-3 max-w-4xl mx-auto w-full">
+                <div className="flex items-center gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+                  <span>{uploadErrorMessage}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUploadErrorMessage(null)}
+                  className="text-red-500 hover:text-red-800 p-1 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             {/* Editor Content Area */}
             {isR2Configured === false && (
-              <div id="cloudflare-r2-setup-guide" className="mb-6 p-4 bg-orange-50 border border-orange-200 rounded-xl text-sm max-w-4xl mx-auto w-full shadow-sm">
-                <div className="flex gap-3">
-                  <div className="p-1 px-2.5 rounded-full bg-orange-100 text-orange-850 font-bold self-start mt-0.5">⚠️</div>
-                  <div className="flex-1">
-                    <h4 className="font-semibold text-orange-800 mb-1">Sincronização com Cloudflare R2 Pendente</h4>
-                    <p className="text-orange-700 leading-relaxed">
-                      Sua conta Cloudflare R2 está pronta para ser sincronizada. Para liberar uploads de fotos em alta resolução de até 100MB por arquivo, insira os valores de acesso do seu Cloudflare no painel de <strong>Secrets</strong> (clicando no botão de engrenagem / menu de Secrets no topo direito do Google AI Studio).
-                    </p>
-                    <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-orange-950 font-medium">
-                      <div className="bg-orange-100/50 p-3 rounded-lg border border-orange-200/50">
-                        <strong className="block text-orange-900 mb-1">1. Obter R2_ACCOUNT_ID:</strong>
-                        No painel da Cloudflare, acesse o menu lateral <strong>R2</strong>. No canto direito inferior, no box <strong>Account Details</strong> (Detalhes da Conta), copie o código de <strong>Account ID</strong> (uma string de 32 caracteres).
-                      </div>
-                      <div className="bg-orange-100/50 p-3 rounded-lg border border-orange-200/50">
-                        <strong className="block text-orange-900 mb-1">2. Gerar Chaves de API:</strong>
-                        Abaixo do Account ID, clique no link <strong>Manage R2 API Tokens</strong> (Gerenciar tokens de API da R2). Clique em "Create API Token" com permissão <strong>Object Read &amp; Write</strong> (Editar). Ao salvar, copie os valores:
-                        <ul className="list-disc pl-4 mt-1.5 space-y-0.5 text-orange-900 font-normal">
-                          <li><strong>Access Key ID</strong> (coloque no segredo: <code>R2_ACCESS_KEY_ID</code>)</li>
-                          <li><strong>Secret Access Key</strong> (coloque no segredo: <code>R2_SECRET_ACCESS_KEY</code>)</li>
-                        </ul>
-                      </div>
-                    </div>
+              <div id="cloudflare-r2-setup-guide" className="mb-6 p-4 bg-orange-50/80 border border-orange-200 rounded-xl text-xs max-w-4xl mx-auto w-full shadow-xs">
+                <div className="flex gap-3 items-start">
+                  <div className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 font-bold shrink-0">Info</div>
+                  <div className="flex-1 text-orange-800 leading-relaxed">
+                    <strong>Armazenamento local ativo:</strong> suas fotos e vídeos (até 500MB) estão sendo salvos diretamente no servidor. Se quiser também usar CDN Cloudflare R2, configure <code>R2_ACCOUNT_ID</code>, <code>R2_ACCESS_KEY_ID</code> e <code>R2_SECRET_ACCESS_KEY</code> nas configurações.
                   </div>
                 </div>
               </div>
@@ -3175,11 +3304,11 @@ function EditorView({
                 </div>
                 <h3 className="text-lg font-bold text-gray-900 mb-2 pointer-events-none">Nenhuma mídia ainda</h3>
                 <p className="text-gray-500 mb-6 max-w-sm text-center text-sm leading-relaxed pointer-events-none">
-                  Arraste imagens ou vídeos para cá ou clique no botão abaixo para fazer upload. (Máx. 100MB por arquivo)
+                  Arraste imagens ou vídeos (MP4, MOV, WebM) para cá ou clique no botão abaixo para fazer upload. (Máx. 500MB por arquivo)
                 </p>
                 <button 
                   onClick={() => fileInputRef.current?.click()}
-                  className="bg-[#D05634] text-white px-6 py-2.5 rounded-lg font-medium hover:bg-[#b84a2b] transition-colors relative z-10"
+                  className="bg-[#D05634] text-white px-6 py-2.5 rounded-lg font-medium hover:bg-[#b84a2b] transition-colors relative z-10 cursor-pointer"
                 >
                   Procurar arquivos
                 </button>
@@ -3198,23 +3327,53 @@ function EditorView({
                 className="grid gap-[2px] content-start min-h-[400px]"
                 style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${200 * (100 / editorZoom)}px, 1fr))` }}
               >
-                {media.map((url, i) => (
-                  <div 
-                    key={url + i} 
-                    draggable
-                    onDragStart={(e) => handleMediaDragStart(e, i)}
-                    onDragOver={handleMediaDragOver}
-                    onDrop={(e) => handleMediaDrop(e, i)}
-                    onDragEnd={handleMediaDragEnd}
-                    onClick={() => toggleMediaSelection(i)}
-                    className={`aspect-[4/3] sm:aspect-square border relative group cursor-grab active:cursor-grabbing transition-all duration-200 ${draggedMediaIndex === i ? 'opacity-30 border-dashed border-[#D05634] scale-95' : selectedMediaIndices.includes(i) ? 'border-[#D05634] ring-1 ring-[#D05634]' : 'border-gray-200 hover:border-[#D05634]'} bg-white shadow-sm hover:shadow-md flex items-center justify-center p-1`}
-                  >
-                    <img src={url} className="max-h-full max-w-full object-contain" />
-                    <div className={`absolute top-4 left-4 w-5 h-5 rounded-full border ${selectedMediaIndices.includes(i) ? 'border-[#D05634] bg-[#D05634] text-white' : 'border-gray-300 bg-white/90 opacity-0 group-hover:opacity-100'} transition-opacity flex items-center justify-center shadow-sm`}>
-                      {selectedMediaIndices.includes(i) && <Check className="w-3 h-3" strokeWidth={3} />}
+                {media.map((url, i) => {
+                  const itemIsVideo = isVideoUrl(url, collection?.mediaMetadata);
+                  const posterUrl = itemIsVideo ? getMediaThumbnailUrl(url, collection) : null;
+                  const duration = itemIsVideo ? getMediaDuration(url, collection) : null;
+                  return (
+                    <div 
+                      key={url + i} 
+                      draggable
+                      onDragStart={(e) => handleMediaDragStart(e, i)}
+                      onDragOver={handleMediaDragOver}
+                      onDrop={(e) => handleMediaDrop(e, i)}
+                      onDragEnd={handleMediaDragEnd}
+                      onClick={() => toggleMediaSelection(i)}
+                      className={`aspect-[4/3] sm:aspect-square border relative group cursor-grab active:cursor-grabbing transition-all duration-200 ${draggedMediaIndex === i ? 'opacity-30 border-dashed border-[#D05634] scale-95' : selectedMediaIndices.includes(i) ? 'border-[#D05634] ring-1 ring-[#D05634]' : 'border-gray-200 hover:border-[#D05634]'} bg-white shadow-sm hover:shadow-md flex items-center justify-center p-1 overflow-hidden`}
+                    >
+                      {itemIsVideo ? (
+                        <GalleryVideoThumbnail
+                          url={url}
+                          posterUrl={posterUrl}
+                          duration={duration}
+                          className="w-full h-full object-cover"
+                          allowInlinePlay={false}
+                          onSelectClick={() => toggleMediaSelection(i)}
+                          onExpand={() => setEditorLightboxIndex(i)}
+                        />
+                      ) : (
+                        <>
+                          <img src={url} className="max-h-full max-w-full object-contain" />
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditorLightboxIndex(i);
+                            }}
+                            title="Visualizar mídia"
+                            className="absolute bottom-3 right-3 p-2 rounded-full bg-black/55 hover:bg-[#D05634] text-white opacity-0 group-hover:opacity-100 transition-all shadow-md cursor-pointer"
+                          >
+                            <Maximize className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      )}
+                      <div className={`absolute top-3 left-3 z-20 w-5 h-5 rounded-full border ${selectedMediaIndices.includes(i) ? 'border-[#D05634] bg-[#D05634] text-white' : 'border-gray-300 bg-white/90 opacity-0 group-hover:opacity-100'} transition-opacity flex items-center justify-center shadow-sm pointer-events-none`}>
+                        {selectedMediaIndices.includes(i) && <Check className="w-3 h-3" strokeWidth={3} />}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -3437,13 +3596,9 @@ function EditorView({
                         const file = await convertToWebP(rawFile, { quality: 0.92 });
                         const formData = new FormData();
                         formData.append('file', file);
-                        const res = await fetch('/api/upload', {
-                          method: 'POST',
-                          body: formData
-                        });
-                        if (res.ok) {
-                          const data = await res.json();
-                          const uploadedUrl = data.url;
+                        const data = await uploadFileWithProgress('/api/upload', formData);
+                        const uploadedUrl = data?.url;
+                        if (uploadedUrl) {
                           const name = sealNameInput.trim() || file.name.replace(/\.[^/.]+$/, '').toUpperCase();
                           const currentSeals = collection?.associationSeals || [];
                           const newSeal = {
@@ -4132,54 +4287,71 @@ function EditorView({
                 </div>
               </div>
             </div>
-            
-            {editorLightboxIndex !== null && (
-              <div className="fixed inset-0 z-[1000] bg-black animate-in fade-in duration-300 flex items-center justify-center p-4">
-                <div className="absolute top-6 right-6 flex items-center gap-4 z-50">
-                  <button 
-                    onClick={() => setEditorLightboxIndex(null)}
-                    className="p-3 bg-white/10 hover:bg-white/20 text-white rounded-full transition-colors backdrop-blur-md"
-                  >
-                    <X className="w-6 h-6" />
-                  </button>
-                </div>
-
-                <button 
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setEditorLightboxIndex(prev => (prev! - 1 + media.length) % media.length);
-                  }}
-                  className="absolute left-8 p-4 bg-white/10 hover:bg-white/20 text-white rounded-full transition-all active:scale-90 z-50"
-                >
-                  <ChevronLeft className="w-10 h-10" />
-                </button>
-
-                <div className="relative w-full h-full flex items-center justify-center" onClick={() => setEditorLightboxIndex(null)}>
-                  <motion.img 
-                    key={editorLightboxIndex}
-                    initial={{ opacity: 0, scale: 0.9 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    src={media[editorLightboxIndex]} 
-                    className="max-w-full max-h-[90vh] object-contain shadow-2xl rounded-sm"
-                    onClick={(e) => e.stopPropagation()}
-                    referrerPolicy="no-referrer"
-                  />
-                </div>
-
-                <button 
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setEditorLightboxIndex(prev => (prev! + 1) % media.length);
-                  }}
-                  className="absolute right-8 p-4 bg-white/10 hover:bg-white/20 text-white rounded-full transition-all active:scale-90 z-50"
-                >
-                  <ChevronRight className="w-10 h-10" />
-                </button>
-              </div>
-            )}
           </div>
         ) : null}
       </div>
+
+      {editorLightboxIndex !== null && media[editorLightboxIndex] && (
+        <div className="fixed inset-0 z-[1000] bg-black/95 animate-in fade-in duration-300 flex items-center justify-center p-4">
+          <div className="absolute top-6 right-6 flex items-center gap-4 z-50">
+            <button 
+              onClick={() => setEditorLightboxIndex(null)}
+              className="p-3 bg-white/10 hover:bg-white/20 text-white rounded-full transition-colors backdrop-blur-md cursor-pointer"
+            >
+              <X className="w-6 h-6" />
+            </button>
+          </div>
+
+          {media.length > 1 && (
+            <button 
+              onClick={(e) => {
+                e.stopPropagation();
+                setEditorLightboxIndex(prev => (prev! - 1 + media.length) % media.length);
+              }}
+              className="absolute left-4 md:left-8 p-4 bg-white/10 hover:bg-white/20 text-white rounded-full transition-all active:scale-90 z-50 cursor-pointer"
+            >
+              <ChevronLeft className="w-8 h-8 md:w-10 md:h-10" />
+            </button>
+          )}
+
+          <div className="relative w-full h-full flex items-center justify-center" onClick={() => setEditorLightboxIndex(null)}>
+            {isVideoUrl(media[editorLightboxIndex], collection?.mediaMetadata) ? (
+              <video
+                key={media[editorLightboxIndex]}
+                src={media[editorLightboxIndex]}
+                poster={getMediaThumbnailUrl(media[editorLightboxIndex], collection) || undefined}
+                controls
+                autoPlay
+                playsInline
+                onClick={(e) => e.stopPropagation()}
+                className="max-w-full max-h-[88vh] w-auto rounded-lg shadow-2xl bg-black outline-none"
+              />
+            ) : (
+              <motion.img 
+                key={editorLightboxIndex}
+                initial={{ opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                src={media[editorLightboxIndex]} 
+                className="max-w-full max-h-[90vh] object-contain shadow-2xl rounded-sm"
+                onClick={(e) => e.stopPropagation()}
+                referrerPolicy="no-referrer"
+              />
+            )}
+          </div>
+
+          {media.length > 1 && (
+            <button 
+              onClick={(e) => {
+                e.stopPropagation();
+                setEditorLightboxIndex(prev => (prev! + 1) % media.length);
+              }}
+              className="absolute right-4 md:right-8 p-4 bg-white/10 hover:bg-white/20 text-white rounded-full transition-all active:scale-90 z-50 cursor-pointer"
+            >
+              <ChevronRight className="w-8 h-8 md:w-10 md:h-10" />
+            </button>
+          )}
+        </div>
+      )}
 
       {selectedClientDetails && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -4321,9 +4493,23 @@ function ImageWrap({
     'full': 'rounded-full'
   }[collection?.imageRounding || 'none'] || 'rounded-none';
 
+  const itemIsVideo = isVideoUrl(url, collection?.mediaMetadata);
+  const videoPosterUrl = itemIsVideo ? getMediaThumbnailUrl(url, collection) : null;
+  const videoDuration = itemIsVideo ? getMediaDuration(url, collection) : null;
+
   return (
-    <div className={`relative group w-full h-full cursor-pointer`} onClick={onClick}>
-      {isAntiPrint ? (
+    <div className={`relative group w-full h-full cursor-pointer ${roundingClass} overflow-hidden`} onClick={onClick}>
+      {itemIsVideo ? (
+        <GalleryVideoThumbnail
+          url={url}
+          posterUrl={videoPosterUrl}
+          duration={videoDuration}
+          className={imgClassName}
+          allowInlinePlay={true}
+          isProtected={isAntiPrint || collection?.allowDownload === false}
+          onExpand={onClick}
+        />
+      ) : isAntiPrint ? (
         <SecureCanvasViewer
           imageIndex={imageIndex}
           url={url}
@@ -6525,23 +6711,32 @@ function PublicFolderView({ folder, collections }: { folder: any, collections: a
                  className="group bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition-all border border-gray-100 block"
                >
                  <div className="aspect-[4/3] bg-gray-100 overflow-hidden relative">
-                    {col.image ? (
-                       <img
-                         src={col.image}
-                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                         style={{ objectPosition: `${col?.coverPositionX ?? 50}% ${col?.coverPositionY ?? 50}%` }}
-                         referrerPolicy="no-referrer"
-                       />
-                    ) : col.media && col.media.length > 0 ? (
-                       <img
-                         src={col.media[0]}
-                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                         style={{ objectPosition: `${col?.coverPositionX ?? 50}% ${col?.coverPositionY ?? 50}%` }}
-                         referrerPolicy="no-referrer"
-                       />
-                    ) : (
-                       <div className="w-full h-full flex items-center justify-center text-gray-400">Vazio</div>
-                    )}
+                    {(() => {
+                      const safeCover = getSafeImageCoverUrl(col);
+                      if (safeCover) {
+                        return (
+                          <img
+                            src={safeCover}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                            style={{ objectPosition: `${col?.coverPositionX ?? 50}% ${col?.coverPositionY ?? 50}%` }}
+                            referrerPolicy="no-referrer"
+                          />
+                        );
+                      }
+                      const firstVid = Array.isArray(col.media) ? col.media.find((u: string) => isVideoUrl(u, col.mediaMetadata)) : null;
+                      if (firstVid) {
+                        return (
+                          <video
+                            src={`${firstVid}#t=0.4`}
+                            preload="metadata"
+                            muted
+                            playsInline
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                          />
+                        );
+                      }
+                      return <div className="w-full h-full flex items-center justify-center text-gray-400">Vazio</div>;
+                    })()}
                     {col.status === "Público" || col.status === "Pública" ? (
                       <div className="absolute top-3 left-3 bg-white/90 backdrop-blur-sm px-2.5 py-1 rounded-md text-xs font-semibold text-gray-700 shadow-sm">
                         Público
@@ -6878,10 +7073,13 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
     for (let i = 0; i < collection.media.length; i++) {
       try {
         const url = collection.media[i];
-        const fileName = `foto-${i + 1}.jpg`;
+        const itemIsVideo = isVideoUrl(url, collection.mediaMetadata);
+        const fileName = getFilenameFromUrl(url, itemIsVideo ? 'video' : 'foto', i);
 
-        // Resize the image according to the specified rules
-        const processedBlob = await resizeImage(url, targetPx);
+        // Resize only images; download videos at full native quality
+        const processedBlob = itemIsVideo
+          ? await fetch(url).then((r) => r.blob())
+          : await resizeImage(url, targetPx);
 
         if (directoryHandle) {
           // Direct file writing approach
@@ -7626,7 +7824,11 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
 
                    const a = document.createElement('a');
                    a.href = collection.media[lightboxIndex];
-                   a.download = `photo-${lightboxIndex}.jpg`;
+                   a.download = getFilenameFromUrl(
+                     collection.media[lightboxIndex],
+                     isVideoUrl(collection.media[lightboxIndex], collection.mediaMetadata) ? 'video' : 'foto',
+                     lightboxIndex
+                   );
                    a.click();
                  }}
                  className="p-3 bg-white/10 hover:bg-white/20 text-white rounded-full transition-colors backdrop-blur-md"
@@ -7656,7 +7858,23 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
             className="relative w-full h-full flex items-center justify-center select-none cursor-default"
             onClick={() => setLightboxIndex(null)}
           >
-            {collection?.antiPrintEnabled ? (
+            {isVideoUrl(collection.media[lightboxIndex], collection?.mediaMetadata) ? (
+              <video
+                key={collection.media[lightboxIndex]}
+                src={collection.media[lightboxIndex]}
+                poster={getMediaThumbnailUrl(collection.media[lightboxIndex], collection) || undefined}
+                controls
+                autoPlay
+                playsInline
+                controlsList={collection?.allowDownload === false || collection?.antiPrintEnabled ? 'nodownload' : undefined}
+                disablePictureInPicture={!!collection?.antiPrintEnabled}
+                onContextMenu={(e) => {
+                  if (collection?.antiPrintEnabled) e.preventDefault();
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="max-w-full max-h-[85vh] w-auto rounded-lg shadow-2xl bg-black outline-none"
+              />
+            ) : collection?.antiPrintEnabled ? (
               <div onClick={(e) => e.stopPropagation()} className="w-full max-w-4xl max-h-[85vh] p-2">
                 <SecureCanvasViewer
                   imageIndex={lightboxIndex}
@@ -9226,10 +9444,8 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
       const formData = new FormData();
       formData.append('file', optimized);
       formData.append('collectionId', `avatar_${user?.uid || 'profile'}`);
-      const res = await fetch('/api/upload', { method: 'POST', body: formData });
-      if (!res.ok) throw new Error('Falha ao enviar foto de perfil');
-      const data = await res.json();
-      if (data.url) {
+      const data = await uploadFileWithProgress('/api/upload', formData);
+      if (data?.url) {
         setPhotoURL(data.url);
         setAvatarPreviewError(false);
         await onUpdateProfile({
@@ -10560,9 +10776,12 @@ export default function App() {
           if (user?.uid && !merged.ownerId) {
             merged.ownerId = user.uid;
           }
-          // Keep primary cover thumbnail if empty and media has items
+          // Keep primary cover thumbnail if empty and media has items (avoid setting raw video URL as cover image)
           if ('media' in updates && Array.isArray(updates.media) && updates.media.length > 0 && !merged.image) {
-            merged.image = updates.media[0];
+            const safeCover = getSafeImageCoverUrl(merged);
+            if (safeCover) {
+              merged.image = safeCover;
+            }
           }
           updatedFullObj = merged;
           return merged;
@@ -10585,7 +10804,10 @@ export default function App() {
         updatedFullObj.ownerId = user.uid;
       }
       if ('media' in updates && Array.isArray(updates.media) && updates.media.length > 0 && !updatedFullObj.image) {
-        updatedFullObj.image = updates.media[0];
+        const safeCover = getSafeImageCoverUrl(updatedFullObj);
+        if (safeCover) {
+          updatedFullObj.image = safeCover;
+        }
       }
     }
 

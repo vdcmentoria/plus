@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import {
   Camera,
   Newspaper,
@@ -21,7 +21,10 @@ import {
   Phone,
   MessageCircle,
   Loader2,
-  AlertCircle
+  AlertCircle,
+  Play,
+  X,
+  Image as ImageIcon
 } from 'lucide-react';
 
 export type BioLinkType =
@@ -81,13 +84,35 @@ export interface BioSocialItem {
   active: boolean;
 }
 
-export type BioButtonStyle = 'line' | 'minimal_outline' | 'soft_surface' | 'solid';
+export type BioButtonStyle =
+  | 'line'
+  | 'minimal_outline'
+  | 'soft_surface'
+  | 'solid'
+  | 'cinema_soft';
+export type BioHeaderLayout = 'classic' | 'curved-cover';
 export type BioImageEffect = 'soft_zoom' | 'bw_to_color' | 'elevate' | 'none';
 export type BioThemePresetId =
   | 'clean-editorial'
   | 'noir-studio'
   | 'fine-art-sand'
-  | 'terracota-autoral';
+  | 'terracota-autoral'
+  | 'cinema-editorial';
+
+export type BioMediaCardKind = 'video' | 'image';
+export type BioMediaCardAspect = '16:9' | '4:3' | '1:1' | '4:5';
+
+export interface BioMediaCard {
+  id: string;
+  kind: BioMediaCardKind;
+  title?: string;
+  subtitle?: string;
+  mediaUrl: string;
+  thumbnailUrl?: string;
+  linkUrl?: string;
+  aspectRatio?: BioMediaCardAspect;
+  active: boolean;
+}
 
 export interface BioPageData {
   id?: string;
@@ -95,9 +120,12 @@ export interface BioPageData {
   slug: string;
   published: boolean;
   themePreset: BioThemePresetId;
+  headerLayout?: BioHeaderLayout;
+  socialsPosition?: 'top' | 'bottom';
   displayName: string;
   eyebrow?: string;
   bioText: string;
+  tagline?: string;
   avatarUrl: string;
   avatarSize: 'sm' | 'md' | 'lg';
   avatarPosition: string;
@@ -109,6 +137,7 @@ export interface BioPageData {
   textColor: string;
   mutedColor: string;
   accentColor: string;
+  buttonTextColor?: string;
   titleFont: string;
   bodyFont: string;
   buttonStyle: BioButtonStyle;
@@ -119,6 +148,7 @@ export interface BioPageData {
   footerCreditText?: string;
   links: BioLinkItem[];
   socials: BioSocialItem[];
+  cards?: BioMediaCard[];
   viewsCount?: number;
   totalClicks?: number;
   updatedAt?: string;
@@ -128,11 +158,14 @@ export interface BioThemePreset {
   id: BioThemePresetId;
   name: string;
   subtitle: string;
+  headerLayout: BioHeaderLayout;
+  socialsPosition: 'top' | 'bottom';
   bgColor: string;
   surfaceColor: string;
   textColor: string;
   mutedColor: string;
   accentColor: string;
+  buttonTextColor?: string;
   titleFont: string;
   bodyFont: string;
   buttonStyle: BioButtonStyle;
@@ -146,11 +179,14 @@ export const BIO_THEME_PRESETS: BioThemePreset[] = [
     id: 'clean-editorial',
     name: 'Clean Editorial',
     subtitle: 'Padrão minimalista • Linhas numeradas 01–05',
+    headerLayout: 'classic',
+    socialsPosition: 'bottom',
     bgColor: '#FFFFFF',
     surfaceColor: '#F9FAFB',
     textColor: '#101828',
     mutedColor: '#667085',
     accentColor: '#475467',
+    buttonTextColor: '#101828',
     titleFont: 'Raleway',
     bodyFont: 'Poppins',
     buttonStyle: 'line',
@@ -159,14 +195,36 @@ export const BIO_THEME_PRESETS: BioThemePreset[] = [
     imageEffect: 'soft_zoom'
   },
   {
+    id: 'cinema-editorial',
+    name: 'Cinema Editorial',
+    subtitle: 'Capa curva • Botões centralizados & cards de vídeo',
+    headerLayout: 'curved-cover',
+    socialsPosition: 'top',
+    bgColor: '#F9F9F9',
+    surfaceColor: '#E0E0E3',
+    textColor: '#14564E',
+    mutedColor: '#3C6E67',
+    accentColor: '#14564E',
+    buttonTextColor: '#755D27',
+    titleFont: 'Cinzel',
+    bodyFont: 'Roboto',
+    buttonStyle: 'cinema_soft',
+    showNumbers: false,
+    alignment: 'center',
+    imageEffect: 'soft_zoom'
+  },
+  {
     id: 'noir-studio',
     name: 'Noir Studio',
     subtitle: 'Editorial escuro • Contraste elegante',
+    headerLayout: 'classic',
+    socialsPosition: 'bottom',
     bgColor: '#0B0B0D',
     surfaceColor: '#151519',
     textColor: '#F9FAFB',
     mutedColor: '#9CA3AF',
     accentColor: '#D4AF37',
+    buttonTextColor: '#F9FAFB',
     titleFont: 'Cormorant Garamond',
     bodyFont: 'Poppins',
     buttonStyle: 'line',
@@ -178,11 +236,14 @@ export const BIO_THEME_PRESETS: BioThemePreset[] = [
     id: 'fine-art-sand',
     name: 'Fine Art Sand',
     subtitle: 'Areia quente • Cartões minimalistas',
+    headerLayout: 'classic',
+    socialsPosition: 'bottom',
     bgColor: '#F7F4EF',
     surfaceColor: '#EFEAE1',
     textColor: '#1C1917',
     mutedColor: '#78716C',
     accentColor: '#8C6B4F',
+    buttonTextColor: '#1C1917',
     titleFont: 'Playfair Display',
     bodyFont: 'Plus Jakarta Sans',
     buttonStyle: 'minimal_outline',
@@ -194,11 +255,14 @@ export const BIO_THEME_PRESETS: BioThemePreset[] = [
     id: 'terracota-autoral',
     name: 'Terracota Autoral',
     subtitle: 'Estúdio contemporâneo • Destaque quente',
+    headerLayout: 'classic',
+    socialsPosition: 'bottom',
     bgColor: '#FFFBF8',
     surfaceColor: '#FFF0EB',
     textColor: '#1F1715',
     mutedColor: '#6B5E59',
     accentColor: '#D05634',
+    buttonTextColor: '#1F1715',
     titleFont: 'Raleway',
     bodyFont: 'Poppins',
     buttonStyle: 'soft_surface',
@@ -209,11 +273,14 @@ export const BIO_THEME_PRESETS: BioThemePreset[] = [
 ];
 
 export const BIO_FONT_OPTIONS = [
+  'Cinzel',
   'Raleway',
   'Poppins',
+  'Roboto',
   'Playfair Display',
   'Cormorant Garamond',
   'Plus Jakarta Sans',
+  'Lato',
   'Montserrat',
   'Inter',
   'DM Sans'
@@ -417,6 +484,288 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(16, 24, 40, ${alpha})`;
 }
 
+export interface ExternalVideoEmbed {
+  provider: 'youtube' | 'vimeo';
+  videoId: string;
+  embedUrl: string;
+  posterUrl?: string;
+}
+
+export function parseExternalVideoEmbed(rawUrl?: string): ExternalVideoEmbed | null {
+  const url = (rawUrl || '').trim();
+  if (!url) return null;
+
+  // YouTube (youtu.be, watch?v=, embed/, shorts/)
+  const ytMatch = url.match(
+    /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/
+  );
+  if (ytMatch && ytMatch[1]) {
+    const id = ytMatch[1];
+    return {
+      provider: 'youtube',
+      videoId: id,
+      embedUrl: `https://www.youtube-nocookie.com/embed/${id}?rel=0`,
+      posterUrl: `https://img.youtube.com/vi/${id}/hqdefault.jpg`
+    };
+  }
+
+  // Vimeo (vimeo.com/123456 or player.vimeo.com/video/123456)
+  const vimeoMatch = url.match(/(?:vimeo\.com\/|player\.vimeo\.com\/video\/)(\d{6,12})/);
+  if (vimeoMatch && vimeoMatch[1]) {
+    const id = vimeoMatch[1];
+    return {
+      provider: 'vimeo',
+      videoId: id,
+      embedUrl: `https://player.vimeo.com/video/${id}`
+    };
+  }
+
+  return null;
+}
+
+function getCardAspectClass(aspect?: BioMediaCardAspect): string {
+  switch (aspect) {
+    case '4:3':
+      return 'aspect-[4/3]';
+    case '1:1':
+      return 'aspect-square';
+    case '4:5':
+      return 'aspect-[4/5]';
+    case '16:9':
+    default:
+      return 'aspect-video';
+  }
+}
+
+function resolveCardLinkHref(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  if (/^(https?:\/\/|mailto:|tel:|\/)/i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+const BioMediaCardItem: React.FC<{
+  card: BioMediaCard;
+  roundedClass: string;
+  surfaceColor: string;
+  borderColor: string;
+  textColor: string;
+  mutedColor: string;
+  imageEffectClass: string;
+  isPreview?: boolean;
+  onOpenImageLightbox?: (card: BioMediaCard) => void;
+}> = ({
+  card,
+  roundedClass,
+  surfaceColor,
+  borderColor,
+  textColor,
+  mutedColor,
+  imageEffectClass,
+  isPreview,
+  onOpenImageLightbox
+}) => {
+  const [isPlayingInline, setIsPlayingInline] = useState(false);
+  const [imgError, setImgError] = useState(false);
+  const aspectClass = getCardAspectClass(card.aspectRatio);
+  const embed = card.kind === 'video' ? parseExternalVideoEmbed(card.mediaUrl) : null;
+
+  if (card.kind === 'video') {
+    const hasVideoUrl = Boolean(card.mediaUrl && card.mediaUrl.trim());
+    return (
+      <div
+        className={`w-full overflow-hidden ${roundedClass} shadow-xs transition-all duration-300`}
+        style={{
+          backgroundColor: '#0E0F12',
+          border: `1px solid ${borderColor}`
+        }}
+      >
+        <div className={`relative w-full ${aspectClass} bg-black`}>
+          {!hasVideoUrl ? (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-white/60 px-4 text-center">
+              <Video className="w-7 h-7 opacity-60" />
+              <span className="text-xs font-medium">
+                Cole um link do YouTube/Vimeo ou envie um vídeo
+              </span>
+            </div>
+          ) : embed ? (
+            <iframe
+              loading="lazy"
+              src={embed.embedUrl}
+              title={card.title || 'Vídeo'}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              allowFullScreen
+              className="w-full h-full border-0"
+            />
+          ) : isPlayingInline ? (
+            <video
+              src={card.mediaUrl}
+              poster={card.thumbnailUrl || undefined}
+              controls
+              autoPlay
+              playsInline
+              className="w-full h-full object-cover bg-black"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setIsPlayingInline(true)}
+              className="group relative w-full h-full block cursor-pointer text-left"
+              aria-label={card.title ? `Reproduzir ${card.title}` : 'Reproduzir vídeo'}
+            >
+              {card.thumbnailUrl && !imgError ? (
+                <img
+                  src={card.thumbnailUrl}
+                  alt={card.title || 'Thumbnail do vídeo'}
+                  onError={() => setImgError(true)}
+                  className={`w-full h-full object-cover ${imageEffectClass}`}
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <video
+                  src={`${card.mediaUrl}#t=0.4`}
+                  preload="metadata"
+                  muted
+                  playsInline
+                  className="w-full h-full object-cover pointer-events-none"
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-black/15 transition-opacity group-hover:via-black/30" />
+              <span className="absolute inset-0 flex items-center justify-center">
+                <span className="w-14 h-14 rounded-full bg-white/95 text-zinc-900 shadow-lg flex items-center justify-center transition-transform duration-300 group-hover:scale-110">
+                  <Play className="w-5 h-5 fill-current ml-0.5" />
+                </span>
+              </span>
+              {(card.title?.trim() || card.subtitle?.trim()) && (
+                <div className="absolute inset-x-0 bottom-0 p-4 text-white">
+                  {card.title?.trim() && (
+                    <p className="text-sm font-semibold leading-snug drop-shadow-xs">
+                      {card.title}
+                    </p>
+                  )}
+                  {card.subtitle?.trim() && (
+                    <p className="text-[11.5px] text-white/80 mt-0.5 line-clamp-1">
+                      {card.subtitle}
+                    </p>
+                  )}
+                </div>
+              )}
+            </button>
+          )}
+        </div>
+        {(embed || isPlayingInline) && (card.title?.trim() || card.subtitle?.trim()) && (
+          <div
+            className="px-4 py-2.5 text-left"
+            style={{ backgroundColor: surfaceColor }}
+          >
+            {card.title?.trim() && (
+              <p className="text-xs font-semibold truncate" style={{ color: textColor }}>
+                {card.title}
+              </p>
+            )}
+            {card.subtitle?.trim() && (
+              <p className="text-[11px] truncate mt-0.5" style={{ color: mutedColor }}>
+                {card.subtitle}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // Image Card
+  const linkHref = resolveCardLinkHref(card.linkUrl);
+  const hasOverlayText = Boolean(card.title?.trim() || card.subtitle?.trim());
+
+  const cardInner = (
+    <div
+      className={`group relative w-full ${aspectClass} overflow-hidden ${roundedClass} shadow-xs`}
+      style={{
+        backgroundColor: surfaceColor,
+        border: `1px solid ${borderColor}`
+      }}
+    >
+      {card.mediaUrl && !imgError ? (
+        <img
+          src={card.mediaUrl}
+          alt={card.title || 'Imagem'}
+          onError={() => setImgError(true)}
+          className={`w-full h-full object-cover ${imageEffectClass}`}
+          referrerPolicy="no-referrer"
+        />
+      ) : (
+        <div
+          className="w-full h-full flex flex-col items-center justify-center gap-2 px-4 text-center"
+          style={{ color: mutedColor }}
+        >
+          <ImageIcon className="w-7 h-7 opacity-50" />
+          <span className="text-xs font-medium">Envie uma foto ou informe a URL</span>
+        </div>
+      )}
+
+      {hasOverlayText && (
+        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent flex flex-col justify-end p-4 text-left">
+          <div className="flex items-end justify-between gap-3">
+            <div className="min-w-0">
+              {card.title?.trim() && (
+                <p className="text-sm font-semibold text-white leading-snug">
+                  {card.title}
+                </p>
+              )}
+              {card.subtitle?.trim() && (
+                <p className="text-[11.5px] text-white/80 mt-0.5 line-clamp-2">
+                  {card.subtitle}
+                </p>
+              )}
+            </div>
+            {linkHref && (
+              <span className="shrink-0 w-8 h-8 rounded-full bg-white/20 backdrop-blur-xs text-white flex items-center justify-center transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5">
+                <ArrowUpRight className="w-4 h-4" />
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!hasOverlayText && linkHref && (
+        <span className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/45 backdrop-blur-xs text-white flex items-center justify-center opacity-85 group-hover:opacity-100 transition-all">
+          <ArrowUpRight className="w-4 h-4" />
+        </span>
+      )}
+    </div>
+  );
+
+  if (linkHref) {
+    const isExternal = linkHref.startsWith('http');
+    return (
+      <a
+        href={linkHref}
+        target={isExternal ? '_blank' : undefined}
+        rel={isExternal ? 'noopener noreferrer' : undefined}
+        onClick={isPreview ? (e) => e.preventDefault() : undefined}
+        className="block w-full transition-transform duration-300 hover:-translate-y-0.5"
+      >
+        {cardInner}
+      </a>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (!isPreview && card.mediaUrl && onOpenImageLightbox) {
+          onOpenImageLightbox(card);
+        }
+      }}
+      className="block w-full text-left cursor-pointer"
+    >
+      {cardInner}
+    </button>
+  );
+}
+
 export function BioPageCanvas({
   data,
   isPreview = false,
@@ -426,26 +775,43 @@ export function BioPageCanvas({
   isPreview?: boolean;
   onLinkClick?: (item: BioLinkItem) => void;
 }) {
-  useGoogleFontLoader([data.titleFont || 'Raleway', data.bodyFont || 'Poppins']);
+  useGoogleFontLoader([
+    data.titleFont || 'Raleway',
+    data.bodyFont || 'Poppins',
+    'Cinzel',
+    'Roboto'
+  ]);
+
+  const [lightboxCard, setLightboxCard] = useState<BioMediaCard | null>(null);
+  const clipUid = useId().replace(/:/g, '');
+  const curveClipId = `bio-curved-mask-${clipUid}`;
 
   const bgColor = data.bgColor || '#FFFFFF';
   const surfaceColor = data.surfaceColor || '#F9FAFB';
   const textColor = data.textColor || '#101828';
   const mutedColor = data.mutedColor || '#667085';
   const accentColor = data.accentColor || '#475467';
+  const buttonTextColor = data.buttonTextColor || textColor;
   const titleFont = data.titleFont || 'Raleway';
   const bodyFont = data.bodyFont || 'Poppins';
-  const isCentered = data.alignment === 'center';
+  const headerLayout: BioHeaderLayout = data.headerLayout || 'classic';
+  const isCurvedCover = headerLayout === 'curved-cover';
+  const socialsPosition: 'top' | 'bottom' =
+    data.socialsPosition || (isCurvedCover ? 'top' : 'bottom');
+  const isCentered = isCurvedCover ? true : data.alignment === 'center';
 
   const activeLinks = (data.links || []).filter((l) => l.active);
   const activeSocials = (data.socials || []).filter((s) => s.active && s.url?.trim());
+  const activeCards = (data.cards || []).filter((c) => c.active && c.mediaUrl?.trim());
 
   const avatarDimension =
     data.avatarSize === 'sm'
       ? 'w-20 h-20'
       : data.avatarSize === 'md'
         ? 'w-24 h-24 sm:w-28 sm:h-28'
-        : 'w-28 h-28 sm:w-[132px] sm:h-[132px]';
+        : isCurvedCover
+          ? 'w-24 h-24 sm:w-[106px] sm:h-[106px]'
+          : 'w-28 h-28 sm:w-[132px] sm:h-[132px]';
 
   const avatarEffectClass =
     data.imageEffect === 'soft_zoom'
@@ -459,6 +825,38 @@ export function BioPageCanvas({
   const hairlineBorder = hexToRgba(textColor, 0.14);
   const softBorder = hexToRgba(textColor, 0.12);
   const monogram = (data.displayName || 'F').trim().charAt(0).toUpperCase();
+  const cardRoundedClass = data.buttonStyle === 'cinema_soft' ? 'rounded-[4px]' : 'rounded-xl';
+
+  const renderSocialRow = (extraClass = '') => {
+    if (activeSocials.length === 0) return null;
+    return (
+      <div
+        className={`flex flex-wrap items-center gap-4 sm:gap-5 ${
+          isCentered ? 'justify-center' : 'justify-start'
+        } ${extraClass}`}
+      >
+        {activeSocials.map((social) => {
+          const href = resolveSocialHref(social);
+          const isExternal = href.startsWith('http');
+          return (
+            <a
+              key={social.id}
+              href={href}
+              target={isExternal ? '_blank' : undefined}
+              rel={isExternal ? 'noopener noreferrer' : undefined}
+              onClick={isPreview ? (e) => e.preventDefault() : undefined}
+              aria-label={social.platform}
+              title={social.platform.charAt(0).toUpperCase() + social.platform.slice(1)}
+              className="p-1.5 -m-1.5 rounded-lg transition-all duration-300 hover:-translate-y-0.5 hover:opacity-100 opacity-90"
+              style={{ color: isCurvedCover ? textColor : accentColor }}
+            >
+              {renderBioSocialIcon(social.platform, 'w-[20px] h-[20px]')}
+            </a>
+          );
+        })}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -482,47 +880,133 @@ export function BioPageCanvas({
             className="absolute inset-0"
             style={{
               backgroundColor: bgColor,
-              opacity: typeof data.bgImageOverlayOpacity === 'number' ? data.bgImageOverlayOpacity : 0.86
+              opacity:
+                typeof data.bgImageOverlayOpacity === 'number'
+                  ? data.bgImageOverlayOpacity
+                  : 0.86
             }}
           />
         </div>
       )}
 
-      {/* Optional subtle cover banner */}
-      {data.coverBannerUrl && (
-        <div className="relative z-10 w-full h-36 sm:h-44 overflow-hidden">
-          <img
-            src={data.coverBannerUrl}
-            alt="Capa"
-            className="w-full h-full object-cover transition-transform duration-700 hover:scale-105"
-            referrerPolicy="no-referrer"
-          />
-          <div
-            className="absolute inset-x-0 bottom-0 h-20"
-            style={{
-              background: `linear-gradient(to top, ${bgColor}, transparent)`
-            }}
-          />
+      {/* HEADER COVER: Curved-Cover (Image 2 style) OR Classic Cover */}
+      {isCurvedCover ? (
+        <div className="relative z-10 w-full">
+          {/* SVG cubic-bezier arch clipPath matching Image 2 */}
+          <svg width="0" height="0" className="absolute pointer-events-none" aria-hidden="true">
+            <defs>
+              <clipPath id={curveClipId} clipPathUnits="objectBoundingBox">
+                <path d="M 0,1 L 0,0 L 1,0 L 1,1 C .65 .8, .35 .8, 0 1 Z" />
+              </clipPath>
+            </defs>
+          </svg>
+
+          {/* Wide blurred atmospheric backdrop behind center cover */}
+          <div className="relative w-full h-40 sm:h-48 overflow-hidden">
+            {data.coverBannerUrl ? (
+              <>
+                <img
+                  src={data.coverBannerUrl}
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 w-full h-full object-cover scale-110 blur-xl opacity-55"
+                  referrerPolicy="no-referrer"
+                />
+                <div
+                  className="absolute inset-0"
+                  style={{ backgroundColor: hexToRgba(bgColor, 0.22) }}
+                />
+              </>
+            ) : (
+              <div
+                className="absolute inset-0"
+                style={{
+                  background: `linear-gradient(135deg, ${surfaceColor}, ${hexToRgba(
+                    accentColor,
+                    0.18
+                  )})`
+                }}
+              />
+            )}
+
+            {/* Central crisp cover with upward arch curve at bottom */}
+            <div
+              className="relative z-10 w-full max-w-[540px] mx-auto h-full"
+              style={{ backgroundColor: bgColor }}
+            >
+              <div
+                className="w-full h-full overflow-hidden"
+                style={{
+                  clipPath: `url(#${curveClipId})`,
+                  WebkitClipPath: `url(#${curveClipId})`
+                }}
+              >
+                {data.coverBannerUrl ? (
+                  <img
+                    src={data.coverBannerUrl}
+                    alt="Capa"
+                    className="w-full h-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <div
+                    className="w-full h-full"
+                    style={{
+                      background: `linear-gradient(160deg, ${hexToRgba(
+                        accentColor,
+                        0.26
+                      )} 0%, ${surfaceColor} 100%)`
+                    }}
+                  />
+                )}
+              </div>
+            </div>
+          </div>
         </div>
+      ) : (
+        data.coverBannerUrl && (
+          <div className="relative z-10 w-full h-36 sm:h-44 overflow-hidden">
+            <img
+              src={data.coverBannerUrl}
+              alt="Capa"
+              className="w-full h-full object-cover transition-transform duration-700 hover:scale-105"
+              referrerPolicy="no-referrer"
+            />
+            <div
+              className="absolute inset-x-0 bottom-0 h-20"
+              style={{
+                background: `linear-gradient(to top, ${bgColor}, transparent)`
+              }}
+            />
+          </div>
+        )
       )}
 
       <div
-        className={`relative z-10 w-full max-w-[540px] mx-auto px-6 sm:px-8 ${
-          data.coverBannerUrl ? '-mt-14 pt-0 pb-12' : 'pt-12 sm:pt-16 pb-12'
+        className={`relative z-10 w-full max-w-[460px] mx-auto px-5 sm:px-6 ${
+          isCurvedCover
+            ? '-mt-16 sm:-mt-[74px] pt-0 pb-12'
+            : data.coverBannerUrl
+              ? '-mt-14 pt-0 pb-12'
+              : 'pt-12 sm:pt-16 pb-12'
         } flex-1 flex flex-col`}
       >
         {/* Profile Header */}
         <header
           className={`flex flex-col ${
             isCentered ? 'items-center text-center' : 'items-start text-left'
-          } mb-9 sm:mb-10`}
+          } ${isCurvedCover ? 'mb-6' : 'mb-9 sm:mb-10'}`}
         >
           <div
-            className={`group relative ${avatarDimension} rounded-full overflow-hidden mb-6 shrink-0 transition-shadow duration-500 ${
-              data.imageEffect === 'elevate' ? 'hover:-translate-y-1 shadow-lg' : 'shadow-xs'
+            className={`group relative ${avatarDimension} rounded-full overflow-hidden ${
+              isCurvedCover ? 'mb-4 shadow-md' : 'mb-6 shadow-xs'
+            } shrink-0 transition-shadow duration-500 ${
+              data.imageEffect === 'elevate' ? 'hover:-translate-y-1 shadow-lg' : ''
             }`}
             style={{
-              border: `1.5px solid ${hexToRgba(textColor, 0.14)}`,
+              border: isCurvedCover
+                ? `4px solid ${bgColor}`
+                : `1.5px solid ${hexToRgba(textColor, 0.14)}`,
               backgroundColor: surfaceColor
             }}
           >
@@ -549,7 +1033,7 @@ export function BioPageCanvas({
 
           {data.eyebrow?.trim() && (
             <p
-              className="text-[11px] font-semibold uppercase tracking-[0.2em] mb-2.5"
+              className="text-[11px] font-semibold uppercase tracking-[0.2em] mb-2"
               style={{ color: accentColor }}
             >
               {data.eyebrow}
@@ -557,7 +1041,11 @@ export function BioPageCanvas({
           )}
 
           <h1
-            className="text-[28px] sm:text-[34px] font-bold tracking-[-0.02em] leading-[1.12] mb-3.5"
+            className={`${
+              isCurvedCover
+                ? 'text-[23px] sm:text-[26px] font-normal tracking-[0.04em] leading-[1.2] mb-1.5'
+                : 'text-[28px] sm:text-[34px] font-bold tracking-[-0.02em] leading-[1.12] mb-3.5'
+            }`}
             style={{
               color: textColor,
               fontFamily: `"${titleFont}", sans-serif`
@@ -568,14 +1056,20 @@ export function BioPageCanvas({
 
           {data.bioText?.trim() && (
             <p
-              className={`text-[14.5px] sm:text-[15px] leading-[1.65] font-normal ${
-                isCentered ? 'max-w-[420px]' : 'max-w-[460px]'
+              className={`${
+                isCurvedCover
+                  ? 'text-[11px] sm:text-[11.5px] uppercase tracking-[0.07em] leading-[1.6] font-normal max-w-[400px]'
+                  : `text-[14.5px] sm:text-[15px] leading-[1.65] font-normal ${
+                      isCentered ? 'max-w-[420px]' : 'max-w-[460px]'
+                    }`
               }`}
-              style={{ color: mutedColor }}
+              style={{ color: isCurvedCover ? textColor : mutedColor }}
             >
               {data.bioText}
             </p>
           )}
+
+          {socialsPosition === 'top' && renderSocialRow('mt-5')}
         </header>
 
         {/* Action Links List */}
@@ -656,6 +1150,35 @@ export function BioPageCanvas({
                   );
                 }
 
+                if (data.buttonStyle === 'cinema_soft') {
+                  return (
+                    <a
+                      key={item.id}
+                      href={href}
+                      target={isExternal ? '_blank' : undefined}
+                      rel={isExternal ? 'noopener noreferrer' : undefined}
+                      onClick={handleClick}
+                      className="group relative flex flex-col items-center justify-center text-center px-6 py-[18px] rounded-[4px] transition-all duration-200 hover:brightness-95 active:scale-[0.99]"
+                      style={{
+                        backgroundColor: surfaceColor,
+                        color: buttonTextColor
+                      }}
+                    >
+                      <span className="text-[13px] font-normal tracking-[0.01em] truncate max-w-full">
+                        {item.label}
+                      </span>
+                      {item.subtitle?.trim() && (
+                        <span
+                          className="block text-[11px] truncate mt-0.5 max-w-full opacity-75"
+                          style={{ color: buttonTextColor }}
+                        >
+                          {item.subtitle}
+                        </span>
+                      )}
+                    </a>
+                  );
+                }
+
                 const isSolid = data.buttonStyle === 'solid';
                 const isSoft = data.buttonStyle === 'soft_surface';
 
@@ -674,7 +1197,7 @@ export function BioPageCanvas({
                           ? surfaceColor
                           : 'transparent',
                       border: `1px solid ${isSolid ? textColor : softBorder}`,
-                      color: isSolid ? bgColor : textColor
+                      color: isSolid ? bgColor : buttonTextColor
                     }}
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
@@ -720,39 +1243,45 @@ export function BioPageCanvas({
           )}
         </nav>
 
-        {/* Monochrome Social Icons */}
-        {activeSocials.length > 0 && (
-          <div
-            className={`flex flex-wrap items-center gap-5 mt-8 pt-1 ${
-              isCentered ? 'justify-center' : 'justify-start'
+        {/* Optional Editorial Statement / Tagline (e.g. "Mais do que assistir. Sentir novamente.") */}
+        {data.tagline?.trim() && (
+          <p
+            className={`text-[13px] sm:text-[13.5px] leading-relaxed mt-7 mb-1 ${
+              isCentered ? 'text-center' : 'text-left'
             }`}
+            style={{ color: textColor }}
           >
-            {activeSocials.map((social) => {
-              const href = resolveSocialHref(social);
-              const isExternal = href.startsWith('http');
-              return (
-                <a
-                  key={social.id}
-                  href={href}
-                  target={isExternal ? '_blank' : undefined}
-                  rel={isExternal ? 'noopener noreferrer' : undefined}
-                  onClick={isPreview ? (e) => e.preventDefault() : undefined}
-                  aria-label={social.platform}
-                  title={social.platform.charAt(0).toUpperCase() + social.platform.slice(1)}
-                  className="p-1.5 -m-1.5 rounded-lg transition-all duration-300 hover:-translate-y-0.5 hover:opacity-100 opacity-85"
-                  style={{ color: accentColor }}
-                >
-                  {renderBioSocialIcon(social.platform, 'w-[21px] h-[21px]')}
-                </a>
-              );
-            })}
-          </div>
+            {data.tagline}
+          </p>
         )}
+
+        {/* Video & Image Media Cards */}
+        {activeCards.length > 0 && (
+          <section aria-label="Vídeos e destaques" className="w-full flex flex-col gap-5 mt-6">
+            {activeCards.map((card) => (
+              <BioMediaCardItem
+                key={card.id}
+                card={card}
+                roundedClass={cardRoundedClass}
+                surfaceColor={surfaceColor}
+                borderColor={softBorder}
+                textColor={textColor}
+                mutedColor={mutedColor}
+                imageEffectClass={avatarEffectClass}
+                isPreview={isPreview}
+                onOpenImageLightbox={setLightboxCard}
+              />
+            ))}
+          </section>
+        )}
+
+        {/* Bottom Monochrome Social Icons */}
+        {socialsPosition === 'bottom' && renderSocialRow('mt-8 pt-1')}
       </div>
 
       {/* Subtle Footer Credit */}
       {data.showFooterCredit && (
-        <footer className="relative z-10 w-full max-w-[540px] mx-auto px-6 sm:px-8 pb-8 pt-2">
+        <footer className="relative z-10 w-full max-w-[460px] mx-auto px-5 sm:px-6 pb-8 pt-2">
           <div className={`flex ${isCentered ? 'justify-center' : 'justify-start'}`}>
             <div
               className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[11px] font-medium transition-all duration-300 hover:-translate-y-0.5 hover:shadow-sm"
@@ -770,6 +1299,44 @@ export function BioPageCanvas({
             </div>
           </div>
         </footer>
+      )}
+
+      {/* Fullscreen Image Card Lightbox */}
+      {lightboxCard && (
+        <div
+          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-xs flex flex-col items-center justify-center p-4 sm:p-8"
+          onClick={() => setLightboxCard(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxCard(null)}
+            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors cursor-pointer"
+            aria-label="Fechar imagem"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <div
+            className="max-w-3xl w-full flex flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={lightboxCard.mediaUrl}
+              alt={lightboxCard.title || 'Imagem'}
+              className="max-h-[80vh] w-auto max-w-full rounded-xl object-contain shadow-2xl"
+              referrerPolicy="no-referrer"
+            />
+            {(lightboxCard.title?.trim() || lightboxCard.subtitle?.trim()) && (
+              <div className="text-center text-white max-w-xl">
+                {lightboxCard.title?.trim() && (
+                  <p className="text-base font-semibold">{lightboxCard.title}</p>
+                )}
+                {lightboxCard.subtitle?.trim() && (
+                  <p className="text-xs text-white/75 mt-1">{lightboxCard.subtitle}</p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
