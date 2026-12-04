@@ -3170,20 +3170,31 @@ function EditorView({
                       setMedia(newMedia);
                       setSelectedMediaIndices([]);
 
-                      onUpdateCollection(collection.id, { 
+                      const urlsToWipe = [...deletedUrls, ...deletedThumbUrls];
+                      const nextUpdates: any = { 
                         media: newMedia,
                         mediaSizes: newMediaSizes,
                         mediaThumbnails: newMediaThumbnails,
                         mediaMetadata: newMediaMetadata,
                         totalStorageBytes: newTotalBytes
-                      });
+                      };
 
-                      const urlsToWipe = [...deletedUrls, ...deletedThumbUrls];
+                      if (collection?.image && urlsToWipe.includes(collection.image)) {
+                        const fallbackPhoto = newMedia.find((u) => !isVideoUrl(u, newMediaMetadata));
+                        const fallbackThumb = newMedia.map((u) => newMediaThumbnails[u]).find(Boolean);
+                        nextUpdates.image = fallbackPhoto || fallbackThumb || '';
+                      }
+
+                      onUpdateCollection(collection.id, nextUpdates);
+
                       if (urlsToWipe.length > 0) {
                         fetch('/api/delete-files', {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ urls: urlsToWipe })
+                          body: JSON.stringify({
+                            urls: urlsToWipe,
+                            ignoreCollectionId: collection.id
+                          })
                         }).catch(e => console.warn('R2 delete error:', e));
                       }
                     }}

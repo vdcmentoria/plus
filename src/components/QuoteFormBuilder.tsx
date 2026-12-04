@@ -31,6 +31,8 @@ import {
   PublicBookingCheckoutWidget,
   BookingCheckoutEditorSection
 } from './BookingCheckoutFlow';
+import { uploadFileWithProgress } from '../utils/videoUtils';
+import { convertToWebP } from '../utils/imageOptimizer';
 
 export type QuoteBoxLayoutPreset =
   | 'atelier_champagne'
@@ -1356,35 +1358,24 @@ export function QuoteBuilderDrawerPanel({
   };
 
   const handleUploadBgFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const rawFile = e.target.files?.[0];
+    if (!rawFile) return;
     setUploadingBg(true);
     try {
+      const optimized = await convertToWebP(rawFile, { quality: 0.92 });
       const formData = new FormData();
-      formData.append('file', file);
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.url) {
-          handleUpdateBackground(data.url, undefined);
-          setUploadingBg(false);
-          return;
-        }
+      formData.append('file', optimized);
+      const data = await uploadFileWithProgress('/api/upload', formData);
+      if (data?.url) {
+        handleUpdateBackground(data.url, undefined);
       }
-      // Fallback to local Data URL if upload endpoint fails
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') {
-          handleUpdateBackground(reader.result, undefined);
-        }
-        setUploadingBg(false);
-      };
-      reader.readAsDataURL(file);
-    } catch {
+    } catch (err) {
+      console.error('Erro ao enviar imagem de fundo do orçamento:', err);
+    } finally {
       setUploadingBg(false);
+      try {
+        if (e.target) e.target.value = '';
+      } catch {}
     }
   };
 

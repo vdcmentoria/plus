@@ -398,7 +398,7 @@ export async function uploadFileWithProgress(
   const maybeFile = formData.get('file');
   const isChunkable =
     endpoint === '/api/upload' &&
-    maybeFile instanceof File &&
+    maybeFile instanceof Blob &&
     maybeFile.size > CHUNK_THRESHOLD_BYTES;
 
   if (!isChunkable) {
@@ -418,7 +418,8 @@ export async function uploadFileWithProgress(
   }
 
   // Automatic chunked upload for files > 15MB (bypasses proxy 32MB request cap)
-  const file = maybeFile as File;
+  const file = maybeFile as Blob;
+  const uploadFilename = (file as File).name || 'midia';
   const totalBytes = file.size;
   const totalChunks = Math.ceil(totalBytes / CHUNK_SIZE_BYTES);
   const uploadId = `chk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -444,7 +445,7 @@ export async function uploadFileWithProgress(
         const fd = new FormData();
         fd.append('uploadId', uploadId);
         fd.append('chunkIndex', String(i));
-        fd.append('chunk', slice, file.name);
+        fd.append('chunk', slice, uploadFilename);
         return fd;
       },
       {},
@@ -469,7 +470,7 @@ export async function uploadFileWithProgress(
       JSON.stringify({
         uploadId,
         totalChunks,
-        filename: file.name,
+        filename: uploadFilename,
         mimetype: file.type || 'application/octet-stream'
       }),
     { 'Content-Type': 'application/json' },

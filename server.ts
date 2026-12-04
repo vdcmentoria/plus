@@ -477,6 +477,182 @@ async function startServer() {
     });
   });
 
+  function isR2Configured(): boolean {
+    const accountId = (process.env.R2_ACCOUNT_ID || '').trim();
+    const accessKeyId = (process.env.R2_ACCESS_KEY_ID || '').trim();
+    const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || '').trim();
+    return !!(
+      accountId &&
+      accessKeyId &&
+      secretAccessKey &&
+      !accountId.includes('here') &&
+      !accessKeyId.includes('here') &&
+      !secretAccessKey.includes('here') &&
+      !accountId.includes('seu_account_id')
+    );
+  }
+
+  function extractUploadKeyAndLocalFile(rawUrl: string): { url: string; key: string; localFile: string } | null {
+    if (!rawUrl || typeof rawUrl !== 'string') return null;
+    const clean = rawUrl.split('?')[0].split('#')[0].trim();
+    const idx = clean.indexOf('/uploads/');
+    if (idx === -1) return null;
+    const key = clean.substring(idx + 1); // e.g. 'uploads/file.webp'
+    if (!key.startsWith('uploads/') || key.includes('..')) return null;
+    let localFile = key.slice('uploads/'.length);
+    try {
+      localFile = decodeURIComponent(localFile);
+    } catch {}
+    if (!localFile || localFile.includes('/') || localFile.includes('\\') || localFile.includes('..')) {
+      return null;
+    }
+    return { url: clean, key, localFile };
+  }
+
+  function collectMediaUrlsDeep(value: any, acc: Set<string> = new Set()): Set<string> {
+    if (!value) return acc;
+    if (typeof value === 'string') {
+      if (value.includes('/uploads/')) {
+        const matches = value.match(/(?:https?:\/\/[^\s"'<>]+)?\/uploads\/[^\s"'<>?#]+/g);
+        if (matches) {
+          for (const m of matches) {
+            const parsed = extractUploadKeyAndLocalFile(m);
+            if (parsed) acc.add(parsed.url);
+          }
+        }
+      }
+      return acc;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        collectMediaUrlsDeep(item, acc);
+      }
+      return acc;
+    }
+    if (typeof value === 'object') {
+      for (const [k, v] of Object.entries(value)) {
+        collectMediaUrlsDeep(k, acc);
+        collectMediaUrlsDeep(v, acc);
+      }
+    }
+    return acc;
+  }
+
+  function getAllReferencedUploadKeys(options?: { ignoreCollectionId?: string }): Set<string> {
+    const keys = new Set<string>();
+    const addUrlsFrom = (data: any) => {
+      for (const url of collectMediaUrlsDeep(data)) {
+        const parsed = extractUploadKeyAndLocalFile(url);
+        if (parsed) keys.add(parsed.key);
+      }
+    };
+
+    try {
+      let cols = readCollections();
+      if (options?.ignoreCollectionId) {
+        cols = cols.filter((c: any) => String(c?.id || '') !== String(options.ignoreCollectionId));
+      }
+      addUrlsFrom(cols);
+    } catch {}
+    try {
+      addUrlsFrom(readSites());
+    } catch {}
+    try {
+      addUrlsFrom(readBlogs());
+    } catch {}
+    try {
+      addUrlsFrom(readBios());
+    } catch {}
+    try {
+      addUrlsFrom(readLeads());
+    } catch {}
+    try {
+      if (fs.existsSync(usersFile)) {
+        const rawUsers = JSON.parse(fs.readFileSync(usersFile, 'utf8'));
+        addUrlsFrom(rawUsers);
+      }
+    } catch {}
+
+    return keys;
+  }
+
+  async function deleteUrlsFromR2AndLocal(
+    rawUrls: Iterable<string>,
+    options?: { checkReferences?: boolean; ignoreCollectionId?: string; reason?: string }
+  ): Promise<{ deletedCount: number; skippedCount: number; deletedKeys: string[] }> {
+    const parsedMap = new Map<string, { url: string; key: string; localFile: string }>();
+    for (const u of rawUrls) {
+      if (typeof u !== 'string') continue;
+      const parsed = extractUploadKeyAndLocalFile(u);
+      if (parsed) {
+        parsedMap.set(parsed.key, parsed);
+      }
+    }
+
+    if (parsedMap.size === 0) {
+      return { deletedCount: 0, skippedCount: 0, deletedKeys: [] };
+    }
+
+    let entriesToDelete = Array.from(parsedMap.values());
+    let skippedCount = 0;
+
+    if (options?.checkReferences !== false) {
+      const referencedKeys = getAllReferencedUploadKeys({
+        ignoreCollectionId: options?.ignoreCollectionId
+      });
+      const filtered: typeof entriesToDelete = [];
+      for (const entry of entriesToDelete) {
+        if (referencedKeys.has(entry.key)) {
+          skippedCount++;
+        } else {
+          filtered.push(entry);
+        }
+      }
+      entriesToDelete = filtered;
+    }
+
+    if (entriesToDelete.length === 0) {
+      return { deletedCount: 0, skippedCount, deletedKeys: [] };
+    }
+
+    // Remove matching local fallback files if any exist
+    for (const entry of entriesToDelete) {
+      const targetLocal = path.join(publicUploadsDir, entry.localFile);
+      if (fs.existsSync(targetLocal)) {
+        fs.promises.unlink(targetLocal).catch(() => {});
+      }
+    }
+
+    const deletedKeys = entriesToDelete.map((e) => e.key);
+
+    if (!isR2Configured()) {
+      return { deletedCount: deletedKeys.length, skippedCount, deletedKeys };
+    }
+
+    const client = getS3Client();
+    const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
+    const reasonTag = options?.reason ? ` [${options.reason}]` : '';
+
+    for (let i = 0; i < deletedKeys.length; i += 1000) {
+      const batch = deletedKeys.slice(i, i + 1000).map((Key) => ({ Key }));
+      await client.send(
+        new DeleteObjectsCommand({
+          Bucket: bucketName,
+          Delete: {
+            Objects: batch,
+            Quiet: true,
+          },
+        })
+      );
+    }
+
+    console.log(
+      `[R2 Cleanup]${reasonTag} Removidos ${deletedKeys.length} objeto(s) do Cloudflare R2${skippedCount > 0 ? ` (${skippedCount} mantido(s) por ainda estarem em uso)` : ''}.`
+    );
+
+    return { deletedCount: deletedKeys.length, skippedCount, deletedKeys };
+  }
+
   async function finalizeUploadedFile(params: {
     tempPath?: string;
     buffer?: Buffer;
@@ -515,51 +691,35 @@ async function startServer() {
                   ? 'image/webp'
                   : 'application/octet-stream';
 
-      const accountId = (process.env.R2_ACCOUNT_ID || '').trim();
-      const accessKeyId = (process.env.R2_ACCESS_KEY_ID || '').trim();
-      const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || '').trim();
-      const hasRealR2Config = !!(
-        accountId &&
-        accessKeyId &&
-        secretAccessKey &&
-        !accountId.includes('here') &&
-        !accessKeyId.includes('here') &&
-        !secretAccessKey.includes('here') &&
-        !accountId.includes('seu_account_id')
-      );
+      if (isR2Configured()) {
+        const client = getS3Client();
+        const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
+        const publicPrefix = process.env.R2_PUBLIC_URL_PREFIX || 'https://cdn.plus.framepro.click';
+        const key = `uploads/${uniqueFilename}`;
 
-      if (hasRealR2Config) {
-        try {
-          const client = getS3Client();
-          const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
-          const publicPrefix = process.env.R2_PUBLIC_URL_PREFIX || 'https://cdn.plus.framepro.click';
-          const key = `uploads/${uniqueFilename}`;
+        const bodyStream = tempPath ? fs.createReadStream(tempPath) : buffer;
+        await client.send(
+          new PutObjectCommand({
+            Bucket: bucketName,
+            Key: key,
+            Body: bodyStream,
+            ContentLength: size,
+            ContentType: resolvedContentType,
+          })
+        );
 
-          const bodyStream = tempPath ? fs.createReadStream(tempPath) : buffer;
-          await client.send(
-            new PutObjectCommand({
-              Bucket: bucketName,
-              Key: key,
-              Body: bodyStream,
-              ContentLength: size,
-              ContentType: resolvedContentType,
-            })
-          );
+        const normalizedPrefix = publicPrefix.endsWith('/') ? publicPrefix.slice(0, -1) : publicPrefix;
+        const fileUrl = `${normalizedPrefix}/${key}`;
+        console.log(`Successfully uploaded to R2: ${originalname} -> ${fileUrl}`);
+        cleanupTempFile();
 
-          const normalizedPrefix = publicPrefix.endsWith('/') ? publicPrefix.slice(0, -1) : publicPrefix;
-          const fileUrl = `${normalizedPrefix}/${key}`;
-          console.log(`Successfully uploaded to R2: ${originalname} -> ${fileUrl}`);
-          cleanupTempFile();
-
-          return {
-            url: fileUrl,
-            size,
-            name: originalname,
-            mimetype: resolvedContentType,
-          };
-        } catch (r2Err) {
-          console.warn('R2 upload failed, falling back to local persistent disk storage:', r2Err);
-        }
+        return {
+          url: fileUrl,
+          size,
+          name: originalname,
+          mimetype: resolvedContentType,
+          storage: 'r2',
+        };
       }
 
       const localFilePath = path.join(publicUploadsDir, uniqueFilename);
@@ -582,6 +742,7 @@ async function startServer() {
         size,
         name: originalname,
         mimetype: resolvedContentType,
+        storage: 'local',
       };
     } catch (err) {
       cleanupTempFile();
@@ -589,7 +750,7 @@ async function startServer() {
     }
   }
 
-  // Cloudflare R2 Upload Endpoint with automatic Local Disk fallback (supports photos & videos up to 500MB)
+  // Cloudflare R2 Upload Endpoint with automatic Local Disk fallback when R2 is not configured (supports photos & videos up to 500MB)
   app.post('/api/upload', (req, res) => {
     mediaUpload.single('file')(req, res, async (multerErr: any) => {
       if (multerErr) {
@@ -620,7 +781,7 @@ async function startServer() {
       } catch (error: any) {
         console.error('Error during upload:', error);
         return res.status(500).json({
-          error: error.message || 'Erro interno ao salvar arquivo.',
+          error: error.message || 'Erro interno ao salvar arquivo no Cloudflare R2.',
         });
       }
     });
@@ -730,72 +891,25 @@ async function startServer() {
   // Cloudflare R2 + Local Uploads delete batch of files
   app.post('/api/delete-files', async (req, res) => {
     try {
-      const { urls } = req.body;
+      const { urls, ignoreCollectionId, checkReferences } = req.body || {};
       if (!urls || !Array.isArray(urls) || urls.length === 0) {
-        return res.json({ success: true, message: 'Nenhuma URL de arquivo fornecida ou array vazio.' });
+        return res.json({ success: true, message: 'Nenhuma URL de arquivo fornecida ou array vazio.', deletedCount: 0 });
       }
 
-      // Remove matching local files from public/uploads safely
-      for (const rawUrl of urls) {
-        if (typeof rawUrl === 'string' && rawUrl.startsWith('/uploads/')) {
-          const safeFile = path.basename(rawUrl.split('?')[0]);
-          const targetLocal = path.join(publicUploadsDir, safeFile);
-          if (fs.existsSync(targetLocal)) {
-            fs.promises.unlink(targetLocal).catch(() => {});
-          }
-        }
-      }
+      const result = await deleteUrlsFromR2AndLocal(urls, {
+        checkReferences: checkReferences !== false,
+        ignoreCollectionId: ignoreCollectionId ? String(ignoreCollectionId) : undefined,
+        reason: 'api/delete-files'
+      });
 
-      const accountId = (process.env.R2_ACCOUNT_ID || '').trim();
-      const accessKeyId = (process.env.R2_ACCESS_KEY_ID || '').trim();
-      const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || '').trim();
-      const hasRealR2Config = !!(
-        accountId &&
-        accessKeyId &&
-        secretAccessKey &&
-        !accountId.includes('here') &&
-        !accessKeyId.includes('here') &&
-        !secretAccessKey.includes('here') &&
-        !accountId.includes('seu_account_id')
-      );
-
-      if (!hasRealR2Config) {
-        return res.json({ success: true, deletedLocal: true });
-      }
-
-      console.log(`[R2 Cleanup] Solicitada remoção de ${urls.length} arquivos no Cloudflare...`);
-      const client = getS3Client();
-      const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
-
-      const objectsToDelete = urls
-        .map((url: string) => {
-          if (!url || typeof url !== 'string') return null;
-          const idx = url.indexOf('/uploads/');
-          if (idx !== -1) {
-            return { Key: url.substring(idx + 1) };
-          }
-          return null;
-        })
-        .filter(obj => obj !== null) as { Key: string }[];
-
-      if (objectsToDelete.length === 0) {
-        return res.json({ success: true, message: 'Nenhuma chave correspondente ao Cloudflare R2 encontrada.' });
-      }
-
-      await client.send(
-        new DeleteObjectsCommand({
-          Bucket: bucketName,
-          Delete: {
-            Objects: objectsToDelete.slice(0, 1000),
-            Quiet: true,
-          }
-        })
-      );
-
-      console.log(`[R2 Cleanup] Removidos ${objectsToDelete.length} objetos do Cloudflare R2 com sucesso.`);
-      return res.json({ success: true, deletedCount: objectsToDelete.length });
+      return res.json({
+        success: true,
+        deletedCount: result.deletedCount,
+        skippedCount: result.skippedCount,
+        deletedKeys: result.deletedKeys
+      });
     } catch (error: any) {
-      console.error('[R2 Cleanup] Erro durante a exclusão das imagens:', error);
+      console.error('[R2 Cleanup] Erro durante a exclusão dos arquivos:', error);
       return res.status(500).json({
         error: error.message || 'Erro interno ao tentar remover os arquivos do R2.',
       });
@@ -820,10 +934,11 @@ async function startServer() {
     }
   });
 
-  app.post('/api/collections', (req, res) => {
+  app.post('/api/collections', async (req, res) => {
     try {
       let collectionData = req.body;
       let collections = readCollections();
+      let prevUrls = new Set<string>();
 
       if (!collectionData.id) {
         // Create new collection
@@ -837,13 +952,21 @@ async function startServer() {
         // Update existing collection
         const index = collections.findIndex((c: any) => c.id.toString() === collectionData.id.toString());
         if (index !== -1) {
+          const existingCol = collections[index];
+          prevUrls = collectMediaUrlsDeep(existingCol);
+
           const incomingMedia = Array.isArray(collectionData.media)
             ? collectionData.media
-            : (collections[index].media || []);
-          const incomingImage = collectionData.image || (incomingMedia[0] || collections[index].image || '');
-          
+            : (existingCol.media || []);
+          const incomingImage =
+            collectionData.image === null
+              ? ''
+              : collectionData.image !== undefined
+                ? collectionData.image
+                : (existingCol.image || incomingMedia[0] || '');
+
           collections[index] = {
-            ...collections[index],
+            ...existingCol,
             ...collectionData,
             media: incomingMedia,
             image: incomingImage,
@@ -860,6 +983,18 @@ async function startServer() {
       }
 
       writeCollections(collections);
+
+      // Diff removed URLs (deleted media, cover, video thumbnails, association seals) and delete from R2
+      if (prevUrls.size > 0) {
+        const nextUrls = collectMediaUrlsDeep(collectionData);
+        const removedUrls = Array.from(prevUrls).filter((u) => !nextUrls.has(u));
+        if (removedUrls.length > 0) {
+          deleteUrlsFromR2AndLocal(removedUrls, {
+            checkReferences: true,
+            reason: 'collections/update-diff'
+          }).catch((e) => console.warn('[R2 Cleanup] Falha ao remover mídias antigas da coleção:', e?.message));
+        }
+      }
 
       // Automatically include newly created/updated collection in the owner's site selectedCollectionIds
       try {
@@ -893,7 +1028,7 @@ async function startServer() {
     }
   });
 
-  // API to delete folders/galleries recursively and wipe All associated media from R2
+  // API to delete folders/galleries recursively and wipe ALL associated media (photos, videos, thumbnails, covers, seals) from R2
   app.post('/api/collections/delete', async (req, res) => {
     try {
       const { id } = req.body;
@@ -926,61 +1061,28 @@ async function startServer() {
         itemsToDelete.push(...getDescendants(idStr, collections));
       }
 
-      // Collect all image URLs for cleanup from Cloudflare R2
-      const urlsToDelete: string[] = [];
-      itemsToDelete.forEach(item => {
-        if (item.image && typeof item.image === 'string') {
-          urlsToDelete.push(item.image);
-        }
-        if (Array.isArray(item.media)) {
-          item.media.forEach((m: any) => {
-            if (typeof m === 'string') {
-              urlsToDelete.push(m);
-            } else if (m && typeof m.url === 'string') {
-              urlsToDelete.push(m.url);
-            }
-          });
-        }
-      });
+      // Collect ALL media URLs deeply (image, media, mediaThumbnails, mediaMetadata[].posterUrl, associationSeals[].iconUrl)
+      const urlsToDelete = Array.from(collectMediaUrlsDeep(itemsToDelete));
 
-      // Actually delete from R2
-      if (urlsToDelete.length > 0) {
-        try {
-          const client = getS3Client();
-          const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
-          const objectsToDelete = urlsToDelete
-            .map((url: string) => {
-              const idx = url.indexOf('/uploads/');
-              if (idx !== -1) {
-                return { Key: url.substring(idx + 1) };
-              }
-              return null;
-            })
-            .filter(obj => obj !== null) as { Key: string }[];
-
-          if (objectsToDelete.length > 0) {
-            await client.send(
-              new DeleteObjectsCommand({
-                Bucket: bucketName,
-                Delete: {
-                  Objects: objectsToDelete.slice(0, 1000),
-                  Quiet: true,
-                }
-              })
-            );
-            console.log(`[R2 Wipe] Removidas ${objectsToDelete.length} fotos do R2 para galeria/pasta deletada ID ${idStr}`);
-          }
-        } catch (r2Err: any) {
-          console.warn('[R2 Wipe] Falha ao excluir objetos R2 (pode estar sem Keys de acesso):', r2Err.message);
-        }
-      }
-
-      // Remove items from collections file
+      // Remove items from collections file FIRST so reference checks reflect deletion
       const idsToDelete = itemsToDelete.map(item => item.id.toString());
       const updatedCollections = collections.filter((c: any) => !idsToDelete.includes(c.id.toString()));
       writeCollections(updatedCollections);
 
-      return res.json({ success: true, deletedCount: idsToDelete.length, deletedUrlsCount: urlsToDelete.length });
+      let deletedUrlsCount = 0;
+      if (urlsToDelete.length > 0) {
+        try {
+          const r2Res = await deleteUrlsFromR2AndLocal(urlsToDelete, {
+            checkReferences: true,
+            reason: `collections/delete:${idStr}`
+          });
+          deletedUrlsCount = r2Res.deletedCount;
+        } catch (r2Err: any) {
+          console.warn('[R2 Wipe] Falha ao excluir objetos R2:', r2Err.message);
+        }
+      }
+
+      return res.json({ success: true, deletedCount: idsToDelete.length, deletedUrlsCount });
     } catch (err: any) {
       console.error('Error during recursive collection/folder delete:', err);
       return res.status(500).json({ error: err.message });
@@ -1725,7 +1827,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/users/:uid', (req, res) => {
+  app.post('/api/users/:uid', async (req, res) => {
     try {
       const reqUid = req.params.uid;
       const data = req.body || {};
@@ -1747,6 +1849,7 @@ async function startServer() {
       const found = findExistingUser(users, reqUid, data.email);
       const uid = found ? found.key : reqUid;
       const existing = found ? found.record : {};
+      const prevPhotoUrl = existing.photoURL || '';
       const isNewUser = !existing.createdAt;
       const settings = readSettings();
 
@@ -1798,6 +1901,14 @@ async function startServer() {
         status: data.status || existing.status || "Ativo"
       };
       writeUsers(users);
+
+      if (prevPhotoUrl && prevPhotoUrl !== incomingPhoto) {
+        deleteUrlsFromR2AndLocal([prevPhotoUrl], {
+          checkReferences: true,
+          reason: 'user/avatar-diff'
+        }).catch((e) => console.warn('[R2 Cleanup] Erro ao remover avatar antigo:', e?.message));
+      }
+
       return res.json(users[uid]);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -2516,7 +2627,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/bios', (req, res) => {
+  app.post('/api/bios', async (req, res) => {
     try {
       const payload = req.body || {};
       const ownerId = String(payload.ownerId || '').trim();
@@ -2552,6 +2663,8 @@ async function startServer() {
           String(b.ownerId || '').toLowerCase() === ownerId.toLowerCase()
       );
 
+      const prevUrls = existingIdx >= 0 ? collectMediaUrlsDeep(bios[existingIdx]) : new Set<string>();
+
       const now = new Date().toISOString();
       const savedBio = {
         ...(existingIdx >= 0 ? bios[existingIdx] : {}),
@@ -2569,7 +2682,44 @@ async function startServer() {
         bios.push(savedBio);
       }
       writeBios(bios);
+
+      if (prevUrls.size > 0) {
+        const nextUrls = collectMediaUrlsDeep(savedBio);
+        const removedUrls = Array.from(prevUrls).filter((u) => !nextUrls.has(u));
+        if (removedUrls.length > 0) {
+          deleteUrlsFromR2AndLocal(removedUrls, {
+            checkReferences: true,
+            reason: 'bios/update-diff'
+          }).catch((e) => console.warn('[R2 Cleanup] Falha ao remover mídias antigas do Link na Bio:', e?.message));
+        }
+      }
+
       return res.json(savedBio);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  app.delete('/api/bios/:id', async (req, res) => {
+    try {
+      const { id } = req.params;
+      const bios = readBios();
+      const targetBio = bios.find((b: any) => String(b.id) === String(id));
+      if (!targetBio) {
+        return res.status(404).json({ error: 'Link na Bio não encontrado' });
+      }
+      const urlsToDelete = Array.from(collectMediaUrlsDeep(targetBio));
+      const updatedBios = bios.filter((b: any) => String(b.id) !== String(id));
+      writeBios(updatedBios);
+
+      if (urlsToDelete.length > 0) {
+        await deleteUrlsFromR2AndLocal(urlsToDelete, {
+          checkReferences: true,
+          reason: `bios/delete:${id}`
+        }).catch((e) => console.warn('[R2 Cleanup] Falha ao excluir mídias do Link na Bio:', e?.message));
+      }
+
+      return res.json({ success: true });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
@@ -3401,11 +3551,12 @@ B) Publicar Direto para Galeria Frame+:
   });
 
   // Create or Update Site
-  app.post('/api/sites', (req, res) => {
+  app.post('/api/sites', async (req, res) => {
     try {
       const siteData = req.body;
       let sites = readSites();
       let savedSite: any;
+      let prevUrls = new Set<string>();
 
       let idx = -1;
       if (siteData.id) {
@@ -3419,6 +3570,8 @@ B) Publicar Direto para Galeria Frame+:
       }
 
       if (idx !== -1) {
+        prevUrls = collectMediaUrlsDeep(sites[idx]);
+
         const existingHeroImage = sites[idx].heroImageUrl;
         const incomingHeroImage = siteData.heroImageUrl;
         // Never allow heroImageUrl to be erased or reset unless explicitly provided!
@@ -3437,6 +3590,11 @@ B) Publicar Direto para Galeria Frame+:
           ? ''
           : (incomingLogoUrl || existingLogoUrl || '');
 
+        const existingFaviconUrl = sites[idx].faviconUrl || '';
+        const finalFaviconUrl = siteData.__removeFavicon
+          ? ''
+          : (siteData.faviconUrl !== undefined ? siteData.faviconUrl : existingFaviconUrl);
+
         // Merge selectedCollectionIds so galleries never disappear unless explicitly updated
         const existingSelectedIds = Array.isArray(sites[idx].selectedCollectionIds)
           ? sites[idx].selectedCollectionIds.map((id: any) => id.toString())
@@ -3450,18 +3608,25 @@ B) Publicar Direto para Galeria Frame+:
 
         const cleanSiteData = { ...siteData };
         delete cleanSiteData.__removeLogo;
+        delete cleanSiteData.__removeFavicon;
         delete cleanSiteData.__updateSelectedCollections;
 
         if (
           cleanSiteData.scrollytellingConfig?.sections &&
           Array.isArray(cleanSiteData.scrollytellingConfig.sections) &&
-          cleanSiteData.scrollytellingConfig.sections.length > 0 &&
-          finalLogoUrl
+          cleanSiteData.scrollytellingConfig.sections.length > 0
         ) {
-          cleanSiteData.scrollytellingConfig.sections[0] = {
-            ...cleanSiteData.scrollytellingConfig.sections[0],
-            logoUrl: finalLogoUrl
-          };
+          if (siteData.__removeLogo) {
+            cleanSiteData.scrollytellingConfig.sections[0] = {
+              ...cleanSiteData.scrollytellingConfig.sections[0],
+              logoUrl: ''
+            };
+          } else if (finalLogoUrl) {
+            cleanSiteData.scrollytellingConfig.sections[0] = {
+              ...cleanSiteData.scrollytellingConfig.sections[0],
+              logoUrl: finalLogoUrl
+            };
+          }
         }
 
         const existingAliases = Array.isArray(sites[idx].aliases) ? sites[idx].aliases : [];
@@ -3477,6 +3642,7 @@ B) Publicar Direto para Galeria Frame+:
           ownerId: sites[idx].ownerId || cleanSiteData.ownerId,
           heroImageUrl: finalHeroImage,
           logoUrl: finalLogoUrl,
+          faviconUrl: finalFaviconUrl,
           aliases: mergedAliases,
           published:
             cleanSiteData.published !== undefined
@@ -3491,6 +3657,7 @@ B) Publicar Direto para Galeria Frame+:
       } else {
         const cleanSiteData = { ...siteData };
         delete cleanSiteData.__removeLogo;
+        delete cleanSiteData.__removeFavicon;
         delete cleanSiteData.__updateSelectedCollections;
         cleanSiteData.id = cleanSiteData.id || `site_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
         cleanSiteData.published = cleanSiteData.published !== undefined ? cleanSiteData.published : true;
@@ -3504,6 +3671,18 @@ B) Publicar Direto para Galeria Frame+:
       savedSite.theme_id = activeThemeId;
 
       writeSites(sites);
+
+      // Delete any removed/replaced images, videos, logos, or favicons from Cloudflare R2
+      if (prevUrls.size > 0) {
+        const nextUrls = collectMediaUrlsDeep(savedSite);
+        const removedUrls = Array.from(prevUrls).filter((u) => !nextUrls.has(u));
+        if (removedUrls.length > 0) {
+          deleteUrlsFromR2AndLocal(removedUrls, {
+            checkReferences: true,
+            reason: 'sites/update-diff'
+          }).catch((e) => console.warn('[R2 Cleanup] Falha ao remover mídias antigas do Site:', e?.message));
+        }
+      }
 
       // Sync theme_id preference onto associated collection objects
       try {
@@ -3538,13 +3717,34 @@ B) Publicar Direto para Galeria Frame+:
     }
   });
 
-  // Delete Site
-  app.delete('/api/sites/:id', (req, res) => {
+  // Delete Site (and associated blog posts + all R2 uploads)
+  app.delete('/api/sites/:id', async (req, res) => {
     try {
       const { id } = req.params;
       let sites = readSites();
+      const targetSite = sites.find((s: any) => s.id.toString() === id.toString());
+      let blogs = readBlogs();
+      const targetBlogs = blogs.filter((b: any) => String(b.siteId) === id.toString());
+
+      const urlsToDelete = Array.from(
+        collectMediaUrlsDeep([targetSite, ...targetBlogs].filter(Boolean))
+      );
+
       sites = sites.filter((s: any) => s.id.toString() !== id.toString());
       writeSites(sites);
+
+      if (targetBlogs.length > 0) {
+        blogs = blogs.filter((b: any) => String(b.siteId) !== id.toString());
+        writeBlogs(blogs);
+      }
+
+      if (urlsToDelete.length > 0) {
+        await deleteUrlsFromR2AndLocal(urlsToDelete, {
+          checkReferences: true,
+          reason: `sites/delete:${id}`
+        }).catch((e) => console.warn('[R2 Cleanup] Falha ao remover mídias do site excluído:', e?.message));
+      }
+
       return res.json({ success: true });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -3563,11 +3763,12 @@ B) Publicar Direto para Galeria Frame+:
     }
   });
 
-  app.post('/api/sites/:siteId/blogs', (req, res) => {
+  app.post('/api/sites/:siteId/blogs', async (req, res) => {
     try {
       const { siteId } = req.params;
-      const postData = req.body;
+      let postData = req.body;
       let blogs = readBlogs();
+      let prevUrls = new Set<string>();
 
       if (!postData.id) {
         postData.id = `post_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
@@ -3578,12 +3779,14 @@ B) Publicar Direto para Galeria Frame+:
       } else {
         const idx = blogs.findIndex((b: any) => b.id.toString() === postData.id.toString());
         if (idx !== -1) {
+          prevUrls = collectMediaUrlsDeep(blogs[idx]);
           blogs[idx] = {
             ...blogs[idx],
             ...postData,
             siteId,
             updatedAt: new Date().toISOString()
           };
+          postData = blogs[idx];
         } else {
           postData.siteId = siteId;
           postData.updatedAt = new Date().toISOString();
@@ -3592,18 +3795,41 @@ B) Publicar Direto para Galeria Frame+:
       }
 
       writeBlogs(blogs);
+
+      if (prevUrls.size > 0) {
+        const nextUrls = collectMediaUrlsDeep(postData);
+        const removedUrls = Array.from(prevUrls).filter((u) => !nextUrls.has(u));
+        if (removedUrls.length > 0) {
+          deleteUrlsFromR2AndLocal(removedUrls, {
+            checkReferences: true,
+            reason: 'blogs/update-diff'
+          }).catch((e) => console.warn('[R2 Cleanup] Falha ao remover mídias antigas do blog:', e?.message));
+        }
+      }
+
       return res.json(postData);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
   });
 
-  app.delete('/api/sites/:siteId/blogs/:postId', (req, res) => {
+  app.delete('/api/sites/:siteId/blogs/:postId', async (req, res) => {
     try {
       const { postId } = req.params;
       let blogs = readBlogs();
+      const targetPost = blogs.find((b: any) => b.id.toString() === postId.toString());
+      const urlsToDelete = targetPost ? Array.from(collectMediaUrlsDeep(targetPost)) : [];
+
       blogs = blogs.filter((b: any) => b.id.toString() !== postId.toString());
       writeBlogs(blogs);
+
+      if (urlsToDelete.length > 0) {
+        await deleteUrlsFromR2AndLocal(urlsToDelete, {
+          checkReferences: true,
+          reason: `blogs/delete:${postId}`
+        }).catch((e) => console.warn('[R2 Cleanup] Falha ao remover mídias do post excluído:', e?.message));
+      }
+
       return res.json({ success: true });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });

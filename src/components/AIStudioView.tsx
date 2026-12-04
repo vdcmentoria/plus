@@ -55,6 +55,7 @@ import {
   analyzeImageWithLocalHistogram,
   HistogramBins,
 } from '../utils/localImageProcessor';
+import { uploadFileWithProgress } from '../utils/videoUtils';
 
 export interface LocalPhotoItem {
   id: string;
@@ -1352,13 +1353,9 @@ export function AIStudioView({
         const formData = new FormData();
         formData.append('file', jpgBlob, jpgName);
 
-        const uploadRes = await fetch('/api/upload', {
-          method: 'POST',
-          body: formData,
-        });
-        const uploadData = await uploadRes.json();
-        if (!uploadRes.ok || !uploadData.url) {
-          throw new Error(uploadData?.error || `Falha ao enviar ${jpgName}.`);
+        const uploadData = await uploadFileWithProgress('/api/upload', formData);
+        if (!uploadData?.url) {
+          throw new Error(`Falha ao enviar ${jpgName}.`);
         }
 
         uploadedUrls.push(uploadData.url);

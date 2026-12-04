@@ -87,6 +87,7 @@ import {
   getAssociationSealLogoUrl
 } from './ScrollytellingThemes';
 import { convertToWebP } from '../utils/imageOptimizer';
+import { uploadFileWithProgress } from '../utils/videoUtils';
 import {
   QuoteBuilderDrawerPanel,
   QuoteFormConfig
@@ -848,43 +849,23 @@ export function SiteBuilderView({
       const formData = new FormData();
       formData.append('file', file);
 
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data.url) {
-          applyUploadedUrl(data.url);
-          return;
-        }
+      const data = await uploadFileWithProgress('/api/upload', formData);
+      if (data?.url) {
+        applyUploadedUrl(data.url);
+      } else {
+        throw new Error('URL do arquivo não retornada pelo Cloudflare R2.');
       }
-
-      // Safe Data URL fallback if network had any transient error
-      const reader = new FileReader();
-      reader.onload = () => {
-        applyUploadedUrl(reader.result as string);
-      };
-      reader.readAsDataURL(file);
-    } catch (err) {
-      console.error('Error uploading image:', err);
-      try {
-        const file = await convertToWebP(rawFile, { quality: 0.92 });
-        const reader = new FileReader();
-        reader.onload = () => {
-          applyUploadedUrl(reader.result as string);
-        };
-        reader.readAsDataURL(file);
-      } catch (fallbackErr) {
-        const reader = new FileReader();
-        reader.onload = () => {
-          applyUploadedUrl(reader.result as string);
-        };
-        reader.readAsDataURL(rawFile);
-      }
+    } catch (err: any) {
+      console.error('Error uploading image to R2:', err);
+      showVisibilityNotice(
+        err?.message || 'Erro ao enviar imagem para o Cloudflare. Tente novamente.',
+        'red'
+      );
     } finally {
       setIsUploading(false);
+      try {
+        if (e.target) e.target.value = '';
+      } catch {}
     }
   };
 
@@ -1056,32 +1037,29 @@ export function SiteBuilderView({
       setIsUploading(true);
 
       // Converte imagem para WebP mantendo máxima fidelidade visual (0.92) e peso mínimo em bytes
-      // Vídeos (mp4, webm) ou vetores SVG são preservados intactos
+      // Vídeos (mp4, webm, mov) ou vetores SVG são preservados intactos
       const file = await convertToWebP(rawFile, { quality: 0.92 });
 
       const formData = new FormData();
       formData.append('file', file);
 
-      const res = await fetch('/api/upload', {
-        method: 'POST',
-        body: formData
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        if (data.url) {
-          onUrlReady(data.url);
-          return;
-        }
+      const data = await uploadFileWithProgress('/api/upload', formData);
+      if (data?.url) {
+        onUrlReady(data.url);
+      } else {
+        throw new Error('URL do arquivo não retornada pelo Cloudflare R2.');
       }
-      // Instant local fallback if offline
-      const localUrl = URL.createObjectURL(file);
-      onUrlReady(localUrl);
-    } catch (err) {
-      const localUrl = URL.createObjectURL(rawFile);
-      onUrlReady(localUrl);
+    } catch (err: any) {
+      console.error('Error uploading section media to R2:', err);
+      showVisibilityNotice(
+        err?.message || 'Erro ao enviar mídia para o Cloudflare. Tente novamente.',
+        'red'
+      );
     } finally {
       setIsUploading(false);
+      try {
+        if (e.target) e.target.value = '';
+      } catch {}
     }
   };
 

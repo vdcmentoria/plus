@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   Camera,
   Newspaper,
@@ -24,8 +24,11 @@ import {
   AlertCircle,
   Play,
   X,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
+import { isVideoUrl } from '../utils/videoUtils';
 
 export type BioLinkType =
   | 'whatsapp'
@@ -130,7 +133,14 @@ export interface BioPageData {
   avatarSize: 'sm' | 'md' | 'lg';
   avatarPosition: string;
   coverBannerUrl?: string;
+  coverPositionX?: number;
+  coverPositionY?: number;
   bgImageUrl?: string;
+  bgVideoUrl?: string;
+  bgPositionX?: number;
+  bgPositionY?: number;
+  bgVideoAutoplay?: boolean;
+  bgVideoSoundEnabled?: boolean;
   bgImageOverlayOpacity?: number;
   bgColor: string;
   surfaceColor: string;
@@ -785,6 +795,15 @@ export function BioPageCanvas({
   const [lightboxCard, setLightboxCard] = useState<BioMediaCard | null>(null);
   const clipUid = useId().replace(/:/g, '');
   const curveClipId = `bio-curved-mask-${clipUid}`;
+  const bgVideoRef = useRef<HTMLVideoElement | null>(null);
+  const coverVideoRef = useRef<HTMLVideoElement | null>(null);
+
+  const wantSound = Boolean(data.bgVideoSoundEnabled);
+  const [isBgMuted, setIsBgMuted] = useState<boolean>(!wantSound);
+
+  useEffect(() => {
+    setIsBgMuted(!wantSound);
+  }, [wantSound]);
 
   const bgColor = data.bgColor || '#FFFFFF';
   const surfaceColor = data.surfaceColor || '#F9FAFB';
@@ -799,6 +818,56 @@ export function BioPageCanvas({
   const socialsPosition: 'top' | 'bottom' =
     data.socialsPosition || (isCurvedCover ? 'top' : 'bottom');
   const isCentered = isCurvedCover ? true : data.alignment === 'center';
+
+  const coverPosX = typeof data.coverPositionX === 'number' ? data.coverPositionX : 50;
+  const coverPosY = typeof data.coverPositionY === 'number' ? data.coverPositionY : 50;
+  const bgPosX = typeof data.bgPositionX === 'number' ? data.bgPositionX : 50;
+  const bgPosY = typeof data.bgPositionY === 'number' ? data.bgPositionY : 50;
+  const bgAutoplay = data.bgVideoAutoplay !== false;
+  const resolvedBgVideoUrl =
+    data.bgVideoUrl?.trim() ||
+    (isVideoUrl(data.bgImageUrl) ? data.bgImageUrl!.trim() : '');
+  const resolvedBgImageUrl =
+    data.bgImageUrl && !isVideoUrl(data.bgImageUrl) ? data.bgImageUrl.trim() : '';
+  const coverIsVideo = isVideoUrl(data.coverBannerUrl);
+  const hasAnyBgVideo = Boolean(resolvedBgVideoUrl || coverIsVideo);
+
+  useEffect(() => {
+    if (!hasAnyBgVideo) return;
+    const syncVideoPlayback = (videoEl: HTMLVideoElement | null) => {
+      if (!videoEl) return;
+      videoEl.muted = isBgMuted;
+      if (bgAutoplay) {
+        const playPromise = videoEl.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch(() => {
+            // Browser blocked unmuted autoplay before interaction: fallback silently to muted
+            if (!videoEl.muted) {
+              videoEl.muted = true;
+              setIsBgMuted(true);
+              videoEl.play().catch(() => {});
+            }
+          });
+        }
+      } else {
+        videoEl.pause();
+      }
+    };
+    syncVideoPlayback(bgVideoRef.current);
+    syncVideoPlayback(coverVideoRef.current);
+  }, [hasAnyBgVideo, isBgMuted, bgAutoplay, resolvedBgVideoUrl, data.coverBannerUrl]);
+
+  const handleToggleBgAudio = () => {
+    const nextMuted = !isBgMuted;
+    setIsBgMuted(nextMuted);
+    [bgVideoRef.current, coverVideoRef.current].forEach((el) => {
+      if (!el) return;
+      el.muted = nextMuted;
+      if (!nextMuted && el.paused) {
+        el.play().catch(() => {});
+      }
+    });
+  };
 
   const activeLinks = (data.links || []).filter((l) => l.active);
   const activeSocials = (data.socials || []).filter((s) => s.active && s.url?.trim());
@@ -867,15 +936,35 @@ export function BioPageCanvas({
         fontFamily: `"${bodyFont}", system-ui, -apple-system, sans-serif`
       }}
     >
-      {/* Optional full-bleed background image */}
-      {data.bgImageUrl && (
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
-          <img
-            src={data.bgImageUrl}
-            alt=""
-            className="w-full h-full object-cover"
-            referrerPolicy="no-referrer"
-          />
+      {/* Full-bleed background image or video (fills full viewport on desktop) */}
+      {(resolvedBgVideoUrl || resolvedBgImageUrl) && (
+        <div
+          className={`pointer-events-none ${
+            isPreview ? 'absolute inset-0' : 'fixed inset-0'
+          } z-0 overflow-hidden`}
+        >
+          {resolvedBgVideoUrl ? (
+            <video
+              ref={bgVideoRef}
+              key={resolvedBgVideoUrl}
+              src={resolvedBgVideoUrl}
+              poster={resolvedBgImageUrl || undefined}
+              autoPlay={bgAutoplay}
+              loop
+              muted={isBgMuted}
+              playsInline
+              className="w-full h-full object-cover"
+              style={{ objectPosition: `${bgPosX}% ${bgPosY}%` }}
+            />
+          ) : (
+            <img
+              src={resolvedBgImageUrl}
+              alt=""
+              className="w-full h-full object-cover"
+              style={{ objectPosition: `${bgPosX}% ${bgPosY}%` }}
+              referrerPolicy="no-referrer"
+            />
+          )}
           <div
             className="absolute inset-0"
             style={{
@@ -883,16 +972,45 @@ export function BioPageCanvas({
               opacity:
                 typeof data.bgImageOverlayOpacity === 'number'
                   ? data.bgImageOverlayOpacity
-                  : 0.86
+                  : 0.72
             }}
           />
         </div>
       )}
 
-      {/* HEADER COVER: Curved-Cover (Image 2 style) OR Classic Cover */}
+      {/* Optional visitor audio control whenever a background or cover video is active */}
+      {hasAnyBgVideo && (
+        <button
+          type="button"
+          onClick={handleToggleBgAudio}
+          className={`${
+            isPreview ? 'absolute' : 'fixed'
+          } top-3.5 right-3.5 z-30 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium backdrop-blur-md transition-all cursor-pointer shadow-sm`}
+          style={{
+            backgroundColor: hexToRgba(bgColor, 0.72),
+            color: textColor,
+            border: `1px solid ${hexToRgba(textColor, 0.16)}`
+          }}
+          title={isBgMuted ? 'Ligar som do vídeo' : 'Desligar som do vídeo'}
+        >
+          {isBgMuted ? (
+            <>
+              <VolumeX className="w-3.5 h-3.5" />
+              <span>Som</span>
+            </>
+          ) : (
+            <>
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>Som ligado</span>
+            </>
+          )}
+        </button>
+      )}
+
+      {/* HEADER COVER: Full-bleed across entire desktop & mobile width */}
       {isCurvedCover ? (
         <div className="relative z-10 w-full">
-          {/* SVG cubic-bezier arch clipPath matching Image 2 */}
+          {/* SVG cubic-bezier arch clipPath */}
           <svg width="0" height="0" className="absolute pointer-events-none" aria-hidden="true">
             <defs>
               <clipPath id={curveClipId} clipPathUnits="objectBoundingBox">
@@ -901,77 +1019,82 @@ export function BioPageCanvas({
             </defs>
           </svg>
 
-          {/* Wide blurred atmospheric backdrop behind center cover */}
-          <div className="relative w-full h-40 sm:h-48 overflow-hidden">
-            {data.coverBannerUrl ? (
-              <>
-                <img
-                  src={data.coverBannerUrl}
-                  alt=""
-                  aria-hidden="true"
-                  className="absolute inset-0 w-full h-full object-cover scale-110 blur-xl opacity-55"
-                  referrerPolicy="no-referrer"
-                />
-                <div
-                  className="absolute inset-0"
-                  style={{ backgroundColor: hexToRgba(bgColor, 0.22) }}
-                />
-              </>
-            ) : (
-              <div
-                className="absolute inset-0"
-                style={{
-                  background: `linear-gradient(135deg, ${surfaceColor}, ${hexToRgba(
-                    accentColor,
-                    0.18
-                  )})`
-                }}
-              />
-            )}
-
-            {/* Central crisp cover with upward arch curve at bottom */}
+          <div
+            className={`relative w-full ${
+              isPreview ? 'h-44 sm:h-52' : 'h-44 sm:h-56 md:h-72 lg:h-80'
+            } overflow-hidden`}
+          >
             <div
-              className="relative z-10 w-full max-w-[540px] mx-auto h-full"
-              style={{ backgroundColor: bgColor }}
+              className="w-full h-full overflow-hidden"
+              style={{
+                clipPath: `url(#${curveClipId})`,
+                WebkitClipPath: `url(#${curveClipId})`
+              }}
             >
-              <div
-                className="w-full h-full overflow-hidden"
-                style={{
-                  clipPath: `url(#${curveClipId})`,
-                  WebkitClipPath: `url(#${curveClipId})`
-                }}
-              >
-                {data.coverBannerUrl ? (
+              {data.coverBannerUrl ? (
+                coverIsVideo ? (
+                  <video
+                    ref={coverVideoRef}
+                    key={data.coverBannerUrl}
+                    src={data.coverBannerUrl}
+                    autoPlay={bgAutoplay}
+                    loop
+                    muted={isBgMuted}
+                    playsInline
+                    className="w-full h-full object-cover"
+                    style={{ objectPosition: `${coverPosX}% ${coverPosY}%` }}
+                  />
+                ) : (
                   <img
                     src={data.coverBannerUrl}
                     alt="Capa"
                     className="w-full h-full object-cover"
+                    style={{ objectPosition: `${coverPosX}% ${coverPosY}%` }}
                     referrerPolicy="no-referrer"
                   />
-                ) : (
-                  <div
-                    className="w-full h-full"
-                    style={{
-                      background: `linear-gradient(160deg, ${hexToRgba(
-                        accentColor,
-                        0.26
-                      )} 0%, ${surfaceColor} 100%)`
-                    }}
-                  />
-                )}
-              </div>
+                )
+              ) : (
+                <div
+                  className="w-full h-full"
+                  style={{
+                    background: `linear-gradient(160deg, ${hexToRgba(
+                      accentColor,
+                      0.26
+                    )} 0%, ${surfaceColor} 100%)`
+                  }}
+                />
+              )}
             </div>
           </div>
         </div>
       ) : (
         data.coverBannerUrl && (
-          <div className="relative z-10 w-full h-36 sm:h-44 overflow-hidden">
-            <img
-              src={data.coverBannerUrl}
-              alt="Capa"
-              className="w-full h-full object-cover transition-transform duration-700 hover:scale-105"
-              referrerPolicy="no-referrer"
-            />
+          <div
+            className={`relative z-10 w-full ${
+              isPreview ? 'h-40 sm:h-48' : 'h-44 sm:h-56 md:h-72 lg:h-80'
+            } overflow-hidden`}
+          >
+            {coverIsVideo ? (
+              <video
+                ref={coverVideoRef}
+                key={data.coverBannerUrl}
+                src={data.coverBannerUrl}
+                autoPlay={bgAutoplay}
+                loop
+                muted={isBgMuted}
+                playsInline
+                className="w-full h-full object-cover"
+                style={{ objectPosition: `${coverPosX}% ${coverPosY}%` }}
+              />
+            ) : (
+              <img
+                src={data.coverBannerUrl}
+                alt="Capa"
+                className="w-full h-full object-cover transition-transform duration-700 hover:scale-105"
+                style={{ objectPosition: `${coverPosX}% ${coverPosY}%` }}
+                referrerPolicy="no-referrer"
+              />
+            )}
             <div
               className="absolute inset-x-0 bottom-0 h-20"
               style={{

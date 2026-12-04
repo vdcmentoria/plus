@@ -29,7 +29,11 @@ import {
   AlignCenter,
   Film,
   Video,
-  LayoutTemplate
+  LayoutTemplate,
+  ChevronDown,
+  Volume2,
+  VolumeX,
+  Move
 } from 'lucide-react';
 import {
   BioPageCanvas,
@@ -52,7 +56,12 @@ import {
   renderBioSocialIcon
 } from './PublicBioView';
 import { convertToWebP } from '../utils/imageOptimizer';
-import { extractVideoThumbnail, uploadFileWithProgress, isVideoFile } from '../utils/videoUtils';
+import {
+  extractVideoThumbnail,
+  uploadFileWithProgress,
+  isVideoFile,
+  isVideoUrl
+} from '../utils/videoUtils';
 
 const LINK_ICON_OPTIONS: { value: BioLinkIcon; label: string }[] = [
   { value: 'whatsapp', label: 'WhatsApp' },
@@ -165,8 +174,15 @@ function buildDefaultBio(
     avatarSize: 'lg',
     avatarPosition: '50% 15%',
     coverBannerUrl: userSite?.heroBgUrl || '',
+    coverPositionX: 50,
+    coverPositionY: 50,
     bgImageUrl: '',
-    bgImageOverlayOpacity: 0.88,
+    bgVideoUrl: '',
+    bgPositionX: 50,
+    bgPositionY: 50,
+    bgVideoAutoplay: true,
+    bgVideoSoundEnabled: false,
+    bgImageOverlayOpacity: 0.72,
     bgColor: '#FFFFFF',
     surfaceColor: '#F9FAFB',
     textColor: '#101828',
@@ -256,6 +272,190 @@ function buildDefaultBio(
   };
 }
 
+function AccordionSection({
+  title,
+  summary,
+  isOpen,
+  onToggle,
+  children
+}: {
+  title: string;
+  summary?: string;
+  isOpen: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="border-b border-gray-100 dark:border-zinc-800 last:border-b-0">
+      <button
+        type="button"
+        onClick={onToggle}
+        className="w-full flex items-center justify-between gap-3 py-3.5 text-left bg-transparent cursor-pointer group"
+      >
+        <div className="min-w-0">
+          <span
+            className={`block text-xs font-bold uppercase tracking-wider transition-colors ${
+              isOpen
+                ? 'text-[#D05634]'
+                : 'text-gray-800 dark:text-zinc-200 group-hover:text-[#D05634]'
+            }`}
+          >
+            {title}
+          </span>
+          {summary && !isOpen && (
+            <span className="block text-[11px] text-gray-400 dark:text-zinc-500 truncate mt-0.5">
+              {summary}
+            </span>
+          )}
+        </div>
+        <ChevronDown
+          className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+            isOpen ? 'rotate-180 text-[#D05634]' : 'text-gray-400 group-hover:text-gray-700'
+          }`}
+        />
+      </button>
+      {isOpen && <div className="pb-5 pt-1 space-y-4">{children}</div>}
+    </div>
+  );
+}
+
+function FocalPositionControl({
+  mediaUrl,
+  isVideo,
+  posX,
+  posY,
+  onChange,
+  label = 'Posição / Enquadramento'
+}: {
+  mediaUrl: string;
+  isVideo?: boolean;
+  posX: number;
+  posY: number;
+  onChange: (x: number, y: number) => void;
+  label?: string;
+}) {
+  const frameRef = useRef<HTMLDivElement>(null);
+  const draggingRef = useRef(false);
+
+  const updateFromPointer = (clientX: number, clientY: number) => {
+    const rect = frameRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) return;
+    const x = Math.round(Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100)));
+    const y = Math.round(Math.max(0, Math.min(100, ((clientY - rect.top) / rect.height) * 100)));
+    onChange(x, y);
+  };
+
+  return (
+    <div className="space-y-2.5 pt-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-gray-700 dark:text-zinc-300">
+          <Move className="w-3.5 h-3.5 text-[#D05634]" />
+          {label}
+        </span>
+        <div className="flex items-center gap-3 text-[11px] font-semibold">
+          <button
+            type="button"
+            onClick={() => onChange(50, 15)}
+            className="text-gray-500 hover:text-[#D05634] bg-transparent cursor-pointer"
+          >
+            Topo
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange(50, 50)}
+            className="text-gray-500 hover:text-[#D05634] bg-transparent cursor-pointer"
+          >
+            Centro
+          </button>
+          <button
+            type="button"
+            onClick={() => onChange(50, 85)}
+            className="text-gray-500 hover:text-[#D05634] bg-transparent cursor-pointer"
+          >
+            Base
+          </button>
+        </div>
+      </div>
+
+      <div
+        ref={frameRef}
+        onPointerDown={(e) => {
+          draggingRef.current = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          updateFromPointer(e.clientX, e.clientY);
+        }}
+        onPointerMove={(e) => {
+          if (!draggingRef.current) return;
+          updateFromPointer(e.clientX, e.clientY);
+        }}
+        onPointerUp={() => {
+          draggingRef.current = false;
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+        }}
+        className="relative w-full h-32 rounded-xl overflow-hidden border border-gray-200 dark:border-zinc-700 bg-zinc-900 cursor-crosshair select-none touch-none"
+        title="Clique ou arraste para reposicionar o foco"
+      >
+        {isVideo ? (
+          <video
+            src={mediaUrl}
+            autoPlay
+            loop
+            muted
+            playsInline
+            className="w-full h-full object-cover pointer-events-none"
+            style={{ objectPosition: `${posX}% ${posY}%` }}
+          />
+        ) : (
+          <img
+            src={mediaUrl}
+            alt="Prévia de enquadramento"
+            className="w-full h-full object-cover pointer-events-none"
+            style={{ objectPosition: `${posX}% ${posY}%` }}
+            referrerPolicy="no-referrer"
+          />
+        )}
+        <div
+          className="absolute w-5 h-5 -ml-2.5 -mt-2.5 rounded-full border-2 border-white bg-[#D05634]/85 shadow-md pointer-events-none"
+          style={{ left: `${posX}%`, top: `${posY}%` }}
+        />
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <div className="flex justify-between text-[10px] text-gray-500 mb-0.5">
+            <span>Horizontal (X)</span>
+            <span className="font-mono font-semibold">{posX}%</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={posX}
+            onChange={(e) => onChange(Number(e.target.value), posY)}
+            className="w-full accent-[#D05634]"
+          />
+        </div>
+        <div>
+          <div className="flex justify-between text-[10px] text-gray-500 mb-0.5">
+            <span>Vertical (Y)</span>
+            <span className="font-mono font-semibold">{posY}%</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={posY}
+            onChange={(e) => onChange(posX, Number(e.target.value))}
+            className="w-full accent-[#D05634]"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function LinkBioBuilderView({
   user,
   userProfile
@@ -274,13 +474,60 @@ export function LinkBioBuilderView({
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [expandedLinkId, setExpandedLinkId] = useState<string | null>(null);
   const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
   const [uploadingField, setUploadingField] = useState<'avatar' | 'cover' | 'bg' | null>(null);
+  const [fieldUploadProgress, setFieldUploadProgress] = useState<number>(0);
   const [uploadingCardId, setUploadingCardId] = useState<string | null>(null);
   const [cardUploadProgress, setCardUploadProgress] = useState<number>(0);
+
+  const toggleSection = (sectionKey: string) => {
+    setOpenSections((prev) => ({ ...prev, [sectionKey]: !prev[sectionKey] }));
+  };
 
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
   const bgInputRef = useRef<HTMLInputElement>(null);
+  const persistedUrlsRef = useRef<Set<string>>(new Set());
+  const sessionUploadedUrlsRef = useRef<Set<string>>(new Set());
+
+  const collectBioUploadUrls = (data: Partial<BioPageData> | null): string[] => {
+    if (!data) return [];
+    const urls: string[] = [];
+    const pushIfUpload = (u?: string) => {
+      if (typeof u === 'string' && u.includes('/uploads/')) {
+        urls.push(u.split('?')[0].split('#')[0].trim());
+      }
+    };
+    pushIfUpload(data.avatarUrl);
+    pushIfUpload(data.coverBannerUrl);
+    pushIfUpload(data.bgImageUrl);
+    pushIfUpload(data.bgVideoUrl);
+    if (Array.isArray(data.cards)) {
+      for (const c of data.cards) {
+        pushIfUpload(c?.mediaUrl);
+        pushIfUpload(c?.thumbnailUrl);
+      }
+    }
+    return Array.from(new Set(urls));
+  };
+
+  const deleteTransientUrlsIfUnused = (candidates: Array<string | undefined>) => {
+    const toDelete = Array.from(
+      new Set(
+        candidates
+          .filter((u): u is string => typeof u === 'string' && u.includes('/uploads/'))
+          .map((u) => u.split('?')[0].split('#')[0].trim())
+          .filter((u) => !persistedUrlsRef.current.has(u))
+      )
+    );
+    if (toDelete.length === 0) return;
+    toDelete.forEach((u) => sessionUploadedUrlsRef.current.delete(u));
+    fetch('/api/delete-files', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ urls: toDelete })
+    }).catch(() => {});
+  };
 
   useEffect(() => {
     let active = true;
@@ -310,12 +557,17 @@ export function LinkBioBuilderView({
 
         if (active) {
           if (existingBio) {
-            setBio({
+            const loaded = {
               ...buildDefaultBio(ownerId, user, userProfile, userSite),
               ...existingBio
-            });
+            };
+            persistedUrlsRef.current = new Set(collectBioUploadUrls(existingBio));
+            sessionUploadedUrlsRef.current = new Set();
+            setBio(loaded);
             setHasUnsavedChanges(false);
           } else {
+            persistedUrlsRef.current = new Set();
+            sessionUploadedUrlsRef.current = new Set();
             setBio(buildDefaultBio(ownerId, user, userProfile, userSite));
             setHasUnsavedChanges(true);
           }
@@ -374,6 +626,20 @@ export function LinkBioBuilderView({
         });
         return;
       }
+      const keptSet = new Set<string>(collectBioUploadUrls(result));
+      const discardedSessionUrls = Array.from<string>(sessionUploadedUrlsRef.current).filter(
+        (u: string) => !keptSet.has(u)
+      );
+      if (discardedSessionUrls.length > 0) {
+        fetch('/api/delete-files', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ urls: discardedSessionUrls })
+        }).catch(() => {});
+      }
+      persistedUrlsRef.current = keptSet;
+      sessionUploadedUrlsRef.current = new Set();
+
       setBio(result);
       setHasUnsavedChanges(false);
       setSaveFeedback({
@@ -406,32 +672,72 @@ export function LinkBioBuilderView({
   ) => {
     if (!file || !bio) return;
     setUploadingField(field);
+    setFieldUploadProgress(5);
     setSaveFeedback(null);
+
+    const isVid = field !== 'avatar' && isVideoFile(file);
+    const previousUrl =
+      field === 'avatar'
+        ? bio.avatarUrl
+        : field === 'cover'
+          ? bio.coverBannerUrl
+          : isVid
+            ? bio.bgVideoUrl
+            : bio.bgImageUrl;
+
     try {
-      const optimized = await convertToWebP(file, {
-        quality: 0.9,
-        maxDimension: field === 'avatar' ? 1200 : 2400
-      });
+      const fileToSend = isVid
+        ? file
+        : await convertToWebP(file, {
+            quality: 0.9,
+            maxDimension: field === 'avatar' ? 1200 : 2400
+          });
       const formData = new FormData();
-      formData.append('file', optimized);
-      formData.append('folder', 'link-bio');
+      formData.append('file', fileToSend);
+      formData.append('folder', isVid ? 'link-bio/videos' : 'link-bio');
       formData.append('ownerId', ownerId);
 
-      const data = await uploadFileWithProgress('/api/upload', formData);
+      const data = await uploadFileWithProgress('/api/upload', formData, (pct) => {
+        setFieldUploadProgress(pct);
+      });
       const uploadedUrl = data?.url || data?.fileUrl;
       if (uploadedUrl) {
+        if (uploadedUrl.includes('/uploads/')) {
+          sessionUploadedUrlsRef.current.add(uploadedUrl.split('?')[0].split('#')[0].trim());
+        }
+        if (previousUrl && previousUrl !== uploadedUrl) {
+          deleteTransientUrlsIfUnused([previousUrl]);
+        }
         if (field === 'avatar') updateBio({ avatarUrl: uploadedUrl });
         if (field === 'cover') updateBio({ coverBannerUrl: uploadedUrl });
-        if (field === 'bg') updateBio({ bgImageUrl: uploadedUrl });
+        if (field === 'bg') {
+          if (isVid) {
+            updateBio({
+              bgVideoUrl: uploadedUrl,
+              bgVideoAutoplay: bio.bgVideoAutoplay !== false,
+              ...(typeof bio.bgImageOverlayOpacity !== 'number' || bio.bgImageOverlayOpacity >= 0.85
+                ? { bgImageOverlayOpacity: 0.55 }
+                : {})
+            });
+          } else {
+            updateBio({
+              bgImageUrl: uploadedUrl,
+              ...(typeof bio.bgImageOverlayOpacity !== 'number' || bio.bgImageOverlayOpacity >= 0.85
+                ? { bgImageOverlayOpacity: 0.68 }
+                : {})
+            });
+          }
+        }
       }
     } catch (err: any) {
       console.error('Upload error:', err);
       setSaveFeedback({
         type: 'error',
-        text: err?.message || 'Erro ao enviar imagem. Tente novamente.'
+        text: err?.message || 'Erro ao enviar mídia. Tente novamente.'
       });
     } finally {
       setUploadingField(null);
+      setFieldUploadProgress(0);
     }
   };
 
@@ -532,6 +838,10 @@ export function LinkBioBuilderView({
 
   const handleDeleteCard = (id: string) => {
     if (!bio) return;
+    const targetCard = (bio.cards || []).find((c) => c.id === id);
+    if (targetCard) {
+      deleteTransientUrlsIfUnused([targetCard.mediaUrl, targetCard.thumbnailUrl]);
+    }
     updateBio({ cards: (bio.cards || []).filter((c) => c.id !== id) });
     if (expandedCardId === id) setExpandedCardId(null);
   };
@@ -545,6 +855,7 @@ export function LinkBioBuilderView({
     setUploadingCardId(cardId);
     setCardUploadProgress(5);
     setSaveFeedback(null);
+    const existingCard = (bio.cards || []).find((c) => c.id === cardId);
 
     try {
       const isVid = mode === 'media' && isVideoFile(file);
@@ -560,6 +871,9 @@ export function LinkBioBuilderView({
             thumbForm.append('ownerId', ownerId);
             const thumbData = await uploadFileWithProgress('/api/upload', thumbForm);
             extractedThumbUrl = thumbData?.url || thumbData?.fileUrl || '';
+            if (extractedThumbUrl && extractedThumbUrl.includes('/uploads/')) {
+              sessionUploadedUrlsRef.current.add(extractedThumbUrl.split('?')[0].split('#')[0].trim());
+            }
           } catch {}
         }
 
@@ -573,6 +887,15 @@ export function LinkBioBuilderView({
         });
         const uploadedUrl = data.url || data.fileUrl;
         if (uploadedUrl) {
+          if (uploadedUrl.includes('/uploads/')) {
+            sessionUploadedUrlsRef.current.add(uploadedUrl.split('?')[0].split('#')[0].trim());
+          }
+          deleteTransientUrlsIfUnused([
+            existingCard?.mediaUrl !== uploadedUrl ? existingCard?.mediaUrl : undefined,
+            extractedThumbUrl && existingCard?.thumbnailUrl !== extractedThumbUrl
+              ? existingCard?.thumbnailUrl
+              : undefined
+          ]);
           handleUpdateCard(cardId, {
             kind: 'video',
             mediaUrl: uploadedUrl,
@@ -594,9 +917,18 @@ export function LinkBioBuilderView({
         });
         const uploadedUrl = data.url || data.fileUrl;
         if (uploadedUrl) {
+          if (uploadedUrl.includes('/uploads/')) {
+            sessionUploadedUrlsRef.current.add(uploadedUrl.split('?')[0].split('#')[0].trim());
+          }
           if (mode === 'thumbnail') {
+            if (existingCard?.thumbnailUrl && existingCard.thumbnailUrl !== uploadedUrl) {
+              deleteTransientUrlsIfUnused([existingCard.thumbnailUrl]);
+            }
             handleUpdateCard(cardId, { thumbnailUrl: uploadedUrl });
           } else {
+            if (existingCard?.mediaUrl && existingCard.mediaUrl !== uploadedUrl) {
+              deleteTransientUrlsIfUnused([existingCard.mediaUrl]);
+            }
             handleUpdateCard(cardId, { kind: 'image', mediaUrl: uploadedUrl });
           }
         }
@@ -680,9 +1012,9 @@ export function LinkBioBuilderView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-4">
             {/* Inline Slug Input */}
-            <div className="flex items-center bg-gray-50 dark:bg-zinc-800/80 border border-gray-200 dark:border-zinc-700 rounded-xl px-3 py-2 text-xs">
+            <div className="flex items-center border-b border-gray-300 dark:border-zinc-700 px-1 py-1 text-xs focus-within:border-[#D05634]">
               <span className="text-gray-400 dark:text-zinc-500 select-none font-mono">/bio/</span>
               <input
                 type="text"
@@ -696,7 +1028,7 @@ export function LinkBioBuilderView({
             <button
               type="button"
               onClick={handleCopyUrl}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-gray-50 dark:hover:bg-zinc-800 text-gray-700 dark:text-zinc-200 text-xs font-semibold transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 py-1 text-xs font-semibold text-gray-600 dark:text-zinc-300 hover:text-[#D05634] bg-transparent transition-colors cursor-pointer"
             >
               {copiedUrl ? (
                 <>
@@ -715,7 +1047,7 @@ export function LinkBioBuilderView({
               href={publicUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-gray-50 dark:hover:bg-zinc-800 text-gray-700 dark:text-zinc-200 text-xs font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 py-1 text-xs font-semibold text-gray-600 dark:text-zinc-300 hover:text-[#D05634] bg-transparent transition-colors"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Abrir Página</span>
@@ -724,10 +1056,10 @@ export function LinkBioBuilderView({
             <button
               type="button"
               onClick={() => updateBio({ published: !bio.published })}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 py-1 text-xs font-semibold bg-transparent transition-colors cursor-pointer ${
                 bio.published
-                  ? 'border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-gray-700 dark:text-zinc-200 hover:bg-gray-50'
-                  : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                  ? 'text-emerald-700 dark:text-emerald-400 hover:text-[#D05634]'
+                  : 'text-amber-700 dark:text-amber-400 hover:text-[#D05634]'
               }`}
               title={bio.published ? 'Ocultar página pública' : 'Publicar página'}
             >
@@ -739,7 +1071,7 @@ export function LinkBioBuilderView({
               type="button"
               onClick={handleSave}
               disabled={isSaving}
-              className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] disabled:opacity-60 text-white text-xs font-bold uppercase tracking-wider shadow-sm transition-all active:scale-95 cursor-pointer"
+              className="inline-flex items-center gap-1.5 py-1 border-b-2 border-[#D05634] text-[#D05634] hover:text-[#a84225] disabled:opacity-50 bg-transparent text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
             >
               {isSaving ? (
                 <>
@@ -776,7 +1108,7 @@ export function LinkBioBuilderView({
               <button
                 type="button"
                 onClick={() => setSaveFeedback(null)}
-                className="opacity-60 hover:opacity-100"
+                className="opacity-60 hover:opacity-100 bg-transparent cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -789,8 +1121,8 @@ export function LinkBioBuilderView({
       <div className="flex-1 max-w-[1520px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* LEFT COLUMN: Editor Controls */}
         <div className="lg:col-span-6 xl:col-span-5 bg-white dark:bg-zinc-900 rounded-2xl border border-gray-200/80 dark:border-zinc-800 shadow-xs overflow-hidden flex flex-col">
-          {/* Editor Sub-tabs */}
-          <div className="grid grid-cols-5 border-b border-gray-100 dark:border-zinc-800 p-1.5 bg-gray-50/70 dark:bg-zinc-950/50 gap-1">
+          {/* Editor Sub-tabs (Text-only navigation, zero button backgrounds) */}
+          <div className="flex items-center justify-between border-b border-gray-100 dark:border-zinc-800 px-4 sm:px-6 gap-2 overflow-x-auto">
             {[
               { id: 'links', label: 'Links', icon: Link2 },
               { id: 'cards', label: 'Cards', icon: Film },
@@ -805,21 +1137,21 @@ export function LinkBioBuilderView({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveEditorTab(tab.id as any)}
-                  className={`flex items-center justify-center gap-1 py-2.5 px-1.5 rounded-xl text-[11.5px] font-bold transition-all cursor-pointer whitespace-nowrap ${
+                  className={`inline-flex items-center justify-center gap-1.5 py-3.5 px-1 border-b-2 text-[11.5px] font-bold bg-transparent transition-colors cursor-pointer whitespace-nowrap ${
                     isActive
-                      ? 'bg-white dark:bg-zinc-800 text-[#D05634] shadow-xs border border-gray-200/70 dark:border-zinc-700'
-                      : 'text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-white'
+                      ? 'border-[#D05634] text-[#D05634]'
+                      : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-white'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{tab.label}</span>
+                  <span>{tab.label}</span>
                 </button>
               );
             })}
           </div>
 
           {/* Tab Body */}
-          <div className="p-5 sm:p-6 space-y-6 max-h-[calc(100vh-225px)] overflow-y-auto">
+          <div className="p-5 sm:p-6 space-y-5 max-h-[calc(100vh-225px)] overflow-y-auto">
             {/* TAB 1: LINKS */}
             {activeEditorTab === 'links' && (
               <div className="space-y-4">
@@ -829,13 +1161,13 @@ export function LinkBioBuilderView({
                       Seus Botões & Links ({bio.links.length})
                     </h2>
                     <p className="text-xs text-gray-500 dark:text-zinc-400">
-                      Organize a ordem, ícones e destinos do seu Link na Bio.
+                      Clique em um item para expandir e editar.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={handleAddLink}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold transition-all active:scale-95 cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1 py-1 text-[#D05634] hover:underline bg-transparent text-xs font-bold transition-colors cursor-pointer shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Adicionar Link
@@ -854,36 +1186,32 @@ export function LinkBioBuilderView({
                     <button
                       type="button"
                       onClick={handleAddLink}
-                      className="px-4 py-2 rounded-xl bg-[#FFF0EB] text-[#D05634] text-xs font-bold hover:bg-[#ffe3d9] transition-colors cursor-pointer"
+                      className="text-[#D05634] text-xs font-bold hover:underline bg-transparent cursor-pointer"
                     >
                       + Criar Primeiro Link
                     </button>
                   </div>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="divide-y divide-gray-100 dark:divide-zinc-800">
                     {bio.links.map((item, idx) => {
                       const isExpanded = expandedLinkId === item.id;
                       const num = String(idx + 1).padStart(2, '0');
                       return (
                         <div
                           key={item.id}
-                          className={`rounded-2xl border transition-all ${
-                            item.active
-                              ? 'border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900'
-                              : 'border-gray-100 dark:border-zinc-800 bg-gray-50/70 dark:bg-zinc-950/40 opacity-70'
-                          }`}
+                          className={`transition-opacity ${item.active ? '' : 'opacity-60'}`}
                         >
                           {/* Row Header */}
-                          <div className="flex items-center justify-between gap-2 p-3.5">
+                          <div className="flex items-center justify-between gap-2 py-3">
                             <button
                               type="button"
                               onClick={() => setExpandedLinkId(isExpanded ? null : item.id)}
-                              className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                              className="flex items-center gap-3 min-w-0 flex-1 text-left bg-transparent cursor-pointer"
                             >
                               <span className="text-[11px] font-mono font-bold text-gray-400 tabular-nums w-5 shrink-0">
                                 {num}
                               </span>
-                              <span className="w-8 h-8 rounded-lg bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 flex items-center justify-center shrink-0">
+                              <span className="text-gray-500 dark:text-zinc-400 flex items-center justify-center shrink-0">
                                 {renderBioLinkIcon(item.icon, 'w-4 h-4')}
                               </span>
                               <div className="min-w-0 flex-1">
@@ -1102,20 +1430,21 @@ export function LinkBioBuilderView({
 
             {/* TAB 2: CARDS DE VÍDEO & IMAGEM */}
             {activeEditorTab === 'cards' && (
-              <div className="space-y-5">
-                {/* Editorial Quote / Tagline above Cards */}
-                <div className="p-3.5 rounded-2xl border border-gray-200 dark:border-zinc-800 bg-gray-50/60 dark:bg-zinc-950/30">
-                  <label className="block text-[11px] font-bold text-gray-700 dark:text-zinc-200 mb-1">
-                    Frase de Destaque acima dos Cards (Opcional)
-                  </label>
+              <div className="space-y-4">
+                <AccordionSection
+                  title="Frase de Destaque"
+                  summary={bio.tagline ? bio.tagline : 'Opcional • Exibida acima dos cards'}
+                  isOpen={Boolean(openSections['cards_tagline'])}
+                  onToggle={() => toggleSection('cards_tagline')}
+                >
                   <input
                     type="text"
                     value={bio.tagline || ''}
                     onChange={(e) => updateBio({ tagline: e.target.value })}
                     placeholder="Ex: Mais do que assistir. Sentir novamente."
-                    className="w-full px-3 py-2 rounded-xl bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                    className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
                   />
-                </div>
+                </AccordionSection>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
@@ -1123,14 +1452,14 @@ export function LinkBioBuilderView({
                       Cards de Vídeo e Imagem ({(bio.cards || []).length})
                     </h2>
                     <p className="text-xs text-gray-500 dark:text-zinc-400">
-                      Adicione filmes do YouTube/Vimeo, vídeos MP4 ou banners com fotos.
+                      Clique em um card para expandir e editar.
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-4">
                     <button
                       type="button"
                       onClick={() => handleAddCard('video')}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold transition-all active:scale-95 cursor-pointer shrink-0"
+                      className="inline-flex items-center gap-1 py-1 text-[#D05634] hover:underline bg-transparent text-xs font-bold transition-colors cursor-pointer shrink-0"
                     >
                       <Video className="w-3.5 h-3.5" />
                       + Vídeo
@@ -1138,7 +1467,7 @@ export function LinkBioBuilderView({
                     <button
                       type="button"
                       onClick={() => handleAddCard('image')}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-gray-50 text-gray-800 dark:text-zinc-100 text-xs font-bold transition-all active:scale-95 cursor-pointer shrink-0"
+                      className="inline-flex items-center gap-1 py-1 text-gray-700 dark:text-zinc-200 hover:text-[#D05634] bg-transparent text-xs font-bold transition-colors cursor-pointer shrink-0"
                     >
                       <ImageIcon className="w-3.5 h-3.5" />
                       + Imagem
@@ -1155,25 +1484,25 @@ export function LinkBioBuilderView({
                     <p className="text-xs text-gray-500 mt-1 mb-4">
                       Mostre trailers do YouTube/Vimeo, vídeos diretos ou banners fotográficos clicáveis no seu Link na Bio.
                     </p>
-                    <div className="flex flex-wrap items-center justify-center gap-2">
+                    <div className="flex flex-wrap items-center justify-center gap-5">
                       <button
                         type="button"
                         onClick={() => handleAddCard('video')}
-                        className="px-4 py-2 rounded-xl bg-[#FFF0EB] text-[#D05634] text-xs font-bold hover:bg-[#ffe3d9] transition-colors cursor-pointer"
+                        className="text-[#D05634] text-xs font-bold hover:underline bg-transparent cursor-pointer"
                       >
                         + Adicionar Card de Vídeo
                       </button>
                       <button
                         type="button"
                         onClick={() => handleAddCard('image')}
-                        className="px-4 py-2 rounded-xl border border-gray-200 dark:border-zinc-700 text-gray-700 dark:text-zinc-200 text-xs font-bold hover:bg-gray-50 transition-colors cursor-pointer"
+                        className="text-gray-700 dark:text-zinc-200 text-xs font-bold hover:text-[#D05634] bg-transparent cursor-pointer"
                       >
                         + Adicionar Card de Imagem
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="divide-y divide-gray-100 dark:divide-zinc-800">
                     {(bio.cards || []).map((card, idx) => {
                       const isExpanded = expandedCardId === card.id;
                       const isUploading = uploadingCardId === card.id;
@@ -1181,20 +1510,16 @@ export function LinkBioBuilderView({
                       return (
                         <div
                           key={card.id}
-                          className={`rounded-2xl border transition-all ${
-                            card.active
-                              ? 'border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900'
-                              : 'border-gray-100 dark:border-zinc-800 bg-gray-50/70 dark:bg-zinc-950/40 opacity-70'
-                          }`}
+                          className={`transition-opacity ${card.active ? '' : 'opacity-60'}`}
                         >
                           {/* Row Header */}
-                          <div className="flex items-center justify-between gap-2 p-3.5">
+                          <div className="flex items-center justify-between gap-2 py-3">
                             <button
                               type="button"
                               onClick={() => setExpandedCardId(isExpanded ? null : card.id)}
-                              className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer"
+                              className="flex items-center gap-3 min-w-0 flex-1 text-left bg-transparent cursor-pointer"
                             >
-                              <span className="w-10 h-8 rounded-lg bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 flex items-center justify-center shrink-0 overflow-hidden">
+                              <span className="w-10 h-8 rounded-md bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 flex items-center justify-center shrink-0 overflow-hidden">
                                 {card.kind === 'image' && card.mediaUrl ? (
                                   <img
                                     src={card.mediaUrl}
@@ -1239,7 +1564,7 @@ export function LinkBioBuilderView({
                                 type="button"
                                 onClick={() => handleMoveCard(idx, -1)}
                                 disabled={idx === 0}
-                                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 disabled:opacity-30 cursor-pointer"
+                                className="p-1.5 text-gray-400 hover:text-gray-700 disabled:opacity-30 bg-transparent cursor-pointer"
                                 title="Mover para cima"
                               >
                                 <ArrowUp className="w-3.5 h-3.5" />
@@ -1248,7 +1573,7 @@ export function LinkBioBuilderView({
                                 type="button"
                                 onClick={() => handleMoveCard(idx, 1)}
                                 disabled={idx === (bio.cards || []).length - 1}
-                                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 disabled:opacity-30 cursor-pointer"
+                                className="p-1.5 text-gray-400 hover:text-gray-700 disabled:opacity-30 bg-transparent cursor-pointer"
                                 title="Mover para baixo"
                               >
                                 <ArrowDown className="w-3.5 h-3.5" />
@@ -1256,10 +1581,10 @@ export function LinkBioBuilderView({
                               <button
                                 type="button"
                                 onClick={() => handleUpdateCard(card.id, { active: !card.active })}
-                                className={`p-1.5 rounded-lg cursor-pointer transition-colors ${
+                                className={`p-1.5 bg-transparent cursor-pointer transition-colors ${
                                   card.active
-                                    ? 'text-emerald-600 hover:bg-emerald-50'
-                                    : 'text-gray-400 hover:bg-gray-100'
+                                    ? 'text-emerald-600'
+                                    : 'text-gray-400'
                                 }`}
                                 title={card.active ? 'Ocultar card' : 'Ativar card'}
                               >
@@ -1268,7 +1593,7 @@ export function LinkBioBuilderView({
                               <button
                                 type="button"
                                 onClick={() => handleDeleteCard(card.id)}
-                                className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                                className="p-1.5 text-gray-400 hover:text-red-600 bg-transparent cursor-pointer"
                                 title="Remover card"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -1278,20 +1603,20 @@ export function LinkBioBuilderView({
 
                           {/* Expanded Card Editor */}
                           {isExpanded && (
-                            <div className="px-4 pb-4 pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-3.5">
+                            <div className="pb-4 pt-2 space-y-3.5">
                               <div className="grid grid-cols-2 gap-3">
                                 <div>
-                                  <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                  <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
                                     Tipo de Mídia
                                   </label>
-                                  <div className="grid grid-cols-2 gap-1.5">
+                                  <div className="flex items-center gap-4">
                                     <button
                                       type="button"
                                       onClick={() => handleUpdateCard(card.id, { kind: 'video' })}
-                                      className={`flex items-center justify-center gap-1 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                                      className={`inline-flex items-center gap-1 py-1 border-b-2 text-xs font-semibold bg-transparent cursor-pointer ${
                                         card.kind === 'video'
-                                          ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                                          : 'border-gray-200 dark:border-zinc-700 text-gray-600'
+                                          ? 'border-[#D05634] text-[#D05634]'
+                                          : 'border-transparent text-gray-500 hover:text-gray-900'
                                       }`}
                                     >
                                       <Video className="w-3.5 h-3.5" /> Vídeo
@@ -1299,10 +1624,10 @@ export function LinkBioBuilderView({
                                     <button
                                       type="button"
                                       onClick={() => handleUpdateCard(card.id, { kind: 'image' })}
-                                      className={`flex items-center justify-center gap-1 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
+                                      className={`inline-flex items-center gap-1 py-1 border-b-2 text-xs font-semibold bg-transparent cursor-pointer ${
                                         card.kind === 'image'
-                                          ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                                          : 'border-gray-200 dark:border-zinc-700 text-gray-600'
+                                          ? 'border-[#D05634] text-[#D05634]'
+                                          : 'border-transparent text-gray-500 hover:text-gray-900'
                                       }`}
                                     >
                                       <ImageIcon className="w-3.5 h-3.5" /> Imagem
@@ -1353,8 +1678,8 @@ export function LinkBioBuilderView({
                                     )}
                                   </div>
 
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FFF0EB] text-[#D05634] hover:bg-[#ffe3d9] text-xs font-bold transition-colors cursor-pointer">
+                                  <div className="flex flex-wrap items-center gap-5">
+                                    <label className="inline-flex items-center gap-1.5 py-1 text-[#D05634] hover:underline text-xs font-bold bg-transparent cursor-pointer">
                                       {isUploading ? (
                                         <>
                                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1380,7 +1705,7 @@ export function LinkBioBuilderView({
                                     </label>
 
                                     {!embed && (
-                                      <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-gray-200 dark:border-zinc-700 text-xs font-semibold text-gray-700 dark:text-zinc-200 hover:bg-gray-50 cursor-pointer">
+                                      <label className="inline-flex items-center gap-1.5 py-1 text-xs font-semibold text-gray-600 dark:text-zinc-300 hover:text-[#D05634] bg-transparent cursor-pointer">
                                         <ImageIcon className="w-3.5 h-3.5" />
                                         <span>
                                           {card.thumbnailUrl ? 'Trocar Capa' : 'Enviar Capa (Opcional)'}
@@ -1406,17 +1731,17 @@ export function LinkBioBuilderView({
                                     <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
                                       Imagem do Card (Upload ou URL)
                                     </label>
-                                    <div className="flex items-center gap-2">
+                                    <div className="flex items-center gap-3">
                                       <input
                                         type="text"
                                         value={card.mediaUrl}
                                         onChange={(e) =>
                                           handleUpdateCard(card.id, { mediaUrl: e.target.value })
                                         }
-                                        placeholder="https://... ou envie abaixo"
+                                        placeholder="https://... ou envie ao lado"
                                         className="flex-1 px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
                                       />
-                                      <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FFF0EB] text-[#D05634] hover:bg-[#ffe3d9] text-xs font-bold transition-colors cursor-pointer shrink-0">
+                                      <label className="inline-flex items-center gap-1.5 py-1 text-[#D05634] hover:underline text-xs font-bold bg-transparent cursor-pointer shrink-0">
                                         {isUploading ? (
                                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                         ) : (
@@ -1495,14 +1820,15 @@ export function LinkBioBuilderView({
               </div>
             )}
 
-            {/* TAB 2: PERFIL & REDES */}
+            {/* TAB 3: PERFIL & REDES (All accordions collapsed on entry) */}
             {activeEditorTab === 'perfil' && (
-              <div className="space-y-6">
-                {/* Avatar Upload */}
-                <div>
-                  <h2 className="text-sm font-bold text-gray-900 dark:text-white mb-3">
-                    Foto de Perfil / Logotipo
-                  </h2>
+              <div className="divide-y divide-gray-100 dark:divide-zinc-800">
+                <AccordionSection
+                  title="Foto de Perfil / Logotipo"
+                  summary={bio.avatarUrl ? 'Foto configurada' : 'Enviar foto ou logotipo'}
+                  isOpen={Boolean(openSections['perfil_avatar'])}
+                  onToggle={() => toggleSection('perfil_avatar')}
+                >
                   <div className="flex items-center gap-4">
                     <div className="w-20 h-20 rounded-full overflow-hidden border border-gray-200 dark:border-zinc-700 bg-gray-100 dark:bg-zinc-800 shrink-0 flex items-center justify-center">
                       {bio.avatarUrl ? (
@@ -1517,8 +1843,8 @@ export function LinkBioBuilderView({
                         <UserIcon className="w-7 h-7 text-gray-400" />
                       )}
                     </div>
-                    <div className="space-y-2 flex-1">
-                      <div className="flex flex-wrap gap-2">
+                    <div className="space-y-2.5 flex-1">
+                      <div className="flex flex-wrap items-center gap-4">
                         <input
                           ref={avatarInputRef}
                           type="file"
@@ -1530,7 +1856,7 @@ export function LinkBioBuilderView({
                           type="button"
                           onClick={() => avatarInputRef.current?.click()}
                           disabled={uploadingField === 'avatar'}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FFF0EB] text-[#D05634] hover:bg-[#ffe3d9] text-xs font-bold transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1.5 py-1 text-[#D05634] hover:underline bg-transparent text-xs font-bold transition-colors cursor-pointer"
                         >
                           {uploadingField === 'avatar' ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1542,8 +1868,11 @@ export function LinkBioBuilderView({
                         {bio.avatarUrl && (
                           <button
                             type="button"
-                            onClick={() => updateBio({ avatarUrl: '' })}
-                            className="px-3 py-2 rounded-xl border border-gray-200 dark:border-zinc-700 text-xs font-semibold text-gray-500 hover:text-red-600 cursor-pointer"
+                            onClick={() => {
+                              deleteTransientUrlsIfUnused([bio.avatarUrl]);
+                              updateBio({ avatarUrl: '' });
+                            }}
+                            className="py-1 text-xs font-semibold text-gray-500 hover:text-red-600 bg-transparent cursor-pointer"
                           >
                             Remover
                           </button>
@@ -1572,202 +1901,246 @@ export function LinkBioBuilderView({
                       </div>
                     </div>
                   </div>
-                </div>
+                </AccordionSection>
 
-                {/* Profile Texts */}
-                <div className="space-y-3.5 pt-2 border-t border-gray-100 dark:border-zinc-800">
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
-                      Especialidade / Subtítulo Superior (Eyebrow)
-                    </label>
-                    <input
-                      type="text"
-                      value={bio.eyebrow || ''}
-                      onChange={(e) => updateBio({ eyebrow: e.target.value })}
-                      placeholder="Ex: WEDDING • DIREÇÃO EDITORIAL"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
-                      Nome da Empresa / Fotógrafo
-                    </label>
-                    <input
-                      type="text"
-                      value={bio.displayName}
-                      onChange={(e) => updateBio({ displayName: e.target.value })}
-                      placeholder="Ex: ATELIER LUMINA FOTOGRAFIA"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
-                      Descrição / Bio Curta
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={bio.bioText}
-                      onChange={(e) => updateBio({ bioText: e.target.value })}
-                      placeholder="Conte em poucas palavras o que sua marca oferece..."
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634] resize-none"
-                    />
-                  </div>
-                </div>
-
-                {/* Cover Banner Optional */}
-                <div className="pt-2 border-t border-gray-100 dark:border-zinc-800">
-                  <div className="flex items-center justify-between mb-2">
+                <AccordionSection
+                  title="Textos & Apresentação"
+                  summary={bio.displayName || 'Nome, especialidade e bio'}
+                  isOpen={Boolean(openSections['perfil_texts'])}
+                  onToggle={() => toggleSection('perfil_texts')}
+                >
+                  <div className="space-y-3.5">
                     <div>
-                      <span className="text-xs font-bold text-gray-900 dark:text-white">
-                        Capa Superior (Opcional)
-                      </span>
-                      <p className="text-[11px] text-gray-500">
-                        Adiciona uma faixa fotográfica suave no topo da página.
-                      </p>
+                      <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                        Especialidade / Subtítulo Superior (Eyebrow)
+                      </label>
+                      <input
+                        type="text"
+                        value={bio.eyebrow || ''}
+                        onChange={(e) => updateBio({ eyebrow: e.target.value })}
+                        placeholder="Ex: WEDDING • DIREÇÃO EDITORIAL"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                      />
                     </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                        Nome da Empresa / Fotógrafo
+                      </label>
+                      <input
+                        type="text"
+                        value={bio.displayName}
+                        onChange={(e) => updateBio({ displayName: e.target.value })}
+                        placeholder="Ex: ATELIER LUMINA FOTOGRAFIA"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                        Descrição / Bio Curta
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={bio.bioText}
+                        onChange={(e) => updateBio({ bioText: e.target.value })}
+                        placeholder="Conte em poucas palavras o que sua marca oferece..."
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634] resize-none"
+                      />
+                    </div>
+                  </div>
+                </AccordionSection>
+
+                <AccordionSection
+                  title="Capa Superior (Foto ou Vídeo + Posição)"
+                  summary={
+                    bio.coverBannerUrl
+                      ? isVideoUrl(bio.coverBannerUrl)
+                        ? 'Vídeo configurado na capa'
+                        : 'Imagem configurada na capa'
+                      : 'Opcional • Tela cheia no desktop'
+                  }
+                  isOpen={Boolean(openSections['perfil_cover'])}
+                  onToggle={() => toggleSection('perfil_cover')}
+                >
+                  <div className="space-y-3">
                     <input
                       ref={coverInputRef}
                       type="file"
-                      accept="image/*"
+                      accept="image/*,video/*,.mp4,.mov,.webm,.m4v"
                       className="hidden"
-                      onChange={(e) => handleUploadImage(e.target.files?.[0], 'cover')}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        handleUploadImage(f, 'cover');
+                      }}
                     />
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => coverInputRef.current?.click()}
-                        disabled={uploadingField === 'cover'}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-zinc-700 text-xs font-semibold text-gray-700 dark:text-zinc-200 hover:bg-gray-50 cursor-pointer"
-                      >
-                        {uploadingField === 'cover' ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <ImageIcon className="w-3.5 h-3.5" />
-                        )}
-                        {bio.coverBannerUrl ? 'Trocar' : 'Enviar'}
-                      </button>
-                      {bio.coverBannerUrl && (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-[11px] text-gray-500">
+                        Envie foto ou vídeo MP4/MOV para o topo em tela cheia.
+                      </span>
+                      <div className="flex items-center gap-4">
                         <button
                           type="button"
-                          onClick={() => updateBio({ coverBannerUrl: '' })}
-                          className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 cursor-pointer"
+                          onClick={() => coverInputRef.current?.click()}
+                          disabled={uploadingField === 'cover'}
+                          className="inline-flex items-center gap-1.5 py-1 text-xs font-bold text-[#D05634] hover:underline bg-transparent cursor-pointer"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          {uploadingField === 'cover' ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>{fieldUploadProgress}%</span>
+                            </>
+                          ) : (
+                            <>
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>{bio.coverBannerUrl ? 'Trocar Capa' : 'Enviar Foto ou Vídeo'}</span>
+                            </>
+                          )}
                         </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Social Links */}
-                <div className="pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="text-sm font-bold text-gray-900 dark:text-white">
-                        Ícones de Redes Sociais
-                      </h3>
-                      <p className="text-[11px] text-gray-500">
-                        Exibidos abaixo da lista principal de botões.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleAddSocial}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-gray-100 dark:bg-zinc-800 hover:bg-gray-200 text-gray-800 dark:text-zinc-200 text-xs font-bold cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Rede
-                    </button>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    {bio.socials.map((soc) => {
-                      const meta = SOCIAL_PLATFORM_OPTIONS.find((p) => p.value === soc.platform);
-                      return (
-                        <div
-                          key={soc.id}
-                          className="flex items-center gap-2 p-2.5 rounded-xl border border-gray-200 dark:border-zinc-800 bg-gray-50/50 dark:bg-zinc-950/30"
-                        >
-                          <span className="text-gray-500 shrink-0 pl-1">
-                            {renderBioSocialIcon(soc.platform, 'w-4 h-4')}
-                          </span>
-                          <select
-                            value={soc.platform}
-                            onChange={(e) =>
-                              handleUpdateSocial(soc.id, {
-                                platform: e.target.value as BioSocialPlatform
-                              })
-                            }
-                            className="bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-gray-700 dark:text-zinc-200 outline-none shrink-0"
-                          >
-                            {SOCIAL_PLATFORM_OPTIONS.map((p) => (
-                              <option key={p.value} value={p.value}>
-                                {p.label}
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            type="text"
-                            value={soc.url}
-                            onChange={(e) => handleUpdateSocial(soc.id, { url: e.target.value })}
-                            placeholder={meta?.placeholder || 'https://...'}
-                            className="flex-1 min-w-0 bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 rounded-lg px-2.5 py-1.5 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
-                          />
+                        {bio.coverBannerUrl && (
                           <button
                             type="button"
-                            onClick={() => handleDeleteSocial(soc.id)}
-                            className="p-1.5 text-gray-400 hover:text-red-600 cursor-pointer shrink-0"
+                            onClick={() => {
+                              deleteTransientUrlsIfUnused([bio.coverBannerUrl]);
+                              updateBio({ coverBannerUrl: '' });
+                            }}
+                            className="py-1 text-xs font-semibold text-gray-400 hover:text-red-600 bg-transparent cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            Remover
                           </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
+                        )}
+                      </div>
+                    </div>
 
-                {/* Footer credit */}
-                <div className="pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-gray-800 dark:text-zinc-200">
-                      Selo de Rodapé Discreto
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => updateBio({ showFooterCredit: !bio.showFooterCredit })}
-                      className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer ${
-                        bio.showFooterCredit ? 'bg-[#D05634]' : 'bg-gray-300 dark:bg-zinc-700'
-                      }`}
-                    >
-                      <span
-                        className={`block w-4 h-4 rounded-full bg-white transition-transform ${
-                          bio.showFooterCredit ? 'translate-x-5' : 'translate-x-0'
-                        }`}
+                    {bio.coverBannerUrl && (
+                      <FocalPositionControl
+                        label="Posição da Capa Superior"
+                        mediaUrl={bio.coverBannerUrl}
+                        isVideo={isVideoUrl(bio.coverBannerUrl)}
+                        posX={typeof bio.coverPositionX === 'number' ? bio.coverPositionX : 50}
+                        posY={typeof bio.coverPositionY === 'number' ? bio.coverPositionY : 50}
+                        onChange={(x, y) => updateBio({ coverPositionX: x, coverPositionY: y })}
                       />
-                    </button>
+                    )}
                   </div>
-                  {bio.showFooterCredit && (
-                    <input
-                      type="text"
-                      value={bio.footerCreditText || ''}
-                      onChange={(e) => updateBio({ footerCreditText: e.target.value })}
-                      placeholder="Criado com Frame+"
-                      className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
-                    />
-                  )}
-                </div>
+                </AccordionSection>
+
+                <AccordionSection
+                  title={`Redes Sociais (${bio.socials.length})`}
+                  summary="Ícones exibidos abaixo da bio ou dos links"
+                  isOpen={Boolean(openSections['perfil_socials'])}
+                  onToggle={() => toggleSection('perfil_socials')}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-gray-500">
+                        Configure seus canais oficiais.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleAddSocial}
+                        className="inline-flex items-center gap-1 py-1 text-[#D05634] hover:underline bg-transparent text-xs font-bold cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Adicionar Rede
+                      </button>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      {bio.socials.map((soc) => {
+                        const meta = SOCIAL_PLATFORM_OPTIONS.find((p) => p.value === soc.platform);
+                        return (
+                          <div
+                            key={soc.id}
+                            className="flex items-center gap-2 py-1.5 border-b border-gray-100 dark:border-zinc-800 last:border-b-0"
+                          >
+                            <span className="text-gray-500 shrink-0">
+                              {renderBioSocialIcon(soc.platform, 'w-4 h-4')}
+                            </span>
+                            <select
+                              value={soc.platform}
+                              onChange={(e) =>
+                                handleUpdateSocial(soc.id, {
+                                  platform: e.target.value as BioSocialPlatform
+                                })
+                              }
+                              className="bg-transparent border-b border-gray-200 dark:border-zinc-700 px-1 py-1 text-[11px] font-semibold text-gray-700 dark:text-zinc-200 outline-none shrink-0"
+                            >
+                              {SOCIAL_PLATFORM_OPTIONS.map((p) => (
+                                <option key={p.value} value={p.value}>
+                                  {p.label}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              value={soc.url}
+                              onChange={(e) => handleUpdateSocial(soc.id, { url: e.target.value })}
+                              placeholder={meta?.placeholder || 'https://...'}
+                              className="flex-1 min-w-0 bg-transparent border-b border-gray-200 dark:border-zinc-700 px-1.5 py-1 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSocial(soc.id)}
+                              className="p-1 text-gray-400 hover:text-red-600 bg-transparent cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </AccordionSection>
+
+                <AccordionSection
+                  title="Selo de Rodapé"
+                  summary={bio.showFooterCredit ? bio.footerCreditText || 'Ativo' : 'Oculto'}
+                  isOpen={Boolean(openSections['perfil_footer'])}
+                  onToggle={() => toggleSection('perfil_footer')}
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-gray-800 dark:text-zinc-200">
+                        Exibir Selo de Rodapé Discreto
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => updateBio({ showFooterCredit: !bio.showFooterCredit })}
+                        className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer ${
+                          bio.showFooterCredit ? 'bg-[#D05634]' : 'bg-gray-300 dark:bg-zinc-700'
+                        }`}
+                      >
+                        <span
+                          className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                            bio.showFooterCredit ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                    {bio.showFooterCredit && (
+                      <input
+                        type="text"
+                        value={bio.footerCreditText || ''}
+                        onChange={(e) => updateBio({ footerCreditText: e.target.value })}
+                        placeholder="Criado com Frame+"
+                        className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                      />
+                    )}
+                  </div>
+                </AccordionSection>
               </div>
             )}
 
-            {/* TAB 3: APARÊNCIA & TEMA */}
+            {/* TAB 4: APARÊNCIA & TEMA (Text-only menus, zero button backgrounds, all collapsed on entry) */}
             {activeEditorTab === 'aparencia' && (
-              <div className="space-y-6">
-                {/* Theme Presets */}
-                <div>
-                  <h2 className="text-sm font-bold text-gray-900 dark:text-white mb-2.5 flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4 text-[#D05634]" />
-                    Temas Prontos
-                  </h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="divide-y divide-gray-100 dark:divide-zinc-800">
+                {/* 1. Theme Presets */}
+                <AccordionSection
+                  title="Temas Prontos"
+                  summary={BIO_THEME_PRESETS.find((p) => p.id === bio.themePreset)?.name || 'Personalizado'}
+                  isOpen={Boolean(openSections['ap_themes'])}
+                  onToggle={() => toggleSection('ap_themes')}
+                >
+                  <div className="divide-y divide-gray-100 dark:divide-zinc-800">
                     {BIO_THEME_PRESETS.map((preset) => {
                       const selected = bio.themePreset === preset.id;
                       return (
@@ -1775,283 +2148,552 @@ export function LinkBioBuilderView({
                           key={preset.id}
                           type="button"
                           onClick={() => handleApplyPreset(preset.id)}
-                          className={`p-3 rounded-2xl border text-left transition-all cursor-pointer ${
-                            selected
-                              ? 'border-[#D05634] bg-[#FFF0EB]/50 dark:bg-[#D05634]/10 ring-1 ring-[#D05634]/30'
-                              : 'border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-zinc-700'
-                          }`}
+                          className="w-full flex items-center justify-between gap-3 py-2.5 text-left bg-transparent transition-colors cursor-pointer group"
                         >
-                          <div className="flex items-center justify-between mb-2">
+                          <div className="min-w-0">
+                            <p
+                              className={`text-xs font-bold transition-colors ${
+                                selected
+                                  ? 'text-[#D05634]'
+                                  : 'text-gray-900 dark:text-white group-hover:text-[#D05634]'
+                              }`}
+                            >
+                              {preset.name}
+                            </p>
+                            <p className="text-[11px] text-gray-500 dark:text-zinc-400 leading-snug truncate">
+                              {preset.subtitle}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
                             <div className="flex items-center gap-1">
                               <span
-                                className="w-4 h-4 rounded-full border border-black/10"
+                                className="w-3 h-3 rounded-full border border-black/15"
                                 style={{ backgroundColor: preset.bgColor }}
                               />
                               <span
-                                className="w-4 h-4 rounded-full border border-black/10"
+                                className="w-3 h-3 rounded-full border border-black/15"
                                 style={{ backgroundColor: preset.textColor }}
                               />
                               <span
-                                className="w-4 h-4 rounded-full border border-black/10"
+                                className="w-3 h-3 rounded-full border border-black/15"
                                 style={{ backgroundColor: preset.accentColor }}
                               />
                             </div>
-                            {selected && (
-                              <span className="text-[10px] font-bold text-[#D05634] uppercase">
-                                Ativo
-                              </span>
-                            )}
+                            {selected && <Check className="w-3.5 h-3.5 text-[#D05634]" />}
                           </div>
-                          <p className="text-xs font-bold text-gray-900 dark:text-white">
-                            {preset.name}
-                          </p>
-                          <p className="text-[11px] text-gray-500 dark:text-zinc-400 mt-0.5 leading-snug">
-                            {preset.subtitle}
-                          </p>
                         </button>
                       );
                     })}
                   </div>
-                </div>
+                </AccordionSection>
 
-                {/* Layout & Button Style */}
-                <div className="space-y-3.5 pt-3 border-t border-gray-100 dark:border-zinc-800">
-                  {/* Header Layout + Social Position */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* 2. Header & Cover Media + Position */}
+                <AccordionSection
+                  title="Cabeçalho & Capa Superior"
+                  summary={
+                    (bio.headerLayout || 'classic') === 'curved-cover'
+                      ? 'Capa Curva'
+                      : 'Clássico'
+                  }
+                  isOpen={Boolean(openSections['ap_header'])}
+                  onToggle={() => toggleSection('ap_header')}
+                >
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <span className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
+                          Formato do Cabeçalho
+                        </span>
+                        <div className="flex items-center gap-4">
+                          {(
+                            [
+                              { id: 'classic', label: 'Clássico' },
+                              { id: 'curved-cover', label: 'Capa Curva' }
+                            ] as { id: BioHeaderLayout; label: string }[]
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => updateBio({ headerLayout: opt.id })}
+                              className={`inline-flex items-center gap-1 py-1 border-b-2 text-xs font-semibold bg-transparent cursor-pointer transition-colors ${
+                                (bio.headerLayout || 'classic') === opt.id
+                                  ? 'border-[#D05634] text-[#D05634]'
+                                  : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-900'
+                              }`}
+                            >
+                              <LayoutTemplate className="w-3.5 h-3.5" /> {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div>
+                        <span className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
+                          Posição das Redes Sociais
+                        </span>
+                        <div className="flex items-center gap-4">
+                          <button
+                            type="button"
+                            onClick={() => updateBio({ socialsPosition: 'top' })}
+                            className={`py-1 border-b-2 text-xs font-semibold bg-transparent cursor-pointer transition-colors ${
+                              (bio.socialsPosition ||
+                                (bio.headerLayout === 'curved-cover' ? 'top' : 'bottom')) === 'top'
+                                ? 'border-[#D05634] text-[#D05634]'
+                                : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-900'
+                            }`}
+                          >
+                            Abaixo da Bio
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateBio({ socialsPosition: 'bottom' })}
+                            className={`py-1 border-b-2 text-xs font-semibold bg-transparent cursor-pointer transition-colors ${
+                              (bio.socialsPosition ||
+                                (bio.headerLayout === 'curved-cover' ? 'top' : 'bottom')) === 'bottom'
+                                ? 'border-[#D05634] text-[#D05634]'
+                                : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-900'
+                            }`}
+                          >
+                            Abaixo dos Links
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-bold text-gray-900 dark:text-white">
+                            Mídia da Capa Superior (Foto ou Vídeo)
+                          </p>
+                          <p className="text-[11px] text-gray-500">
+                            {bio.coverBannerUrl
+                              ? isVideoUrl(bio.coverBannerUrl)
+                                ? 'Vídeo na capa em tela cheia'
+                                : 'Imagem na capa em tela cheia'
+                              : 'Envie foto ou vídeo MP4/MOV para o topo'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-4">
+                          <label className="inline-flex items-center gap-1.5 py-1 text-[#D05634] hover:underline text-xs font-bold bg-transparent cursor-pointer shrink-0">
+                            {uploadingField === 'cover' ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                <span>{fieldUploadProgress}%</span>
+                              </>
+                            ) : (
+                              <>
+                                <Upload className="w-3.5 h-3.5" />
+                                <span>{bio.coverBannerUrl ? 'Trocar Capa' : 'Enviar Capa'}</span>
+                              </>
+                            )}
+                            <input
+                              type="file"
+                              accept="image/*,video/*,.mp4,.mov,.webm,.m4v"
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = '';
+                                handleUploadImage(f, 'cover');
+                              }}
+                            />
+                          </label>
+                          {bio.coverBannerUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                deleteTransientUrlsIfUnused([bio.coverBannerUrl]);
+                                updateBio({ coverBannerUrl: '' });
+                              }}
+                              className="py-1 text-xs font-semibold text-gray-400 hover:text-red-600 bg-transparent cursor-pointer"
+                            >
+                              Remover
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {bio.coverBannerUrl && (
+                        <FocalPositionControl
+                          label="Posição da Capa Superior"
+                          mediaUrl={bio.coverBannerUrl}
+                          isVideo={isVideoUrl(bio.coverBannerUrl)}
+                          posX={typeof bio.coverPositionX === 'number' ? bio.coverPositionX : 50}
+                          posY={typeof bio.coverPositionY === 'number' ? bio.coverPositionY : 50}
+                          onChange={(x, y) => updateBio({ coverPositionX: x, coverPositionY: y })}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </AccordionSection>
+
+                {/* 3. Full-bleed Background Photo or Video + Autoplay, Sound & Position */}
+                <AccordionSection
+                  title="Fundo da Página (Foto ou Vídeo + Posição)"
+                  summary={
+                    bio.bgVideoUrl
+                      ? 'Vídeo de fundo em tela cheia'
+                      : bio.bgImageUrl
+                        ? 'Imagem de fundo em tela cheia'
+                        : 'Cor sólida padrão'
+                  }
+                  isOpen={Boolean(openSections['ap_background'])}
+                  onToggle={() => toggleSection('ap_background')}
+                >
+                  <div className="space-y-4">
+                    <input
+                      ref={bgInputRef}
+                      type="file"
+                      accept="image/*,video/*,.mp4,.mov,.webm,.m4v"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        handleUploadImage(f, 'bg');
+                      }}
+                    />
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-bold text-gray-800 dark:text-zinc-200 block">
+                          Mídia de Fundo em Tela Inteira
+                        </span>
+                        <span className="text-[11px] text-gray-500">
+                          Aceita imagem ou vídeo (MP4, MOV, WebM) enviado direto para o Cloudflare.
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-4">
+                        <button
+                          type="button"
+                          onClick={() => bgInputRef.current?.click()}
+                          disabled={uploadingField === 'bg'}
+                          className="inline-flex items-center gap-1.5 py-1 text-[#D05634] hover:underline bg-transparent text-xs font-bold cursor-pointer"
+                        >
+                          {uploadingField === 'bg' ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>Enviando {fieldUploadProgress}%</span>
+                            </>
+                          ) : (
+                            <>
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>
+                                {bio.bgVideoUrl || bio.bgImageUrl
+                                  ? 'Enviar Foto ou Vídeo'
+                                  : 'Enviar Foto ou Vídeo'}
+                              </span>
+                            </>
+                          )}
+                        </button>
+
+                        {bio.bgVideoUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              deleteTransientUrlsIfUnused([bio.bgVideoUrl]);
+                              updateBio({ bgVideoUrl: '' });
+                            }}
+                            className="py-1 text-xs font-semibold text-gray-400 hover:text-red-600 bg-transparent cursor-pointer"
+                          >
+                            Remover vídeo
+                          </button>
+                        )}
+
+                        {bio.bgImageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              deleteTransientUrlsIfUnused([bio.bgImageUrl]);
+                              updateBio({ bgImageUrl: '' });
+                            }}
+                            className="py-1 text-xs font-semibold text-gray-400 hover:text-red-600 bg-transparent cursor-pointer"
+                          >
+                            Remover imagem
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Video Background Playback & Audio Options */}
+                    {(bio.bgVideoUrl || isVideoUrl(bio.bgImageUrl) || isVideoUrl(bio.coverBannerUrl)) && (
+                      <div className="space-y-3 pt-2 border-t border-gray-100 dark:border-zinc-800">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <span className="text-xs font-bold text-gray-800 dark:text-zinc-200 block">
+                              Autoplay automático do vídeo
+                            </span>
+                            <span className="text-[11px] text-gray-500">
+                              Reproduz automaticamente em loop contínuo ao abrir a página.
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateBio({ bgVideoAutoplay: bio.bgVideoAutoplay === false })
+                            }
+                            className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
+                              bio.bgVideoAutoplay !== false
+                                ? 'bg-[#D05634]'
+                                : 'bg-gray-300 dark:bg-zinc-700'
+                            }`}
+                          >
+                            <span
+                              className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                                bio.bgVideoAutoplay !== false ? 'translate-x-5' : 'translate-x-0'
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-start gap-2">
+                            {bio.bgVideoSoundEnabled ? (
+                              <Volume2 className="w-4 h-4 text-[#D05634] mt-0.5 shrink-0" />
+                            ) : (
+                              <VolumeX className="w-4 h-4 text-gray-400 mt-0.5 shrink-0" />
+                            )}
+                            <div>
+                              <span className="text-xs font-bold text-gray-800 dark:text-zinc-200 block">
+                                Volume ligado opcional
+                              </span>
+                              <span className="text-[11px] text-gray-500">
+                                Inicia com áudio ativo quando permitido e exibe botão de som para o visitante ligar/desligar.
+                              </span>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateBio({ bgVideoSoundEnabled: !bio.bgVideoSoundEnabled })
+                            }
+                            className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
+                              bio.bgVideoSoundEnabled
+                                ? 'bg-[#D05634]'
+                                : 'bg-gray-300 dark:bg-zinc-700'
+                            }`}
+                          >
+                            <span
+                              className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                                bio.bgVideoSoundEnabled ? 'translate-x-5' : 'translate-x-0'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Interactive Focal Position Control for Background */}
+                    {(bio.bgVideoUrl || bio.bgImageUrl) && (
+                      <div className="space-y-3 pt-2 border-t border-gray-100 dark:border-zinc-800">
+                        <FocalPositionControl
+                          label="Posição da Mídia de Fundo"
+                          mediaUrl={bio.bgVideoUrl || bio.bgImageUrl || ''}
+                          isVideo={Boolean(bio.bgVideoUrl || isVideoUrl(bio.bgImageUrl))}
+                          posX={typeof bio.bgPositionX === 'number' ? bio.bgPositionX : 50}
+                          posY={typeof bio.bgPositionY === 'number' ? bio.bgPositionY : 50}
+                          onChange={(x, y) => updateBio({ bgPositionX: x, bgPositionY: y })}
+                        />
+
+                        <div>
+                          <div className="flex justify-between text-[11px] text-gray-500 mb-1">
+                            <span>Opacidade da camada de leitura</span>
+                            <span className="font-mono font-bold">
+                              {Math.round((bio.bgImageOverlayOpacity ?? 0.72) * 100)}%
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0.1}
+                            max={0.95}
+                            step={0.02}
+                            value={bio.bgImageOverlayOpacity ?? 0.72}
+                            onChange={(e) =>
+                              updateBio({ bgImageOverlayOpacity: Number(e.target.value) })
+                            }
+                            className="w-full accent-[#D05634]"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </AccordionSection>
+
+                {/* 4. Buttons, Alignment & Effects */}
+                <AccordionSection
+                  title="Botões, Alinhamento & Efeitos"
+                  summary={`${
+                    bio.buttonStyle === 'line'
+                      ? 'Linha Minimalista'
+                      : bio.buttonStyle === 'cinema_soft'
+                        ? 'Cinema Suave'
+                        : bio.buttonStyle === 'minimal_outline'
+                          ? 'Contorno Fino'
+                          : bio.buttonStyle === 'soft_surface'
+                            ? 'Superfície Suave'
+                            : 'Botão Sólido'
+                  } • ${bio.alignment === 'center' ? 'Centro' : 'Esquerda'}`}
+                  isOpen={Boolean(openSections['ap_buttons'])}
+                  onToggle={() => toggleSection('ap_buttons')}
+                >
+                  <div className="space-y-4">
                     <div>
-                      <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
-                        Formato do Cabeçalho
-                      </label>
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <span className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
+                        Estilo dos Botões
+                      </span>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                         {(
                           [
-                            { id: 'classic', label: 'Clássico' },
-                            { id: 'curved-cover', label: 'Capa Curva' }
-                          ] as { id: BioHeaderLayout; label: string }[]
+                            { id: 'line', label: 'Linha Minimalista' },
+                            { id: 'cinema_soft', label: 'Cinema Suave' },
+                            { id: 'minimal_outline', label: 'Contorno Fino' },
+                            { id: 'soft_surface', label: 'Superfície Suave' },
+                            { id: 'solid', label: 'Botão Sólido' }
+                          ] as { id: BioButtonStyle; label: string }[]
                         ).map((opt) => (
                           <button
                             key={opt.id}
                             type="button"
-                            onClick={() => updateBio({ headerLayout: opt.id })}
-                            className={`flex items-center justify-center gap-1 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
-                              (bio.headerLayout || 'classic') === opt.id
-                                ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                                : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300'
+                            onClick={() => updateBio({ buttonStyle: opt.id })}
+                            className={`py-1 border-b-2 text-xs font-semibold bg-transparent transition-colors cursor-pointer ${
+                              bio.buttonStyle === opt.id
+                                ? 'border-[#D05634] text-[#D05634]'
+                                : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-900'
                             }`}
                           >
-                            <LayoutTemplate className="w-3.5 h-3.5" /> {opt.label}
+                            {opt.label}
                           </button>
                         ))}
                       </div>
                     </div>
 
-                    <div>
-                      <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
-                        Posição das Redes Sociais
-                      </label>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => updateBio({ socialsPosition: 'top' })}
-                          className={`py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
-                            (bio.socialsPosition || (bio.headerLayout === 'curved-cover' ? 'top' : 'bottom')) === 'top'
-                              ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                              : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300'
-                          }`}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <span className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
+                          Alinhamento do Topo
+                        </span>
+                        <div className="flex items-center gap-4">
+                          <button
+                            type="button"
+                            onClick={() => updateBio({ alignment: 'left' })}
+                            className={`inline-flex items-center gap-1.5 py-1 border-b-2 text-xs font-semibold bg-transparent cursor-pointer ${
+                              bio.alignment === 'left'
+                                ? 'border-[#D05634] text-[#D05634]'
+                                : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-900'
+                            }`}
+                          >
+                            <AlignLeft className="w-3.5 h-3.5" /> Esquerda
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateBio({ alignment: 'center' })}
+                            className={`inline-flex items-center gap-1.5 py-1 border-b-2 text-xs font-semibold bg-transparent cursor-pointer ${
+                              bio.alignment === 'center'
+                                ? 'border-[#D05634] text-[#D05634]'
+                                : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-900'
+                            }`}
+                          >
+                            <AlignCenter className="w-3.5 h-3.5" /> Centro
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
+                          Efeito na Foto
+                        </label>
+                        <select
+                          value={bio.imageEffect}
+                          onChange={(e) =>
+                            updateBio({ imageEffect: e.target.value as BioImageEffect })
+                          }
+                          className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none"
                         >
-                          Abaixo da Bio
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateBio({ socialsPosition: 'bottom' })}
-                          className={`py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
-                            (bio.socialsPosition || (bio.headerLayout === 'curved-cover' ? 'top' : 'bottom')) === 'bottom'
-                              ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                              : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300'
-                          }`}
-                        >
-                          Abaixo dos Links
-                        </button>
+                          <option value="soft_zoom">Zoom Suave</option>
+                          <option value="bw_to_color">P&amp;B → Colorido</option>
+                          <option value="elevate">Elevação Editorial</option>
+                          <option value="none">Sem Efeito</option>
+                        </select>
                       </div>
                     </div>
-                  </div>
 
-                  {bio.headerLayout === 'curved-cover' && (
-                    <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-[#FFF0EB]/60 dark:bg-[#D05634]/10 border border-[#D05634]/20">
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-gray-900 dark:text-white">
-                          Foto da Capa Curva Superior
-                        </p>
-                        <p className="text-[11px] text-gray-600 dark:text-zinc-400 truncate">
-                          {bio.coverBannerUrl
-                            ? 'Capa configurada • Você pode trocar quando quiser'
-                            : 'Envie uma foto horizontal para o arco curvo do topo'}
-                        </p>
+                    <div className="flex items-center justify-between py-1">
+                      <div>
+                        <span className="text-xs font-bold text-gray-800 dark:text-zinc-200 block">
+                          Numeração Editorial (01, 02, 03...)
+                        </span>
+                        <span className="text-[11px] text-gray-500">
+                          Exibe o índice alinhado à direita de cada botão.
+                        </span>
                       </div>
-                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold cursor-pointer shrink-0">
-                        {uploadingField === 'cover' ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Upload className="w-3.5 h-3.5" />
-                        )}
-                        <span>{bio.coverBannerUrl ? 'Trocar Capa' : 'Enviar Capa'}</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="hidden"
-                          onChange={(e) => handleUploadImage(e.target.files?.[0], 'cover')}
+                      <button
+                        type="button"
+                        onClick={() => updateBio({ showNumbers: !bio.showNumbers })}
+                        className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
+                          bio.showNumbers ? 'bg-[#D05634]' : 'bg-gray-300 dark:bg-zinc-700'
+                        }`}
+                      >
+                        <span
+                          className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                            bio.showNumbers ? 'translate-x-5' : 'translate-x-0'
+                          }`}
                         />
-                      </label>
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
-                      Estilo dos Botões
-                    </label>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {(
-                        [
-                          { id: 'line', label: 'Linha Minimalista' },
-                          { id: 'cinema_soft', label: 'Cinema Suave' },
-                          { id: 'minimal_outline', label: 'Contorno Fino' },
-                          { id: 'soft_surface', label: 'Superfície Suave' },
-                          { id: 'solid', label: 'Botão Sólido' }
-                        ] as { id: BioButtonStyle; label: string }[]
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => updateBio({ buttonStyle: opt.id })}
-                          className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
-                            bio.buttonStyle === opt.id
-                              ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                              : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-300 hover:bg-gray-50'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
+                      </button>
                     </div>
                   </div>
+                </AccordionSection>
 
+                {/* 5. Typography */}
+                <AccordionSection
+                  title="Tipografia"
+                  summary={`${bio.titleFont} / ${bio.bodyFont}`}
+                  isOpen={Boolean(openSections['ap_fonts'])}
+                  onToggle={() => toggleSection('ap_fonts')}
+                >
                   <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
-                        Alinhamento do Topo
-                      </label>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => updateBio({ alignment: 'left' })}
-                          className={`flex items-center justify-center gap-1.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
-                            bio.alignment === 'left'
-                              ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                              : 'border-gray-200 dark:border-zinc-700 text-gray-600'
-                          }`}
-                        >
-                          <AlignLeft className="w-3.5 h-3.5" /> Esquerda
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateBio({ alignment: 'center' })}
-                          className={`flex items-center justify-center gap-1.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer ${
-                            bio.alignment === 'center'
-                              ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                              : 'border-gray-200 dark:border-zinc-700 text-gray-600'
-                          }`}
-                        >
-                          <AlignCenter className="w-3.5 h-3.5" /> Centro
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
-                        Efeito na Foto
+                      <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                        Fonte de Título
                       </label>
                       <select
-                        value={bio.imageEffect}
-                        onChange={(e) =>
-                          updateBio({ imageEffect: e.target.value as BioImageEffect })
-                        }
+                        value={bio.titleFont}
+                        onChange={(e) => updateBio({ titleFont: e.target.value })}
                         className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none"
                       >
-                        <option value="soft_zoom">Zoom Suave</option>
-                        <option value="bw_to_color">P&amp;B → Colorido</option>
-                        <option value="elevate">Elevação Editorial</option>
-                        <option value="none">Sem Efeito</option>
+                        {BIO_FONT_OPTIONS.map((f) => (
+                          <option key={f} value={f}>
+                            {f}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                        Fonte de Texto
+                      </label>
+                      <select
+                        value={bio.bodyFont}
+                        onChange={(e) => updateBio({ bodyFont: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none"
+                      >
+                        {BIO_FONT_OPTIONS.map((f) => (
+                          <option key={f} value={f}>
+                            {f}
+                          </option>
+                        ))}
                       </select>
                     </div>
                   </div>
+                </AccordionSection>
 
-                  <div className="flex items-center justify-between py-1">
-                    <div>
-                      <span className="text-xs font-bold text-gray-800 dark:text-zinc-200 block">
-                        Numeração Editorial (01, 02, 03...)
-                      </span>
-                      <span className="text-[11px] text-gray-500">
-                        Exibe o índice alinhado à direita de cada botão.
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => updateBio({ showNumbers: !bio.showNumbers })}
-                      className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
-                        bio.showNumbers ? 'bg-[#D05634]' : 'bg-gray-300 dark:bg-zinc-700'
-                      }`}
-                    >
-                      <span
-                        className={`block w-4 h-4 rounded-full bg-white transition-transform ${
-                          bio.showNumbers ? 'translate-x-5' : 'translate-x-0'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Typography */}
-                <div className="grid grid-cols-2 gap-3 pt-3 border-t border-gray-100 dark:border-zinc-800">
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
-                      Fonte de Título
-                    </label>
-                    <select
-                      value={bio.titleFont}
-                      onChange={(e) => updateBio({ titleFont: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none"
-                    >
-                      {BIO_FONT_OPTIONS.map((f) => (
-                        <option key={f} value={f}>
-                          {f}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
-                      Fonte de Texto
-                    </label>
-                    <select
-                      value={bio.bodyFont}
-                      onChange={(e) => updateBio({ bodyFont: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none"
-                    >
-                      {BIO_FONT_OPTIONS.map((f) => (
-                        <option key={f} value={f}>
-                          {f}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                {/* Custom Color Palette */}
-                <div className="pt-3 border-t border-gray-100 dark:border-zinc-800">
-                  <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-2.5">
-                    Paleta de Cores Personalizada
-                  </label>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                {/* 6. Custom Color Palette */}
+                <AccordionSection
+                  title="Paleta de Cores"
+                  summary={`${bio.bgColor} • ${bio.textColor} • ${bio.accentColor}`}
+                  isOpen={Boolean(openSections['ap_colors'])}
+                  onToggle={() => toggleSection('ap_colors')}
+                >
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     {(
                       [
                         { key: 'bgColor', label: 'Fundo' },
@@ -2064,13 +2706,13 @@ export function LinkBioBuilderView({
                     ).map((item) => (
                       <label
                         key={item.key}
-                        className="flex items-center gap-2 p-2 rounded-xl border border-gray-200 dark:border-zinc-700 bg-gray-50/50 dark:bg-zinc-800/60 cursor-pointer"
+                        className="flex items-center gap-2 py-1 cursor-pointer"
                       >
                         <input
                           type="color"
                           value={(bio[item.key] as string) || bio.textColor || '#FFFFFF'}
                           onChange={(e) => updateBio({ [item.key]: e.target.value })}
-                          className="w-6 h-6 rounded-md border-0 cursor-pointer bg-transparent p-0"
+                          className="w-6 h-6 rounded-md border border-black/10 cursor-pointer bg-transparent p-0 shrink-0"
                         />
                         <div className="min-w-0">
                           <span className="block text-[10px] font-bold text-gray-700 dark:text-zinc-200 truncate">
@@ -2083,96 +2725,30 @@ export function LinkBioBuilderView({
                       </label>
                     ))}
                   </div>
-                </div>
-
-                {/* Optional Full Background Photo */}
-                <div className="pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-xs font-bold text-gray-800 dark:text-zinc-200 block">
-                        Imagem de Fundo (Opcional)
-                      </span>
-                      <span className="text-[11px] text-gray-500">
-                        Com véu de opacidade para preservar a leitura.
-                      </span>
-                    </div>
-                    <input
-                      ref={bgInputRef}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => handleUploadImage(e.target.files?.[0], 'bg')}
-                    />
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => bgInputRef.current?.click()}
-                        disabled={uploadingField === 'bg'}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-zinc-700 text-xs font-semibold text-gray-700 dark:text-zinc-200 hover:bg-gray-50 cursor-pointer"
-                      >
-                        {uploadingField === 'bg' ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Upload className="w-3.5 h-3.5" />
-                        )}
-                        {bio.bgImageUrl ? 'Trocar' : 'Enviar'}
-                      </button>
-                      {bio.bgImageUrl && (
-                        <button
-                          type="button"
-                          onClick={() => updateBio({ bgImageUrl: '' })}
-                          className="p-1.5 text-gray-400 hover:text-red-600 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {bio.bgImageUrl && (
-                    <div>
-                      <div className="flex justify-between text-[11px] text-gray-500 mb-1">
-                        <span>Opacidade da camada de leitura</span>
-                        <span className="font-mono font-bold">
-                          {Math.round((bio.bgImageOverlayOpacity ?? 0.88) * 100)}%
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.4}
-                        max={0.96}
-                        step={0.02}
-                        value={bio.bgImageOverlayOpacity ?? 0.88}
-                        onChange={(e) =>
-                          updateBio({ bgImageOverlayOpacity: Number(e.target.value) })
-                        }
-                        className="w-full accent-[#D05634]"
-                      />
-                    </div>
-                  )}
-                </div>
+                </AccordionSection>
               </div>
             )}
 
-            {/* TAB 4: COMPARTILHAR & MÉTRICAS */}
+            {/* TAB 5: COMPARTILHAR & MÉTRICAS */}
             {activeEditorTab === 'compartilhar' && (
               <div className="space-y-5">
-                <div className="p-4 rounded-2xl bg-[#FFF0EB]/60 dark:bg-[#D05634]/10 border border-[#D05634]/20 space-y-3">
+                <div className="pb-4 border-b border-gray-100 dark:border-zinc-800 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-[#D05634] uppercase tracking-wider">
                       Seu Link para Bio do Instagram
                     </span>
                   </div>
-                  <div className="flex items-center gap-2 bg-white dark:bg-zinc-900 border border-[#D05634]/25 rounded-xl p-2">
+                  <div className="flex items-center gap-3 border-b border-gray-200 dark:border-zinc-700 pb-2">
                     <input
                       type="text"
                       readOnly
                       value={publicUrl}
-                      className="flex-1 bg-transparent text-xs font-mono text-gray-800 dark:text-zinc-200 px-2 outline-none"
+                      className="flex-1 bg-transparent text-xs font-mono text-gray-800 dark:text-zinc-200 outline-none"
                     />
                     <button
                       type="button"
                       onClick={handleCopyUrl}
-                      className="px-3.5 py-2 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold transition-colors cursor-pointer shrink-0 flex items-center gap-1.5"
+                      className="py-1 text-[#D05634] hover:underline bg-transparent text-xs font-bold transition-colors cursor-pointer shrink-0 flex items-center gap-1.5"
                     >
                       {copiedUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                       {copiedUrl ? 'Copiado!' : 'Copiar'}
@@ -2183,9 +2759,9 @@ export function LinkBioBuilderView({
                   </p>
                 </div>
 
-                {/* Metrics Cards */}
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="p-3.5 rounded-2xl border border-gray-200 dark:border-zinc-800 bg-gray-50/60 dark:bg-zinc-950/40">
+                {/* Metrics Summary */}
+                <div className="grid grid-cols-3 gap-4 py-2 border-b border-gray-100 dark:border-zinc-800">
+                  <div>
                     <div className="flex items-center gap-1.5 text-[11px] text-gray-500 mb-1">
                       <Eye className="w-3.5 h-3.5" /> Visitas
                     </div>
@@ -2193,7 +2769,7 @@ export function LinkBioBuilderView({
                       {viewsCount}
                     </div>
                   </div>
-                  <div className="p-3.5 rounded-2xl border border-gray-200 dark:border-zinc-800 bg-gray-50/60 dark:bg-zinc-950/40">
+                  <div>
                     <div className="flex items-center gap-1.5 text-[11px] text-gray-500 mb-1">
                       <MousePointerClick className="w-3.5 h-3.5" /> Cliques
                     </div>
@@ -2201,7 +2777,7 @@ export function LinkBioBuilderView({
                       {totalClicks}
                     </div>
                   </div>
-                  <div className="p-3.5 rounded-2xl border border-gray-200 dark:border-zinc-800 bg-gray-50/60 dark:bg-zinc-950/40">
+                  <div>
                     <div className="flex items-center gap-1.5 text-[11px] text-gray-500 mb-1">
                       <BarChart3 className="w-3.5 h-3.5" /> Taxa
                     </div>
@@ -2216,11 +2792,11 @@ export function LinkBioBuilderView({
                   <h3 className="text-xs font-bold text-gray-700 dark:text-zinc-300 uppercase tracking-wider">
                     Desempenho por Botão
                   </h3>
-                  <div className="divide-y divide-gray-100 dark:divide-zinc-800 border border-gray-200 dark:border-zinc-800 rounded-2xl overflow-hidden">
+                  <div className="divide-y divide-gray-100 dark:divide-zinc-800">
                     {bio.links.map((item, idx) => (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between px-3.5 py-2.5 bg-white dark:bg-zinc-900 text-xs"
+                        className="flex items-center justify-between py-2.5 text-xs"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <span className="text-[11px] font-mono text-gray-400 tabular-nums">
@@ -2252,14 +2828,14 @@ export function LinkBioBuilderView({
               </span>
             </div>
 
-            <div className="inline-flex items-center bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl p-1">
+            <div className="inline-flex items-center gap-4">
               <button
                 type="button"
                 onClick={() => setPreviewDevice('mobile')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 py-1 border-b-2 text-xs font-bold bg-transparent transition-colors cursor-pointer ${
                   previewDevice === 'mobile'
-                    ? 'bg-[#FFF0EB] text-[#D05634]'
-                    : 'text-gray-500 hover:text-gray-900 dark:hover:text-white'
+                    ? 'border-[#D05634] text-[#D05634]'
+                    : 'border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-white'
                 }`}
               >
                 <Smartphone className="w-3.5 h-3.5" /> Celular
@@ -2267,10 +2843,10 @@ export function LinkBioBuilderView({
               <button
                 type="button"
                 onClick={() => setPreviewDevice('desktop')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 py-1 border-b-2 text-xs font-bold bg-transparent transition-colors cursor-pointer ${
                   previewDevice === 'desktop'
-                    ? 'bg-[#FFF0EB] text-[#D05634]'
-                    : 'text-gray-500 hover:text-gray-900 dark:hover:text-white'
+                    ? 'border-[#D05634] text-[#D05634]'
+                    : 'border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-white'
                 }`}
               >
                 <Monitor className="w-3.5 h-3.5" /> Desktop

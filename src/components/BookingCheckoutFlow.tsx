@@ -27,6 +27,7 @@ import {
   ArrowRight,
   Lock
 } from 'lucide-react';
+import { uploadFileWithProgress } from '../utils/videoUtils';
 
 export interface BookingPackageItem {
   id: string;
@@ -500,23 +501,17 @@ export function PublicBookingCheckoutWidget({
     try {
       const formData = new FormData();
       formData.append('file', file);
-      const res = await fetch('/api/upload', { method: 'POST', body: formData });
-      if (res.ok) {
-        const data = await res.json();
-        if (data?.url) {
-          setReceiptUrl(data.url);
-          setUploadingReceiptFile(false);
-          return;
-        }
+      const data = await uploadFileWithProgress('/api/upload', formData);
+      if (data?.url) {
+        setReceiptUrl(data.url);
       }
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string') setReceiptUrl(reader.result);
-        setUploadingReceiptFile(false);
-      };
-      reader.readAsDataURL(file);
-    } catch {
+    } catch (err) {
+      console.error('Erro ao enviar comprovante para Cloudflare:', err);
+    } finally {
       setUploadingReceiptFile(false);
+      try {
+        if (e.target) e.target.value = '';
+      } catch {}
     }
   };
 
