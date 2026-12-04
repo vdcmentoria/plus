@@ -534,9 +534,32 @@ export function LinkBioBuilderView({
     const loadBio = async () => {
       setIsLoading(true);
       try {
+        const userEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
+        const linkedIds = Array.from(
+          new Set(
+            [
+              user?.uid,
+              user?.crmId,
+              ...(Array.isArray(user?.linkedUids) ? user.linkedUids : []),
+              userProfile?.uid,
+              userProfile?.crmId,
+              ...(Array.isArray(userProfile?.linkedUids) ? userProfile.linkedUids : [])
+            ]
+              .filter(Boolean)
+              .map((id: any) => String(id).trim())
+          )
+        );
+        const qp = new URLSearchParams();
+        qp.set('ownerId', ownerId);
+        if (userEmail) qp.set('email', userEmail);
+        if (linkedIds.length > 0) qp.set('linkedIds', linkedIds.join(','));
+        const reqHeaders: Record<string, string> = {
+          ...(userEmail ? { 'x-user-email': userEmail } : {}),
+          ...(ownerId && ownerId !== 'default' ? { 'x-user-id': ownerId } : {})
+        };
         const [biosRes, sitesRes] = await Promise.all([
-          fetch(`/api/bios?ownerId=${encodeURIComponent(ownerId)}`),
-          fetch(`/api/sites?ownerId=${encodeURIComponent(ownerId)}`).catch(() => null)
+          fetch(`/api/bios?${qp.toString()}`, { headers: reqHeaders }),
+          fetch(`/api/sites?${qp.toString()}`, { headers: reqHeaders }).catch(() => null)
         ]);
 
         let existingBio: BioPageData | null = null;
@@ -609,12 +632,18 @@ export function LinkBioBuilderView({
     setIsSaving(true);
     setSaveFeedback(null);
     try {
+      const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
       const response = await fetch('/api/bios', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(ownerEmail ? { 'x-user-email': ownerEmail } : {}),
+          ...(ownerId && ownerId !== 'default' ? { 'x-user-id': ownerId } : {})
+        },
         body: JSON.stringify({
           ...bio,
           ownerId,
+          ...(ownerEmail ? { ownerEmail } : {}),
           slug: cleanSlug
         })
       });

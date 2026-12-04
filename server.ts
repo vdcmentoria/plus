@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { S3Client, PutObjectCommand, DeleteObjectsCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, DeleteObjectsCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import multer from 'multer';
 import crypto from 'crypto';
 import fs from 'fs';
@@ -42,8 +42,10 @@ async function startServer() {
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
-  // Directories for server JSON db
-  const dataDir = path.join(process.cwd(), 'data');
+  // Directories for server JSON db (supports persistent mounted DATA_DIR + Cloudflare R2 cloud mirror)
+  const dataDir = process.env.DATA_DIR
+    ? path.resolve(process.env.DATA_DIR)
+    : path.join(process.cwd(), 'data');
   const collectionsFile = path.join(dataDir, 'collections.json');
   const plansFile = path.join(dataDir, 'plans.json');
   const settingsFile = path.join(dataDir, 'settings.json');
@@ -53,297 +55,720 @@ async function startServer() {
   const bannedIpsFile = path.join(dataDir, 'banned_ips.json');
   const styleProfilesFile = path.join(dataDir, 'style_profiles.json');
   const biosFile = path.join(dataDir, 'bios.json');
+  const usersFile = path.join(dataDir, 'users.json');
+  const crmPipelinesFile = path.join(dataDir, 'crm_pipelines.json');
+  const tombstonesFile = path.join(dataDir, 'tombstones.json');
 
   // Seeds (new accounts start with 0 galleries)
   const initialCollections: any[] = [];
 
-  // Initialize DB files if not exist
+  // Initialize DB directory & files if not exist
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
   }
-  if (!fs.existsSync(collectionsFile)) {
-    fs.writeFileSync(collectionsFile, JSON.stringify(initialCollections, null, 2), 'utf8');
+
+  function atomicWriteJson(filePath: string, data: any) {
+    try {
+      const dir = path.dirname(filePath);
+      fs.mkdirSync(dir, { recursive: true });
+      const serialized = JSON.stringify(data, null, 2);
+      const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      fs.writeFileSync(tmpPath, serialized, 'utf8');
+      if (fs.existsSync(filePath)) {
+        try {
+          const existingContent = fs.readFileSync(filePath, 'utf8');
+          if (existingContent && existingContent.trim().length >= 2) {
+            JSON.parse(existingContent);
+            fs.writeFileSync(`${filePath}.bak`, existingContent, 'utf8');
+          }
+        } catch {}
+      }
+      fs.renameSync(tmpPath, filePath);
+    } catch (e) {
+      console.error(`Error writing ${path.basename(filePath)} atomically:`, e);
+    }
   }
-  if (!fs.existsSync(plansFile)) {
-    fs.writeFileSync(plansFile, JSON.stringify([], null, 2), 'utf8');
+
+  function safeReadJson<T>(filePath: string, fallback: T): T {
+    const candidates = [filePath, `${filePath}.bak`];
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          const raw = fs.readFileSync(candidate, 'utf8');
+          if (raw && raw.trim().length > 0) {
+            return JSON.parse(raw) as T;
+          }
+        }
+      } catch (e) {
+        console.error(`Error reading ${path.basename(candidate)}:`, e);
+      }
+    }
+    return fallback;
   }
-  if (!fs.existsSync(settingsFile)) {
-    fs.writeFileSync(settingsFile, JSON.stringify({
-      defaultTrialDays: 7,
-      defaultInitialPlan: "Basic (3 GB)",
-      hiddenNavMenus: ["ai-studio"]
-    }, null, 2), 'utf8');
+
+  const ensureInitFile = (filePath: string, defaultValue: any) => {
+    if (!fs.existsSync(filePath)) {
+      atomicWriteJson(filePath, defaultValue);
+    }
+  };
+
+  ensureInitFile(collectionsFile, initialCollections);
+  ensureInitFile(plansFile, []);
+  ensureInitFile(settingsFile, {
+    defaultTrialDays: 7,
+    defaultInitialPlan: "Basic (3 GB)",
+    hiddenNavMenus: ["ai-studio"]
+  });
+  ensureInitFile(sitesFile, []);
+  ensureInitFile(blogsFile, []);
+  ensureInitFile(leadsFile, []);
+  ensureInitFile(bannedIpsFile, {});
+  ensureInitFile(styleProfilesFile, []);
+  ensureInitFile(biosFile, []);
+  ensureInitFile(usersFile, {});
+  ensureInitFile(crmPipelinesFile, {});
+  ensureInitFile(tombstonesFile, {
+    collections: {},
+    sites: {},
+    bios: {},
+    blogs: {},
+    plans: {},
+    styleProfiles: {}
+  });
+
+  // In-memory authoritative store caches + Cloudflare R2 DB mirror queue
+  let collectionsCache: any[] | null = null;
+  let sitesCache: any[] | null = null;
+  let biosCache: any[] | null = null;
+  let blogsCache: any[] | null = null;
+  let leadsCache: any[] | null = null;
+  let plansCache: any[] | null = null;
+  let settingsCache: any | null = null;
+  let styleProfilesCache: any[] | null = null;
+  let crmPipelinesCache: Record<string, any[]> | null = null;
+  let usersCache: Record<string, any> | null = null;
+  let bannedIpsCache: Record<string, any> | null = null;
+  let tombstonesCache: Record<string, Record<string, string>> | null = null;
+
+  function checkR2CredsAvailable(): boolean {
+    const accountId = (process.env.R2_ACCOUNT_ID || '').trim();
+    const accessKeyId = (process.env.R2_ACCESS_KEY_ID || '').trim();
+    const secretAccessKey = (process.env.R2_SECRET_ACCESS_KEY || '').trim();
+    return !!(
+      accountId &&
+      accessKeyId &&
+      secretAccessKey &&
+      !accountId.includes('here') &&
+      !accessKeyId.includes('here') &&
+      !secretAccessKey.includes('here') &&
+      !accountId.includes('seu_account_id')
+    );
   }
-  if (!fs.existsSync(sitesFile)) {
-    fs.writeFileSync(sitesFile, JSON.stringify([], null, 2), 'utf8');
+
+  const r2SyncTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const r2SyncGetters = new Map<string, () => any>();
+  const r2SyncChains = new Map<string, Promise<void>>();
+
+  async function pushDbSnapshotToR2(dbName: string, payload: any): Promise<void> {
+    if (!checkR2CredsAvailable()) return;
+    const prevChain = r2SyncChains.get(dbName) || Promise.resolve();
+    const nextChain = prevChain
+      .catch(() => {})
+      .then(async () => {
+        try {
+          const client = getS3Client();
+          const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
+          const body = JSON.stringify(payload, null, 2);
+          await client.send(
+            new PutObjectCommand({
+              Bucket: bucketName,
+              Key: `_system_db/${dbName}.json`,
+              Body: Buffer.from(body, 'utf8'),
+              ContentType: 'application/json',
+            })
+          );
+        } catch (err: any) {
+          console.warn(`[DB Sync R2] Falha ao sincronizar ${dbName}.json:`, err?.message || err);
+        }
+      });
+    r2SyncChains.set(dbName, nextChain);
+    await nextChain;
   }
-  if (!fs.existsSync(blogsFile)) {
-    fs.writeFileSync(blogsFile, JSON.stringify([], null, 2), 'utf8');
+
+  function scheduleR2DbSync(dbName: string, getter: () => any) {
+    if (!checkR2CredsAvailable()) return;
+    r2SyncGetters.set(dbName, getter);
+    const existingTimer = r2SyncTimers.get(dbName);
+    if (existingTimer) clearTimeout(existingTimer);
+    const timer = setTimeout(() => {
+      r2SyncTimers.delete(dbName);
+      const snapshot = getter();
+      pushDbSnapshotToR2(dbName, snapshot).catch(() => {});
+    }, 200);
+    r2SyncTimers.set(dbName, timer);
   }
-  if (!fs.existsSync(leadsFile)) {
-    fs.writeFileSync(leadsFile, JSON.stringify([], null, 2), 'utf8');
+
+  async function flushAllR2DbSync(): Promise<void> {
+    const entries = Array.from(r2SyncTimers.entries());
+    for (const [dbName, timer] of entries) {
+      clearTimeout(timer);
+      r2SyncTimers.delete(dbName);
+      const getter = r2SyncGetters.get(dbName);
+      if (getter) {
+        await pushDbSnapshotToR2(dbName, getter());
+      }
+    }
+    await Promise.all(Array.from(r2SyncChains.values()).map((p) => p.catch(() => {})));
   }
-  if (!fs.existsSync(bannedIpsFile)) {
-    fs.writeFileSync(bannedIpsFile, JSON.stringify({}, null, 2), 'utf8');
+
+  async function pullDbSnapshotFromR2<T>(dbName: string): Promise<T | null> {
+    if (!checkR2CredsAvailable()) return null;
+    try {
+      const client = getS3Client();
+      const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
+      const resp = await client.send(
+        new GetObjectCommand({
+          Bucket: bucketName,
+          Key: `_system_db/${dbName}.json`,
+        })
+      );
+      if (!resp.Body) return null;
+      const str = await resp.Body.transformToString('utf8');
+      if (!str || !str.trim()) return null;
+      return JSON.parse(str) as T;
+    } catch (err: any) {
+      const code = err?.name || err?.Code || err?.$metadata?.httpStatusCode;
+      if (code !== 'NoSuchKey' && code !== 404) {
+        console.warn(`[DB Hydrate R2] Aviso ao carregar ${dbName}.json:`, err?.message || err);
+      }
+      return null;
+    }
   }
-  if (!fs.existsSync(styleProfilesFile)) {
-    fs.writeFileSync(styleProfilesFile, JSON.stringify([], null, 2), 'utf8');
+
+  function readTombstones(): Record<string, Record<string, string>> {
+    if (!tombstonesCache) {
+      const raw = safeReadJson<Record<string, Record<string, string>>>(tombstonesFile, {});
+      tombstonesCache = {
+        collections: raw?.collections && typeof raw.collections === 'object' ? raw.collections : {},
+        sites: raw?.sites && typeof raw.sites === 'object' ? raw.sites : {},
+        bios: raw?.bios && typeof raw.bios === 'object' ? raw.bios : {},
+        blogs: raw?.blogs && typeof raw.blogs === 'object' ? raw.blogs : {},
+        plans: raw?.plans && typeof raw.plans === 'object' ? raw.plans : {},
+        styleProfiles: raw?.styleProfiles && typeof raw.styleProfiles === 'object' ? raw.styleProfiles : {}
+      };
+    }
+    return tombstonesCache;
   }
-  if (!fs.existsSync(biosFile)) {
-    fs.writeFileSync(biosFile, JSON.stringify([], null, 2), 'utf8');
+
+  function recordTombstones(category: string, ids: string[]) {
+    if (!ids || ids.length === 0) return;
+    const map = readTombstones();
+    if (!map[category]) map[category] = {};
+    const now = new Date().toISOString();
+    for (const id of ids) {
+      if (id) map[category][String(id)] = now;
+    }
+    // Prune oldest tombstones if > 5000 entries to keep file compact
+    const entries = Object.entries(map[category]);
+    if (entries.length > 5000) {
+      entries.sort((a, b) => new Date(b[1]).getTime() - new Date(a[1]).getTime());
+      map[category] = Object.fromEntries(entries.slice(0, 4000));
+    }
+    tombstonesCache = map;
+    atomicWriteJson(tombstonesFile, map);
+    scheduleR2DbSync('tombstones', () => tombstonesCache);
+  }
+
+  function getItemTimestampMs(item: any): number {
+    const raw = item?.updatedAt || item?.createdAt || 0;
+    const t = new Date(raw).getTime();
+    return Number.isFinite(t) ? t : 0;
+  }
+
+  function mergeArrayCollectionsById(
+    localArr: any[],
+    remoteArr: any[],
+    tombstoneMap: Record<string, string> = {},
+    options?: { isCollections?: boolean }
+  ): any[] {
+    const byId = new Map<string, any>();
+    const addCandidate = (rawItem: any) => {
+      if (!rawItem || typeof rawItem !== 'object' || !rawItem.id) return;
+      const idStr = String(rawItem.id);
+      if (options?.isCollections) {
+        const isLegacySeedId = ['1', '2', '3', '4'].includes(idStr);
+        const hasOwner = Boolean(rawItem?.ownerId && rawItem.ownerId !== 'default');
+        if (isLegacySeedId && !hasOwner) return;
+      }
+      const deletedAt = tombstoneMap[idStr];
+      if (deletedAt) {
+        const deletedMs = new Date(deletedAt).getTime();
+        const itemMs = getItemTimestampMs(rawItem);
+        if (Number.isFinite(deletedMs) && itemMs <= deletedMs) {
+          return;
+        }
+      }
+      const existing = byId.get(idStr);
+      if (!existing) {
+        byId.set(idStr, rawItem);
+        return;
+      }
+      const existingMs = getItemTimestampMs(existing);
+      const candidateMs = getItemTimestampMs(rawItem);
+      if (candidateMs > existingMs) {
+        // Preserve non-empty media if newer lacks it unintentionally
+        if (
+          options?.isCollections &&
+          Array.isArray(existing.media) &&
+          existing.media.length > 0 &&
+          (!Array.isArray(rawItem.media) || rawItem.media.length === 0)
+        ) {
+          byId.set(idStr, { ...rawItem, media: existing.media, image: rawItem.image || existing.image });
+        } else {
+          byId.set(idStr, rawItem);
+        }
+      } else if (
+        candidateMs === existingMs &&
+        options?.isCollections &&
+        Array.isArray(rawItem.media) &&
+        rawItem.media.length > (Array.isArray(existing.media) ? existing.media.length : 0)
+      ) {
+        byId.set(idStr, rawItem);
+      }
+    };
+
+    for (const item of Array.isArray(localArr) ? localArr : []) addCandidate(item);
+    for (const item of Array.isArray(remoteArr) ? remoteArr : []) addCandidate(item);
+    return Array.from(byId.values());
   }
 
   function readStyleProfiles(): any[] {
-    try {
-      if (fs.existsSync(styleProfilesFile)) {
-        const parsed = JSON.parse(fs.readFileSync(styleProfilesFile, 'utf8'));
-        return Array.isArray(parsed) ? parsed : [];
-      }
-    } catch (e) {
-      console.error('Error reading style_profiles.json:', e);
+    if (!styleProfilesCache) {
+      const parsed = safeReadJson<any[]>(styleProfilesFile, []);
+      styleProfilesCache = Array.isArray(parsed) ? parsed : [];
     }
-    return [];
+    return styleProfilesCache;
   }
 
   function writeStyleProfiles(data: any[]) {
-    try {
-      fs.mkdirSync(path.dirname(styleProfilesFile), { recursive: true });
-      fs.writeFileSync(styleProfilesFile, JSON.stringify(data, null, 2), 'utf8');
-    } catch (e) {
-      console.error('Error writing style_profiles.json:', e);
-    }
+    styleProfilesCache = Array.isArray(data) ? data : [];
+    atomicWriteJson(styleProfilesFile, styleProfilesCache);
+    scheduleR2DbSync('style_profiles', () => styleProfilesCache);
   }
 
   // Helper to read/write JSON db beautifully
   function readSites() {
-    try {
-      if (fs.existsSync(sitesFile)) {
-        const parsed = JSON.parse(fs.readFileSync(sitesFile, 'utf8'));
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-    } catch (e) {
-      console.error('Error reading sites:', e);
-    }
-    // Permanent fallback seed: once created/published, photographer sites are never lost
-    const seedSite = [
-      {
-        id: "site_obFWpjBfW3gKs381QzUw5eWtjS73",
-        ownerId: "obFWpjBfW3gKs381QzUw5eWtjS73",
-        title: "mariaisabelsocial | Fotografia",
-        slug: "mariaisabelsocial",
-        aliases: ["mariaisabelsocial", "felipe-machado", "felipeeisabel", "felipeeisabelfotografias"],
-        photographerName: "Maria Isabel",
-        niche: "Casamentos & Ensaios",
-        theme: "dark",
-        primaryColor: "#D05634",
-        headingFont: "Outfit",
-        bodyFont: "Plus Jakarta Sans",
-        heroTitle: "FOTOGRAFIA & REGISTROS ATEMPORAIS",
-        heroSubtitle: "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
-        heroImageUrl: "https://cdn.plus.framepro.click/uploads/_felipeeisabelfotografias__3_-1794181047590-30dd62a7.jpg",
-        bioPhotoUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80",
-        bioText: "Especialista em capturar emoções autênticas, registros atemporais e momentos inesquecíveis. Transformando cada olhar em memórias eternas.",
-        geoCity: "São Paulo",
-        geoRegion: "SP",
-        customDomain: "",
-        published: true,
-        selectedCollectionIds: [
-          "col_1794181019259_78444dc4",
-          "col_1794232043085_c8df0b17"
-        ],
-        sectionsOrder: ["hero", "portfolio", "about", "pricing", "leads", "blog"],
-        sectionsVisibility: {
-          hero: true,
-          portfolio: true,
-          about: true,
-          pricing: true,
-          leads: true,
-          blog: true
-        },
-        services: [
+    if (!sitesCache) {
+      const parsed = safeReadJson<any[]>(sitesFile, []);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        sitesCache = parsed;
+      } else {
+        // Permanent fallback seed: once created/published, photographer sites are never lost
+        const seedSite = [
           {
-            id: "1",
-            name: "Cobertura de Casamento",
-            price: "R$ 4.500",
-            description: "Cobertura fotográfica completa do pré-wedding à festa.",
-            features: [
-              "Até 10h de cobertura",
-              "Galeria digital privada",
-              "Fotos tratadas em alta resolução"
-            ]
-          },
-          {
-            id: "2",
-            name: "Ensaio de Casal / Pré-Wedding",
-            price: "R$ 1.200",
-            description: "Sessão fotográfica externa com luz natural.",
-            features: [
-              "2 horas de ensaio",
-              "50 fotos tratadas em alta resolução",
-              "Entrega em 7 dias"
-            ]
+            id: "site_obFWpjBfW3gKs381QzUw5eWtjS73",
+            ownerId: "obFWpjBfW3gKs381QzUw5eWtjS73",
+            title: "mariaisabelsocial | Fotografia",
+            slug: "mariaisabelsocial",
+            aliases: ["mariaisabelsocial", "felipe-machado", "felipeeisabel", "felipeeisabelfotografias"],
+            photographerName: "Maria Isabel",
+            niche: "Casamentos & Ensaios",
+            theme: "dark",
+            primaryColor: "#D05634",
+            headingFont: "Outfit",
+            bodyFont: "Plus Jakarta Sans",
+            heroTitle: "FOTOGRAFIA & REGISTROS ATEMPORAIS",
+            heroSubtitle: "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
+            heroImageUrl: "https://cdn.plus.framepro.click/uploads/_felipeeisabelfotografias__3_-1794181047590-30dd62a7.jpg",
+            bioPhotoUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80",
+            bioText: "Especialista em capturar emoções autênticas, registros atemporais e momentos inesquecíveis. Transformando cada olhar em memórias eternas.",
+            geoCity: "São Paulo",
+            geoRegion: "SP",
+            customDomain: "",
+            published: true,
+            selectedCollectionIds: [
+              "col_1794181019259_78444dc4",
+              "col_1794232043085_c8df0b17"
+            ],
+            sectionsOrder: ["hero", "portfolio", "about", "pricing", "leads", "blog"],
+            sectionsVisibility: {
+              hero: true,
+              portfolio: true,
+              about: true,
+              pricing: true,
+              leads: true,
+              blog: true
+            },
+            services: [
+              {
+                id: "1",
+                name: "Cobertura de Casamento",
+                price: "R$ 4.500",
+                description: "Cobertura fotográfica completa do pré-wedding à festa.",
+                features: [
+                  "Até 10h de cobertura",
+                  "Galeria digital privada",
+                  "Fotos tratadas em alta resolução"
+                ]
+              },
+              {
+                id: "2",
+                name: "Ensaio de Casal / Pré-Wedding",
+                price: "R$ 1.200",
+                description: "Sessão fotográfica externa com luz natural.",
+                features: [
+                  "2 horas de ensaio",
+                  "50 fotos tratadas em alta resolução",
+                  "Entrega em 7 dias"
+                ]
+              }
+            ],
+            heroStyle: "cinematic_video",
+            theme_id: "koreo-kinetic",
+            scrollytellingThemeId: "koreo-kinetic",
+            updatedAt: "2026-11-09T12:23:40.756Z"
           }
-        ],
-        heroStyle: "cinematic_video",
-        theme_id: "koreo-kinetic",
-        scrollytellingThemeId: "koreo-kinetic",
-        updatedAt: new Date().toISOString()
+        ];
+        sitesCache = seedSite;
+        atomicWriteJson(sitesFile, seedSite);
       }
-    ];
-    try {
-      fs.mkdirSync(path.dirname(sitesFile), { recursive: true });
-      fs.writeFileSync(sitesFile, JSON.stringify(seedSite, null, 2), 'utf8');
-    } catch {}
-    return seedSite;
+    }
+    return sitesCache;
   }
 
   function writeSites(data: any) {
-    try {
-      fs.mkdirSync(path.dirname(sitesFile), { recursive: true });
-      fs.writeFileSync(sitesFile, JSON.stringify(data, null, 2), 'utf8');
-    } catch (e) {
-      console.error('Error writing sites:', e);
-    }
+    sitesCache = Array.isArray(data) ? data : [];
+    atomicWriteJson(sitesFile, sitesCache);
+    scheduleR2DbSync('sites', () => sitesCache);
   }
 
   function readBlogs() {
-    try {
-      if (fs.existsSync(blogsFile)) {
-        return JSON.parse(fs.readFileSync(blogsFile, 'utf8'));
-      }
-    } catch (e) {
-      console.error('Error reading blogs:', e);
+    if (!blogsCache) {
+      const parsed = safeReadJson<any[]>(blogsFile, []);
+      blogsCache = Array.isArray(parsed) ? parsed : [];
     }
-    return [];
+    return blogsCache;
   }
 
   function writeBlogs(data: any) {
-    try {
-      fs.mkdirSync(path.dirname(blogsFile), { recursive: true });
-      fs.writeFileSync(blogsFile, JSON.stringify(data, null, 2), 'utf8');
-    } catch (e) {
-      console.error('Error writing blogs:', e);
-    }
+    blogsCache = Array.isArray(data) ? data : [];
+    atomicWriteJson(blogsFile, blogsCache);
+    scheduleR2DbSync('blogs', () => blogsCache);
   }
 
   function readLeads() {
-    try {
-      if (fs.existsSync(leadsFile)) {
-        return JSON.parse(fs.readFileSync(leadsFile, 'utf8'));
-      }
-    } catch (e) {
-      console.error('Error reading leads:', e);
+    if (!leadsCache) {
+      const parsed = safeReadJson<any[]>(leadsFile, []);
+      leadsCache = Array.isArray(parsed) ? parsed : [];
     }
-    return [];
+    return leadsCache;
   }
 
   function writeLeads(data: any) {
-    try {
-      fs.mkdirSync(path.dirname(leadsFile), { recursive: true });
-      fs.writeFileSync(leadsFile, JSON.stringify(data, null, 2), 'utf8');
-    } catch (e) {
-      console.error('Error writing leads:', e);
-    }
+    leadsCache = Array.isArray(data) ? data : [];
+    atomicWriteJson(leadsFile, leadsCache);
+    scheduleR2DbSync('leads', () => leadsCache);
   }
 
   // Helper to read/write JSON db beautifully
   function readBios(): any[] {
-    try {
-      if (fs.existsSync(biosFile)) {
-        const parsed = JSON.parse(fs.readFileSync(biosFile, 'utf8'));
-        return Array.isArray(parsed) ? parsed : [];
-      }
-    } catch (e) {
-      console.error('Error reading bios.json:', e);
+    if (!biosCache) {
+      const parsed = safeReadJson<any[]>(biosFile, []);
+      biosCache = Array.isArray(parsed) ? parsed : [];
     }
-    return [];
+    return biosCache;
   }
 
   function writeBios(data: any[]) {
-    try {
-      fs.mkdirSync(path.dirname(biosFile), { recursive: true });
-      fs.writeFileSync(biosFile, JSON.stringify(data, null, 2), 'utf8');
-    } catch (e) {
-      console.error('Error writing bios.json:', e);
-    }
+    biosCache = Array.isArray(data) ? data : [];
+    atomicWriteJson(biosFile, biosCache);
+    scheduleR2DbSync('bios', () => biosCache);
   }
 
   function readSettings() {
-    try {
-      if (fs.existsSync(settingsFile)) {
-        const parsed = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
-        return {
-          defaultTrialDays: 7,
-          defaultInitialPlan: "Basic (3 GB)",
-          hiddenNavMenus: Array.isArray(parsed.hiddenNavMenus) ? parsed.hiddenNavMenus : ["ai-studio"],
-          ...parsed,
-          ...(Array.isArray(parsed.hiddenNavMenus) ? { hiddenNavMenus: parsed.hiddenNavMenus } : { hiddenNavMenus: ["ai-studio"] })
-        };
-      }
-    } catch (e) {
-      console.error('Error reading settings:', e);
+    if (!settingsCache) {
+      const parsed = safeReadJson<any>(settingsFile, {});
+      settingsCache = {
+        defaultTrialDays: 7,
+        defaultInitialPlan: "Basic (3 GB)",
+        hiddenNavMenus: Array.isArray(parsed?.hiddenNavMenus) ? parsed.hiddenNavMenus : ["ai-studio"],
+        ...(parsed && typeof parsed === 'object' ? parsed : {}),
+        ...(Array.isArray(parsed?.hiddenNavMenus) ? { hiddenNavMenus: parsed.hiddenNavMenus } : { hiddenNavMenus: ["ai-studio"] })
+      };
     }
-    return { defaultTrialDays: 7, defaultInitialPlan: "Basic (3 GB)", hiddenNavMenus: ["ai-studio"] };
+    return settingsCache;
   }
 
   function writeSettings(data: any) {
-    try {
-      fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-      fs.writeFileSync(settingsFile, JSON.stringify(data, null, 2), 'utf8');
-    } catch (e) {
-      console.error('Error writing settings:', e);
-    }
+    settingsCache = data && typeof data === 'object' ? data : {};
+    atomicWriteJson(settingsFile, settingsCache);
+    scheduleR2DbSync('settings', () => settingsCache);
   }
 
   function readCollections() {
-    try {
-      if (fs.existsSync(collectionsFile)) {
-        const parsed = JSON.parse(fs.readFileSync(collectionsFile, 'utf8'));
-        if (!Array.isArray(parsed)) return [];
+    if (!collectionsCache) {
+      const parsed = safeReadJson<any[]>(collectionsFile, []);
+      if (!Array.isArray(parsed)) {
+        collectionsCache = [];
+      } else {
         // Filter out legacy unowned seed templates ("1", "2", "3", "4") that have no ownerId
-        return parsed.filter((c: any) => {
+        collectionsCache = parsed.filter((c: any) => {
           const isLegacySeedId = ['1', '2', '3', '4'].includes(String(c?.id));
           const hasOwner = Boolean(c?.ownerId && c.ownerId !== 'default');
           if (isLegacySeedId && !hasOwner) return false;
           return true;
         });
       }
-    } catch (e) {
-      console.error('Error reading collections:', e);
     }
-    return [];
+    return collectionsCache;
   }
 
   function writeCollections(data: any) {
-    try {
-      fs.mkdirSync(path.dirname(collectionsFile), { recursive: true });
-      fs.writeFileSync(collectionsFile, JSON.stringify(data, null, 2), 'utf8');
-    } catch (e) {
-      console.error('Error writing collections:', e);
-    }
+    collectionsCache = Array.isArray(data) ? data : [];
+    atomicWriteJson(collectionsFile, collectionsCache);
+    scheduleR2DbSync('collections', () => collectionsCache);
   }
 
   function readPlans() {
-    try {
-      if (fs.existsSync(plansFile)) {
-        return JSON.parse(fs.readFileSync(plansFile, 'utf8'));
-      }
-    } catch (e) {
-      console.error('Error reading plans:', e);
+    if (!plansCache) {
+      const parsed = safeReadJson<any[]>(plansFile, []);
+      plansCache = Array.isArray(parsed) ? parsed : [];
     }
-    return [];
+    return plansCache;
   }
 
   function writePlans(data: any) {
+    plansCache = Array.isArray(data) ? data : [];
+    atomicWriteJson(plansFile, plansCache);
+    scheduleR2DbSync('plans', () => plansCache);
+  }
+
+  let dbHydrationComplete = false;
+  async function hydrateDbFromR2(): Promise<void> {
+    if (dbHydrationComplete) return;
     try {
-      fs.mkdirSync(path.dirname(plansFile), { recursive: true });
-      fs.writeFileSync(plansFile, JSON.stringify(data, null, 2), 'utf8');
-    } catch (e) {
-      console.error('Error writing plans:', e);
+      if (!checkR2CredsAvailable()) {
+        dbHydrationComplete = true;
+        return;
+      }
+
+      // 1. Hydrate tombstones first so deleted records are never resurrected
+      const remoteTombstones = await pullDbSnapshotFromR2<Record<string, Record<string, string>>>('tombstones');
+      const localTombstones = readTombstones();
+      if (remoteTombstones && typeof remoteTombstones === 'object') {
+        const mergedTombstones: Record<string, Record<string, string>> = { ...localTombstones };
+        for (const cat of ['collections', 'sites', 'bios', 'blogs', 'plans', 'styleProfiles']) {
+          const locCat = localTombstones[cat] || {};
+          const remCat = remoteTombstones[cat] || {};
+          const combined: Record<string, string> = { ...locCat };
+          for (const [id, ts] of Object.entries(remCat)) {
+            if (!combined[id] || new Date(ts).getTime() > new Date(combined[id]).getTime()) {
+              combined[id] = ts;
+            }
+          }
+          mergedTombstones[cat] = combined;
+        }
+        tombstonesCache = mergedTombstones;
+        atomicWriteJson(tombstonesFile, mergedTombstones);
+      }
+
+      const tombstones = readTombstones();
+
+      // 2. Pull all DB snapshots from Cloudflare R2 in parallel
+      const [
+        rCollections,
+        rUsers,
+        rSites,
+        rBios,
+        rBlogs,
+        rLeads,
+        rPlans,
+        rSettings,
+        rStyleProfiles,
+        rCrmPipelines,
+        rBannedIps
+      ] = await Promise.all([
+        pullDbSnapshotFromR2<any[]>('collections'),
+        pullDbSnapshotFromR2<Record<string, any>>('users'),
+        pullDbSnapshotFromR2<any[]>('sites'),
+        pullDbSnapshotFromR2<any[]>('bios'),
+        pullDbSnapshotFromR2<any[]>('blogs'),
+        pullDbSnapshotFromR2<any[]>('leads'),
+        pullDbSnapshotFromR2<any[]>('plans'),
+        pullDbSnapshotFromR2<any>('settings'),
+        pullDbSnapshotFromR2<any[]>('style_profiles'),
+        pullDbSnapshotFromR2<Record<string, any[]>>('crm_pipelines'),
+        pullDbSnapshotFromR2<Record<string, any>>('banned_ips')
+      ]);
+
+      // Merge users
+      const localUsers = safeReadJson<Record<string, any>>(usersFile, {});
+      if (rUsers && typeof rUsers === 'object' && !Array.isArray(rUsers)) {
+        const mergedUsers: Record<string, any> = { ...localUsers };
+        for (const [k, remUser] of Object.entries(rUsers)) {
+          if (!remUser || typeof remUser !== 'object') continue;
+          const locUser = mergedUsers[k];
+          if (!locUser) {
+            mergedUsers[k] = remUser;
+          } else {
+            const locMs = getItemTimestampMs(locUser);
+            const remMs = getItemTimestampMs(remUser);
+            const newest = remMs > locMs ? remUser : locUser;
+            const older = remMs > locMs ? locUser : remUser;
+            const linkedUids = Array.from(
+              new Set([
+                ...(Array.isArray(locUser.linkedUids) ? locUser.linkedUids : []),
+                ...(Array.isArray(remUser.linkedUids) ? remUser.linkedUids : []),
+                locUser.uid,
+                locUser.crmId,
+                remUser.uid,
+                remUser.crmId,
+                k
+              ].filter(Boolean))
+            );
+            mergedUsers[k] = {
+              ...older,
+              ...newest,
+              ...(linkedUids.length > 0 ? { linkedUids } : {})
+            };
+          }
+        }
+        usersCache = mergedUsers;
+        atomicWriteJson(usersFile, mergedUsers);
+      } else if (Object.keys(localUsers).length > 0) {
+        scheduleR2DbSync('users', () => readUsers());
+      }
+
+      // Merge collections
+      const localCollections = readCollections();
+      if (Array.isArray(rCollections)) {
+        const mergedCols = mergeArrayCollectionsById(
+          localCollections,
+          rCollections,
+          tombstones.collections,
+          { isCollections: true }
+        );
+        collectionsCache = mergedCols;
+        atomicWriteJson(collectionsFile, mergedCols);
+        if (mergedCols.length !== rCollections.length) {
+          scheduleR2DbSync('collections', () => collectionsCache);
+        }
+      } else if (localCollections.length > 0) {
+        scheduleR2DbSync('collections', () => collectionsCache);
+      }
+
+      // Merge sites
+      const localSites = readSites();
+      if (Array.isArray(rSites) && rSites.length > 0) {
+        const mergedSites = mergeArrayCollectionsById(localSites, rSites, tombstones.sites);
+        sitesCache = mergedSites;
+        atomicWriteJson(sitesFile, mergedSites);
+        if (mergedSites.length !== rSites.length) {
+          scheduleR2DbSync('sites', () => sitesCache);
+        }
+      } else if (localSites.length > 0) {
+        scheduleR2DbSync('sites', () => sitesCache);
+      }
+
+      // Merge bios
+      const localBios = readBios();
+      if (Array.isArray(rBios)) {
+        const mergedBios = mergeArrayCollectionsById(localBios, rBios, tombstones.bios);
+        biosCache = mergedBios;
+        atomicWriteJson(biosFile, mergedBios);
+        if (mergedBios.length !== rBios.length) {
+          scheduleR2DbSync('bios', () => biosCache);
+        }
+      } else if (localBios.length > 0) {
+        scheduleR2DbSync('bios', () => biosCache);
+      }
+
+      // Merge blogs
+      const localBlogs = readBlogs();
+      if (Array.isArray(rBlogs)) {
+        const mergedBlogs = mergeArrayCollectionsById(localBlogs, rBlogs, tombstones.blogs);
+        blogsCache = mergedBlogs;
+        atomicWriteJson(blogsFile, mergedBlogs);
+      } else if (localBlogs.length > 0) {
+        scheduleR2DbSync('blogs', () => blogsCache);
+      }
+
+      // Merge leads
+      const localLeads = readLeads();
+      if (Array.isArray(rLeads)) {
+        const mergedLeads = mergeArrayCollectionsById(localLeads, rLeads, {});
+        leadsCache = mergedLeads;
+        atomicWriteJson(leadsFile, mergedLeads);
+      } else if (localLeads.length > 0) {
+        scheduleR2DbSync('leads', () => leadsCache);
+      }
+
+      // Merge plans
+      const localPlans = readPlans();
+      if (Array.isArray(rPlans)) {
+        const mergedPlans = mergeArrayCollectionsById(localPlans, rPlans, tombstones.plans);
+        plansCache = mergedPlans;
+        atomicWriteJson(plansFile, mergedPlans);
+      } else if (localPlans.length > 0) {
+        scheduleR2DbSync('plans', () => plansCache);
+      }
+
+      // Merge style profiles
+      const localStyles = readStyleProfiles();
+      if (Array.isArray(rStyleProfiles)) {
+        const mergedStyles = mergeArrayCollectionsById(localStyles, rStyleProfiles, tombstones.styleProfiles);
+        styleProfilesCache = mergedStyles;
+        atomicWriteJson(styleProfilesFile, mergedStyles);
+      } else if (localStyles.length > 0) {
+        scheduleR2DbSync('style_profiles', () => styleProfilesCache);
+      }
+
+      // Merge settings
+      const localSettings = readSettings();
+      if (rSettings && typeof rSettings === 'object' && !Array.isArray(rSettings)) {
+        settingsCache = { ...localSettings, ...rSettings };
+        atomicWriteJson(settingsFile, settingsCache);
+      } else {
+        scheduleR2DbSync('settings', () => settingsCache);
+      }
+
+      // Merge CRM pipelines
+      const localPipelines = safeReadJson<Record<string, any[]>>(crmPipelinesFile, {});
+      if (rCrmPipelines && typeof rCrmPipelines === 'object' && !Array.isArray(rCrmPipelines)) {
+        crmPipelinesCache = { ...localPipelines, ...rCrmPipelines };
+        atomicWriteJson(crmPipelinesFile, crmPipelinesCache);
+      } else if (Object.keys(localPipelines).length > 0) {
+        scheduleR2DbSync('crm_pipelines', () => crmPipelinesCache);
+      }
+
+      // Merge banned IPs
+      const localBanned = safeReadJson<Record<string, any>>(bannedIpsFile, {});
+      if (rBannedIps && typeof rBannedIps === 'object' && !Array.isArray(rBannedIps)) {
+        bannedIpsCache = { ...localBanned, ...rBannedIps };
+        atomicWriteJson(bannedIpsFile, bannedIpsCache);
+      }
+
+      console.log(
+        `[DB Hydrate R2] Hidratação concluída: ${collectionsCache?.length ?? 0} coleções, ${sitesCache?.length ?? 0} sites, ${biosCache?.length ?? 0} bios, ${Object.keys(readUsers()).length} usuários.`
+      );
+    } catch (err: any) {
+      console.warn('[DB Hydrate R2] Erro durante hidratação inicial (continuando com dados locais):', err?.message || err);
+    } finally {
+      dbHydrationComplete = true;
     }
   }
+
+  const dbHydrationPromise = Promise.race([
+    hydrateDbFromR2(),
+    new Promise<void>((resolve) => setTimeout(resolve, 6000))
+  ]);
+
+  app.use('/api', async (req, _res, next) => {
+    if (!dbHydrationComplete && req.path !== '/health') {
+      await dbHydrationPromise;
+    }
+    next();
+  });
 
   // Initialize S3 Client lazily to detect errors only when used
   let s3Client: S3Client | null = null;
@@ -495,10 +920,11 @@ async function startServer() {
   function extractUploadKeyAndLocalFile(rawUrl: string): { url: string; key: string; localFile: string } | null {
     if (!rawUrl || typeof rawUrl !== 'string') return null;
     const clean = rawUrl.split('?')[0].split('#')[0].trim();
+    if (clean.includes('_system_db/')) return null;
     const idx = clean.indexOf('/uploads/');
     if (idx === -1) return null;
     const key = clean.substring(idx + 1); // e.g. 'uploads/file.webp'
-    if (!key.startsWith('uploads/') || key.includes('..')) return null;
+    if (!key.startsWith('uploads/') || key.includes('..') || key.startsWith('_system_db/')) return null;
     let localFile = key.slice('uploads/'.length);
     try {
       localFile = decodeURIComponent(localFile);
@@ -567,10 +993,7 @@ async function startServer() {
       addUrlsFrom(readLeads());
     } catch {}
     try {
-      if (fs.existsSync(usersFile)) {
-        const rawUsers = JSON.parse(fs.readFileSync(usersFile, 'utf8'));
-        addUrlsFrom(rawUsers);
-      }
+      addUrlsFrom(readUsers());
     } catch {}
 
     return keys;
@@ -916,17 +1339,101 @@ async function startServer() {
     }
   });
 
+  // Resolve all linked IDs (Firebase UID, FramePro CRM ID, linkedUids, and matching verified email) for a user
+  function resolveLinkedOwnerIds(ownerId?: string, email?: string, extraIds?: string[]): { ids: Set<string>; normalizedEmails: Set<string> } {
+    const ids = new Set<string>();
+    const normalizedEmails = new Set<string>();
+    const addId = (v?: any) => {
+      if (typeof v === 'string' || typeof v === 'number') {
+        const clean = String(v).toLowerCase().trim();
+        if (clean && clean !== 'default' && clean !== 'undefined' && clean !== 'null') {
+          ids.add(clean);
+        }
+      }
+    };
+    const addEmail = (e?: any) => {
+      if (typeof e === 'string') {
+        const clean = e.toLowerCase().trim();
+        if (clean && clean.includes('@')) normalizedEmails.add(clean);
+      }
+    };
+
+    addId(ownerId);
+    addEmail(email);
+    if (Array.isArray(extraIds)) {
+      for (const x of extraIds) {
+        addId(x);
+        addEmail(x);
+      }
+    }
+
+    try {
+      const users = readUsers();
+      // Pass 1: find emails associated with any candidate ID
+      for (const [k, u] of Object.entries(users)) {
+        if (!u || typeof u !== 'object') continue;
+        const userIds = [
+          k,
+          u.uid,
+          u.crmId,
+          ...(Array.isArray(u.linkedUids) ? u.linkedUids : [])
+        ]
+          .filter(Boolean)
+          .map((v) => String(v).toLowerCase().trim());
+
+        const userEmail = String(u.email || '').toLowerCase().trim();
+        const matchesId = userIds.some((uid) => ids.has(uid));
+        const matchesEmail = userEmail && normalizedEmails.has(userEmail);
+
+        if (matchesId || matchesEmail) {
+          userIds.forEach(addId);
+          addEmail(userEmail);
+        }
+      }
+      // Pass 2: if emails expanded, gather any remaining user records sharing those emails
+      for (const [k, u] of Object.entries(users)) {
+        if (!u || typeof u !== 'object') continue;
+        const userEmail = String(u.email || '').toLowerCase().trim();
+        if (userEmail && normalizedEmails.has(userEmail)) {
+          addId(k);
+          addId(u.uid);
+          addId(u.crmId);
+          if (Array.isArray(u.linkedUids)) u.linkedUids.forEach(addId);
+        }
+      }
+    } catch {}
+
+    return { ids, normalizedEmails };
+  }
+
+  function recordMatchesOwner(
+    record: any,
+    allowedIds: Set<string>,
+    allowedEmails: Set<string>
+  ): boolean {
+    if (!record) return false;
+    const owner = String(record.ownerId || '').toLowerCase().trim();
+    if (owner && owner !== 'default' && allowedIds.has(owner)) return true;
+    const recCrm = String(record.crmId || '').toLowerCase().trim();
+    if (recCrm && allowedIds.has(recCrm)) return true;
+    const recEmail = String(record.ownerEmail || '').toLowerCase().trim();
+    if (recEmail && allowedEmails.has(recEmail)) return true;
+    return false;
+  }
+
   // Collections JSON API
   app.get('/api/collections', (req, res) => {
     try {
-      const ownerId = req.query.ownerId as string | undefined;
+      const ownerId = (req.query.ownerId || req.headers['x-user-id'] || '') as string;
+      const email = (req.query.email || req.headers['x-user-email'] || '') as string;
+      const linkedRaw = typeof req.query.linkedIds === 'string' ? req.query.linkedIds : '';
+      const extraIds = linkedRaw ? linkedRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
+
       let collections = readCollections();
 
       if (ownerId && ownerId !== 'default') {
-        const cleanOwner = ownerId.toLowerCase().trim();
-        collections = collections.filter(
-          (c: any) => Boolean(c.ownerId) && c.ownerId !== 'default' && c.ownerId.toString().toLowerCase().trim() === cleanOwner
-        );
+        const { ids, normalizedEmails } = resolveLinkedOwnerIds(ownerId, email, extraIds);
+        collections = collections.filter((c: any) => recordMatchesOwner(c, ids, normalizedEmails));
       }
       return res.json(collections);
     } catch (err: any) {
@@ -936,14 +1443,50 @@ async function startServer() {
 
   app.post('/api/collections', async (req, res) => {
     try {
-      let collectionData = req.body;
-      let collections = readCollections();
+      let collectionData = { ...(req.body || {}) };
+      const isFromFirestoreRecovery = Boolean(collectionData.__fromFirestoreRecovery);
+      const isExplicitMediaUpdate = Boolean(collectionData.__mediaUpdate || collectionData.__allowEmptyMedia);
+      delete collectionData.__fromFirestoreRecovery;
+      delete collectionData.__mediaUpdate;
+      delete collectionData.__allowEmptyMedia;
+
+      if (isFromFirestoreRecovery && collectionData.id) {
+        const tombstones = readTombstones();
+        if (tombstones.collections && tombstones.collections[String(collectionData.id)]) {
+          return res.json({ skipped: true, reason: 'tombstoned' });
+        }
+      }
+
+      // Sanitize any leftover Firestore serverTimestamp sentinel objects
+      if (collectionData.createdAt && typeof collectionData.createdAt === 'object') {
+        collectionData.createdAt = new Date().toISOString();
+      }
+      if (collectionData.updatedAt && typeof collectionData.updatedAt === 'object') {
+        collectionData.updatedAt = new Date().toISOString();
+      }
+
+      // Attach ownerEmail when known so galleries stay recoverable across UID switches
+      if (!collectionData.ownerEmail && collectionData.ownerId) {
+        try {
+          const users = readUsers();
+          const ownerObj =
+            users[collectionData.ownerId] ||
+            Object.values(users).find((u: any) => u?.uid === collectionData.ownerId || u?.crmId === collectionData.ownerId);
+          if (ownerObj?.email) {
+            collectionData.ownerEmail = String(ownerObj.email).toLowerCase().trim();
+          } else if (typeof req.headers['x-user-email'] === 'string' && req.headers['x-user-email'].includes('@')) {
+            collectionData.ownerEmail = req.headers['x-user-email'].toLowerCase().trim();
+          }
+        } catch {}
+      }
+
+      let collections = [...readCollections()];
       let prevUrls = new Set<string>();
 
       if (!collectionData.id) {
         // Create new collection
         collectionData.id = `col_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-        collectionData.createdAt = new Date().toISOString();
+        collectionData.createdAt = typeof collectionData.createdAt === 'string' ? collectionData.createdAt : new Date().toISOString();
         collectionData.updatedAt = new Date().toISOString();
         collectionData.media = Array.isArray(collectionData.media) ? collectionData.media : [];
         collectionData.image = collectionData.image || (collectionData.media[0] || '');
@@ -955,9 +1498,21 @@ async function startServer() {
           const existingCol = collections[index];
           prevUrls = collectMediaUrlsDeep(existingCol);
 
-          const incomingMedia = Array.isArray(collectionData.media)
+          const existingMedia = Array.isArray(existingCol.media) ? existingCol.media : [];
+          let incomingMedia = Array.isArray(collectionData.media)
             ? collectionData.media
-            : (existingCol.media || []);
+            : existingMedia;
+
+          // Safety guard: never wipe non-empty media to [] unless explicitly confirmed as a media update
+          if (
+            Array.isArray(collectionData.media) &&
+            collectionData.media.length === 0 &&
+            existingMedia.length > 0 &&
+            !isExplicitMediaUpdate
+          ) {
+            incomingMedia = existingMedia;
+          }
+
           const incomingImage =
             collectionData.image === null
               ? ''
@@ -968,18 +1523,31 @@ async function startServer() {
           collections[index] = {
             ...existingCol,
             ...collectionData,
+            ownerId: collectionData.ownerId || existingCol.ownerId,
+            ownerEmail: collectionData.ownerEmail || existingCol.ownerEmail || '',
             media: incomingMedia,
             image: incomingImage,
+            createdAt: existingCol.createdAt || collectionData.createdAt || new Date().toISOString(),
             updatedAt: new Date().toISOString(),
           };
           collectionData = collections[index];
         } else {
           // Fallback - add if ID provided but mismatch
+          collectionData.createdAt = typeof collectionData.createdAt === 'string' ? collectionData.createdAt : new Date().toISOString();
           collectionData.updatedAt = new Date().toISOString();
           collectionData.media = Array.isArray(collectionData.media) ? collectionData.media : [];
           collectionData.image = collectionData.image || (collectionData.media[0] || '');
           collections.push(collectionData);
         }
+      }
+
+      // If this collection ID had an old tombstone (e.g. restored), clear it
+      const tombstones = readTombstones();
+      if (tombstones.collections && tombstones.collections[String(collectionData.id)]) {
+        delete tombstones.collections[String(collectionData.id)];
+        tombstonesCache = tombstones;
+        atomicWriteJson(tombstonesFile, tombstones);
+        scheduleR2DbSync('tombstones', () => tombstonesCache);
       }
 
       writeCollections(collections);
@@ -999,11 +1567,15 @@ async function startServer() {
       // Automatically include newly created/updated collection in the owner's site selectedCollectionIds
       try {
         if (collectionData.type !== 'folder' && collectionData.id) {
-          const sites = readSites();
+          const sites = [...readSites()];
+          const { ids: colOwnerIds, normalizedEmails: colOwnerEmails } = resolveLinkedOwnerIds(
+            collectionData.ownerId,
+            collectionData.ownerEmail
+          );
           let sitesChanged = false;
           for (let i = 0; i < sites.length; i++) {
             const s = sites[i];
-            if (!collectionData.ownerId || !s.ownerId || s.ownerId === collectionData.ownerId) {
+            if (!collectionData.ownerId || !s.ownerId || recordMatchesOwner(s, colOwnerIds, colOwnerEmails)) {
               const currentSelected = Array.isArray(s.selectedCollectionIds)
                 ? s.selectedCollectionIds.map((id: any) => id.toString())
                 : [];
@@ -1037,7 +1609,7 @@ async function startServer() {
       }
 
       const idStr = id.toString();
-      let collections = readCollections();
+      let collections = [...readCollections()];
       const targetItem = collections.find((c: any) => c.id.toString() === idStr);
 
       if (!targetItem) {
@@ -1066,6 +1638,7 @@ async function startServer() {
 
       // Remove items from collections file FIRST so reference checks reflect deletion
       const idsToDelete = itemsToDelete.map(item => item.id.toString());
+      recordTombstones('collections', idsToDelete);
       const updatedCollections = collections.filter((c: any) => !idsToDelete.includes(c.id.toString()));
       writeCollections(updatedCollections);
 
@@ -1090,11 +1663,6 @@ async function startServer() {
   });
 
   // User Profile JSON API
-  const usersFile = path.join(dataDir, 'users.json');
-  if (!fs.existsSync(usersFile)) {
-    fs.writeFileSync(usersFile, JSON.stringify({}, null, 2), 'utf8');
-  }
-
   function isMasterAdminEmail(email?: string | null) {
     return checkMasterAdminEmail(email);
   }
@@ -1104,14 +1672,10 @@ async function startServer() {
   }
 
   function readUsers() {
-    let parsed: Record<string, any> = {};
-    try {
-      if (fs.existsSync(usersFile)) {
-        parsed = JSON.parse(fs.readFileSync(usersFile, 'utf8')) || {};
-      }
-    } catch (e) {
-      console.error('Error reading users:', e);
+    if (!usersCache) {
+      usersCache = safeReadJson<Record<string, any>>(usersFile, {}) || {};
     }
+    const parsed = usersCache;
 
     // Ensure master admin accounts always retain admin status in users.json
     let modified = false;
@@ -1122,20 +1686,15 @@ async function startServer() {
       }
     }
     if (modified) {
-      try {
-        fs.writeFileSync(usersFile, JSON.stringify(parsed, null, 2), 'utf8');
-      } catch {}
+      atomicWriteJson(usersFile, parsed);
     }
     return parsed;
   }
 
   function writeUsers(data: any) {
-    try {
-      fs.mkdirSync(path.dirname(usersFile), { recursive: true });
-      fs.writeFileSync(usersFile, JSON.stringify(data, null, 2), 'utf8');
-    } catch (e) {
-      console.error('Error writing users:', e);
-    }
+    usersCache = data && typeof data === 'object' ? data : {};
+    atomicWriteJson(usersFile, usersCache);
+    scheduleR2DbSync('users', () => usersCache);
   }
 
   // ==========================================================
@@ -1183,37 +1742,28 @@ async function startServer() {
   }
 
   function readBannedIps(): Record<string, BannedIpRecord> {
-    try {
-      if (fs.existsSync(bannedIpsFile)) {
-        const parsed = JSON.parse(fs.readFileSync(bannedIpsFile, 'utf8'));
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          // Safeguard: purge any accidental master admin or localhost IP entries
-          let changed = false;
-          for (const [ipKey, rec] of Object.entries(parsed as Record<string, BannedIpRecord>)) {
-            if (isLocalOrPrivateIp(ipKey) || (rec && isMasterAdminEmail(rec.email))) {
-              delete parsed[ipKey];
-              changed = true;
-            }
-          }
-          if (changed) {
-            fs.writeFileSync(bannedIpsFile, JSON.stringify(parsed, null, 2), 'utf8');
-          }
-          return parsed;
-        }
-      }
-    } catch (e) {
-      console.error('Error reading banned_ips.json:', e);
+    if (!bannedIpsCache) {
+      const parsed = safeReadJson<Record<string, BannedIpRecord>>(bannedIpsFile, {});
+      bannedIpsCache = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
     }
-    return {};
+    let changed = false;
+    for (const [ipKey, rec] of Object.entries(bannedIpsCache as Record<string, BannedIpRecord>)) {
+      if (isLocalOrPrivateIp(ipKey) || (rec && isMasterAdminEmail(rec.email))) {
+        delete bannedIpsCache[ipKey];
+        changed = true;
+      }
+    }
+    if (changed) {
+      atomicWriteJson(bannedIpsFile, bannedIpsCache);
+      scheduleR2DbSync('banned_ips', () => bannedIpsCache);
+    }
+    return bannedIpsCache;
   }
 
   function writeBannedIps(data: Record<string, BannedIpRecord>) {
-    try {
-      fs.mkdirSync(path.dirname(bannedIpsFile), { recursive: true });
-      fs.writeFileSync(bannedIpsFile, JSON.stringify(data, null, 2), 'utf8');
-    } catch (e) {
-      console.error('Error writing banned_ips.json:', e);
-    }
+    bannedIpsCache = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+    atomicWriteJson(bannedIpsFile, bannedIpsCache);
+    scheduleR2DbSync('banned_ips', () => bannedIpsCache);
   }
 
   function unbanClientIp(ip: string): boolean {
@@ -1592,10 +2142,21 @@ async function startServer() {
     const cleanExistingAvatar = sanitizeAvatarUrl(existing.photoURL);
     const userStatus = crmUser.status || existing.status || (trialDays > 0 || planName !== 'Nenhum Plano' ? 'Ativo' : 'Inativo');
 
+    const linkedUids = Array.from(
+      new Set([
+        ...(Array.isArray(existing.linkedUids) ? existing.linkedUids : []),
+        uid,
+        existing.uid,
+        existing.crmId,
+        crmUser.id
+      ].filter(Boolean))
+    );
+
     const updatedUser = {
       ...existing,
       uid,
       crmId: crmUser.id || existing.crmId || uid,
+      linkedUids,
       email: mergedEmail,
       displayName: crmUser.name || existing.displayName || mergedEmail.split('@')[0] || 'Fotógrafo',
       photoURL: cleanCrmAvatar || cleanExistingAvatar || '',
@@ -1885,11 +2446,24 @@ async function startServer() {
       const cleanData = { ...data };
       delete cleanData.__explicitAdminToggle;
 
+      const linkedUids = Array.from(
+        new Set([
+          ...(Array.isArray(existing.linkedUids) ? existing.linkedUids : []),
+          ...(Array.isArray(data.linkedUids) ? data.linkedUids : []),
+          uid,
+          reqUid,
+          existing.uid,
+          existing.crmId,
+          data.crmId
+        ].filter(Boolean))
+      );
+
       users[uid] = {
         ...existing,
         ...cleanData,
         photoURL: incomingPhoto,
         uid,
+        linkedUids,
         role,
         isAdmin,
         planName: planName || 'Basic (3 GB)',
@@ -2592,10 +3166,14 @@ async function startServer() {
   // ==========================================================
   app.get('/api/bios', (req, res) => {
     try {
-      const ownerId = String(req.query.ownerId || '').trim().toLowerCase();
+      const ownerId = String(req.query.ownerId || req.headers['x-user-id'] || '').trim();
+      const email = String(req.query.email || req.headers['x-user-email'] || '').trim();
+      const linkedRaw = typeof req.query.linkedIds === 'string' ? req.query.linkedIds : '';
+      const extraIds = linkedRaw ? linkedRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
       const bios = readBios();
-      if (ownerId && ownerId !== 'default') {
-        const filtered = bios.filter((b: any) => String(b.ownerId || '').toLowerCase() === ownerId);
+      if (ownerId && ownerId.toLowerCase() !== 'default') {
+        const { ids, normalizedEmails } = resolveLinkedOwnerIds(ownerId, email, extraIds);
+        const filtered = bios.filter((b: any) => recordMatchesOwner(b, ids, normalizedEmails));
         return res.json(filtered);
       }
       return res.json(bios);
@@ -2709,6 +3287,7 @@ async function startServer() {
         return res.status(404).json({ error: 'Link na Bio não encontrado' });
       }
       const urlsToDelete = Array.from(collectMediaUrlsDeep(targetBio));
+      recordTombstones('bios', [String(id)]);
       const updatedBios = bios.filter((b: any) => String(b.id) !== String(id));
       writeBios(updatedBios);
 
@@ -2755,13 +3334,17 @@ async function startServer() {
   // Lightroom Classic Plugin API Endpoints
   app.get('/api/lightroom/collections', (req, res) => {
     try {
-      const ownerId = req.query.ownerId as string;
+      const ownerId = String(req.query.ownerId || req.headers['x-user-id'] || '').trim();
+      const email = String(req.query.email || req.headers['x-user-email'] || '').trim();
+      const linkedRaw = typeof req.query.linkedIds === 'string' ? req.query.linkedIds : '';
+      const extraIds = linkedRaw ? linkedRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
       if (!ownerId) {
         return res.status(400).json({ error: 'ownerId é obrigatório.' });
       }
 
       const collections = readCollections();
-      const userColls = collections.filter((c: any) => c.ownerId?.toLowerCase().trim() === ownerId.toLowerCase().trim());
+      const { ids, normalizedEmails } = resolveLinkedOwnerIds(ownerId, email, extraIds);
+      const userColls = collections.filter((c: any) => recordMatchesOwner(c, ids, normalizedEmails));
       
       const responseList = userColls.map((c: any) => ({
         id: c.id,
@@ -3316,6 +3899,7 @@ B) Publicar Direto para Galeria Frame+:
   app.delete('/api/plans/:id', (req, res) => {
     try {
       const id = req.params.id;
+      recordTombstones('plans', [String(id)]);
       let plans = readPlans();
       plans = plans.filter((p: any) => p.id.toString() !== id.toString());
       writePlans(plans);
@@ -3332,10 +3916,14 @@ B) Publicar Direto para Galeria Frame+:
   // Get photographer sites (or list by ownerId)
   app.get('/api/sites', (req, res) => {
     try {
-      const ownerId = req.query.ownerId as string;
+      const ownerId = String(req.query.ownerId || req.headers['x-user-id'] || '').trim();
+      const email = String(req.query.email || req.headers['x-user-email'] || '').trim();
+      const linkedRaw = typeof req.query.linkedIds === 'string' ? req.query.linkedIds : '';
+      const extraIds = linkedRaw ? linkedRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
       const sites = readSites();
-      if (ownerId && ownerId !== 'default') {
-        const userSites = sites.filter((s: any) => s.ownerId?.toLowerCase() === ownerId.toLowerCase());
+      if (ownerId && ownerId.toLowerCase() !== 'default') {
+        const { ids, normalizedEmails } = resolveLinkedOwnerIds(ownerId, email, extraIds);
+        const userSites = sites.filter((s: any) => recordMatchesOwner(s, ids, normalizedEmails));
         return res.json(userSites);
       }
       return res.json(sites);
@@ -3730,10 +4318,12 @@ B) Publicar Direto para Galeria Frame+:
         collectMediaUrlsDeep([targetSite, ...targetBlogs].filter(Boolean))
       );
 
+      recordTombstones('sites', [id.toString()]);
       sites = sites.filter((s: any) => s.id.toString() !== id.toString());
       writeSites(sites);
 
       if (targetBlogs.length > 0) {
+        recordTombstones('blogs', targetBlogs.map((b: any) => String(b.id)));
         blogs = blogs.filter((b: any) => String(b.siteId) !== id.toString());
         writeBlogs(blogs);
       }
@@ -3820,6 +4410,7 @@ B) Publicar Direto para Galeria Frame+:
       const targetPost = blogs.find((b: any) => b.id.toString() === postId.toString());
       const urlsToDelete = targetPost ? Array.from(collectMediaUrlsDeep(targetPost)) : [];
 
+      recordTombstones('blogs', [postId.toString()]);
       blogs = blogs.filter((b: any) => b.id.toString() !== postId.toString());
       writeBlogs(blogs);
 
@@ -3837,24 +4428,17 @@ B) Publicar Direto para Galeria Frame+:
   });
 
   // Helper to read/write CRM Pipelines cache per user
-  const crmPipelinesFile = path.join(dataDir, 'crm_pipelines.json');
   function readCrmPipelines(): Record<string, any[]> {
-    try {
-      if (fs.existsSync(crmPipelinesFile)) {
-        return JSON.parse(fs.readFileSync(crmPipelinesFile, 'utf8'));
-      }
-    } catch (e) {
-      console.error('Error reading crm_pipelines:', e);
+    if (!crmPipelinesCache) {
+      const parsed = safeReadJson<Record<string, any[]>>(crmPipelinesFile, {});
+      crmPipelinesCache = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
     }
-    return {};
+    return crmPipelinesCache;
   }
   function writeCrmPipelines(data: Record<string, any[]>) {
-    try {
-      fs.mkdirSync(path.dirname(crmPipelinesFile), { recursive: true });
-      fs.writeFileSync(crmPipelinesFile, JSON.stringify(data, null, 2), 'utf8');
-    } catch (e) {
-      console.error('Error writing crm_pipelines:', e);
-    }
+    crmPipelinesCache = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+    atomicWriteJson(crmPipelinesFile, crmPipelinesCache);
+    scheduleR2DbSync('crm_pipelines', () => crmPipelinesCache);
   }
 
   const DEFAULT_CRM_PIPELINES = [
@@ -4309,6 +4893,7 @@ B) Publicar Direto para Galeria Frame+:
   app.delete('/api/ai/style-profiles/:id', (req, res) => {
     try {
       const { id } = req.params;
+      recordTombstones('styleProfiles', [String(id)]);
       const all = readStyleProfiles().filter((p) => p.id !== id);
       writeStyleProfiles(all);
       return res.json({ success: true });
@@ -4961,9 +5546,26 @@ ${urls.map(u => `  <url>
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
+
+  const handleGracefulShutdown = async (signal: string) => {
+    console.log(`[Shutdown] Sinal ${signal} recebido, sincronizando banco no Cloudflare R2...`);
+    try {
+      await Promise.race([
+        flushAllR2DbSync(),
+        new Promise((resolve) => setTimeout(resolve, 4000))
+      ]);
+    } catch {}
+    try {
+      server.close();
+    } catch {}
+    process.exit(0);
+  };
+
+  process.on('SIGINT', () => { handleGracefulShutdown('SIGINT'); });
+  process.on('SIGTERM', () => { handleGracefulShutdown('SIGTERM'); });
 }
 
 startServer();

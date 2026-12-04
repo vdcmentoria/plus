@@ -23,6 +23,8 @@ COPY package*.json ./
 RUN npm ci --only=production
 
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/data ./data
+COPY --from=builder /app/firebase-applet-config.json ./firebase-applet-config.json
 
 EXPOSE 3000
 

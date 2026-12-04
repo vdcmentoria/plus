@@ -626,7 +626,31 @@ export function SiteBuilderView({
       try {
         setIsLoading(true);
         const ownerId = user?.uid || 'default';
-        const res = await fetch(`/api/sites?ownerId=${ownerId}`);
+        const userEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
+        const linkedIds = Array.from(
+          new Set(
+            [
+              user?.uid,
+              user?.crmId,
+              ...(Array.isArray(user?.linkedUids) ? user.linkedUids : []),
+              userProfile?.uid,
+              userProfile?.crmId,
+              ...(Array.isArray(userProfile?.linkedUids) ? userProfile.linkedUids : [])
+            ]
+              .filter(Boolean)
+              .map((id: any) => String(id).trim())
+          )
+        );
+        const qp = new URLSearchParams();
+        qp.set('ownerId', ownerId);
+        if (userEmail) qp.set('email', userEmail);
+        if (linkedIds.length > 0) qp.set('linkedIds', linkedIds.join(','));
+        const res = await fetch(`/api/sites?${qp.toString()}`, {
+          headers: {
+            ...(userEmail ? { 'x-user-email': userEmail } : {}),
+            ...(ownerId !== 'default' ? { 'x-user-id': ownerId } : {})
+          }
+        });
         if (res.ok) {
           const userSites = await res.json();
           if (Array.isArray(userSites) && userSites.length > 0) {

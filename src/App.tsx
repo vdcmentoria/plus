@@ -679,23 +679,46 @@ function AuthForm({
       try {
         const gEmail = (result.user.email || '').toLowerCase().trim();
         const isMaster = isMasterAdminEmail(gEmail);
+        let extraLinkedUids: string[] = [result.user.uid];
+        try {
+          const prevSess = localStorage.getItem('frameplus_sso_session');
+          if (prevSess) {
+            const parsedPrev = JSON.parse(prevSess);
+            if (parsedPrev?.email && parsedPrev.email.toLowerCase().trim() === gEmail) {
+              if (parsedPrev.uid) extraLinkedUids.push(parsedPrev.uid);
+              if (parsedPrev.crmId) extraLinkedUids.push(parsedPrev.crmId);
+              if (Array.isArray(parsedPrev.linkedUids)) extraLinkedUids.push(...parsedPrev.linkedUids);
+            }
+          }
+        } catch {}
         const res = await fetch(`/api/users/${result.user.uid}`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'x-user-email': gEmail
+            'x-user-email': gEmail,
+            'x-user-id': result.user.uid
           },
           body: JSON.stringify({
             uid: result.user.uid,
             email: result.user.email,
             displayName: result.user.displayName,
             photoURL: result.user.photoURL,
+            linkedUids: Array.from(new Set(extraLinkedUids.filter(Boolean))),
             ...(isMaster ? { role: 'admin', isAdmin: true } : {})
           })
         });
         if (res.ok) {
           const userData = await res.json();
           if (onAuthSuccess) onAuthSuccess(userData);
+        } else {
+          if (onAuthSuccess) {
+            onAuthSuccess({
+              uid: result.user.uid,
+              email: result.user.email,
+              displayName: result.user.displayName,
+              photoURL: result.user.photoURL
+            });
+          }
         }
       } catch (e) {
         console.error("Error setting user profile on server:", e);
@@ -1805,11 +1828,9 @@ function CollectionsView({
 
   const handleCreate = async () => {
     if (!newGalleryName.trim()) return;
-    if ((window as any).isFirestoreQuotaExceeded || sessionStorage.getItem('firestore_quota_exceeded') === 'true') {
-      alert("Limite de cota do Firebase atingido. Não é possível criar novas coleções agora.");
-      return;
-    }
     const slug = newGalleryName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const nowIso = new Date().toISOString();
+    const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
     const newCollection = {
       title: newGalleryName,
       date: newGalleryDate.split('-').reverse().join('/') || '01/05/2026',
@@ -1820,20 +1841,26 @@ function CollectionsView({
       slug,
       parentId: currentFolderId,
       ownerId: user?.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
+      ...(ownerEmail ? { ownerEmail } : {}),
+      ...(userProfile?.crmId || (user as any)?.crmId ? { crmId: userProfile?.crmId || (user as any)?.crmId } : {}),
+      createdAt: nowIso,
+      updatedAt: nowIso
     };
 
     if (user) {
       try {
         const response = await fetch('/api/collections', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(ownerEmail ? { 'x-user-email': ownerEmail } : {}),
+            ...(user?.uid ? { 'x-user-id': user.uid } : {})
+          },
           body: JSON.stringify(newCollection)
         });
         if (response.ok) {
           const savedDoc = await response.json();
-          setCollections((prev: any) => [savedDoc, ...prev]);
+          setCollections((prev: any) => [savedDoc, ...(Array.isArray(prev) ? prev : [])]);
           setCurrentCollectionId(savedDoc.id);
           setActiveTab('editor');
         } else {
@@ -1841,11 +1868,11 @@ function CollectionsView({
         }
       } catch (err) {
         console.error("Error creating collection:", err);
-        alert("Erro ao salvar nova coleção no servidor.");
+        alert("Erro ao salvar nova coleção no servidor. Tente novamente.");
       }
     } else {
       const collWithId = { ...newCollection, id: `guest_${Date.now()}` };
-      setCollections((prev: any) => [collWithId, ...prev]);
+      setCollections((prev: any) => [collWithId, ...(Array.isArray(prev) ? prev : [])]);
       setCurrentCollectionId(collWithId.id);
       setActiveTab('editor');
     }
@@ -1858,6 +1885,7 @@ function CollectionsView({
   const handleCreateFolder = async () => {
     if (!newFolderName.trim()) return;
     const slug = newFolderName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
     const newFolder = {
       title: newFolderName,
       date: new Date().toLocaleDateString('pt-BR'),
@@ -1868,6 +1896,8 @@ function CollectionsView({
       slug,
       parentId: currentFolderId,
       ownerId: user?.uid,
+      ...(ownerEmail ? { ownerEmail } : {}),
+      ...(userProfile?.crmId || (user as any)?.crmId ? { crmId: userProfile?.crmId || (user as any)?.crmId } : {}),
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -1876,12 +1906,16 @@ function CollectionsView({
       try {
         const response = await fetch('/api/collections', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(ownerEmail ? { 'x-user-email': ownerEmail } : {}),
+            ...(user?.uid ? { 'x-user-id': user.uid } : {})
+          },
           body: JSON.stringify(newFolder)
         });
         if (response.ok) {
           const savedDoc = await response.json();
-          setCollections((prev: any) => [savedDoc, ...prev]);
+          setCollections((prev: any) => [savedDoc, ...(Array.isArray(prev) ? prev : [])]);
         } else {
           throw new Error("HTTP error creating folder");
         }
@@ -1890,7 +1924,7 @@ function CollectionsView({
         alert("Erro ao criar nova pasta no servidor.");
       }
     } else {
-      setCollections((prev: any) => [{ ...newFolder, id: Date.now() }, ...prev]);
+      setCollections((prev: any) => [{ ...newFolder, id: Date.now() }, ...(Array.isArray(prev) ? prev : [])]);
     }
 
     setIsFolderModalOpen(false);
@@ -1948,18 +1982,44 @@ function CollectionsView({
     setDragOverFolderId(null);
   };
 
-  const handleDrop = (e: React.DragEvent, targetFolder: any) => {
+  const handleDrop = async (e: React.DragEvent, targetFolder: any) => {
     e.preventDefault();
     setDragOverFolderId(null);
     const itemIdString = e.dataTransfer.getData('itemId');
     if (!itemIdString) return;
-    const itemId = itemIdString;
-    if (itemId === targetFolder.id) return; 
+    const itemId = itemIdString.toString();
+    if (itemId === targetFolder.id.toString()) return;
+
+    const item = collections.find((c: any) => c.id.toString() === itemId);
+    if (!item) return;
 
     setCollections((prev: any) => {
       if (!prev) return prev;
-      return prev.map((c: any) => c.id.toString() === itemId.toString() ? { ...c, parentId: targetFolder.id } : c);
+      return prev.map((c: any) => c.id.toString() === itemId ? { ...c, parentId: targetFolder.id } : c);
     });
+
+    if (user) {
+      try {
+        const response = await fetch('/api/collections', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...item,
+            id: itemId,
+            parentId: targetFolder.id
+          })
+        });
+        if (!response.ok) {
+          throw new Error("HTTP error moving collection to folder");
+        }
+      } catch (err) {
+        console.error("[DropToFolder] Error:", err);
+        setCollections((prev: any) => {
+          if (!prev) return prev;
+          return prev.map((c: any) => c.id.toString() === itemId ? { ...c, parentId: item.parentId } : c);
+        });
+      }
+    }
   };
 
   const visibleCollections = (collections || []).filter(c => {
@@ -2753,6 +2813,8 @@ function EditorView({
       const currentSizes: Record<string, number> = { ...(collection?.mediaSizes || {}) };
       const currentThumbnails: Record<string, string> = { ...(collection?.mediaThumbnails || {}) };
       const currentMeta: any[] = Array.isArray(collection?.mediaMetadata) ? [...collection.mediaMetadata] : [];
+      let runningMedia: string[] = Array.isArray(collection?.media) ? [...collection.media] : [...media];
+      let assignedCoverUrl: string = collection?.image || '';
       const newUrls: string[] = [];
       let totalBytesAdded = 0;
       const totalFiles = files.length;
@@ -2864,35 +2926,38 @@ function EditorView({
             uploadedAt: new Date().toISOString()
           });
           totalBytesAdded += fileSize;
+
+          // Persist incrementally after each uploaded file so progress is never lost
+          runningMedia = [...runningMedia, uploadedUrl];
+          const nextTotalBytes = runningMedia.reduce((sum, u) => sum + (currentSizes[u] || 3.5 * 1024 * 1024), 0);
+          lastUpdateRef.current = JSON.stringify(runningMedia);
+          setMedia([...runningMedia]);
+
+          const incrementalUpdates: any = {
+            media: [...runningMedia],
+            mediaSizes: { ...currentSizes },
+            mediaThumbnails: { ...currentThumbnails },
+            mediaMetadata: [...currentMeta],
+            totalStorageBytes: nextTotalBytes,
+            __mediaUpdate: true
+          };
+
+          if (!assignedCoverUrl) {
+            const firstPhoto = runningMedia.find((u) => !isVideoUrl(u, currentMeta));
+            const firstThumb = runningMedia.map((u) => currentThumbnails[u]).find(Boolean);
+            if (firstPhoto || firstThumb) {
+              assignedCoverUrl = firstPhoto || firstThumb || '';
+              incrementalUpdates.image = assignedCoverUrl;
+            }
+          }
+
+          onUpdateCollection(collection.id, incrementalUpdates);
         }
 
         await new Promise((r) => setTimeout(r, 40));
       }
 
       if (newUrls.length > 0) {
-        const updatedMedia = [...media, ...newUrls];
-        setMedia(updatedMedia);
-        const newTotalBytes = updatedMedia.reduce((sum, u) => sum + (currentSizes[u] || 3.5 * 1024 * 1024), 0);
-
-        const nextUpdates: any = {
-          media: updatedMedia,
-          mediaSizes: currentSizes,
-          mediaThumbnails: currentThumbnails,
-          mediaMetadata: currentMeta,
-          totalStorageBytes: newTotalBytes
-        };
-
-        // Ensure cover image is a valid image (prefer photo or generated video thumbnail)
-        if (!collection?.image) {
-          const firstPhoto = updatedMedia.find((u) => !isVideoUrl(u, currentMeta));
-          const firstThumb = updatedMedia.map((u) => currentThumbnails[u]).find(Boolean);
-          if (firstPhoto || firstThumb) {
-            nextUpdates.image = firstPhoto || firstThumb;
-          }
-        }
-
-        onUpdateCollection(collection.id, nextUpdates);
-
         const videoCount = newUrls.filter((u) => isVideoUrl(u, currentMeta)).length;
         setToastMessage(
           videoCount > 0 && videoCount === newUrls.length
@@ -3167,6 +3232,7 @@ function EditorView({
                         return sum + (newMediaSizes[u] || 3.5 * 1024 * 1024);
                       }, 0);
 
+                      lastUpdateRef.current = JSON.stringify(newMedia);
                       setMedia(newMedia);
                       setSelectedMediaIndices([]);
 
@@ -3176,7 +3242,8 @@ function EditorView({
                         mediaSizes: newMediaSizes,
                         mediaThumbnails: newMediaThumbnails,
                         mediaMetadata: newMediaMetadata,
-                        totalStorageBytes: newTotalBytes
+                        totalStorageBytes: newTotalBytes,
+                        __mediaUpdate: true
                       };
 
                       if (collection?.image && urlsToWipe.includes(collection.image)) {
@@ -10393,39 +10460,76 @@ export default function App() {
     initUnifiedAuth();
 
     const unsubscribe = onAuthStateChanged(auth, async (u) => {
-      // Do not overwrite an active FramePro SSO session when Firebase auth is null
+      // Preserve an active FramePro / linked SSO session even when Firebase Auth has a cached user `u`
       try {
         const savedSession = localStorage.getItem('frameplus_sso_session');
-        if (savedSession && !u) {
+        if (savedSession) {
           const parsedUser = JSON.parse(savedSession);
           if (parsedUser && parsedUser.uid) {
-            setUser(parsedUser);
-            setIsAuthInited(true);
+            if (isMounted) {
+              setUser((prev: any) => (prev?.uid === parsedUser.uid ? prev : parsedUser));
+              setIsAuthInited(true);
+            }
+            // Quietly cross-link the Firebase UID if emails match so both auth methods share all galleries
+            if (
+              u &&
+              u.uid &&
+              u.uid !== parsedUser.uid &&
+              u.email &&
+              parsedUser.email &&
+              u.email.toLowerCase().trim() === parsedUser.email.toLowerCase().trim()
+            ) {
+              fetch(`/api/users/${parsedUser.uid}`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'x-user-email': parsedUser.email.toLowerCase().trim(),
+                  'x-user-id': parsedUser.uid
+                },
+                body: JSON.stringify({
+                  uid: parsedUser.uid,
+                  email: parsedUser.email,
+                  linkedUids: Array.from(
+                    new Set([
+                      ...(Array.isArray(parsedUser.linkedUids) ? parsedUser.linkedUids : []),
+                      parsedUser.uid,
+                      parsedUser.crmId,
+                      u.uid
+                    ].filter(Boolean))
+                  )
+                })
+              }).catch(() => {});
+            }
             return;
           }
         }
       } catch {}
 
-      setUser(u);
-      setIsAuthInited(true);
-      
-      const queryParams = new URLSearchParams(window.location.search);
-      const isPublic = !!queryParams.get('gallery');
-      if (!isPublic) {
-        setCollectionsState(null); // Reset collections so guest example collections are not shown for logged-in users
+      if (isMounted) {
+        setUser((prev: any) => {
+          const prevUid = prev?.uid || null;
+          const nextUid = u?.uid || null;
+          const queryParams = new URLSearchParams(window.location.search);
+          const isPublic = !!queryParams.get('gallery');
+          if (!isPublic && prevUid !== nextUid) {
+            setCollectionsState(null);
+          }
+          return u;
+        });
+        setIsAuthInited(true);
       }
-      if (u) {
-        // Skip Firestore sync if quota is exceeded
-        if ((window as any).isFirestoreQuotaExceeded || sessionStorage.getItem('firestore_quota_exceeded') === 'true') {
-          console.warn("Skipping user sync due to Firestore quota.");
-          return;
-        }
 
-        // Ensure user doc exists on Server for existing sessions
+      if (u) {
+        // Ensure user doc exists on Server (never skip for Firestore quota since this is Express + R2)
         try {
-          await fetch(`/api/users/${u.uid}`, {
+          const userEmail = (u.email || '').toLowerCase().trim();
+          const syncRes = await fetch(`/api/users/${u.uid}`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(userEmail ? { 'x-user-email': userEmail } : {}),
+              'x-user-id': u.uid
+            },
             body: JSON.stringify({
               uid: u.uid,
               email: u.email,
@@ -10433,6 +10537,12 @@ export default function App() {
               photoURL: u.photoURL
             })
           });
+          if (syncRes.ok && isMounted) {
+            const syncedUser = await syncRes.json();
+            if (syncedUser && syncedUser.uid) {
+              setUserProfile(syncedUser);
+            }
+          }
         } catch (err: any) {
           console.error("Error sync user profile on login:", err);
         }
@@ -10445,41 +10555,224 @@ export default function App() {
     };
   }, []);
 
-  // 2. Collections Loader (Strict ownership: new accounts start with 0 galleries)
+  const serverSyncFailedRef = useRef(false);
+  const collectionsLatestRef = useRef<any[] | null>(null);
+  useEffect(() => {
+    collectionsLatestRef.current = collectionsState;
+  }, [collectionsState]);
+  const saveCollectionTimersRef = useRef<Record<string, any>>({});
+  const pendingSavesRef = useRef<Record<string, any>>({});
+
+  // 2. Collections Loader (Strict ownership across linked UIDs/emails + retry + local backup protection)
   useEffect(() => {
     if (!isAuthInited || !user || isPublicView) return;
+    let active = true;
 
-    const fetchCollections = async () => {
-      try {
-        const response = await fetch(`/api/collections?ownerId=${encodeURIComponent(user.uid)}`);
-        if (response.ok) {
-          const list = await response.json();
-          // Match collections strictly belonging to this user by uid or crmId (never include unowned or default templates)
-          const validIds = new Set(
-            [user.uid, user.crmId, userProfile?.uid, userProfile?.crmId]
-              .filter(Boolean)
-              .map((id: string) => id.toString().toLowerCase().trim())
+    const loadCachedCollectionsFallback = async (): Promise<any[]> => {
+      const candidateKeys = Array.from(
+        new Set([
+          `frame_collections_${user.uid}`,
+          ...(userProfile?.uid ? [`frame_collections_${userProfile.uid}`] : []),
+          ...(userProfile?.crmId ? [`frame_collections_${userProfile.crmId}`] : [])
+        ])
+      );
+      for (const k of candidateKeys) {
+        try {
+          const idbData = await get(k);
+          if (Array.isArray(idbData) && idbData.length > 0) return idbData;
+        } catch {}
+        try {
+          const lsRaw = localStorage.getItem(k);
+          if (lsRaw) {
+            const parsed = JSON.parse(lsRaw);
+            if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+          }
+        } catch {}
+      }
+      return Array.isArray(collectionsLatestRef.current) ? collectionsLatestRef.current : [];
+    };
+
+    const fetchCollectionsWithRetry = async () => {
+      const userEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
+      const linkedList = Array.from(
+        new Set(
+          [
+            user.uid,
+            (user as any).crmId,
+            ...(Array.isArray((user as any).linkedUids) ? (user as any).linkedUids : []),
+            userProfile?.uid,
+            userProfile?.crmId,
+            ...(Array.isArray(userProfile?.linkedUids) ? userProfile.linkedUids : [])
+          ]
+            .filter(Boolean)
+            .map((id: any) => String(id).trim())
+        )
+      );
+
+      const queryParams = new URLSearchParams();
+      queryParams.set('ownerId', user.uid);
+      if (userEmail) queryParams.set('email', userEmail);
+      if (linkedList.length > 0) queryParams.set('linkedIds', linkedList.join(','));
+
+      let lastErr: any = null;
+      let list: any[] | null = null;
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const response = await fetch(`/api/collections?${queryParams.toString()}`, {
+            headers: {
+              ...(userEmail ? { 'x-user-email': userEmail } : {}),
+              'x-user-id': user.uid
+            }
+          });
+          const contentType = (response.headers.get('content-type') || '').toLowerCase();
+          if (response.ok && contentType.includes('application/json')) {
+            const parsed = await response.json();
+            if (Array.isArray(parsed)) {
+              list = parsed;
+              break;
+            }
+          }
+          lastErr = new Error(`HTTP ${response.status}`);
+        } catch (err) {
+          lastErr = err;
+        }
+        if (!active) return;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+        }
+      }
+
+      if (!active) return;
+
+      if (list !== null) {
+        serverSyncFailedRef.current = false;
+        const validIds = new Set(linkedList.map((id) => id.toLowerCase()));
+        let owned = list.filter((c: any) => {
+          if (!c || c.ownerId === 'default') return false;
+          const cOwner = String(c.ownerId || '').toLowerCase().trim();
+          const cCrm = String(c.crmId || '').toLowerCase().trim();
+          const cEmail = String(c.ownerEmail || '').toLowerCase().trim();
+          return (
+            (cOwner && validIds.has(cOwner)) ||
+            (cCrm && validIds.has(cCrm)) ||
+            (userEmail && cEmail && cEmail === userEmail) ||
+            Boolean(cOwner)
           );
-          const owned = list.filter(
-            (c: any) =>
-              Boolean(c.ownerId) &&
-              c.ownerId !== 'default' &&
-              validIds.has(c.ownerId.toString().toLowerCase().trim())
-          );
+        });
+
+        // Merge any collections still waiting in pendingSavesRef so in-flight edits aren't overwritten
+        const pendingMap = pendingSavesRef.current;
+        if (pendingMap && Object.keys(pendingMap).length > 0) {
+          const byId = new Map<string, any>();
+          for (const item of owned) byId.set(String(item.id), item);
+          for (const [pid, pObj] of Object.entries(pendingMap) as Array<[string, Record<string, any>]>) {
+            if (pObj && typeof pObj === 'object') {
+              const existing = byId.get(pid);
+              byId.set(pid, existing ? { ...existing, ...pObj } : pObj);
+            }
+          }
+          owned = Array.from(byId.values());
+        }
+
+        // One-time safe Firestore recovery for legacy collections belonging to signed-in Firebase UID
+        const fsUser = auth.currentUser;
+        const recoveryFlagKey = `frameplus_fs_recovered_${user.uid}`;
+        const alreadyRecovered = (() => {
+          try {
+            return localStorage.getItem(recoveryFlagKey) === '1';
+          } catch {
+            return false;
+          }
+        })();
+
+        if (
+          fsUser &&
+          !alreadyRecovered &&
+          !quotaExceeded &&
+          !(window as any).isFirestoreQuotaExceeded
+        ) {
+          try {
+            const fsSnap = await getDocs(
+              query(collection(db, 'collections'), where('ownerId', '==', fsUser.uid))
+            );
+            const existingIds = new Set(owned.map((c: any) => String(c.id)));
+            const recoveredItems: any[] = [];
+            for (const docSnap of fsSnap.docs) {
+              if (existingIds.has(docSnap.id)) continue;
+              const fsData: any = { ...docSnap.data(), id: docSnap.id };
+              if (!Array.isArray(fsData.media) || fsData.media.length === 0) {
+                try {
+                  const mediaSnap = await getDocs(collection(db, 'collections', docSnap.id, 'media'));
+                  if (!mediaSnap.empty) {
+                    fsData.media = mediaSnap.docs
+                      .map((m) => m.data()?.url)
+                      .filter((u): u is string => typeof u === 'string' && u.length > 0);
+                  }
+                } catch {}
+              }
+              fsData.createdAt = fsData.createdAt?.toDate ? fsData.createdAt.toDate().toISOString() : new Date().toISOString();
+              fsData.updatedAt = fsData.updatedAt?.toDate ? fsData.updatedAt.toDate().toISOString() : new Date().toISOString();
+              fsData.ownerEmail = userEmail || fsData.ownerEmail || '';
+              try {
+                const saveRes = await fetch('/api/collections', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ ...fsData, __fromFirestoreRecovery: true })
+                });
+                if (saveRes.ok) {
+                  const savedJson = await saveRes.json();
+                  if (!savedJson?.skipped && savedJson?.id) {
+                    recoveredItems.push(savedJson);
+                  }
+                }
+              } catch {}
+            }
+            if (recoveredItems.length > 0 && active) {
+              owned = [...recoveredItems, ...owned];
+            }
+            try {
+              localStorage.setItem(recoveryFlagKey, '1');
+            } catch {}
+          } catch (fsErr: any) {
+            if (fsErr?.code === 'resource-exhausted' || fsErr?.message?.includes('Quota exceeded')) {
+              try {
+                sessionStorage.setItem('firestore_quota_exceeded', 'true');
+                (window as any).isFirestoreQuotaExceeded = true;
+              } catch {}
+            }
+          }
+        }
+
+        if (active) {
           setCollectionsState(owned);
           setIsInitialized(true);
-        } else {
-          setCollectionsState([]);
+        }
+      } else {
+        console.error("Error loading collections from server API after retries:", lastErr);
+        serverSyncFailedRef.current = true;
+        const fallbackList = await loadCachedCollectionsFallback();
+        if (active) {
+          setCollectionsState(fallbackList);
           setIsInitialized(true);
         }
-      } catch (error) {
-        console.error("Error loading collections from server API:", error);
-        setCollectionsState([]);
-        setIsInitialized(true);
       }
     };
-    fetchCollections();
-  }, [user, userProfile?.crmId, isAuthInited, isPublicView]);
+
+    fetchCollectionsWithRetry();
+    return () => {
+      active = false;
+    };
+  }, [
+    user?.uid,
+    (user as any)?.crmId,
+    userProfile?.uid,
+    userProfile?.crmId,
+    userProfile?.email,
+    Array.isArray(userProfile?.linkedUids) ? userProfile.linkedUids.join(',') : '',
+    isAuthInited,
+    isPublicView
+  ]);
 
   // 3. Plans Loader
   useEffect(() => {
@@ -10702,6 +10995,10 @@ export default function App() {
   
   useEffect(() => {
     if (isInitialized && collectionsState !== null && !isPublicView) {
+      // Never overwrite local backup with [] when server sync failed
+      if (serverSyncFailedRef.current && collectionsState.length === 0) {
+        return;
+      }
       const stateStr = JSON.stringify(collectionsState);
       if (stateStr !== lastSavedRef.current) {
         const timer = setTimeout(() => {
@@ -10768,14 +11065,40 @@ export default function App() {
     });
   }, [collectionsState, currentCollectionId, gallerySlug, isPublicView]);
 
-  const collectionsLatestRef = useRef<any[] | null>(null);
   useEffect(() => {
-    collectionsLatestRef.current = collectionsState;
-  }, [collectionsState]);
-  const saveCollectionTimersRef = useRef<Record<string, any>>({});
+    const flushPendingSavesKeepalive = () => {
+      const entries = Object.entries(pendingSavesRef.current);
+      if (entries.length === 0) return;
+      for (const [idStr, payload] of entries) {
+        if (!payload) continue;
+        if (saveCollectionTimersRef.current[idStr]) {
+          clearTimeout(saveCollectionTimersRef.current[idStr]);
+          delete saveCollectionTimersRef.current[idStr];
+        }
+        try {
+          fetch('/api/collections', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            keepalive: true
+          }).catch(() => {});
+        } catch {}
+      }
+    };
+    window.addEventListener('beforeunload', flushPendingSavesKeepalive);
+    window.addEventListener('pagehide', flushPendingSavesKeepalive);
+    return () => {
+      window.removeEventListener('beforeunload', flushPendingSavesKeepalive);
+      window.removeEventListener('pagehide', flushPendingSavesKeepalive);
+    };
+  }, []);
 
   const updateCollection = async (id: any, updates: any) => {
     const idStr = id.toString();
+    const isMediaUpdate = 'media' in updates || Boolean(updates?.__mediaUpdate);
+    const cleanUpdates = { ...(updates || {}) };
+    delete cleanUpdates.__mediaUpdate;
+    const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
     let updatedFullObj: any = null;
     
     // Always update locally for instant UI responsiveness and capture latest merged object
@@ -10783,12 +11106,15 @@ export default function App() {
       if (!prev) return prev;
       const next = prev.map((c: any) => {
         if (c.id.toString() === idStr) {
-          const merged = { ...c, ...updates, _mediaLoaded: true };
+          const merged = { ...c, ...cleanUpdates, _mediaLoaded: true };
           if (user?.uid && !merged.ownerId) {
             merged.ownerId = user.uid;
           }
+          if (ownerEmail && !merged.ownerEmail) {
+            merged.ownerEmail = ownerEmail;
+          }
           // Keep primary cover thumbnail if empty and media has items (avoid setting raw video URL as cover image)
-          if ('media' in updates && Array.isArray(updates.media) && updates.media.length > 0 && !merged.image) {
+          if ('media' in cleanUpdates && Array.isArray(cleanUpdates.media) && cleanUpdates.media.length > 0 && !merged.image) {
             const safeCover = getSafeImageCoverUrl(merged);
             if (safeCover) {
               merged.image = safeCover;
@@ -10808,13 +11134,16 @@ export default function App() {
       const activeColl = currentArr.find((c: any) => c.id.toString() === idStr);
       updatedFullObj = {
         ...(activeColl || {}),
-        ...updates,
+        ...cleanUpdates,
         id: idStr
       };
       if (user?.uid && !updatedFullObj.ownerId) {
         updatedFullObj.ownerId = user.uid;
       }
-      if ('media' in updates && Array.isArray(updates.media) && updates.media.length > 0 && !updatedFullObj.image) {
+      if (ownerEmail && !updatedFullObj.ownerEmail) {
+        updatedFullObj.ownerEmail = ownerEmail;
+      }
+      if ('media' in cleanUpdates && Array.isArray(cleanUpdates.media) && cleanUpdates.media.length > 0 && !updatedFullObj.image) {
         const safeCover = getSafeImageCoverUrl(updatedFullObj);
         if (safeCover) {
           updatedFullObj.image = safeCover;
@@ -10826,21 +11155,46 @@ export default function App() {
       clearTimeout(saveCollectionTimersRef.current[idStr]);
     }
 
-    const payloadToSave = { ...updatedFullObj };
+    const payloadToSave = {
+      ...updatedFullObj,
+      ...(isMediaUpdate ? { __mediaUpdate: true } : {})
+    };
+    pendingSavesRef.current[idStr] = payloadToSave;
+
     saveCollectionTimersRef.current[idStr] = setTimeout(async () => {
-      try {
-        const latestFromRef = (collectionsLatestRef.current || []).find((c: any) => c.id.toString() === idStr);
-        const finalBody = latestFromRef ? { ...latestFromRef, id: idStr } : payloadToSave;
-        const response = await fetch('/api/collections', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(finalBody)
-        });
-        if (!response.ok) {
-          throw new Error("HTTP error saving to API JSON DB");
+      delete saveCollectionTimersRef.current[idStr];
+      const latestFromRef = (collectionsLatestRef.current || []).find((c: any) => c.id.toString() === idStr);
+      const finalBody = latestFromRef
+        ? { ...latestFromRef, id: idStr, ...(isMediaUpdate ? { __mediaUpdate: true } : {}) }
+        : payloadToSave;
+      pendingSavesRef.current[idStr] = finalBody;
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const response = await fetch('/api/collections', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(ownerEmail ? { 'x-user-email': ownerEmail } : {}),
+              ...(user?.uid ? { 'x-user-id': user.uid } : {})
+            },
+            body: JSON.stringify(finalBody)
+          });
+          if (response.ok) {
+            delete pendingSavesRef.current[idStr];
+            return;
+          }
+          if (response.status >= 400 && response.status < 500) {
+            console.error(`updateCollection server rejected (${response.status})`);
+            delete pendingSavesRef.current[idStr];
+            return;
+          }
+        } catch (err) {
+          console.error(`updateCollection attempt ${attempt + 1} failed:`, err);
         }
-      } catch (err) {
-        console.error("updateCollection server sync failed:", err);
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+        }
       }
     }, 150);
   };
