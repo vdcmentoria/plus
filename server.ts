@@ -208,6 +208,21 @@ async function startServer() {
     r2SyncTimers.set(dbName, timer);
   }
 
+  async function flushDbSyncNow(dbName: string, getter: () => any, timeoutMs = 4500): Promise<void> {
+    if (!checkR2CredsAvailable()) return;
+    r2SyncGetters.set(dbName, getter);
+    const existingTimer = r2SyncTimers.get(dbName);
+    if (existingTimer) {
+      clearTimeout(existingTimer);
+      r2SyncTimers.delete(dbName);
+    }
+    const snapshot = getter();
+    await Promise.race([
+      pushDbSnapshotToR2(dbName, snapshot),
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))
+    ]);
+  }
+
   async function flushAllR2DbSync(): Promise<void> {
     const entries = Array.from(r2SyncTimers.entries());
     for (const [dbName, timer] of entries) {
@@ -368,6 +383,7 @@ async function startServer() {
           {
             id: "site_obFWpjBfW3gKs381QzUw5eWtjS73",
             ownerId: "obFWpjBfW3gKs381QzUw5eWtjS73",
+            ownerEmail: "felipemachadophotography@gmail.com",
             title: "mariaisabelsocial | Fotografia",
             slug: "mariaisabelsocial",
             aliases: ["mariaisabelsocial", "felipe-machado", "felipeeisabel", "felipeeisabelfotografias"],
@@ -650,7 +666,7 @@ async function startServer() {
         );
         collectionsCache = mergedCols;
         atomicWriteJson(collectionsFile, mergedCols);
-        if (mergedCols.length !== rCollections.length) {
+        if (JSON.stringify(mergedCols) !== JSON.stringify(rCollections)) {
           scheduleR2DbSync('collections', () => collectionsCache);
         }
       } else if (localCollections.length > 0) {
@@ -663,7 +679,7 @@ async function startServer() {
         const mergedSites = mergeArrayCollectionsById(localSites, rSites, tombstones.sites);
         sitesCache = mergedSites;
         atomicWriteJson(sitesFile, mergedSites);
-        if (mergedSites.length !== rSites.length) {
+        if (JSON.stringify(mergedSites) !== JSON.stringify(rSites)) {
           scheduleR2DbSync('sites', () => sitesCache);
         }
       } else if (localSites.length > 0) {
@@ -676,7 +692,7 @@ async function startServer() {
         const mergedBios = mergeArrayCollectionsById(localBios, rBios, tombstones.bios);
         biosCache = mergedBios;
         atomicWriteJson(biosFile, mergedBios);
-        if (mergedBios.length !== rBios.length) {
+        if (JSON.stringify(mergedBios) !== JSON.stringify(rBios)) {
           scheduleR2DbSync('bios', () => biosCache);
         }
       } else if (localBios.length > 0) {
@@ -758,9 +774,10 @@ async function startServer() {
     }
   }
 
+  const fullHydrationPromise = hydrateDbFromR2();
   const dbHydrationPromise = Promise.race([
-    hydrateDbFromR2(),
-    new Promise<void>((resolve) => setTimeout(resolve, 6000))
+    fullHydrationPromise,
+    new Promise<void>((resolve) => setTimeout(resolve, 12000))
   ]);
 
   app.use('/api', async (req, _res, next) => {
@@ -1444,13 +1461,14 @@ async function startServer() {
   app.post('/api/collections', async (req, res) => {
     try {
       let collectionData = { ...(req.body || {}) };
-      const isFromFirestoreRecovery = Boolean(collectionData.__fromFirestoreRecovery);
+      const isFromRecovery = Boolean(collectionData.__fromFirestoreRecovery || collectionData.__fromLocalRecovery);
       const isExplicitMediaUpdate = Boolean(collectionData.__mediaUpdate || collectionData.__allowEmptyMedia);
       delete collectionData.__fromFirestoreRecovery;
+      delete collectionData.__fromLocalRecovery;
       delete collectionData.__mediaUpdate;
       delete collectionData.__allowEmptyMedia;
 
-      if (isFromFirestoreRecovery && collectionData.id) {
+      if (isFromRecovery && collectionData.id) {
         const tombstones = readTombstones();
         if (tombstones.collections && tombstones.collections[String(collectionData.id)]) {
           return res.json({ skipped: true, reason: 'tombstoned' });
@@ -1551,6 +1569,7 @@ async function startServer() {
       }
 
       writeCollections(collections);
+      await flushDbSyncNow('collections', () => collectionsCache);
 
       // Diff removed URLs (deleted media, cover, video thumbnails, association seals) and delete from R2
       if (prevUrls.size > 0) {
@@ -1588,6 +1607,7 @@ async function startServer() {
           }
           if (sitesChanged) {
             writeSites(sites);
+            await flushDbSyncNow('sites', () => sitesCache);
           }
         }
       } catch (syncErr) {
@@ -1641,6 +1661,10 @@ async function startServer() {
       recordTombstones('collections', idsToDelete);
       const updatedCollections = collections.filter((c: any) => !idsToDelete.includes(c.id.toString()));
       writeCollections(updatedCollections);
+      await Promise.all([
+        flushDbSyncNow('collections', () => collectionsCache),
+        flushDbSyncNow('tombstones', () => tombstonesCache)
+      ]);
 
       let deletedUrlsCount = 0;
       if (urlsToDelete.length > 0) {
@@ -2475,6 +2499,7 @@ async function startServer() {
         status: data.status || existing.status || "Ativo"
       };
       writeUsers(users);
+      await flushDbSyncNow('users', () => usersCache);
 
       if (prevPhotoUrl && prevPhotoUrl !== incomingPhoto) {
         deleteUrlsFromR2AndLocal([prevPhotoUrl], {
@@ -3141,7 +3166,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/settings', (req, res) => {
+  app.post('/api/settings', async (req, res) => {
     try {
       const data = req.body || {};
       const settings = readSettings();
@@ -3155,6 +3180,7 @@ async function startServer() {
           : settings.hiddenNavMenus
       };
       writeSettings(updated);
+      await flushDbSyncNow('settings', () => settingsCache);
       return res.json(updated);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -3184,12 +3210,26 @@ async function startServer() {
 
   app.get('/api/bios/lookup', (req, res) => {
     try {
-      const rawSlug = String(req.query.slug || '').trim().toLowerCase().replace(/[^a-z0-9-_]/g, '');
-      if (!rawSlug) {
+      const rawInput = String(req.query.slug || '').trim().toLowerCase();
+      const rawSlug = rawInput.replace(/[^a-z0-9-_]/g, '');
+      const sanitizedSlug = rawInput
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9-_]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      if (!rawSlug && !sanitizedSlug) {
         return res.status(400).json({ error: 'Slug inválido' });
       }
       const bios = readBios();
-      const idx = bios.findIndex((b: any) => String(b.slug || '').toLowerCase() === rawSlug);
+      const idx = bios.findIndex((b: any) => {
+        const bSlug = String(b.slug || '').toLowerCase().trim();
+        const bId = String(b.id || '').toLowerCase().trim();
+        return (
+          bSlug === rawSlug ||
+          (sanitizedSlug && bSlug === sanitizedSlug) ||
+          bId === rawInput
+        );
+      });
       if (idx === -1) {
         return res.status(404).json({ error: 'Link na Bio não encontrado' });
       }
@@ -3207,8 +3247,8 @@ async function startServer() {
 
   app.post('/api/bios', async (req, res) => {
     try {
-      const payload = req.body || {};
-      const ownerId = String(payload.ownerId || '').trim();
+      const payload = { ...(req.body || {}) };
+      const ownerId = String(payload.ownerId || req.headers['x-user-id'] || '').trim();
       if (!ownerId) {
         return res.status(400).json({ error: 'ownerId é obrigatório.' });
       }
@@ -3224,34 +3264,61 @@ async function startServer() {
         return res.status(400).json({ error: 'Defina um endereço (slug) válido para seu Link na Bio.' });
       }
 
+      // Resolve verified email + linked UIDs so Google/CRM logins always share the same Bio
+      let resolvedEmail = String(payload.ownerEmail || req.headers['x-user-email'] || '').toLowerCase().trim();
+      if (!resolvedEmail) {
+        try {
+          const users = readUsers();
+          const ownerObj =
+            users[ownerId] ||
+            Object.values(users).find((u: any) => u?.uid === ownerId || u?.crmId === ownerId);
+          if (ownerObj?.email) {
+            resolvedEmail = String(ownerObj.email).toLowerCase().trim();
+          }
+        } catch {}
+      }
+      const extraLinkedIds = Array.isArray(payload.linkedIds)
+        ? payload.linkedIds.map((x: any) => String(x || '').trim()).filter(Boolean)
+        : [];
+      delete payload.linkedIds;
+
+      const { ids: callerIds, normalizedEmails: callerEmails } = resolveLinkedOwnerIds(
+        ownerId,
+        resolvedEmail,
+        extraLinkedIds
+      );
+
       const bios = readBios();
       const conflict = bios.find(
         (b: any) =>
           String(b.slug || '').toLowerCase() === cleanSlug &&
-          String(b.ownerId || '').toLowerCase() !== ownerId.toLowerCase() &&
-          b.id !== payload.id
+          b.id !== payload.id &&
+          !recordMatchesOwner(b, callerIds, callerEmails)
       );
       if (conflict) {
         return res.status(409).json({ error: `O endereço "/bio/${cleanSlug}" já está em uso por outro estúdio.` });
       }
 
-      const existingIdx = bios.findIndex(
-        (b: any) =>
-          (payload.id && b.id === payload.id) ||
-          String(b.ownerId || '').toLowerCase() === ownerId.toLowerCase()
-      );
+      let existingIdx = payload.id
+        ? bios.findIndex((b: any) => String(b.id) === String(payload.id))
+        : -1;
+      if (existingIdx === -1) {
+        existingIdx = bios.findIndex((b: any) => recordMatchesOwner(b, callerIds, callerEmails));
+      }
 
       const prevUrls = existingIdx >= 0 ? collectMediaUrlsDeep(bios[existingIdx]) : new Set<string>();
 
       const now = new Date().toISOString();
+      const existingBio = existingIdx >= 0 ? bios[existingIdx] : {};
       const savedBio = {
-        ...(existingIdx >= 0 ? bios[existingIdx] : {}),
+        ...existingBio,
         ...payload,
-        id: payload.id || (existingIdx >= 0 ? bios[existingIdx].id : `bio_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
-        ownerId,
+        id: payload.id || existingBio.id || `bio_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        ownerId: existingBio.ownerId && existingBio.ownerId !== 'default' ? existingBio.ownerId : ownerId,
+        ownerEmail: resolvedEmail || existingBio.ownerEmail || '',
         slug: cleanSlug,
         updatedAt: now,
-        createdAt: existingIdx >= 0 ? (bios[existingIdx].createdAt || now) : now
+        createdAt: existingBio.createdAt || now
       };
 
       if (existingIdx >= 0) {
@@ -3259,7 +3326,18 @@ async function startServer() {
       } else {
         bios.push(savedBio);
       }
+
+      // Clear any stale tombstone for this bio ID
+      const tombstones = readTombstones();
+      if (tombstones.bios && tombstones.bios[String(savedBio.id)]) {
+        delete tombstones.bios[String(savedBio.id)];
+        tombstonesCache = tombstones;
+        atomicWriteJson(tombstonesFile, tombstones);
+        scheduleR2DbSync('tombstones', () => tombstonesCache);
+      }
+
       writeBios(bios);
+      await flushDbSyncNow('bios', () => biosCache);
 
       if (prevUrls.size > 0) {
         const nextUrls = collectMediaUrlsDeep(savedBio);
@@ -3290,6 +3368,10 @@ async function startServer() {
       recordTombstones('bios', [String(id)]);
       const updatedBios = bios.filter((b: any) => String(b.id) !== String(id));
       writeBios(updatedBios);
+      await Promise.all([
+        flushDbSyncNow('bios', () => biosCache),
+        flushDbSyncNow('tombstones', () => tombstonesCache)
+      ]);
 
       if (urlsToDelete.length > 0) {
         await deleteUrlsFromR2AndLocal(urlsToDelete, {
@@ -3872,7 +3954,7 @@ B) Publicar Direto para Galeria Frame+:
     }
   });
 
-  app.post('/api/plans', (req, res) => {
+  app.post('/api/plans', async (req, res) => {
     try {
       const data = req.body;
       const plans = readPlans();
@@ -3890,19 +3972,24 @@ B) Publicar Direto para Galeria Frame+:
       }
 
       writePlans(plans);
+      await flushDbSyncNow('plans', () => plansCache);
       return res.json(data);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
   });
 
-  app.delete('/api/plans/:id', (req, res) => {
+  app.delete('/api/plans/:id', async (req, res) => {
     try {
       const id = req.params.id;
       recordTombstones('plans', [String(id)]);
       let plans = readPlans();
       plans = plans.filter((p: any) => p.id.toString() !== id.toString());
       writePlans(plans);
+      await Promise.all([
+        flushDbSyncNow('plans', () => plansCache),
+        flushDbSyncNow('tombstones', () => tombstonesCache)
+      ]);
       return res.json({ success: true });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -4141,7 +4228,31 @@ B) Publicar Direto para Galeria Frame+:
   // Create or Update Site
   app.post('/api/sites', async (req, res) => {
     try {
-      const siteData = req.body;
+      const siteData = { ...(req.body || {}) };
+      const ownerId = String(siteData.ownerId || req.headers['x-user-id'] || '').trim();
+      let resolvedEmail = String(siteData.ownerEmail || req.headers['x-user-email'] || '').toLowerCase().trim();
+      if (!resolvedEmail && ownerId) {
+        try {
+          const users = readUsers();
+          const ownerObj =
+            users[ownerId] ||
+            Object.values(users).find((u: any) => u?.uid === ownerId || u?.crmId === ownerId);
+          if (ownerObj?.email) {
+            resolvedEmail = String(ownerObj.email).toLowerCase().trim();
+          }
+        } catch {}
+      }
+      const extraLinkedIds = Array.isArray(siteData.linkedIds)
+        ? siteData.linkedIds.map((x: any) => String(x || '').trim()).filter(Boolean)
+        : [];
+      delete siteData.linkedIds;
+
+      const { ids: callerIds, normalizedEmails: callerEmails } = resolveLinkedOwnerIds(
+        ownerId,
+        resolvedEmail,
+        extraLinkedIds
+      );
+
       let sites = readSites();
       let savedSite: any;
       let prevUrls = new Set<string>();
@@ -4150,10 +4261,10 @@ B) Publicar Direto para Galeria Frame+:
       if (siteData.id) {
         idx = sites.findIndex((s: any) => s.id.toString() === siteData.id.toString());
       }
-      if (idx === -1 && siteData.ownerId && siteData.ownerId !== 'default') {
-        idx = sites.findIndex((s: any) => s.ownerId?.toLowerCase() === siteData.ownerId.toLowerCase());
+      if (idx === -1 && (ownerId || resolvedEmail)) {
+        idx = sites.findIndex((s: any) => recordMatchesOwner(s, callerIds, callerEmails));
       }
-      if (idx === -1 && (!siteData.ownerId || siteData.ownerId === 'default') && sites.length > 0) {
+      if (idx === -1 && (!ownerId || ownerId === 'default') && sites.length > 0) {
         idx = 0;
       }
 
@@ -4227,7 +4338,8 @@ B) Publicar Direto para Galeria Frame+:
           ...sites[idx],
           ...cleanSiteData,
           id: sites[idx].id,
-          ownerId: sites[idx].ownerId || cleanSiteData.ownerId,
+          ownerId: sites[idx].ownerId || cleanSiteData.ownerId || ownerId,
+          ownerEmail: resolvedEmail || sites[idx].ownerEmail || '',
           heroImageUrl: finalHeroImage,
           logoUrl: finalLogoUrl,
           faviconUrl: finalFaviconUrl,
@@ -4248,6 +4360,8 @@ B) Publicar Direto para Galeria Frame+:
         delete cleanSiteData.__removeFavicon;
         delete cleanSiteData.__updateSelectedCollections;
         cleanSiteData.id = cleanSiteData.id || `site_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        cleanSiteData.ownerId = cleanSiteData.ownerId || ownerId;
+        cleanSiteData.ownerEmail = resolvedEmail || cleanSiteData.ownerEmail || '';
         cleanSiteData.published = cleanSiteData.published !== undefined ? cleanSiteData.published : true;
         cleanSiteData.createdAt = new Date().toISOString();
         cleanSiteData.updatedAt = new Date().toISOString();
@@ -4258,7 +4372,17 @@ B) Publicar Direto para Galeria Frame+:
       const activeThemeId = savedSite.theme_id || savedSite.scrollytellingThemeId || 'classic';
       savedSite.theme_id = activeThemeId;
 
+      // Clear any stale tombstone for this site ID
+      const siteTombstones = readTombstones();
+      if (siteTombstones.sites && siteTombstones.sites[String(savedSite.id)]) {
+        delete siteTombstones.sites[String(savedSite.id)];
+        tombstonesCache = siteTombstones;
+        atomicWriteJson(tombstonesFile, siteTombstones);
+        scheduleR2DbSync('tombstones', () => tombstonesCache);
+      }
+
       writeSites(sites);
+      await flushDbSyncNow('sites', () => sitesCache);
 
       // Delete any removed/replaced images, videos, logos, or favicons from Cloudflare R2
       if (prevUrls.size > 0) {
@@ -4294,6 +4418,7 @@ B) Publicar Direto para Galeria Frame+:
         }
         if (collectionsChanged) {
           writeCollections(collections);
+          await flushDbSyncNow('collections', () => collectionsCache);
         }
       } catch (colSyncErr) {
         console.error('Error syncing theme_id to collections:', colSyncErr);
@@ -4327,6 +4452,12 @@ B) Publicar Direto para Galeria Frame+:
         blogs = blogs.filter((b: any) => String(b.siteId) !== id.toString());
         writeBlogs(blogs);
       }
+
+      await Promise.all([
+        flushDbSyncNow('sites', () => sitesCache),
+        ...(targetBlogs.length > 0 ? [flushDbSyncNow('blogs', () => blogsCache)] : []),
+        flushDbSyncNow('tombstones', () => tombstonesCache)
+      ]);
 
       if (urlsToDelete.length > 0) {
         await deleteUrlsFromR2AndLocal(urlsToDelete, {
@@ -4385,6 +4516,7 @@ B) Publicar Direto para Galeria Frame+:
       }
 
       writeBlogs(blogs);
+      await flushDbSyncNow('blogs', () => blogsCache);
 
       if (prevUrls.size > 0) {
         const nextUrls = collectMediaUrlsDeep(postData);
@@ -4413,6 +4545,10 @@ B) Publicar Direto para Galeria Frame+:
       recordTombstones('blogs', [postId.toString()]);
       blogs = blogs.filter((b: any) => b.id.toString() !== postId.toString());
       writeBlogs(blogs);
+      await Promise.all([
+        flushDbSyncNow('blogs', () => blogsCache),
+        flushDbSyncNow('tombstones', () => tombstonesCache)
+      ]);
 
       if (urlsToDelete.length > 0) {
         await deleteUrlsFromR2AndLocal(urlsToDelete, {
@@ -4589,7 +4725,7 @@ B) Publicar Direto para Galeria Frame+:
   });
 
   // Save/update pipelines & columns for the photographer (also called by FramePro CRM webhook push)
-  const handleSyncPipelinesRequest = (req: any, res: any) => {
+  const handleSyncPipelinesRequest = async (req: any, res: any) => {
     try {
       const { userId = 'default', email = '', pipelines } = req.body || {};
       if (!Array.isArray(pipelines)) {
@@ -4600,6 +4736,7 @@ B) Publicar Direto para Galeria Frame+:
       if (userId) allSaved[String(userId)] = pipelines;
       if (cleanEmail) allSaved[cleanEmail] = pipelines;
       writeCrmPipelines(allSaved);
+      await flushDbSyncNow('crm_pipelines', () => crmPipelinesCache);
       return res.json({ success: true, pipelines });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -4820,6 +4957,7 @@ B) Publicar Direto para Galeria Frame+:
 
       leads.unshift(newLead);
       writeLeads(leads);
+      await flushDbSyncNow('leads', () => leadsCache);
       return res.json({ success: true, lead: newLead, crm: crmResult });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -4846,6 +4984,7 @@ B) Publicar Direto para Galeria Frame+:
       leads[idx].crmSynced = true;
       leads[idx].crmLeadId = crmResult.crmLeadId || `crm_${Date.now()}`;
       writeLeads(leads);
+      await flushDbSyncNow('leads', () => leadsCache);
 
       return res.json({ success: true, lead: leads[idx], crm: crmResult });
     } catch (err: any) {
@@ -4853,12 +4992,13 @@ B) Publicar Direto para Galeria Frame+:
     }
   });
 
-  app.delete('/api/sites/:siteId/leads/:leadId', (req, res) => {
+  app.delete('/api/sites/:siteId/leads/:leadId', async (req, res) => {
     try {
       const { leadId } = req.params;
       let leads = readLeads();
       leads = leads.filter((l: any) => l.id !== leadId);
       writeLeads(leads);
+      await flushDbSyncNow('leads', () => leadsCache);
       return res.json({ success: true });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });

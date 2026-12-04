@@ -5815,40 +5815,37 @@ export function BlockCustomFooterSection({
 
         {/* SELOS DE ASSOCIAÇÕES */}
         {showSeals && (
-          <div className={`pt-1 flex flex-col ${textAlignCls}`}>
-            <span className="text-[10px] font-mono uppercase tracking-[0.3em] opacity-50 block mb-4">
-              MEMBRO E CREDENCIADO PELAS ASSOCIAÇÕES INTERNACIONAIS:
+          <div className="pt-4 flex flex-col items-center text-center">
+            <span className="text-sm sm:text-base font-light tracking-[0.22em] opacity-80 block mb-8">
+              Associações
             </span>
-            <div
-              className={`flex flex-wrap items-center gap-3 sm:gap-5 opacity-95 ${
-                textAlign === 'center'
-                  ? 'justify-center'
-                  : textAlign === 'right'
-                    ? 'justify-end'
-                    : 'justify-start'
-              }`}
-            >
+            <div className="flex flex-wrap items-center justify-center gap-8 sm:gap-14 opacity-95">
               {activeSeals.map((seal, idx: number) => {
                 const logoUrl = getAssociationSealLogoUrl(seal.id || seal.name, seal.iconUrl);
                 return (
                   <div
                     key={seal.id || idx}
-                    className="px-3.5 py-2 rounded-xl border border-current/20 text-xs font-mono font-bold flex items-center gap-2.5"
+                    className="flex flex-col items-center justify-center text-center"
+                    title={seal.name}
                   >
                     {logoUrl ? (
                       <img
                         src={logoUrl}
                         alt={seal.name}
-                        className="w-10 h-10 sm:w-11 sm:h-11 rounded-lg object-contain shrink-0"
+                        className="w-28 h-28 sm:w-36 sm:h-36 object-contain shrink-0 transition-transform duration-300 hover:scale-105"
                       />
-                    ) : idx % 3 === 0 ? (
-                      <Award className="w-4 h-4" style={{ color: accent }} />
-                    ) : idx % 3 === 1 ? (
-                      <ShieldCheck className="w-4 h-4" style={{ color: accent }} />
                     ) : (
-                      <Star className="w-4 h-4" style={{ color: accent }} />
+                      <div className="flex flex-col items-center gap-2">
+                        {idx % 3 === 0 ? (
+                          <Award className="w-10 h-10" style={{ color: accent }} />
+                        ) : idx % 3 === 1 ? (
+                          <ShieldCheck className="w-10 h-10" style={{ color: accent }} />
+                        ) : (
+                          <Star className="w-10 h-10" style={{ color: accent }} />
+                        )}
+                        <span className="text-xs font-medium leading-snug">{seal.name}</span>
+                      </div>
                     )}
-                    <span>{seal.name}</span>
                   </div>
                 );
               })}

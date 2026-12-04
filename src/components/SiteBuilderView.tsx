@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { get, set } from 'idb-keyval';
 import { 
   Globe, 
   Sparkles, 
@@ -600,7 +601,89 @@ export function SiteBuilderView({
     ]
   });
 
+  const siteOwnerId = user?.uid || userProfile?.uid || 'default';
+  const siteUserEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
+  const siteLinkedIds = Array.from(
+    new Set(
+      [
+        user?.uid,
+        user?.crmId,
+        ...(Array.isArray(user?.linkedUids) ? user.linkedUids : []),
+        userProfile?.uid,
+        userProfile?.crmId,
+        ...(Array.isArray(userProfile?.linkedUids) ? userProfile.linkedUids : [])
+      ]
+        .filter(Boolean)
+        .map((id: any) => String(id).trim())
+    )
+  );
+  const siteLinkedIdsKey = siteLinkedIds.join(',');
+  const siteBackupKeys = Array.from(
+    new Set([
+      `frame_site_${siteOwnerId}`,
+      ...siteLinkedIds.map((id) => `frame_site_${id}`),
+      ...(siteUserEmail ? [`frame_site_email_${siteUserEmail}`] : [])
+    ])
+  );
+
   const siteDataRef = useRef<SiteData>(siteData);
+  const siteEditSeqRef = useRef(0);
+  const hasPendingSiteSaveRef = useRef(false);
+  const siteHydratedRef = useRef(false);
+  const siteSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const siteSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const sitePendingFlagsRef = useRef<{
+    __removeLogo?: boolean;
+    __removeFavicon?: boolean;
+    __updateSelectedCollections?: boolean;
+  }>({});
+  const siteCtxRef = useRef({ siteOwnerId, siteUserEmail, siteLinkedIds, siteBackupKeys });
+  siteCtxRef.current = { siteOwnerId, siteUserEmail, siteLinkedIds, siteBackupKeys };
+
+  const persistSiteBackupLocally = (data: SiteData | null) => {
+    if (!data || typeof window === 'undefined') return;
+    const { siteOwnerId: oid, siteUserEmail: email, siteBackupKeys: keys } = siteCtxRef.current;
+    const snapshot = {
+      ...data,
+      ownerId: data.ownerId || (oid !== 'default' ? oid : ''),
+      ...(email ? { ownerEmail: email } : {}),
+      updatedAt: data.updatedAt || new Date().toISOString()
+    };
+    const serialized = JSON.stringify(snapshot);
+    for (const k of keys) {
+      try {
+        localStorage.setItem(k, serialized);
+      } catch {}
+      set(k, snapshot).catch(() => {});
+    }
+  };
+
+  const loadLocalSiteBackup = async (): Promise<SiteData | null> => {
+    if (typeof window === 'undefined') return null;
+    let best: SiteData | null = null;
+    let bestMs = -1;
+    const consider = (raw: any) => {
+      if (!raw || typeof raw !== 'object' || (!raw.slug && !raw.id)) return;
+      const ms = raw.updatedAt ? new Date(raw.updatedAt).getTime() : 0;
+      const validMs = Number.isFinite(ms) ? ms : 0;
+      if (!best || validMs > bestMs) {
+        best = raw as SiteData;
+        bestMs = validMs;
+      }
+    };
+    for (const k of siteCtxRef.current.siteBackupKeys) {
+      try {
+        const val = await get(k);
+        consider(val);
+      } catch {}
+      try {
+        const raw = localStorage.getItem(k);
+        if (raw) consider(JSON.parse(raw));
+      } catch {}
+    }
+    return best;
+  };
+
   useEffect(() => {
     siteDataRef.current = siteData;
   }, [siteData]);
@@ -620,98 +703,275 @@ export function SiteBuilderView({
     });
   }, [collections]);
 
-  // Fetch initial site on load
+  const flushSiteToServer = async (options?: { silent?: boolean; keepalive?: boolean }) => {
+    const run = async () => {
+      const current = siteDataRef.current;
+      if (!current) return;
+      const seqAtSend = siteEditSeqRef.current;
+      const flags = { ...sitePendingFlagsRef.current };
+      sitePendingFlagsRef.current = {};
+
+      const { siteOwnerId: oid, siteUserEmail: email, siteLinkedIds: linked } = siteCtxRef.current;
+      const storedLogo =
+        typeof window !== 'undefined' ? localStorage.getItem('frame_saved_logo_url') || '' : '';
+      const storedFavicon =
+        typeof window !== 'undefined' ? localStorage.getItem('frame_saved_favicon_url') || '' : '';
+
+      const payload: any = {
+        ...current,
+        ...(flags.__removeLogo ? { __removeLogo: true, logoUrl: '' } : {}),
+        ...(flags.__removeFavicon ? { __removeFavicon: true, faviconUrl: '' } : {}),
+        ...(flags.__updateSelectedCollections ? { __updateSelectedCollections: true } : {}),
+        ownerId: current.ownerId || (oid !== 'default' ? oid : ''),
+        ...(email ? { ownerEmail: email } : {}),
+        ...(linked.length > 0 ? { linkedIds: linked } : {}),
+        updatedAt: current.updatedAt || new Date().toISOString()
+      };
+
+      if (!flags.__removeLogo) {
+        const preservedLogo =
+          payload.logoUrl ||
+          payload.scrollytellingConfig?.sections?.[0]?.logoUrl ||
+          storedLogo;
+        if (preservedLogo) {
+          payload.logoUrl = preservedLogo;
+          if (typeof window !== 'undefined') localStorage.setItem('frame_saved_logo_url', preservedLogo);
+        }
+      }
+      if (!flags.__removeFavicon) {
+        const preservedFavicon = payload.faviconUrl || storedFavicon;
+        if (preservedFavicon) {
+          payload.faviconUrl = preservedFavicon;
+          if (typeof window !== 'undefined') localStorage.setItem('frame_saved_favicon_url', preservedFavicon);
+        }
+      }
+
+      persistSiteBackupLocally(payload);
+      if (!options?.silent) setIsSaving(true);
+
+      const maxAttempts = options?.keepalive ? 1 : 3;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          const res = await fetch('/api/sites', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(email ? { 'x-user-email': email } : {}),
+              ...(oid !== 'default' ? { 'x-user-id': oid } : {})
+            },
+            body: JSON.stringify(payload),
+            ...(options?.keepalive ? { keepalive: true } : {})
+          });
+
+          if (res.ok) {
+            const saved = await res.json();
+            if (siteEditSeqRef.current === seqAtSend) {
+              hasPendingSiteSaveRef.current = false;
+              setSiteData(prev => {
+                const next = {
+                  ...prev,
+                  ...saved,
+                  heroImageUrl: saved.heroImageUrl || prev.heroImageUrl,
+                  logoUrl: flags.__removeLogo
+                    ? ''
+                    : (saved.logoUrl || prev.logoUrl || storedLogo || ''),
+                  faviconUrl: flags.__removeFavicon
+                    ? ''
+                    : (saved.faviconUrl || prev.faviconUrl || storedFavicon || '')
+                };
+                siteDataRef.current = next;
+                persistSiteBackupLocally(next);
+                return next;
+              });
+            } else if (siteDataRef.current && saved?.id && siteDataRef.current.id !== saved.id) {
+              const patched = { ...siteDataRef.current, id: saved.id };
+              siteDataRef.current = patched;
+              setSiteData(patched);
+              persistSiteBackupLocally(patched);
+            }
+            if (!options?.silent) {
+              setSaveSuccess(true);
+              setTimeout(() => setSaveSuccess(false), 2500);
+            }
+            if (!options?.silent) setIsSaving(false);
+            return;
+          }
+          if (res.status >= 400 && res.status < 500) break;
+        } catch (err) {
+          console.error(`Error saving site (attempt ${attempt + 1}):`, err);
+        }
+        if (attempt < maxAttempts - 1) {
+          await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+        }
+      }
+      if (!options?.silent) setIsSaving(false);
+    };
+
+    const next = siteSaveQueueRef.current.catch(() => {}).then(run);
+    siteSaveQueueRef.current = next;
+    return next;
+  };
+
+  const flushSiteKeepalive = () => {
+    if (siteSaveTimerRef.current) {
+      clearTimeout(siteSaveTimerRef.current);
+      siteSaveTimerRef.current = null;
+    }
+    if (!hasPendingSiteSaveRef.current || !siteDataRef.current) return;
+    const current = siteDataRef.current;
+    const flags = { ...sitePendingFlagsRef.current };
+    sitePendingFlagsRef.current = {};
+    const { siteOwnerId: oid, siteUserEmail: email, siteLinkedIds: linked } = siteCtxRef.current;
+    persistSiteBackupLocally(current);
+    try {
+      fetch('/api/sites', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(email ? { 'x-user-email': email } : {}),
+          ...(oid !== 'default' ? { 'x-user-id': oid } : {})
+        },
+        body: JSON.stringify({
+          ...current,
+          ...flags,
+          ownerId: current.ownerId || (oid !== 'default' ? oid : ''),
+          ...(email ? { ownerEmail: email } : {}),
+          ...(linked.length > 0 ? { linkedIds: linked } : {}),
+          updatedAt: current.updatedAt || new Date().toISOString()
+        }),
+        keepalive: true
+      }).catch(() => {});
+      hasPendingSiteSaveRef.current = false;
+    } catch {}
+  };
+
   useEffect(() => {
+    const onBeforeUnload = () => flushSiteKeepalive();
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onBeforeUnload);
+      flushSiteKeepalive();
+    };
+  }, []);
+
+  // Fetch initial site on load (with retry + local backup protection)
+  useEffect(() => {
+    let active = true;
     const loadSite = async () => {
       try {
-        setIsLoading(true);
-        const ownerId = user?.uid || 'default';
-        const userEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
-        const linkedIds = Array.from(
-          new Set(
-            [
-              user?.uid,
-              user?.crmId,
-              ...(Array.isArray(user?.linkedUids) ? user.linkedUids : []),
-              userProfile?.uid,
-              userProfile?.crmId,
-              ...(Array.isArray(userProfile?.linkedUids) ? userProfile.linkedUids : [])
-            ]
-              .filter(Boolean)
-              .map((id: any) => String(id).trim())
-          )
-        );
+        if (!siteHydratedRef.current) setIsLoading(true);
+        const ownerId = siteOwnerId;
+        const userEmail = siteUserEmail;
         const qp = new URLSearchParams();
         qp.set('ownerId', ownerId);
         if (userEmail) qp.set('email', userEmail);
-        if (linkedIds.length > 0) qp.set('linkedIds', linkedIds.join(','));
-        const res = await fetch(`/api/sites?${qp.toString()}`, {
-          headers: {
-            ...(userEmail ? { 'x-user-email': userEmail } : {}),
-            ...(ownerId !== 'default' ? { 'x-user-id': ownerId } : {})
-          }
-        });
-        if (res.ok) {
-          const userSites = await res.json();
-          if (Array.isArray(userSites) && userSites.length > 0) {
-            const currentSite = userSites[0];
-            const savedLogo =
-              currentSite.logoUrl ||
-              currentSite.scrollytellingConfig?.sections?.[0]?.logoUrl ||
-              (typeof window !== 'undefined' ? localStorage.getItem('frame_saved_logo_url') || '' : '');
-            if (savedLogo && typeof window !== 'undefined') {
-              localStorage.setItem('frame_saved_logo_url', savedLogo);
-            }
-            const savedFavicon =
-              currentSite.faviconUrl ||
-              (typeof window !== 'undefined' ? localStorage.getItem('frame_saved_favicon_url') || '' : '');
-            if (savedFavicon && typeof window !== 'undefined') {
-              localStorage.setItem('frame_saved_favicon_url', savedFavicon);
-            }
-            let localSavedThemes: SavedLayoutTheme[] = [];
-            try {
-              const rawThemes =
-                typeof window !== 'undefined'
-                  ? localStorage.getItem(`frame_saved_themes_${ownerId}`)
-                  : null;
-              if (rawThemes) {
-                const parsed = JSON.parse(rawThemes);
-                if (Array.isArray(parsed)) localSavedThemes = parsed;
-              }
-            } catch {}
-            const mergedSavedThemes =
-              Array.isArray(currentSite.savedCustomThemes) && currentSite.savedCustomThemes.length > 0
-                ? currentSite.savedCustomThemes
-                : localSavedThemes;
-            setSiteData(prev => {
-              const next = {
-                ...prev,
-                ...currentSite,
-                heroImageUrl: currentSite.heroImageUrl || prev.heroImageUrl,
-                logoUrl: savedLogo || prev.logoUrl || '',
-                faviconUrl: savedFavicon || prev.faviconUrl || '',
-                sectionsVisibility: currentSite.sectionsVisibility || prev.sectionsVisibility,
-                sectionsOrder: currentSite.sectionsOrder || prev.sectionsOrder,
-                savedCustomThemes: mergedSavedThemes
-              };
-              siteDataRef.current = next;
-              return next;
-            });
+        if (siteLinkedIds.length > 0) qp.set('linkedIds', siteLinkedIds.join(','));
 
-            // Fetch blogs & leads
-            fetchSiteBlogs(currentSite.id);
-            fetchSiteLeads(currentSite.id);
+        let userSites: any[] | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const res = await fetch(`/api/sites?${qp.toString()}`, {
+              headers: {
+                ...(userEmail ? { 'x-user-email': userEmail } : {}),
+                ...(ownerId !== 'default' ? { 'x-user-id': ownerId } : {})
+              }
+            });
+            const ct = (res.headers.get('content-type') || '').toLowerCase();
+            if (res.ok && ct.includes('application/json')) {
+              const parsed = await res.json();
+              if (Array.isArray(parsed)) {
+                userSites = parsed;
+                break;
+              }
+            }
+          } catch {}
+          if (!active) return;
+          if (attempt < 2) await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
+        }
+
+        if (!active) return;
+        // Guard against clobbering active local edits
+        if (hasPendingSiteSaveRef.current && siteEditSeqRef.current > 0) {
+          siteHydratedRef.current = true;
+          return;
+        }
+
+        const localBackup = await loadLocalSiteBackup();
+        const serverSite = Array.isArray(userSites) && userSites.length > 0 ? userSites[0] : null;
+        const serverMs = serverSite?.updatedAt ? new Date(serverSite.updatedAt).getTime() : 0;
+        const localMs = localBackup?.updatedAt ? new Date(localBackup.updatedAt).getTime() : 0;
+        const shouldPreferLocal = Boolean(localBackup && (!serverSite || localMs > serverMs));
+        const chosenSite = shouldPreferLocal ? { ...(serverSite || {}), ...localBackup } : serverSite;
+
+        if (chosenSite) {
+          const savedLogo =
+            chosenSite.logoUrl ||
+            chosenSite.scrollytellingConfig?.sections?.[0]?.logoUrl ||
+            (typeof window !== 'undefined' ? localStorage.getItem('frame_saved_logo_url') || '' : '');
+          if (savedLogo && typeof window !== 'undefined') {
+            localStorage.setItem('frame_saved_logo_url', savedLogo);
+          }
+          const savedFavicon =
+            chosenSite.faviconUrl ||
+            (typeof window !== 'undefined' ? localStorage.getItem('frame_saved_favicon_url') || '' : '');
+          if (savedFavicon && typeof window !== 'undefined') {
+            localStorage.setItem('frame_saved_favicon_url', savedFavicon);
+          }
+          let localSavedThemes: SavedLayoutTheme[] = [];
+          try {
+            const rawThemes =
+              typeof window !== 'undefined'
+                ? localStorage.getItem(`frame_saved_themes_${ownerId}`)
+                : null;
+            if (rawThemes) {
+              const parsed = JSON.parse(rawThemes);
+              if (Array.isArray(parsed)) localSavedThemes = parsed;
+            }
+          } catch {}
+          const mergedSavedThemes =
+            Array.isArray(chosenSite.savedCustomThemes) && chosenSite.savedCustomThemes.length > 0
+              ? chosenSite.savedCustomThemes
+              : localSavedThemes;
+          setSiteData(prev => {
+            const next = {
+              ...prev,
+              ...chosenSite,
+              heroImageUrl: chosenSite.heroImageUrl || prev.heroImageUrl,
+              logoUrl: savedLogo || prev.logoUrl || '',
+              faviconUrl: savedFavicon || prev.faviconUrl || '',
+              sectionsVisibility: chosenSite.sectionsVisibility || prev.sectionsVisibility,
+              sectionsOrder: chosenSite.sectionsOrder || prev.sectionsOrder,
+              savedCustomThemes: mergedSavedThemes
+            };
+            siteDataRef.current = next;
+            persistSiteBackupLocally(next);
+            return next;
+          });
+          siteHydratedRef.current = true;
+
+          if (shouldPreferLocal) {
+            flushSiteToServer({ silent: true });
+          }
+
+          if (chosenSite.id) {
+            fetchSiteBlogs(chosenSite.id);
+            fetchSiteLeads(chosenSite.id);
           }
         }
       } catch (err) {
         console.error('Error fetching photographer site:', err);
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     };
 
     loadSite();
-  }, [user?.uid]);
+    return () => {
+      active = false;
+    };
+  }, [user?.uid, userProfile?.uid, userProfile?.crmId, userProfile?.email, siteLinkedIdsKey]);
 
   // Dynamically update browser tab favicon with user's chosen favicon
   useEffect(() => {
@@ -742,15 +1002,24 @@ export function SiteBuilderView({
     } catch (e) {}
   };
 
-  // Live save handler
+  // Live save handler (coalesced + serialized so concurrent edits never overwrite newer state)
   const handleSaveSite = async (updatedObj?: Partial<SiteData> & { __removeLogo?: boolean; __removeFavicon?: boolean; __updateSelectedCollections?: boolean }) => {
     try {
-      setIsSaving(true);
+      siteEditSeqRef.current += 1;
       const current = siteDataRef.current;
+      const nowIso = new Date().toISOString();
+      const cleanPatch: any = { ...(updatedObj || {}) };
+      if (cleanPatch.__removeLogo) sitePendingFlagsRef.current.__removeLogo = true;
+      if (cleanPatch.__removeFavicon) sitePendingFlagsRef.current.__removeFavicon = true;
+      if (cleanPatch.__updateSelectedCollections) sitePendingFlagsRef.current.__updateSelectedCollections = true;
+      delete cleanPatch.__removeLogo;
+      delete cleanPatch.__removeFavicon;
+      delete cleanPatch.__updateSelectedCollections;
+
       const payload: any = {
         ...current,
-        ...(updatedObj || {}),
-        updatedAt: new Date().toISOString()
+        ...cleanPatch,
+        updatedAt: nowIso
       };
 
       // Ensure heroImageUrl is never overwritten with an empty value
@@ -763,7 +1032,6 @@ export function SiteBuilderView({
         typeof window !== 'undefined' ? localStorage.getItem('frame_saved_logo_url') || '' : '';
       if (updatedObj?.__removeLogo) {
         payload.logoUrl = '';
-        payload.__removeLogo = true;
         if (typeof window !== 'undefined') {
           localStorage.removeItem('frame_saved_logo_url');
         }
@@ -800,37 +1068,26 @@ export function SiteBuilderView({
       }
 
       siteDataRef.current = payload;
+      hasPendingSiteSaveRef.current = true;
+      persistSiteBackupLocally(payload);
 
-      const res = await fetch('/api/sites', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
+      if (siteSaveTimerRef.current) {
+        clearTimeout(siteSaveTimerRef.current);
+        siteSaveTimerRef.current = null;
+      }
 
-      if (res.ok) {
-        const saved = await res.json();
-        setSiteData(prev => {
-          const next = {
-            ...prev,
-            ...saved,
-            heroImageUrl: saved.heroImageUrl || prev.heroImageUrl,
-            logoUrl: updatedObj?.__removeLogo
-              ? ''
-              : (saved.logoUrl || prev.logoUrl || storedLogo || ''),
-            faviconUrl: updatedObj?.__removeFavicon
-              ? ''
-              : (saved.faviconUrl || prev.faviconUrl || storedFavicon || '')
-          };
-          siteDataRef.current = next;
-          return next;
-        });
-        setSaveSuccess(true);
-        setTimeout(() => setSaveSuccess(false), 2500);
+      if (!updatedObj) {
+        // Explicit "Salvar" button click -> flush immediately
+        await flushSiteToServer({ silent: false });
+      } else {
+        // Coalesce rapid typing / control updates cleanly without losing order
+        siteSaveTimerRef.current = setTimeout(() => {
+          siteSaveTimerRef.current = null;
+          flushSiteToServer({ silent: false });
+        }, 320);
       }
     } catch (err) {
-      console.error('Error saving site:', err);
-    } finally {
-      setIsSaving(false);
+      console.error('Error queuing site save:', err);
     }
   };
 

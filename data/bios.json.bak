@@ -1,0 +1,17 @@
+[
+  {
+    "id": "bio_test_persist_check",
+    "ownerId": "test_persist_owner",
+    "ownerEmail": "test-persist@example.com",
+    "slug": "test-persist-bio",
+    "title": "Teste Persist Bio",
+    "subtitle": "Subtitulo teste",
+    "bio": "Bio teste",
+    "published": true,
+    "links": [],
+    "cards": [],
+    "updatedAt": "2026-12-04T17:55:25.003Z",
+    "createdAt": "2026-12-04T17:55:25.003Z",
+    "viewsCount": 1
+  }
+]

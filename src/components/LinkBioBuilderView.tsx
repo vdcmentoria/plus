@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { get, set } from 'idb-keyval';
 import {
   Link2,
   User as UserIcon,
@@ -490,6 +491,85 @@ export function LinkBioBuilderView({
   const persistedUrlsRef = useRef<Set<string>>(new Set());
   const sessionUploadedUrlsRef = useRef<Set<string>>(new Set());
 
+  const userEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
+  const linkedIds = Array.from(
+    new Set(
+      [
+        user?.uid,
+        user?.crmId,
+        ...(Array.isArray(user?.linkedUids) ? user.linkedUids : []),
+        userProfile?.uid,
+        userProfile?.crmId,
+        ...(Array.isArray(userProfile?.linkedUids) ? userProfile.linkedUids : [])
+      ]
+        .filter(Boolean)
+        .map((id: any) => String(id).trim())
+    )
+  );
+  const linkedIdsKey = linkedIds.join(',');
+  const backupKeys = Array.from(
+    new Set([
+      `frame_bio_${ownerId}`,
+      ...linkedIds.map((id) => `frame_bio_${id}`),
+      ...(userEmail ? [`frame_bio_email_${userEmail}`] : [])
+    ])
+  );
+
+  const bioRef = useRef<BioPageData | null>(null);
+  const hasUnsavedChangesRef = useRef(false);
+  const isHydratedRef = useRef(false);
+  const editSeqRef = useRef(0);
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveQueueRef = useRef<Promise<boolean>>(Promise.resolve(true));
+  const backupKeysRef = useRef<string[]>(backupKeys);
+  backupKeysRef.current = backupKeys;
+  const userCtxRef = useRef({ ownerId, userEmail, linkedIds });
+  userCtxRef.current = { ownerId, userEmail, linkedIds };
+
+  const persistBioBackupLocally = (data: BioPageData | null) => {
+    if (!data || typeof window === 'undefined') return;
+    const { ownerId: curOwnerId, userEmail: curEmail } = userCtxRef.current;
+    const snapshot = {
+      ...data,
+      ownerId: data.ownerId || curOwnerId,
+      ...(curEmail ? { ownerEmail: curEmail } : {}),
+      updatedAt: data.updatedAt || new Date().toISOString()
+    };
+    const serialized = JSON.stringify(snapshot);
+    for (const key of backupKeysRef.current) {
+      try {
+        localStorage.setItem(key, serialized);
+      } catch {}
+      set(key, snapshot).catch(() => {});
+    }
+  };
+
+  const loadLocalBioBackup = async (): Promise<BioPageData | null> => {
+    if (typeof window === 'undefined') return null;
+    let best: BioPageData | null = null;
+    let bestMs = -1;
+    const consider = (raw: any) => {
+      if (!raw || typeof raw !== 'object' || !raw.slug) return;
+      const ms = raw.updatedAt ? new Date(raw.updatedAt).getTime() : 0;
+      const validMs = Number.isFinite(ms) ? ms : 0;
+      if (!best || validMs > bestMs) {
+        best = raw as BioPageData;
+        bestMs = validMs;
+      }
+    };
+    for (const key of backupKeysRef.current) {
+      try {
+        const idbVal = await get(key);
+        consider(idbVal);
+      } catch {}
+      try {
+        const lsRaw = localStorage.getItem(key);
+        if (lsRaw) consider(JSON.parse(lsRaw));
+      } catch {}
+    }
+    return best;
+  };
+
   const collectBioUploadUrls = (data: Partial<BioPageData> | null): string[] => {
     if (!data) return [];
     const urls: string[] = [];
@@ -529,26 +609,191 @@ export function LinkBioBuilderView({
     }).catch(() => {});
   };
 
+  const persistBioToServer = (
+    explicitBio?: BioPageData | null,
+    options?: { silent?: boolean; keepalive?: boolean }
+  ): Promise<boolean> => {
+    const run = async (): Promise<boolean> => {
+      const target = explicitBio || bioRef.current;
+      if (!target) return false;
+      const cleanSlug = sanitizeSlug(target.slug);
+      if (!cleanSlug) {
+        if (!options?.silent) {
+          setSaveFeedback({ type: 'error', text: 'Defina um endereço (slug) válido antes de salvar.' });
+        }
+        return false;
+      }
+
+      const seqAtSend = editSeqRef.current;
+      const { ownerId: curOwnerId, userEmail: curEmail, linkedIds: curLinkedIds } = userCtxRef.current;
+      const payload = {
+        ...target,
+        ownerId: target.ownerId || curOwnerId,
+        ...(curEmail ? { ownerEmail: curEmail } : {}),
+        ...(curLinkedIds.length > 0 ? { linkedIds: curLinkedIds } : {}),
+        slug: cleanSlug,
+        updatedAt: target.updatedAt || new Date().toISOString()
+      };
+
+      persistBioBackupLocally(payload);
+
+      if (!options?.silent) {
+        setIsSaving(true);
+        setSaveFeedback(null);
+      }
+
+      const maxAttempts = options?.keepalive ? 1 : 3;
+      let lastErrorText = 'Erro de conexão ao salvar. Tente novamente.';
+
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          const response = await fetch('/api/bios', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(curEmail ? { 'x-user-email': curEmail } : {}),
+              ...(curOwnerId && curOwnerId !== 'default' ? { 'x-user-id': curOwnerId } : {})
+            },
+            body: JSON.stringify(payload),
+            ...(options?.keepalive ? { keepalive: true } : {})
+          });
+
+          const contentType = (response.headers.get('content-type') || '').toLowerCase();
+          const result = contentType.includes('application/json') ? await response.json() : null;
+
+          if (!response.ok || !result) {
+            lastErrorText = result?.error || 'Não foi possível salvar o Link na Bio.';
+            if (response.status >= 400 && response.status < 500) {
+              if (!options?.silent) {
+                setSaveFeedback({ type: 'error', text: lastErrorText });
+              }
+              if (!options?.silent) setIsSaving(false);
+              return false;
+            }
+          } else {
+            const keptSet = new Set<string>(collectBioUploadUrls(result));
+            const discardedSessionUrls = Array.from<string>(sessionUploadedUrlsRef.current).filter(
+              (u: string) => !keptSet.has(u)
+            );
+            if (discardedSessionUrls.length > 0 && !options?.keepalive) {
+              fetch('/api/delete-files', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ urls: discardedSessionUrls })
+              }).catch(() => {});
+            }
+            persistedUrlsRef.current = keptSet;
+            sessionUploadedUrlsRef.current = new Set();
+
+            if (editSeqRef.current === seqAtSend) {
+              bioRef.current = result;
+              hasUnsavedChangesRef.current = false;
+              setBio(result);
+              setHasUnsavedChanges(false);
+              persistBioBackupLocally(result);
+            } else if (bioRef.current && !bioRef.current.id && result.id) {
+              const patched = { ...bioRef.current, id: result.id, createdAt: result.createdAt };
+              bioRef.current = patched;
+              setBio(patched);
+              persistBioBackupLocally(patched);
+            }
+
+            if (!options?.silent) {
+              setSaveFeedback({
+                type: 'success',
+                text: 'Link na Bio salvo e pronto para usar no seu Instagram!'
+              });
+              setTimeout(() => {
+                setSaveFeedback((curr) => (curr?.type === 'success' ? null : curr));
+              }, 4000);
+            }
+            if (!options?.silent) setIsSaving(false);
+            return true;
+          }
+        } catch (err) {
+          console.error(`Error saving bio (attempt ${attempt + 1}):`, err);
+        }
+
+        if (attempt < maxAttempts - 1) {
+          await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+        }
+      }
+
+      if (!options?.silent) {
+        setSaveFeedback({ type: 'error', text: lastErrorText });
+        setIsSaving(false);
+      }
+      return false;
+    };
+
+    const next = saveQueueRef.current.catch(() => false).then(run);
+    saveQueueRef.current = next;
+    return next;
+  };
+
+  const scheduleAutoSave = (delayMs = 550) => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+    }
+    autoSaveTimerRef.current = setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      if (hasUnsavedChangesRef.current && bioRef.current) {
+        persistBioToServer(bioRef.current, { silent: true });
+      }
+    }, delayMs);
+  };
+
+  const flushBioKeepalive = () => {
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    const target = bioRef.current;
+    if (!target || (!hasUnsavedChangesRef.current && target.id)) return;
+    const cleanSlug = sanitizeSlug(target.slug);
+    if (!cleanSlug) return;
+    persistBioBackupLocally(target);
+    const { ownerId: curOwnerId, userEmail: curEmail, linkedIds: curLinkedIds } = userCtxRef.current;
+    try {
+      fetch('/api/bios', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(curEmail ? { 'x-user-email': curEmail } : {}),
+          ...(curOwnerId && curOwnerId !== 'default' ? { 'x-user-id': curOwnerId } : {})
+        },
+        body: JSON.stringify({
+          ...target,
+          ownerId: target.ownerId || curOwnerId,
+          ...(curEmail ? { ownerEmail: curEmail } : {}),
+          ...(curLinkedIds.length > 0 ? { linkedIds: curLinkedIds } : {}),
+          slug: cleanSlug,
+          updatedAt: target.updatedAt || new Date().toISOString()
+        }),
+        keepalive: true
+      }).catch(() => {});
+      hasUnsavedChangesRef.current = false;
+    } catch {}
+  };
+
+  useEffect(() => {
+    const onBeforeUnload = () => flushBioKeepalive();
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onBeforeUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onBeforeUnload);
+      flushBioKeepalive();
+    };
+  }, []);
+
   useEffect(() => {
     let active = true;
     const loadBio = async () => {
-      setIsLoading(true);
+      if (!isHydratedRef.current) {
+        setIsLoading(true);
+      }
       try {
-        const userEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
-        const linkedIds = Array.from(
-          new Set(
-            [
-              user?.uid,
-              user?.crmId,
-              ...(Array.isArray(user?.linkedUids) ? user.linkedUids : []),
-              userProfile?.uid,
-              userProfile?.crmId,
-              ...(Array.isArray(userProfile?.linkedUids) ? userProfile.linkedUids : [])
-            ]
-              .filter(Boolean)
-              .map((id: any) => String(id).trim())
-          )
-        );
         const qp = new URLSearchParams();
         qp.set('ownerId', ownerId);
         if (userEmail) qp.set('email', userEmail);
@@ -557,48 +802,107 @@ export function LinkBioBuilderView({
           ...(userEmail ? { 'x-user-email': userEmail } : {}),
           ...(ownerId && ownerId !== 'default' ? { 'x-user-id': ownerId } : {})
         };
-        const [biosRes, sitesRes] = await Promise.all([
-          fetch(`/api/bios?${qp.toString()}`, { headers: reqHeaders }),
-          fetch(`/api/sites?${qp.toString()}`, { headers: reqHeaders }).catch(() => null)
-        ]);
+
+        let biosList: BioPageData[] | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const biosRes = await fetch(`/api/bios?${qp.toString()}`, { headers: reqHeaders });
+            const ct = (biosRes.headers.get('content-type') || '').toLowerCase();
+            if (biosRes.ok && ct.includes('application/json')) {
+              const parsed = await biosRes.json();
+              if (Array.isArray(parsed)) {
+                biosList = parsed;
+                break;
+              }
+            }
+          } catch {}
+          if (!active) return;
+          if (attempt < 2) await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
+        }
+
+        const sitesRes = await fetch(`/api/sites?${qp.toString()}`, { headers: reqHeaders }).catch(() => null);
 
         let existingBio: BioPageData | null = null;
-        if (biosRes.ok) {
-          const list = await biosRes.json();
-          if (Array.isArray(list) && list.length > 0) {
-            existingBio = list[0];
-          }
+        if (Array.isArray(biosList) && biosList.length > 0) {
+          existingBio = [...biosList].sort((a, b) => {
+            const ta = a?.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+            const tb = b?.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+            return tb - ta;
+          })[0];
         }
 
         let userSite: any = null;
         if (sitesRes && sitesRes.ok) {
-          const sites = await sitesRes.json();
-          if (Array.isArray(sites) && sites.length > 0) {
-            userSite = sites[0];
-          }
+          try {
+            const sites = await sitesRes.json();
+            if (Array.isArray(sites) && sites.length > 0) {
+              userSite = sites[0];
+            }
+          } catch {}
         }
 
-        if (active) {
-          if (existingBio) {
-            const loaded = {
-              ...buildDefaultBio(ownerId, user, userProfile, userSite),
-              ...existingBio
-            };
-            persistedUrlsRef.current = new Set(collectBioUploadUrls(existingBio));
-            sessionUploadedUrlsRef.current = new Set();
-            setBio(loaded);
-            setHasUnsavedChanges(false);
-          } else {
-            persistedUrlsRef.current = new Set();
-            sessionUploadedUrlsRef.current = new Set();
-            setBio(buildDefaultBio(ownerId, user, userProfile, userSite));
-            setHasUnsavedChanges(true);
-          }
+        const localBackup = await loadLocalBioBackup();
+
+        if (!active) return;
+        // If user already started editing in this mount, do not clobber active edits
+        if (hasUnsavedChangesRef.current && bioRef.current && editSeqRef.current > 0) {
+          isHydratedRef.current = true;
+          return;
+        }
+
+        const serverMs = existingBio?.updatedAt ? new Date(existingBio.updatedAt).getTime() : 0;
+        const localMs = localBackup?.updatedAt ? new Date(localBackup.updatedAt).getTime() : 0;
+
+        if (existingBio && (!localBackup || serverMs >= localMs)) {
+          const loaded = {
+            ...buildDefaultBio(ownerId, user, userProfile, userSite),
+            ...existingBio
+          };
+          persistedUrlsRef.current = new Set(collectBioUploadUrls(existingBio));
+          sessionUploadedUrlsRef.current = new Set();
+          bioRef.current = loaded;
+          hasUnsavedChangesRef.current = false;
+          isHydratedRef.current = true;
+          setBio(loaded);
+          setHasUnsavedChanges(false);
+          persistBioBackupLocally(loaded);
+        } else if (localBackup) {
+          const recovered: BioPageData = {
+            ...buildDefaultBio(ownerId, user, userProfile, userSite),
+            ...localBackup,
+            id: existingBio?.id || localBackup.id,
+            ownerId: localBackup.ownerId || ownerId
+          };
+          persistedUrlsRef.current = new Set(collectBioUploadUrls(recovered));
+          sessionUploadedUrlsRef.current = new Set();
+          bioRef.current = recovered;
+          hasUnsavedChangesRef.current = true;
+          isHydratedRef.current = true;
+          setBio(recovered);
+          setHasUnsavedChanges(true);
+          // Re-sync recovered bio back to server & Cloudflare R2 immediately
+          persistBioToServer(recovered, { silent: true });
+        } else {
+          const initialBio = buildDefaultBio(ownerId, user, userProfile, userSite);
+          persistedUrlsRef.current = new Set();
+          sessionUploadedUrlsRef.current = new Set();
+          bioRef.current = initialBio;
+          hasUnsavedChangesRef.current = true;
+          isHydratedRef.current = true;
+          setBio(initialBio);
+          setHasUnsavedChanges(true);
+          persistBioBackupLocally(initialBio);
+          // Persist initial Bio immediately so slug/profile exist across deploys
+          persistBioToServer(initialBio, { silent: true });
         }
       } catch (err) {
         console.error('Error loading Link na Bio:', err);
-        if (active) {
-          setBio(buildDefaultBio(ownerId, user, userProfile));
+        const localBackup = await loadLocalBioBackup();
+        if (active && !(hasUnsavedChangesRef.current && bioRef.current)) {
+          const fallback = localBackup || buildDefaultBio(ownerId, user, userProfile);
+          bioRef.current = fallback;
+          isHydratedRef.current = true;
+          setBio(fallback);
         }
       } finally {
         if (active) setIsLoading(false);
@@ -608,11 +912,29 @@ export function LinkBioBuilderView({
     return () => {
       active = false;
     };
-  }, [ownerId]);
+  }, [ownerId, userEmail, linkedIdsKey]);
 
   const updateBio = (patch: Partial<BioPageData>) => {
-    setBio((prev) => (prev ? { ...prev, ...patch } : prev));
+    editSeqRef.current += 1;
+    const nowIso = new Date().toISOString();
+    if (bioRef.current) {
+      const next: BioPageData = { ...bioRef.current, ...patch, updatedAt: nowIso };
+      bioRef.current = next;
+      hasUnsavedChangesRef.current = true;
+      persistBioBackupLocally(next);
+      setBio(next);
+    } else {
+      setBio((prev) => {
+        if (!prev) return prev;
+        const next: BioPageData = { ...prev, ...patch, updatedAt: nowIso };
+        bioRef.current = next;
+        hasUnsavedChangesRef.current = true;
+        persistBioBackupLocally(next);
+        return next;
+      });
+    }
     setHasUnsavedChanges(true);
+    scheduleAutoSave(450);
   };
 
   const getPublicBioUrl = (slug: string) => {
@@ -622,68 +944,11 @@ export function LinkBioBuilderView({
   };
 
   const handleSave = async () => {
-    if (!bio) return;
-    const cleanSlug = sanitizeSlug(bio.slug);
-    if (!cleanSlug) {
-      setSaveFeedback({ type: 'error', text: 'Defina um endereço (slug) válido antes de salvar.' });
-      return;
+    if (autoSaveTimerRef.current) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
     }
-
-    setIsSaving(true);
-    setSaveFeedback(null);
-    try {
-      const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
-      const response = await fetch('/api/bios', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(ownerEmail ? { 'x-user-email': ownerEmail } : {}),
-          ...(ownerId && ownerId !== 'default' ? { 'x-user-id': ownerId } : {})
-        },
-        body: JSON.stringify({
-          ...bio,
-          ownerId,
-          ...(ownerEmail ? { ownerEmail } : {}),
-          slug: cleanSlug
-        })
-      });
-      const result = await response.json();
-      if (!response.ok) {
-        setSaveFeedback({
-          type: 'error',
-          text: result?.error || 'Não foi possível salvar o Link na Bio.'
-        });
-        return;
-      }
-      const keptSet = new Set<string>(collectBioUploadUrls(result));
-      const discardedSessionUrls = Array.from<string>(sessionUploadedUrlsRef.current).filter(
-        (u: string) => !keptSet.has(u)
-      );
-      if (discardedSessionUrls.length > 0) {
-        fetch('/api/delete-files', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ urls: discardedSessionUrls })
-        }).catch(() => {});
-      }
-      persistedUrlsRef.current = keptSet;
-      sessionUploadedUrlsRef.current = new Set();
-
-      setBio(result);
-      setHasUnsavedChanges(false);
-      setSaveFeedback({
-        type: 'success',
-        text: 'Link na Bio salvo e pronto para usar no seu Instagram!'
-      });
-      setTimeout(() => {
-        setSaveFeedback((curr) => (curr?.type === 'success' ? null : curr));
-      }, 4000);
-    } catch (err) {
-      console.error('Error saving bio:', err);
-      setSaveFeedback({ type: 'error', text: 'Erro de conexão ao salvar. Tente novamente.' });
-    } finally {
-      setIsSaving(false);
-    }
+    await persistBioToServer(bioRef.current, { silent: false });
   };
 
   const handleCopyUrl = async () => {

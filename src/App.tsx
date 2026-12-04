@@ -1804,7 +1804,13 @@ function CollectionsView({
       console.log("[Wipe] Removendo", finalIdsToDelete.length, "itens do estado local.");
       (window as any)._lastWipeIds = finalIdsToDelete;
 
-      return prev.filter((c: any) => !finalIdsToDelete.includes(c.id.toString()));
+      const remaining = prev.filter((c: any) => !finalIdsToDelete.includes(c.id.toString()));
+      if (user && remaining.length === 0) {
+        try {
+          localStorage.setItem(`frame_collections_user_cleared_${user.uid}`, '1');
+        } catch {}
+      }
+      return remaining;
     });
 
     if (user) {
@@ -1860,6 +1866,9 @@ function CollectionsView({
         });
         if (response.ok) {
           const savedDoc = await response.json();
+          try {
+            localStorage.removeItem(`frame_collections_user_cleared_${user.uid}`);
+          } catch {}
           setCollections((prev: any) => [savedDoc, ...(Array.isArray(prev) ? prev : [])]);
           setCurrentCollectionId(savedDoc.id);
           setActiveTab('editor');
@@ -1915,6 +1924,9 @@ function CollectionsView({
         });
         if (response.ok) {
           const savedDoc = await response.json();
+          try {
+            localStorage.removeItem(`frame_collections_user_cleared_${user.uid}`);
+          } catch {}
           setCollections((prev: any) => [savedDoc, ...(Array.isArray(prev) ? prev : [])]);
         } else {
           throw new Error("HTTP error creating folder");
@@ -10569,11 +10581,13 @@ export default function App() {
     let active = true;
 
     const loadCachedCollectionsFallback = async (): Promise<any[]> => {
+      const fallbackEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
       const candidateKeys = Array.from(
         new Set([
           `frame_collections_${user.uid}`,
           ...(userProfile?.uid ? [`frame_collections_${userProfile.uid}`] : []),
-          ...(userProfile?.crmId ? [`frame_collections_${userProfile.crmId}`] : [])
+          ...(userProfile?.crmId ? [`frame_collections_${userProfile.crmId}`] : []),
+          ...(fallbackEmail ? [`frame_collections_email_${fallbackEmail}`] : [])
         ])
       );
       for (const k of candidateKeys) {
@@ -10742,6 +10756,55 @@ export default function App() {
               } catch {}
             }
           }
+        }
+
+        // Safety guard: if server returned [] (e.g. cold deploy wipe before R2 sync) and user didn't clear collections,
+        // recover from IndexedDB/localStorage and push back to server (respecting server tombstones)
+        const wasIntentionallyCleared = (() => {
+          try {
+            return localStorage.getItem(`frame_collections_user_cleared_${user.uid}`) === '1';
+          } catch {
+            return false;
+          }
+        })();
+
+        if (owned.length === 0 && !wasIntentionallyCleared) {
+          const cachedFallback = await loadCachedCollectionsFallback();
+          if (Array.isArray(cachedFallback) && cachedFallback.length > 0) {
+            const restored: any[] = [];
+            for (const item of cachedFallback) {
+              if (!item || !item.id || String(item.id).startsWith('guest_')) continue;
+              try {
+                const saveRes = await fetch('/api/collections', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    ...(userEmail ? { 'x-user-email': userEmail } : {}),
+                    'x-user-id': user.uid
+                  },
+                  body: JSON.stringify({
+                    ...item,
+                    ownerId: item.ownerId || user.uid,
+                    ...(userEmail ? { ownerEmail: userEmail } : {}),
+                    __fromLocalRecovery: true
+                  })
+                });
+                if (saveRes.ok) {
+                  const savedJson = await saveRes.json();
+                  if (!savedJson?.skipped && savedJson?.id) {
+                    restored.push(savedJson);
+                  }
+                }
+              } catch {}
+            }
+            if (restored.length > 0) {
+              owned = restored;
+            }
+          }
+        } else if (owned.length > 0) {
+          try {
+            localStorage.removeItem(`frame_collections_user_cleared_${user.uid}`);
+          } catch {}
         }
 
         if (active) {
@@ -11004,10 +11067,14 @@ export default function App() {
         const timer = setTimeout(() => {
           lastSavedRef.current = stateStr;
           const storageKey = user ? `frame_collections_${user.uid}` : 'frame_collections_guest';
+          const emailForBackup = (userProfile?.email || user?.email || '').toLowerCase().trim();
+          const emailKey = user && emailForBackup ? `frame_collections_email_${emailForBackup}` : '';
           
           set(storageKey, collectionsState);
+          if (emailKey) set(emailKey, collectionsState);
           try {
             localStorage.setItem(storageKey, stateStr);
+            if (emailKey) localStorage.setItem(emailKey, stateStr);
           } catch (e) {}
           
           if (!user) {

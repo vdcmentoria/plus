@@ -44,6 +44,8 @@ import { InteractiveQuoteFormBox, QuoteFormConfig } from './QuoteFormBuilder';
 export interface SiteData {
   id: string;
   ownerId: string;
+  ownerEmail?: string;
+  updatedAt?: string;
   title: string;
   slug: string;
   photographerName: string;
@@ -1765,23 +1767,25 @@ export function PublicWebsiteView({
 
                       {/* Association Seals / Member Badges (Bride, Inspiration, Fearless, ISPWP, MyWed, etc.) */}
                       {site.associationSeals && site.associationSeals.length > 0 && (
-                        <div className="pt-2 space-y-2">
-                          <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-400 block">Associações & Membrorias</span>
-                          <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="pt-4 space-y-5 text-center sm:text-left">
+                          <span className="text-sm font-light tracking-[0.2em] text-zinc-300 block">Associações</span>
+                          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-8 pt-1">
                             {site.associationSeals.map((seal) => {
                               const resolvedLogo = getAssociationSealLogoUrl(seal.id || seal.name, seal.iconUrl);
                               return (
                                 <div 
                                   key={seal.id}
-                                  className="px-3.5 py-2 rounded-xl bg-zinc-900/90 border border-white/10 text-xs font-bold text-zinc-200 flex items-center gap-2.5 shadow-sm hover:border-[#D05634]/60 transition-colors"
+                                  className="text-xs font-bold text-zinc-200 flex flex-col items-center text-center gap-2"
+                                  title={seal.name}
                                 >
                                   {resolvedLogo ? (
-                                    <img src={resolvedLogo} alt={seal.name} className="w-8 h-8 rounded-lg object-contain shrink-0" />
+                                    <img src={resolvedLogo} alt={seal.name} className="w-24 h-24 sm:w-28 sm:h-28 object-contain shrink-0 transition-transform duration-300 hover:scale-105" />
                                   ) : (
-                                    <Award className="w-4 h-4 text-amber-400 shrink-0" />
+                                    <>
+                                      <Award className="w-8 h-8 text-amber-400 shrink-0" />
+                                      <span className="leading-snug">{seal.name}</span>
+                                    </>
                                   )}
-                                  <span>{seal.name}</span>
-                                  {seal.badgeText && <span className="text-[10px] font-mono text-[#D05634]">({seal.badgeText})</span>}
                                 </div>
                               );
                             })}
