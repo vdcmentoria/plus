@@ -20,6 +20,11 @@ export function isUserAdmin(user: any, userProfile: any): boolean {
 
 export function getCollectionStorageBytes(collection: any): number {
   if (!collection) return 0;
+
+  // Galleries hosted on the user's own Google Drive do not consume FramePlus cloud storage
+  if (collection.storageProvider === 'google_drive') {
+    return 0;
+  }
   
   // If explicitly calculated and saved
   if (typeof collection.totalStorageBytes === 'number' && collection.totalStorageBytes > 0) {

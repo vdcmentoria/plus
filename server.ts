@@ -7,6 +7,7 @@ import multer from 'multer';
 import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
+import { Readable } from 'stream';
 import JSZip from 'jszip';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
@@ -1353,6 +1354,103 @@ async function startServer() {
       return res.status(500).json({
         error: error.message || 'Erro interno ao tentar remover os arquivos do R2.',
       });
+    }
+  });
+
+  // Safe Google Drive media streaming & full-resolution download proxy (videos + downloads)
+  app.get('/api/drive-media/:fileId', async (req, res) => {
+    try {
+      const rawId = String(req.params.fileId || '').trim();
+      if (!/^[a-zA-Z0-9_-]{10,120}$/.test(rawId)) {
+        return res.status(400).json({ error: 'ID de arquivo do Google Drive inválido.' });
+      }
+
+      const authHeader = typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ')
+        ? req.headers.authorization
+        : '';
+      const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : '';
+      const wantDownload = req.query.download === '1' || req.query.download === 'true';
+      const rawName = typeof req.query.name === 'string' ? req.query.name : '';
+      const safeFileName = rawName
+        .replace(/[\r\n"\\/]+/g, '_')
+        .replace(/[^\w.\-\s()]/g, '_')
+        .trim()
+        .slice(0, 140);
+
+      const upstreamHeaders: Record<string, string> = {
+        'User-Agent': 'FramePlusGallery/1.0',
+      };
+      if (rangeHeader) {
+        upstreamHeaders['Range'] = rangeHeader;
+      }
+
+      let upstreamUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(rawId)}&export=download&confirm=t`;
+      if (authHeader) {
+        upstreamUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(rawId)}?alt=media`;
+        upstreamHeaders['Authorization'] = authHeader;
+      }
+
+      let upstream = await fetch(upstreamUrl, {
+        headers: upstreamHeaders,
+        redirect: 'follow',
+      });
+
+      // Fallback to drive.google.com/uc if drive.usercontent returned non-ok without auth
+      if (!upstream.ok && !authHeader) {
+        upstream = await fetch(
+          `https://drive.google.com/uc?export=download&confirm=t&id=${encodeURIComponent(rawId)}`,
+          {
+            headers: upstreamHeaders,
+            redirect: 'follow',
+          }
+        );
+      }
+
+      if (!upstream.ok || !upstream.body) {
+        return res.status(upstream.status === 404 ? 404 : 502).json({
+          error: 'Não foi possível carregar este arquivo do Google Drive. Verifique se a pasta ou o arquivo está compartilhado com acesso de visualização.',
+        });
+      }
+
+      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      // Guard against Google returning an HTML virus-scan or login page instead of media bytes
+      if (contentType.toLowerCase().includes('text/html') && !authHeader) {
+        return res.status(403).json({
+          error: 'O arquivo no Google Drive requer permissão de visualização pública ("Qualquer pessoa com o link").',
+        });
+      }
+
+      res.status(upstream.status);
+      res.setHeader('Content-Type', contentType);
+      const contentLength = upstream.headers.get('content-length');
+      if (contentLength) res.setHeader('Content-Length', contentLength);
+      const contentRange = upstream.headers.get('content-range');
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+      const acceptRanges = upstream.headers.get('accept-ranges');
+      res.setHeader('Accept-Ranges', acceptRanges || 'bytes');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+
+      if (wantDownload) {
+        const dlName = safeFileName || `drive-${rawId}`;
+        res.setHeader('Content-Disposition', `attachment; filename="${dlName}"`);
+      }
+
+      const nodeStream = Readable.fromWeb(upstream.body as any);
+      nodeStream.on('error', () => {
+        if (!res.headersSent) res.status(502).end();
+        else res.end();
+      });
+      req.on('close', () => {
+        try {
+          nodeStream.destroy();
+        } catch {}
+      });
+      nodeStream.pipe(res);
+    } catch (error: any) {
+      console.error('[Drive Media Proxy] Error:', error?.message || error);
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'Erro ao carregar mídia do Google Drive.' });
+      }
     }
   });
 
