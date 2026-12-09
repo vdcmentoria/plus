@@ -1,8 +1,9 @@
 import { GoogleAuthProvider, signInWithPopup, onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase';
+import firebaseConfig from '../../firebase-applet-config.json';
 
-// Official Google Workspace Drive scope configured for this application
-export const SCOPES = ['https://www.googleapis.com/auth/drive'];
+// Non-sensitive Google Drive per-file scope (works with official Google Picker without CASA / restricted-scope verification)
+export const SCOPES = ['https://www.googleapis.com/auth/drive.file'];
 
 export interface DriveAccountInfo {
   email: string;
@@ -26,6 +27,7 @@ export interface DriveMediaItem {
   mimeType: string;
   size: number;
   isVideo: boolean;
+  parentId?: string;
   createdTime?: string;
   modifiedTime?: string;
   width?: number;
@@ -42,6 +44,7 @@ let cachedDriveAccessToken: string | null = null;
 let cachedDriveAccount: DriveAccountInfo | null = null;
 let driveConnectInProgress = false;
 let authListenerInitialized = false;
+let pickerApiLoadPromise: Promise<void> | null = null;
 
 type DriveAuthListener = (state: {
   connected: boolean;
@@ -127,15 +130,12 @@ export function extractDriveFileIdFromUrl(url?: string | null): string | null {
   const trimmed = url.trim();
   if (!trimmed) return null;
 
-  // Match /api/drive-media/<fileId>
   const proxyMatch = trimmed.match(/\/api\/drive-media\/([a-zA-Z0-9_-]{10,120})/);
   if (proxyMatch?.[1]) return proxyMatch[1];
 
-  // Match https://drive.google.com/thumbnail?id=<fileId> or /uc?id=<fileId>
   const queryMatch = trimmed.match(/drive\.google\.com\/(?:thumbnail|uc)\?[^#]*\bid=([a-zA-Z0-9_-]{10,120})/);
   if (queryMatch?.[1]) return queryMatch[1];
 
-  // Match https://lh3.googleusercontent.com/d/<fileId>
   const lh3Match = trimmed.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{10,120})/);
   if (lh3Match?.[1]) return lh3Match[1];
 
@@ -210,6 +210,12 @@ export async function connectGoogleDrive(): Promise<{
     if (err?.code === 'auth/popup-blocked') {
       throw new Error('O navegador bloqueou a janela de login do Google. Permita pop-ups e tente novamente.');
     }
+    if (err?.code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      throw new Error(
+        `O domínio "${host}" precisa estar na lista de Domínios Autorizados do Firebase Authentication.`
+      );
+    }
     throw err;
   } finally {
     driveConnectInProgress = false;
@@ -257,6 +263,289 @@ function escapeDriveQueryValue(val: string): string {
   return val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
+// Dynamically load the official Google Picker widget script (no developer key required)
+export function loadGooglePickerApi(): Promise<void> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Google Picker disponível apenas no navegador.'));
+  }
+  const win = window as any;
+  if (win.google?.picker?.PickerBuilder) {
+    return Promise.resolve();
+  }
+  if (pickerApiLoadPromise) return pickerApiLoadPromise;
+
+  pickerApiLoadPromise = new Promise<void>((resolve, reject) => {
+    const onGapiReady = () => {
+      if (!win.gapi?.load) {
+        pickerApiLoadPromise = null;
+        reject(new Error('Não foi possível carregar o seletor do Google Drive.'));
+        return;
+      }
+      win.gapi.load('picker', {
+        callback: () => {
+          if (win.google?.picker?.PickerBuilder) {
+            resolve();
+          } else {
+            pickerApiLoadPromise = null;
+            reject(new Error('O seletor do Google Drive não inicializou corretamente.'));
+          }
+        },
+        onerror: () => {
+          pickerApiLoadPromise = null;
+          reject(new Error('Falha ao carregar o seletor oficial do Google Drive.'));
+        },
+      });
+    };
+
+    if (win.gapi?.load) {
+      onGapiReady();
+      return;
+    }
+
+    const existing = document.querySelector('script[data-google-picker-api="1"]') as HTMLScriptElement | null;
+    if (existing) {
+      existing.addEventListener('load', onGapiReady, { once: true });
+      existing.addEventListener(
+        'error',
+        () => {
+          pickerApiLoadPromise = null;
+          reject(new Error('Erro de rede ao carregar o seletor do Google Drive.'));
+        },
+        { once: true }
+      );
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://apis.google.com/js/api.js';
+    script.async = true;
+    script.defer = true;
+    script.dataset.googlePickerApi = '1';
+    script.onload = onGapiReady;
+    script.onerror = () => {
+      pickerApiLoadPromise = null;
+      reject(new Error('Erro de rede ao carregar o seletor do Google Drive.'));
+    };
+    document.head.appendChild(script);
+  });
+
+  return pickerApiLoadPromise;
+}
+
+function getPickerOrigin(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    if (window.location.ancestorOrigins && window.location.ancestorOrigins.length > 0) {
+      return window.location.ancestorOrigins[window.location.ancestorOrigins.length - 1];
+    }
+  } catch {}
+  return window.location.origin;
+}
+
+async function fetchDriveFileDetails(fileId: string): Promise<any | null> {
+  try {
+    return await driveFetchJson(
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,mimeType,size,parents,createdTime,modifiedTime,thumbnailLink,webViewLink,imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis)`
+    );
+  } catch {
+    return null;
+  }
+}
+
+export async function openDriveMediaPicker(): Promise<{
+  items: DriveMediaItem[];
+  detectedFolder: DriveFolderItem | null;
+}> {
+  let token = getDriveAccessToken();
+  if (!token) {
+    const authRes = await connectGoogleDrive();
+    token = authRes.accessToken;
+  }
+
+  await loadGooglePickerApi();
+  const win = window as any;
+  const googlePicker = win.google?.picker;
+  if (!googlePicker?.PickerBuilder) {
+    throw new Error('Seletor do Google Drive indisponível no momento.');
+  }
+
+  const rawDocs: any[] = await new Promise((resolve, reject) => {
+    try {
+      const pickerOrigin = getPickerOrigin();
+
+      // View 1: Visual grid with navigable folders + images & videos
+      const mediaGridView = new googlePicker.DocsView(googlePicker.ViewId.DOCS_IMAGES_AND_VIDEOS)
+        .setIncludeFolders(true)
+        .setMode(googlePicker.DocsViewMode.GRID);
+
+      // View 2: General Drive files filtered to common photo/video types (also navigable by folder)
+      const allMediaView = new googlePicker.DocsView(googlePicker.ViewId.DOCS)
+        .setIncludeFolders(true)
+        .setMimeTypes(
+          'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/bmp,image/tiff,video/mp4,video/quicktime,video/webm,video/x-msvideo,video/x-matroska,video/mpeg'
+        );
+
+      const builder = new googlePicker.PickerBuilder()
+        .addView(mediaGridView)
+        .addView(allMediaView)
+        .enableFeature(googlePicker.Feature.MULTISELECT_ENABLED)
+        .enableFeature(googlePicker.Feature.SUPPORT_DRIVES)
+        .setOAuthToken(token)
+        .setOrigin(pickerOrigin)
+        .setLocale('pt-BR')
+        .setTitle('Escolha as fotos e vídeos do seu Google Drive (você pode selecionar vários de uma vez)')
+        .setCallback((data: any) => {
+          if (data.action === googlePicker.Action.PICKED) {
+            resolve(Array.isArray(data.docs) ? data.docs : []);
+          } else if (data.action === googlePicker.Action.CANCEL) {
+            resolve([]);
+          }
+        });
+
+      const appId = (firebaseConfig as { messagingSenderId?: string }).messagingSenderId;
+      if (appId) {
+        builder.setAppId(appId);
+      }
+
+      const picker = builder.build();
+      picker.setVisible(true);
+    } catch (err) {
+      reject(err);
+    }
+  });
+
+  if (rawDocs.length === 0) {
+    return { items: [], detectedFolder: null };
+  }
+
+  // Enrich picked files with exact size/dimensions/duration via Drive API v3 (batched for speed)
+  const items: DriveMediaItem[] = [];
+  const parentCounts = new Map<string, number>();
+  const batchSize = 8;
+
+  for (let i = 0; i < rawDocs.length; i += batchSize) {
+    const chunk = rawDocs.slice(i, i + batchSize);
+    const enriched = await Promise.all(
+      chunk.map(async (doc: any) => {
+        const fileId = String(doc.id || '').trim();
+        if (!fileId) return null;
+        const details = await fetchDriveFileDetails(fileId);
+        const mime = String(details?.mimeType || doc.mimeType || '').toLowerCase();
+        if (mime === 'application/vnd.google-apps.folder') return null;
+
+        const isVideo = mime.startsWith('video/');
+        const sizeNum = Number(details?.size || doc.sizeBytes) || 0;
+        const width =
+          Number(details?.imageMediaMetadata?.width || details?.videoMediaMetadata?.width) || undefined;
+        const height =
+          Number(details?.imageMediaMetadata?.height || details?.videoMediaMetadata?.height) || undefined;
+        const durationMillis = Number(details?.videoMediaMetadata?.durationMillis) || 0;
+        const parentId = Array.isArray(details?.parents) && details.parents[0]
+          ? String(details.parents[0])
+          : doc.parentId
+            ? String(doc.parentId)
+            : undefined;
+
+        if (parentId) {
+          parentCounts.set(parentId, (parentCounts.get(parentId) || 0) + 1);
+        }
+
+        return {
+          fileId,
+          name: String(details?.name || doc.name || (isVideo ? 'video.mp4' : 'foto.jpg')),
+          mimeType: String(details?.mimeType || doc.mimeType || (isVideo ? 'video/mp4' : 'image/jpeg')),
+          size: sizeNum,
+          isVideo,
+          parentId,
+          createdTime: details?.createdTime || new Date().toISOString(),
+          modifiedTime: details?.modifiedTime,
+          width,
+          height,
+          durationSec: durationMillis > 0 ? Math.round(durationMillis / 1000) : undefined,
+          mediaUrl: isVideo ? buildDriveVideoUrl(fileId) : buildDriveImageUrl(fileId, 2048),
+          posterUrl: isVideo ? buildDriveImageUrl(fileId, 1200) : undefined,
+          thumbnailLink: details?.thumbnailLink || doc.iconUrl || undefined,
+          webViewLink: details?.webViewLink || doc.url || undefined,
+        } as DriveMediaItem;
+      })
+    );
+    enriched.forEach((item) => {
+      if (item) items.push(item);
+    });
+  }
+
+  let detectedFolder: DriveFolderItem | null = null;
+  if (parentCounts.size > 0) {
+    const topParentId = Array.from(parentCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0];
+    if (topParentId) {
+      const folderMeta = await fetchDriveFileDetails(topParentId);
+      if (folderMeta?.id && folderMeta?.name) {
+        detectedFolder = {
+          id: String(folderMeta.id),
+          name: String(folderMeta.name),
+          modifiedTime: folderMeta.modifiedTime,
+        };
+      }
+    }
+  }
+
+  return { items, detectedFolder };
+}
+
+export async function openDriveFolderPicker(): Promise<DriveFolderItem | null> {
+  let token = getDriveAccessToken();
+  if (!token) {
+    const authRes = await connectGoogleDrive();
+    token = authRes.accessToken;
+  }
+
+  await loadGooglePickerApi();
+  const win = window as any;
+  const googlePicker = win.google?.picker;
+  if (!googlePicker?.PickerBuilder) {
+    throw new Error('Seletor do Google Drive indisponível no momento.');
+  }
+
+  return new Promise<DriveFolderItem | null>((resolve, reject) => {
+    try {
+      const pickerOrigin = getPickerOrigin();
+      const folderView = new googlePicker.DocsView(googlePicker.ViewId.FOLDERS)
+        .setIncludeFolders(true)
+        .setSelectFolderEnabled(true)
+        .setMimeTypes('application/vnd.google-apps.folder');
+
+      const builder = new googlePicker.PickerBuilder()
+        .addView(folderView)
+        .enableFeature(googlePicker.Feature.SUPPORT_DRIVES)
+        .setOAuthToken(token)
+        .setOrigin(pickerOrigin)
+        .setLocale('pt-BR')
+        .setTitle('Escolha uma pasta no Google Drive para salvar novos envios')
+        .setCallback((data: any) => {
+          if (data.action === googlePicker.Action.PICKED && Array.isArray(data.docs) && data.docs[0]) {
+            const doc = data.docs[0];
+            resolve({
+              id: String(doc.id),
+              name: String(doc.name || 'Pasta do Google Drive'),
+            });
+          } else if (data.action === googlePicker.Action.CANCEL) {
+            resolve(null);
+          }
+        });
+
+      const appId = (firebaseConfig as { messagingSenderId?: string }).messagingSenderId;
+      if (appId) {
+        builder.setAppId(appId);
+      }
+
+      const picker = builder.build();
+      picker.setVisible(true);
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
 export async function listDriveFolders(
   parentId?: string | null,
   searchQuery?: string
@@ -271,8 +560,6 @@ export async function listDriveFolders(
     clauses.push(`name contains '${escapeDriveQueryValue(trimmedSearch)}'`);
   } else if (parentId && parentId !== 'root') {
     clauses.push(`'${escapeDriveQueryValue(parentId)}' in parents`);
-  } else {
-    clauses.push("'root' in parents");
   }
 
   const params = new URLSearchParams({
@@ -350,9 +637,17 @@ export async function ensureDrivePublicRead(fileOrFolderId: string): Promise<boo
     );
     return true;
   } catch (err: any) {
-    // Some shared-drive policies may already have public access or restrict changing folder ACL
     console.warn('[GoogleDrive] Não foi possível ajustar permissão pública:', err?.message || err);
     return false;
+  }
+}
+
+export async function ensureDriveItemsPublicRead(fileIds: string[]): Promise<void> {
+  const uniqueIds = Array.from(new Set(fileIds.filter(Boolean)));
+  const batchSize = 6;
+  for (let i = 0; i < uniqueIds.length; i += batchSize) {
+    const batch = uniqueIds.slice(i, i + batchSize);
+    await Promise.all(batch.map((id) => ensureDrivePublicRead(id)));
   }
 }
 
@@ -395,6 +690,7 @@ export async function listDriveFolderMedia(folderId: string): Promise<DriveMedia
         mimeType: String(f.mimeType || (isVideo ? 'video/mp4' : 'image/jpeg')),
         size: sizeNum,
         isVideo,
+        parentId: folderId,
         createdTime: f.createdTime,
         modifiedTime: f.modifiedTime,
         width,
@@ -438,7 +734,6 @@ export async function uploadFileToDriveFolder(
     mimeType: contentType,
   };
 
-  // Step 1: Initiate Google Drive Resumable Upload session
   const initRes = await fetch(
     'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,mimeType,size,createdTime,modifiedTime,thumbnailLink,webViewLink,imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis)',
     {
@@ -469,7 +764,6 @@ export async function uploadFileToDriveFolder(
     throw new Error('O Google Drive não retornou a URL da sessão de envio.');
   }
 
-  // Step 2: Upload file bytes via XHR for real-time progress and cancellation support
   const uploadedFile: any = await new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', uploadUrl, true);
@@ -513,7 +807,6 @@ export async function uploadFileToDriveFolder(
   });
 
   const fileId = String(uploadedFile.id);
-  // Ensure individual file has reader permission so it renders immediately even if parent folder ACL differs
   await ensureDrivePublicRead(fileId);
   if (onProgress) onProgress(100);
 
@@ -531,6 +824,7 @@ export async function uploadFileToDriveFolder(
     mimeType: String(uploadedFile.mimeType || contentType),
     size: Number(uploadedFile.size) || file.size,
     isVideo,
+    parentId: folderId,
     createdTime: uploadedFile.createdTime || new Date().toISOString(),
     modifiedTime: uploadedFile.modifiedTime,
     width,

@@ -148,7 +148,10 @@ import {
   isDriveConnectInProgress,
   connectGoogleDrive,
   clearDriveAuth,
+  createDriveFolder,
   ensureDrivePublicRead,
+  ensureDriveItemsPublicRead,
+  openDriveMediaPicker,
   listDriveFolderMedia,
   uploadFileToDriveFolder,
   trashDriveFiles,
@@ -1758,6 +1761,7 @@ function CollectionsView({
   const [newGalleryDesc, setNewGalleryDesc] = useState('');
   const [newGalleryDate, setNewGalleryDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [newGallerySource, setNewGallerySource] = useState<'frame' | 'google_drive'>('frame');
+  const [driveFolderMode, setDriveFolderMode] = useState<'auto' | 'existing'>('auto');
   const [selectedDriveFolder, setSelectedDriveFolder] = useState<DriveFolderItem | null>(null);
   const [drivePreviewItems, setDrivePreviewItems] = useState<DriveMediaItem[]>([]);
   const [isImportingDrive, setIsImportingDrive] = useState(false);
@@ -1875,6 +1879,7 @@ function CollectionsView({
     setNewGalleryName('');
     setNewGalleryDesc('');
     setNewGallerySource('frame');
+    setDriveFolderMode('auto');
     setSelectedDriveFolder(null);
     setDrivePreviewItems([]);
     setDriveModalError(null);
@@ -1941,12 +1946,33 @@ function CollectionsView({
     }
   };
 
-  const executeDriveImportAndCreate = async (folder: DriveFolderItem) => {
+  const executeDriveImportAndCreate = async (
+    mode: 'auto' | 'existing',
+    existingFolder: DriveFolderItem | null,
+    pickedItems: DriveMediaItem[],
+    galleryTitle: string
+  ) => {
     setIsImportingDrive(true);
     setDriveModalError(null);
     try {
-      await ensureDrivePublicRead(folder.id);
-      const driveItems = await listDriveFolderMedia(folder.id);
+      const targetFolder =
+        mode === 'existing' && existingFolder
+          ? existingFolder
+          : await createDriveFolder(galleryTitle);
+
+      await ensureDrivePublicRead(targetFolder.id);
+      if (pickedItems.length > 0) {
+        await ensureDriveItemsPublicRead(pickedItems.map((i) => i.fileId));
+      }
+
+      // Also include any app-accessible files already inside targetFolder, deduplicated by fileId
+      const folderItems = await listDriveFolderMedia(targetFolder.id).catch(() => [] as DriveMediaItem[]);
+      const mergedMap = new Map<string, DriveMediaItem>();
+      pickedItems.forEach((it) => mergedMap.set(it.fileId, it));
+      folderItems.forEach((it) => {
+        if (!mergedMap.has(it.fileId)) mergedMap.set(it.fileId, it);
+      });
+      const driveItems = Array.from(mergedMap.values());
 
       const mediaUrls: string[] = [];
       const mediaSizes: Record<string, number> = {};
@@ -1986,18 +2012,18 @@ function CollectionsView({
         mediaMetadata,
         totalStorageBytes: 0,
         storageProvider: 'google_drive',
-        driveFolderId: folder.id,
-        driveFolderName: folder.name,
+        driveFolderId: targetFolder.id,
+        driveFolderName: targetFolder.name,
         driveAccountEmail: driveAuthState.account?.email || '',
         driveLastSyncedAt: new Date().toISOString(),
         __mediaUpdate: true
       });
     } catch (err: any) {
-      console.error('[GoogleDrive] Erro ao importar pasta:', err);
+      console.error('[GoogleDrive] Erro ao importar galeria:', err);
       setDriveModalError(
         err?.message === 'DRIVE_AUTH_REQUIRED' || err?.message === 'DRIVE_AUTH_EXPIRED'
           ? 'Sua conexão com o Google Drive expirou. Reconecte sua conta e tente novamente.'
-          : err?.message || 'Erro ao importar fotos do Google Drive.'
+          : err?.message || 'Erro ao criar galeria no Google Drive.'
       );
       setIsImportingDrive(false);
     }
@@ -2006,22 +2032,43 @@ function CollectionsView({
   const handleCreate = async () => {
     setDriveModalError(null);
     if (newGallerySource === 'google_drive') {
-      if (!selectedDriveFolder) {
-        setDriveModalError('Selecione uma pasta do seu Google Drive antes de continuar.');
+      if (!driveAuthState.connected) {
+        setDriveModalError('Conecte sua conta do Google Drive antes de continuar.');
         return;
       }
-      const totalDetected = drivePreviewItems.length;
+      if (driveFolderMode === 'existing' && !selectedDriveFolder) {
+        setDriveModalError('Escolha uma pasta existente no Google Drive ou selecione "Criar pasta automaticamente".');
+        return;
+      }
+      const finalTitle = newGalleryName.trim() || selectedDriveFolder?.name || '';
+      if (!finalTitle) {
+        setDriveModalError('Informe um nome para a galeria.');
+        return;
+      }
+
+      const pickedCount = drivePreviewItems.length;
+      const folderLine =
+        driveFolderMode === 'existing' && selectedDriveFolder
+          ? `Pasta vinculada: ${selectedDriveFolder.name}`
+          : `Nova pasta a ser criada no Meu Drive: ${finalTitle}`;
+
       setDriveConfirmDialog({
-        title: 'Importar pasta do Google Drive?',
-        description: `A pasta "${selectedDriveFolder.name}" (${totalDetected} ${totalDetected === 1 ? 'mídia encontrada' : 'mídias encontradas'}) será vinculada a esta galeria. Para que as fotos e vídeos sejam exibidos no editor e no link público da galeria, a pasta receberá permissão de visualização por link no seu Google Drive.`,
+        title: pickedCount > 0 ? 'Importar fotos e criar galeria no Drive?' : 'Criar galeria vinculada ao Google Drive?',
+        description:
+          pickedCount > 0
+            ? `${pickedCount} ${pickedCount === 1 ? 'arquivo selecionado será importado' : 'arquivos selecionados serão importados'} para esta galeria. Para exibir as fotos e vídeos no editor e no link público, os arquivos selecionados e a pasta de destino receberão permissão de visualização por link no seu Google Drive.`
+            : `Uma galeria conectada ao seu Google Drive será criada. A pasta de destino receberá permissão de visualização por link para que as fotos enviadas pelo editor sejam exibidas na galeria.`,
         details: [
-          `Pasta: ${selectedDriveFolder.name}`,
+          folderLine,
           `Conta: ${driveAuthState.account?.email || 'Google Drive conectado'}`,
+          ...(pickedCount > 0
+            ? [`Mídias selecionadas: ${pickedCount} ${pickedCount === 1 ? 'arquivo' : 'arquivos'}`]
+            : ['Você poderá importar fotos do Drive ou fazer novos envios dentro do editor.']),
           'Novos envios dentro desta galeria serão salvos diretamente nessa pasta do Google Drive.',
         ],
-        confirmLabel: 'Confirmar e Importar Galeria',
+        confirmLabel: pickedCount > 0 ? 'Confirmar e Importar Galeria' : 'Confirmar e Criar Galeria',
         onConfirm: async () => {
-          await executeDriveImportAndCreate(selectedDriveFolder);
+          await executeDriveImportAndCreate(driveFolderMode, selectedDriveFolder, drivePreviewItems, finalTitle);
         }
       });
       return;
@@ -2681,16 +2728,26 @@ function CollectionsView({
 
               {newGallerySource === 'google_drive' && (
                 <GoogleDriveFolderBrowser
+                  selectedItems={drivePreviewItems}
+                  onChangeItems={(items) => {
+                    setDrivePreviewItems(items);
+                    setDriveModalError(null);
+                  }}
                   selectedFolder={selectedDriveFolder}
                   onSelectFolder={(folder) => {
                     setSelectedDriveFolder(folder);
                     setDriveModalError(null);
-                    if (folder && !newGalleryName.trim()) {
-                      setNewGalleryName(folder.name);
-                    }
                   }}
-                  onMediaPreviewLoaded={(items) => {
-                    setDrivePreviewItems(items);
+                  folderMode={driveFolderMode}
+                  onChangeFolderMode={(mode) => {
+                    setDriveFolderMode(mode);
+                    setDriveModalError(null);
+                  }}
+                  galleryName={newGalleryName}
+                  onSuggestedGalleryName={(suggested) => {
+                    if (!newGalleryName.trim() && suggested) {
+                      setNewGalleryName(suggested);
+                    }
                   }}
                 />
               )}
@@ -2760,7 +2817,9 @@ function CollectionsView({
                 disabled={
                   isImportingDrive ||
                   (newGallerySource === 'google_drive'
-                    ? !selectedDriveFolder || !(newGalleryName.trim() || selectedDriveFolder.name)
+                    ? !driveAuthState.connected ||
+                      (driveFolderMode === 'existing' && !selectedDriveFolder) ||
+                      !(newGalleryName.trim() || selectedDriveFolder?.name)
                     : !newGalleryName.trim())
                 }
                 className="px-6 py-2.5 bg-[#D05634] text-white rounded-full font-medium hover:bg-[#b84a2b] transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 cursor-pointer"
@@ -2773,7 +2832,9 @@ function CollectionsView({
                 ) : newGallerySource === 'google_drive' ? (
                   <>
                     <GoogleDriveLogo className="w-4 h-4" />
-                    Importar e Criar Galeria
+                    {drivePreviewItems.length > 0
+                      ? `Importar (${drivePreviewItems.length}) e Criar Galeria`
+                      : 'Criar Galeria no Drive'}
                   </>
                 ) : (
                   'Criar Galeria'
@@ -2996,6 +3057,7 @@ function EditorView({
     account: DriveAccountInfo | null;
   }>({ connected: false, account: null });
   const [isSyncingDrive, setIsSyncingDrive] = useState(false);
+  const [isImportingMoreDrive, setIsImportingMoreDrive] = useState(false);
   const [editorDriveConfirm, setEditorDriveConfirm] = useState<DriveConfirmDialogState | null>(null);
 
   useEffect(() => {
@@ -3203,6 +3265,118 @@ function EditorView({
       );
     } finally {
       setIsSyncingDrive(false);
+    }
+  };
+
+  const handleImportMoreFromDrive = async () => {
+    setUploadErrorMessage(null);
+    setIsImportingMoreDrive(true);
+    try {
+      const { items } = await openDriveMediaPicker();
+      if (!items || items.length === 0) return;
+
+      setEditorDriveConfirm({
+        title: `Importar ${items.length} ${items.length === 1 ? 'arquivo' : 'arquivos'} do Google Drive?`,
+        description:
+          'Os arquivos selecionados serão adicionados a esta galeria e receberão permissão de visualização por link no seu Google Drive para aparecerem no editor e no link público.',
+        details: items.map((i) => i.name),
+        confirmLabel: 'Confirmar e Importar',
+        onConfirm: async () => {
+          setIsImportingMoreDrive(true);
+          try {
+            await ensureDriveItemsPublicRead(items.map((i) => i.fileId));
+
+            const existingMedia: string[] = Array.isArray(collection?.media) ? [...collection.media] : [...media];
+            const existingSizes: Record<string, number> = { ...(collection?.mediaSizes || {}) };
+            const existingThumbs: Record<string, string> = { ...(collection?.mediaThumbnails || {}) };
+            const existingMeta: any[] = Array.isArray(collection?.mediaMetadata) ? [...collection.mediaMetadata] : [];
+
+            const existingIds = new Set<string>();
+            existingMeta.forEach((m: any) => {
+              if (m?.driveFileId) existingIds.add(String(m.driveFileId));
+            });
+            existingMedia.forEach((u) => {
+              const fid = extractDriveFileIdFromUrl(u);
+              if (fid) existingIds.add(fid);
+            });
+
+            let addedCount = 0;
+            const nextMedia = [...existingMedia];
+            const nextMeta = [...existingMeta];
+
+            for (const item of items) {
+              if (existingIds.has(item.fileId) || nextMedia.includes(item.mediaUrl)) {
+                if (item.posterUrl && !existingThumbs[item.mediaUrl]) {
+                  existingThumbs[item.mediaUrl] = item.posterUrl;
+                }
+                continue;
+              }
+              nextMedia.push(item.mediaUrl);
+              existingSizes[item.mediaUrl] = item.size || 0;
+              if (item.posterUrl) {
+                existingThumbs[item.mediaUrl] = item.posterUrl;
+              }
+              nextMeta.push({
+                url: item.mediaUrl,
+                size: item.size || 0,
+                name: item.name,
+                type: item.mimeType,
+                isVideo: item.isVideo,
+                storage: 'google_drive',
+                driveFileId: item.fileId,
+                ...(item.posterUrl ? { posterUrl: item.posterUrl } : {}),
+                ...(item.durationSec ? { duration: item.durationSec } : {}),
+                ...(item.width && item.height ? { width: item.width, height: item.height } : {}),
+                uploadedAt: item.createdTime || new Date().toISOString()
+              });
+              addedCount += 1;
+            }
+
+            lastUpdateRef.current = JSON.stringify(nextMedia);
+            setMedia(nextMedia);
+
+            const importUpdates: any = {
+              media: nextMedia,
+              mediaSizes: existingSizes,
+              mediaThumbnails: existingThumbs,
+              mediaMetadata: nextMeta,
+              driveLastSyncedAt: new Date().toISOString(),
+              __mediaUpdate: true
+            };
+
+            if (!collection?.image && nextMedia.length > 0) {
+              const firstPhoto = nextMedia.find((u) => !isVideoUrl(u, nextMeta));
+              const firstThumb = nextMedia.map((u) => existingThumbs[u]).find(Boolean);
+              if (firstPhoto || firstThumb) {
+                importUpdates.image = firstPhoto || firstThumb;
+              }
+            }
+
+            onUpdateCollection(collection.id, importUpdates);
+
+            setToastMessage(
+              addedCount > 0
+                ? `${addedCount} ${addedCount === 1 ? 'arquivo importado' : 'arquivos importados'} do Google Drive`
+                : 'Os arquivos selecionados já estão nesta galeria'
+            );
+            setShowToast(true);
+            setTimeout(() => setShowToast(false), 4000);
+          } catch (innerErr: any) {
+            setUploadErrorMessage(innerErr?.message || 'Não foi possível importar os arquivos selecionados.');
+          } finally {
+            setIsImportingMoreDrive(false);
+          }
+        },
+      });
+    } catch (err: any) {
+      console.error('[GoogleDrive] Erro ao abrir seletor:', err);
+      setUploadErrorMessage(
+        err?.message === 'DRIVE_AUTH_REQUIRED' || err?.message === 'DRIVE_AUTH_EXPIRED'
+          ? 'Conecte sua conta do Google Drive novamente para importar fotos.'
+          : err?.message || 'Não foi possível abrir o seletor do Google Drive.'
+      );
+    } finally {
+      setIsImportingMoreDrive(false);
     }
   };
 
@@ -3694,15 +3868,30 @@ function EditorView({
                 </div>
                 <div className="flex items-center gap-2 shrink-0 flex-wrap">
                   {driveAuthState.connected ? (
-                    <button
-                      type="button"
-                      disabled={isSyncingDrive}
-                      onClick={handleSyncFromDrive}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition-colors disabled:opacity-60 cursor-pointer"
-                    >
-                      <RefreshCw className={`w-3.5 h-3.5 ${isSyncingDrive ? 'animate-spin' : ''}`} />
-                      {isSyncingDrive ? 'Sincronizando...' : 'Sincronizar do Drive'}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={isImportingMoreDrive}
+                        onClick={handleImportMoreFromDrive}
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold transition-colors disabled:opacity-60 cursor-pointer"
+                      >
+                        {isImportingMoreDrive ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Plus className="w-3.5 h-3.5" />
+                        )}
+                        {isImportingMoreDrive ? 'Abrindo Drive...' : 'Importar do Drive'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSyncingDrive}
+                        onClick={handleSyncFromDrive}
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition-colors disabled:opacity-60 cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${isSyncingDrive ? 'animate-spin' : ''}`} />
+                        {isSyncingDrive ? 'Sincronizando...' : 'Sincronizar Pasta'}
+                      </button>
+                    </>
                   ) : (
                     <GoogleSignInDriveButton
                       compact
