@@ -164,6 +164,8 @@ import {
   isGoogleDriveUrl,
   formatDriveBytes,
   sortDriveMediaItems,
+  compareFileNamesNatural,
+  fetchDriveFilesMetadataByIds,
 } from './lib/googleDrive';
 import {
   GoogleDriveLogo,
@@ -183,6 +185,120 @@ import {
   uploadFileWithProgress
 } from './utils/videoUtils';
 import { GalleryVideoThumbnail } from './components/GalleryVideoCard';
+
+function extractFallbackSortName(url: string): string {
+  if (!url) return '';
+  try {
+    const clean = url.split('?')[0].split('#')[0];
+    const parts = clean.split('/');
+    let base = parts[parts.length - 1] || clean;
+    try {
+      base = decodeURIComponent(base);
+    } catch {}
+    // Remove leading upload timestamp prefix (e.g. 1733801234567-Casamento_001.webp)
+    base = base.replace(/^\d{10,14}[-_]/, '');
+    return base.trim();
+  } catch {
+    return url;
+  }
+}
+
+function extractSortTimestamp(meta: any, url: string): number {
+  const candidates = [meta?.createdTime, meta?.uploadedAt, meta?.modifiedTime];
+  for (const raw of candidates) {
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw;
+    if (typeof raw === 'string' && raw.trim()) {
+      const parsed = Date.parse(raw);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  }
+  try {
+    const clean = url.split('?')[0];
+    const base = clean.split('/').pop() || '';
+    const match = base.match(/^(\d{13})[-_]/);
+    if (match) {
+      const parsed = Number(match[1]);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  } catch {}
+  return 0;
+}
+
+function sortGalleryMediaUrls(
+  urls: string[],
+  mediaMetadata: any[] | undefined,
+  sortType: string
+): string[] {
+  if (!Array.isArray(urls) || urls.length <= 1) return [...(urls || [])];
+  if (
+    sortType !== 'Nome: A-Z' &&
+    sortType !== 'Nome: Z-A' &&
+    sortType !== 'Hora: Novo → Antigo' &&
+    sortType !== 'Hora: Antigo → Novo'
+  ) {
+    return [...urls];
+  }
+
+  const metaByUrl = new Map<string, any>();
+  const metaByDriveId = new Map<string, any>();
+  if (Array.isArray(mediaMetadata)) {
+    for (const m of mediaMetadata) {
+      if (!m || typeof m !== 'object') continue;
+      if (typeof m.url === 'string' && m.url) {
+        metaByUrl.set(m.url, m);
+      }
+      const fid = m.driveFileId
+        ? String(m.driveFileId)
+        : typeof m.url === 'string'
+          ? extractDriveFileIdFromUrl(m.url)
+          : null;
+      if (fid && !metaByDriveId.has(fid)) {
+        metaByDriveId.set(fid, m);
+      }
+    }
+  }
+
+  const entries = urls.map((url, index) => {
+    const driveId = extractDriveFileIdFromUrl(url);
+    const meta = metaByUrl.get(url) || (driveId ? metaByDriveId.get(driveId) : undefined);
+    const resolvedName =
+      typeof meta?.name === 'string' && meta.name.trim()
+        ? meta.name.trim()
+        : extractFallbackSortName(url);
+    const timestamp = extractSortTimestamp(meta, url);
+    return { url, index, name: resolvedName, timestamp };
+  });
+
+  entries.sort((a, b) => {
+    if (sortType === 'Nome: A-Z') {
+      const byName = compareFileNamesNatural(a.name, b.name);
+      if (byName !== 0) return byName;
+      if (a.timestamp !== b.timestamp) return a.timestamp - b.timestamp;
+      return a.index - b.index;
+    }
+    if (sortType === 'Nome: Z-A') {
+      const byName = compareFileNamesNatural(b.name, a.name);
+      if (byName !== 0) return byName;
+      if (b.timestamp !== a.timestamp) return b.timestamp - a.timestamp;
+      return a.index - b.index;
+    }
+    if (sortType === 'Hora: Novo → Antigo') {
+      if (b.timestamp !== a.timestamp) return b.timestamp - a.timestamp;
+      const byName = compareFileNamesNatural(b.name, a.name);
+      if (byName !== 0) return byName;
+      return b.index - a.index;
+    }
+    if (sortType === 'Hora: Antigo → Novo') {
+      if (a.timestamp !== b.timestamp) return a.timestamp - b.timestamp;
+      const byName = compareFileNamesNatural(a.name, b.name);
+      if (byName !== 0) return byName;
+      return a.index - b.index;
+    }
+    return a.index - b.index;
+  });
+
+  return entries.map((e) => e.url);
+}
 
 enum OperationType {
   CREATE = 'create',
@@ -2404,6 +2520,8 @@ function CollectionsView({
           ...(item.posterUrl ? { posterUrl: item.posterUrl } : {}),
           ...(item.durationSec ? { duration: item.durationSec } : {}),
           ...(item.width && item.height ? { width: item.width, height: item.height } : {}),
+          ...(item.createdTime ? { createdTime: item.createdTime } : {}),
+          ...(item.modifiedTime ? { modifiedTime: item.modifiedTime } : {}),
           uploadedAt: item.createdTime || new Date().toISOString()
         });
       }
@@ -2418,6 +2536,7 @@ function CollectionsView({
         mediaSizes,
         mediaThumbnails,
         mediaMetadata,
+        mediaSort: 'Nome: A-Z',
         totalStorageBytes: 0,
         storageProvider: 'google_drive',
         driveFolderId: targetFolder.id,
@@ -3788,8 +3907,13 @@ function EditorView({
   const activeUploadAbortRef = useRef<(() => void) | null>(null);
   const lastUpdateRef = useRef<string>(JSON.stringify(collection?.media || []));
   const [isSortMenuOpen, setIsSortMenuOpen] = useState(false);
-  const [currentSort, setCurrentSort] = useState('Ordem Manual');
+  const [currentSort, setCurrentSort] = useState<string>(collection?.mediaSort || 'Ordem Manual');
+  const [isSortingMedia, setIsSortingMedia] = useState(false);
   const sortMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setCurrentSort(collection?.mediaSort || 'Ordem Manual');
+  }, [collection?.id, collection?.mediaSort]);
   const [selectedClientDetails, setSelectedClientDetails] = useState<any | null>(null);
   const [showAuditDashboard, setShowAuditDashboard] = useState(false);
   const [isR2Configured, setIsR2Configured] = useState<boolean | null>(null);
@@ -3991,21 +4115,122 @@ function EditorView({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const handleSort = (type: string) => {
+  const handleSort = async (type: string) => {
     setCurrentSort(type);
     setIsSortMenuOpen(false);
-    
-    setMedia(prev => {
-      const sorted = [...prev];
-      if (type === 'Hora: Novo → Antigo' || type === 'Hora: Antigo → Novo') {
-        sorted.reverse();
-      } else if (type === 'Nome: A-Z') {
-        sorted.sort((a, b) => a.localeCompare(b));
-      } else if (type === 'Nome: Z-A') {
-        sorted.sort((a, b) => b.localeCompare(a));
+    setSelectedMediaIndices([]);
+
+    let resolvedMeta: any[] = Array.isArray(collection?.mediaMetadata)
+      ? collection.mediaMetadata.map((m: any) => (m && typeof m === 'object' ? { ...m } : m))
+      : [];
+    let didHydrateMeta = false;
+
+    // Check if any Google Drive media items are missing real filenames in mediaMetadata
+    const existingNameByUrl = new Map<string, string>();
+    const existingNameByDriveId = new Map<string, string>();
+    for (const m of resolvedMeta) {
+      if (!m || typeof m !== 'object') continue;
+      const nameStr = typeof m.name === 'string' ? m.name.trim() : '';
+      if (!nameStr) continue;
+      if (typeof m.url === 'string' && m.url) existingNameByUrl.set(m.url, nameStr);
+      const fid = m.driveFileId
+        ? String(m.driveFileId)
+        : typeof m.url === 'string'
+          ? extractDriveFileIdFromUrl(m.url)
+          : null;
+      if (fid) existingNameByDriveId.set(fid, nameStr);
+    }
+
+    const missingDriveEntries = media
+      .map((u) => ({ url: u, driveId: extractDriveFileIdFromUrl(u) }))
+      .filter(({ url, driveId }) => {
+        if (!driveId) return false;
+        return !existingNameByUrl.has(url) && !existingNameByDriveId.has(driveId);
+      });
+
+    if (missingDriveEntries.length > 0 && driveAuthState.connected) {
+      setIsSortingMedia(true);
+      try {
+        await ensureDriveAccessToken();
+        const hydratedById = new Map<string, { name: string; createdTime?: string; modifiedTime?: string; mimeType?: string; size?: number }>();
+
+        if (collection?.driveFolderId) {
+          const folderItems = await listDriveFolderMedia(collection.driveFolderId).catch(() => [] as DriveMediaItem[]);
+          for (const it of folderItems) {
+            hydratedById.set(it.fileId, {
+              name: it.name,
+              createdTime: it.createdTime,
+              modifiedTime: it.modifiedTime,
+              mimeType: it.mimeType,
+              size: it.size,
+            });
+          }
+        }
+
+        const stillMissingIds = missingDriveEntries
+          .map((e) => e.driveId!)
+          .filter((id) => !hydratedById.has(id));
+        if (stillMissingIds.length > 0) {
+          const fetchedMap = await fetchDriveFilesMetadataByIds(stillMissingIds);
+          Object.entries(fetchedMap).forEach(([id, info]) => {
+            hydratedById.set(id, info);
+          });
+        }
+
+        for (const entry of missingDriveEntries) {
+          const info = hydratedById.get(entry.driveId!);
+          if (!info?.name) continue;
+          const existingIdx = resolvedMeta.findIndex(
+            (m: any) =>
+              m &&
+              (m.url === entry.url ||
+                (m.driveFileId && String(m.driveFileId) === entry.driveId) ||
+                (typeof m.url === 'string' && extractDriveFileIdFromUrl(m.url) === entry.driveId))
+          );
+          if (existingIdx >= 0) {
+            resolvedMeta[existingIdx] = {
+              ...resolvedMeta[existingIdx],
+              name: info.name,
+              driveFileId: entry.driveId,
+              ...(info.createdTime ? { createdTime: info.createdTime } : {}),
+              ...(info.modifiedTime ? { modifiedTime: info.modifiedTime } : {}),
+              ...(!resolvedMeta[existingIdx].uploadedAt && info.createdTime ? { uploadedAt: info.createdTime } : {}),
+            };
+          } else {
+            resolvedMeta.push({
+              url: entry.url,
+              name: info.name,
+              size: info.size || 0,
+              type: info.mimeType || 'image/jpeg',
+              isVideo: Boolean(info.mimeType && info.mimeType.startsWith('video/')),
+              storage: 'google_drive',
+              driveFileId: entry.driveId,
+              ...(info.createdTime ? { createdTime: info.createdTime } : {}),
+              ...(info.modifiedTime ? { modifiedTime: info.modifiedTime } : {}),
+              uploadedAt: info.createdTime || new Date().toISOString(),
+            });
+          }
+          didHydrateMeta = true;
+        }
+      } catch (err) {
+        console.warn('[Sort] Não foi possível atualizar nomes pendentes do Drive:', err);
+      } finally {
+        setIsSortingMedia(false);
       }
-      return sorted;
-    });
+    }
+
+    const sorted = sortGalleryMediaUrls(media, resolvedMeta, type);
+    lastUpdateRef.current = JSON.stringify(sorted);
+    setMedia(sorted);
+
+    if (collection?.id) {
+      onUpdateCollection(collection.id, {
+        media: sorted,
+        mediaSort: type,
+        ...(didHydrateMeta ? { mediaMetadata: resolvedMeta } : {}),
+        __mediaUpdate: true,
+      });
+    }
   };
 
   useEffect(() => {
@@ -4218,14 +4443,22 @@ function EditorView({
     e.preventDefault();
     if (draggedMediaIndex === null || draggedMediaIndex === targetIndex) return;
 
+    const newMedia = [...media];
+    const [draggedItem] = newMedia.splice(draggedMediaIndex, 1);
+    newMedia.splice(targetIndex, 0, draggedItem);
+
     setCurrentSort('Ordem Manual');
-    setMedia(prev => {
-      const newMedia = [...prev];
-      const [draggedItem] = newMedia.splice(draggedMediaIndex, 1);
-      newMedia.splice(targetIndex, 0, draggedItem);
-      return newMedia;
-    });
+    lastUpdateRef.current = JSON.stringify(newMedia);
+    setMedia(newMedia);
     setDraggedMediaIndex(null);
+
+    if (collection?.id) {
+      onUpdateCollection(collection.id, {
+        media: newMedia,
+        mediaSort: 'Ordem Manual',
+        __mediaUpdate: true,
+      });
+    }
   };
 
   const handleMediaDragEnd = () => {
@@ -4259,9 +4492,47 @@ function EditorView({
 
       for (const item of driveItems) {
         if (existingIds.has(item.fileId) || nextMedia.includes(item.mediaUrl)) {
-          // Ensure thumbnail/metadata stays fresh
+          // Ensure thumbnail and filename/time metadata stay fresh for accurate sorting
           if (item.posterUrl && !existingThumbs[item.mediaUrl]) {
             existingThumbs[item.mediaUrl] = item.posterUrl;
+          }
+          const matchedUrl =
+            nextMedia.find((u) => u === item.mediaUrl || extractDriveFileIdFromUrl(u) === item.fileId) ||
+            item.mediaUrl;
+          const metaIdx = nextMeta.findIndex(
+            (m: any) =>
+              m &&
+              (m.driveFileId === item.fileId ||
+                m.url === item.mediaUrl ||
+                m.url === matchedUrl ||
+                (typeof m.url === 'string' && extractDriveFileIdFromUrl(m.url) === item.fileId))
+          );
+          if (metaIdx >= 0) {
+            nextMeta[metaIdx] = {
+              ...nextMeta[metaIdx],
+              url: nextMeta[metaIdx].url || matchedUrl,
+              name: item.name,
+              driveFileId: item.fileId,
+              ...(item.createdTime ? { createdTime: item.createdTime } : {}),
+              ...(item.modifiedTime ? { modifiedTime: item.modifiedTime } : {}),
+              ...(!nextMeta[metaIdx].uploadedAt && item.createdTime ? { uploadedAt: item.createdTime } : {}),
+            };
+          } else {
+            nextMeta.push({
+              url: matchedUrl,
+              size: item.size || 0,
+              name: item.name,
+              type: item.mimeType,
+              isVideo: item.isVideo,
+              storage: 'google_drive',
+              driveFileId: item.fileId,
+              ...(item.posterUrl ? { posterUrl: item.posterUrl } : {}),
+              ...(item.durationSec ? { duration: item.durationSec } : {}),
+              ...(item.width && item.height ? { width: item.width, height: item.height } : {}),
+              ...(item.createdTime ? { createdTime: item.createdTime } : {}),
+              ...(item.modifiedTime ? { modifiedTime: item.modifiedTime } : {}),
+              uploadedAt: item.createdTime || new Date().toISOString()
+            });
           }
           continue;
         }
@@ -4281,16 +4552,23 @@ function EditorView({
           ...(item.posterUrl ? { posterUrl: item.posterUrl } : {}),
           ...(item.durationSec ? { duration: item.durationSec } : {}),
           ...(item.width && item.height ? { width: item.width, height: item.height } : {}),
+          ...(item.createdTime ? { createdTime: item.createdTime } : {}),
+          ...(item.modifiedTime ? { modifiedTime: item.modifiedTime } : {}),
           uploadedAt: item.createdTime || new Date().toISOString()
         });
         addedCount += 1;
       }
 
-      lastUpdateRef.current = JSON.stringify(nextMedia);
-      setMedia(nextMedia);
+      const finalMedia =
+        currentSort && currentSort !== 'Ordem Manual'
+          ? sortGalleryMediaUrls(nextMedia, nextMeta, currentSort)
+          : nextMedia;
+
+      lastUpdateRef.current = JSON.stringify(finalMedia);
+      setMedia(finalMedia);
 
       const syncUpdates: any = {
-        media: nextMedia,
+        media: finalMedia,
         mediaSizes: existingSizes,
         mediaThumbnails: existingThumbs,
         mediaMetadata: nextMeta,
@@ -4368,6 +4646,43 @@ function EditorView({
                 if (item.posterUrl && !existingThumbs[item.mediaUrl]) {
                   existingThumbs[item.mediaUrl] = item.posterUrl;
                 }
+                const matchedUrl =
+                  nextMedia.find((u) => u === item.mediaUrl || extractDriveFileIdFromUrl(u) === item.fileId) ||
+                  item.mediaUrl;
+                const metaIdx = nextMeta.findIndex(
+                  (m: any) =>
+                    m &&
+                    (m.driveFileId === item.fileId ||
+                      m.url === item.mediaUrl ||
+                      m.url === matchedUrl ||
+                      (typeof m.url === 'string' && extractDriveFileIdFromUrl(m.url) === item.fileId))
+                );
+                if (metaIdx >= 0) {
+                  nextMeta[metaIdx] = {
+                    ...nextMeta[metaIdx],
+                    url: nextMeta[metaIdx].url || matchedUrl,
+                    name: item.name,
+                    driveFileId: item.fileId,
+                    ...(item.createdTime ? { createdTime: item.createdTime } : {}),
+                    ...(item.modifiedTime ? { modifiedTime: item.modifiedTime } : {}),
+                  };
+                } else {
+                  nextMeta.push({
+                    url: matchedUrl,
+                    size: item.size || 0,
+                    name: item.name,
+                    type: item.mimeType,
+                    isVideo: item.isVideo,
+                    storage: 'google_drive',
+                    driveFileId: item.fileId,
+                    ...(item.posterUrl ? { posterUrl: item.posterUrl } : {}),
+                    ...(item.durationSec ? { duration: item.durationSec } : {}),
+                    ...(item.width && item.height ? { width: item.width, height: item.height } : {}),
+                    ...(item.createdTime ? { createdTime: item.createdTime } : {}),
+                    ...(item.modifiedTime ? { modifiedTime: item.modifiedTime } : {}),
+                    uploadedAt: item.createdTime || new Date().toISOString()
+                  });
+                }
                 continue;
               }
               nextMedia.push(item.mediaUrl);
@@ -4386,16 +4701,23 @@ function EditorView({
                 ...(item.posterUrl ? { posterUrl: item.posterUrl } : {}),
                 ...(item.durationSec ? { duration: item.durationSec } : {}),
                 ...(item.width && item.height ? { width: item.width, height: item.height } : {}),
+                ...(item.createdTime ? { createdTime: item.createdTime } : {}),
+                ...(item.modifiedTime ? { modifiedTime: item.modifiedTime } : {}),
                 uploadedAt: item.createdTime || new Date().toISOString()
               });
               addedCount += 1;
             }
 
-            lastUpdateRef.current = JSON.stringify(nextMedia);
-            setMedia(nextMedia);
+            const finalMedia =
+              currentSort && currentSort !== 'Ordem Manual'
+                ? sortGalleryMediaUrls(nextMedia, nextMeta, currentSort)
+                : nextMedia;
+
+            lastUpdateRef.current = JSON.stringify(finalMedia);
+            setMedia(finalMedia);
 
             const importUpdates: any = {
-              media: nextMedia,
+              media: finalMedia,
               mediaSizes: existingSizes,
               mediaThumbnails: existingThumbs,
               mediaMetadata: nextMeta,
@@ -4597,7 +4919,7 @@ function EditorView({
         currentMeta.push({
           url: uploadedUrl,
           size: fileSize,
-          name: fileToUpload.name,
+          name: rawFile.name || fileToUpload.name,
           type: fileToUpload.type || (videoFile ? 'video/mp4' : 'image/webp'),
           isVideo: videoFile,
           ...(uploadToDrive ? { storage: 'google_drive', driveFileId: uploadedDriveFileId } : {}),
@@ -5049,8 +5371,12 @@ function EditorView({
                     onClick={() => setIsSortMenuOpen(!isSortMenuOpen)}
                     className="flex items-center gap-2 text-sm text-[#D05634] bg-[#FFF0EB] border border-transparent hover:border-[#D05634]/30 px-3 py-1.5 rounded-md font-medium cursor-pointer transition-colors"
                   >
-                    <ArrowDownUp className="w-4 h-4" />
-                    <span>{currentSort}</span>
+                    {isSortingMedia ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <ArrowDownUp className="w-4 h-4" />
+                    )}
+                    <span>{isSortingMedia ? 'Ordenando...' : currentSort}</span>
                     <ChevronDown className="w-4 h-4 ml-1 opacity-70" />
                   </div>
 

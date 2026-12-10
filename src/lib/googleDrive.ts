@@ -48,9 +48,32 @@ const driveNameCollator = new Intl.Collator('pt-BR', {
   sensitivity: 'base',
 });
 
+function stripFileExtension(filename: string): string {
+  const trimmed = (filename || '').trim();
+  const lastDot = trimmed.lastIndexOf('.');
+  if (lastDot <= 0) return trimmed;
+  return trimmed.slice(0, lastDot);
+}
+
+export function compareFileNamesNatural(nameA: string, nameB: string): number {
+  const a = (nameA || '').trim();
+  const b = (nameB || '').trim();
+  if (a === b) return 0;
+
+  const stemA = stripFileExtension(a);
+  const stemB = stripFileExtension(b);
+  const byStem = driveNameCollator.compare(stemA, stemB);
+  if (byStem !== 0) return byStem;
+
+  const byFull = driveNameCollator.compare(a, b);
+  if (byFull !== 0) return byFull;
+
+  return a.localeCompare(b, 'pt-BR', { numeric: true });
+}
+
 export function sortDriveMediaItems(items: DriveMediaItem[]): DriveMediaItem[] {
   return [...items].sort((a, b) => {
-    const byName = driveNameCollator.compare(a.name || '', b.name || '');
+    const byName = compareFileNamesNatural(a.name || '', b.name || '');
     if (byName !== 0) return byName;
     const timeA = a.createdTime ? Date.parse(a.createdTime) : 0;
     const timeB = b.createdTime ? Date.parse(b.createdTime) : 0;
@@ -720,6 +743,33 @@ async function fetchDriveFileDetails(fileId: string): Promise<any | null> {
   }
 }
 
+export async function fetchDriveFilesMetadataByIds(
+  fileIds: string[]
+): Promise<Record<string, { name: string; createdTime?: string; modifiedTime?: string; mimeType?: string; size?: number }>> {
+  const uniqueIds = Array.from(new Set(fileIds.filter(Boolean)));
+  const result: Record<string, { name: string; createdTime?: string; modifiedTime?: string; mimeType?: string; size?: number }> = {};
+  if (uniqueIds.length === 0) return result;
+
+  const batchSize = 8;
+  for (let i = 0; i < uniqueIds.length; i += batchSize) {
+    const chunk = uniqueIds.slice(i, i + batchSize);
+    const detailsList = await Promise.all(chunk.map((id) => fetchDriveFileDetails(id)));
+    detailsList.forEach((details, idx) => {
+      const id = chunk[idx];
+      if (details?.name) {
+        result[id] = {
+          name: String(details.name),
+          createdTime: details.createdTime || undefined,
+          modifiedTime: details.modifiedTime || undefined,
+          mimeType: details.mimeType || undefined,
+          size: Number(details.size) || undefined,
+        };
+      }
+    });
+  }
+  return result;
+}
+
 export async function openDriveMediaPicker(): Promise<{
   items: DriveMediaItem[];
   detectedFolder: DriveFolderItem | null;
@@ -1024,7 +1074,7 @@ export async function listDriveFolderMedia(folderId: string): Promise<DriveMedia
       q,
       fields:
         'nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,thumbnailLink,webViewLink,imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis))',
-      orderBy: 'name',
+      orderBy: 'name_natural',
       pageSize: '200',
       includeItemsFromAllDrives: 'true',
       supportsAllDrives: 'true',
