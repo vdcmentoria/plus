@@ -78,11 +78,13 @@ import {
   SCROLLY_CATEGORIES,
   FOOTER_EFFECT_CATALOG,
   QUOTE_EFFECT_CATALOG,
+  GALLERY_EFFECT_CATALOG,
   ScrollyCategoryMeta,
   getThemePresetSections,
   createSectionFromTemplate,
   resolveScrollyConfig,
   getSectionNavLabel,
+  isGallerySectionBlock,
   WhatsAppCircularIcon,
   OFFICIAL_ASSOCIATION_SEALS,
   getAssociationSealLogoUrl
@@ -1627,8 +1629,12 @@ export function SiteBuilderView({
     setSiteData(prev => {
       let nextSections = prev.scrollytellingConfig?.sections;
       if (nextSections && nextSections.length > 0) {
-        nextSections = nextSections.map(sec => {
-          if (sec.type === 'interactive_gallery_showcase' || sec.type === 'card_stacking_album') {
+        nextSections = nextSections.map((sec, idx) => {
+          if (
+            isGallerySectionBlock(sec, idx) ||
+            sec.type === 'interactive_gallery_showcase' ||
+            sec.type === 'card_stacking_album'
+          ) {
             const u = { ...sec };
             if (patch.galleryKickerText !== undefined) u.kicker = patch.galleryKickerText;
             if (patch.gallerySectionTitle !== undefined) u.title = patch.gallerySectionTitle;
@@ -2466,6 +2472,7 @@ export function SiteBuilderView({
               }
 
               const secType = selectedSec.type;
+              const isGalleryTab = isGallerySectionBlock(selectedSec, selectedIdx);
 
               // Exact capabilities per section type so ONLY controls that make a real visual difference appear
               const hasFineEffectControls = [
@@ -2508,7 +2515,8 @@ export function SiteBuilderView({
                 (secType === 'custom_footer_section' && activeFooterEffect === 'curtain_parallax_bg');
 
               const usesPrimaryMedia =
-                [
+                !isGalleryTab &&
+                ([
                   'minimal_editorial_bio_hero',
                   'koreo_split_curtain',
                   'hero_curtain_reveal',
@@ -2519,8 +2527,8 @@ export function SiteBuilderView({
                   'bento_zoom_mosaic',
                   'cta_zoom_whatsapp'
                 ].includes(secType) ||
-                (secType === 'custom_quote_section' && activeQuoteEffect !== 'minimal_studio_clean') ||
-                (secType === 'custom_footer_section' && activeFooterEffect === 'curtain_parallax_bg');
+                  (secType === 'custom_quote_section' && activeQuoteEffect !== 'minimal_studio_clean') ||
+                  (secType === 'custom_footer_section' && activeFooterEffect === 'curtain_parallax_bg'));
 
               const usesDualPhotos =
                 secType === 'minimal_editorial_bio_hero' ||
@@ -2531,7 +2539,8 @@ export function SiteBuilderView({
               const usesBeforeAfterPhotos = secType === 'before_after_grading';
 
               const usesItemsList =
-                [
+                !isGalleryTab &&
+                ([
                   'bento_zoom_mosaic',
                   'sticky_story_split',
                   'horizontal_filmstrip',
@@ -2541,10 +2550,12 @@ export function SiteBuilderView({
                   'client_testimonials',
                   'instagram_feed_banner'
                 ].includes(secType) ||
-                (secType === 'custom_footer_section' && activeFooterEffect === 'instagram_strip');
+                  (secType === 'custom_footer_section' && activeFooterEffect === 'instagram_strip'));
 
               const usesPublishedCollections =
-                secType === 'interactive_gallery_showcase' || secType === 'card_stacking_album';
+                isGalleryTab ||
+                secType === 'interactive_gallery_showcase' ||
+                secType === 'card_stacking_album';
 
               const hasMediaCascade =
                 usesPrimaryMedia ||
@@ -2650,8 +2661,80 @@ export function SiteBuilderView({
 
                     {openHeroCascades.efeito && (
                       <div className="px-3 pb-4 pt-2 space-y-4">
-                        {/* Quando NÃO for Rodapé nem Orçamento, exibe as categorias e efeitos de dobras normais */}
-                        {secType !== 'custom_footer_section' && secType !== 'custom_quote_section' ? (
+                        {/* Quando for a aba GALERIAS: mostra APENAS os efeitos compatíveis com exibição das Galerias Publicadas */}
+                        {isGalleryTab ? (
+                          <div className="space-y-2">
+                            <label className="block text-[10px] font-black uppercase tracking-wider text-gray-400">
+                              Efeitos Exclusivos da Aba Galerias (Lê suas Galerias Publicadas)
+                            </label>
+                            <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1 scrollbar-thin">
+                              {GALLERY_EFFECT_CATALOG.map((gEff) => {
+                                const isCurrentEffect = selectedSec.type === gEff.type;
+                                return (
+                                  <button
+                                    key={gEff.type}
+                                    type="button"
+                                    onClick={() => {
+                                      const templateBlock = createSectionFromTemplate(gEff.type, siteData);
+                                      updateSectionBlock(selectedSec.id, {
+                                        type: gEff.type,
+                                        sourceThemeName: gEff.badge,
+                                        isGallerySection: true,
+                                        navLabel:
+                                          selectedSec.navLabel ||
+                                          getSectionNavLabel(selectedSec, selectedIdx),
+                                        items:
+                                          selectedSec.items && selectedSec.items.length > 0
+                                            ? selectedSec.items
+                                            : templateBlock.items
+                                      });
+                                    }}
+                                    className={`w-full p-2.5 rounded-xl border text-left transition-all flex items-center justify-between gap-2 ${
+                                      isCurrentEffect
+                                        ? 'bg-[#D05634] text-white border-[#D05634] shadow-md'
+                                        : isDarkShell
+                                          ? 'bg-zinc-900/70 border-zinc-800 text-zinc-200 hover:border-[#D05634]'
+                                          : 'bg-white border-gray-200 text-gray-800 hover:border-[#D05634]'
+                                    }`}
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="text-xs font-extrabold truncate">
+                                          {gEff.label}
+                                        </span>
+                                        <span
+                                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
+                                            isCurrentEffect
+                                              ? 'bg-white/20 text-white'
+                                              : 'bg-[#D05634]/15 text-[#D05634]'
+                                          }`}
+                                        >
+                                          {gEff.badge}
+                                        </span>
+                                      </div>
+                                      <p
+                                        className={`text-[10px] line-clamp-2 mt-0.5 ${
+                                          isCurrentEffect ? 'text-white/85' : 'text-gray-400'
+                                        }`}
+                                      >
+                                        {gEff.desc}
+                                      </p>
+                                    </div>
+                                    <div
+                                      className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 ${
+                                        isCurrentEffect
+                                          ? 'border-white bg-white text-[#D05634]'
+                                          : 'border-gray-400'
+                                      }`}
+                                    >
+                                      {isCurrentEffect && <Check className="w-3 h-3" />}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ) : secType !== 'custom_footer_section' && secType !== 'custom_quote_section' ? (
                           <>
                             {/* Abas de Categorias de Scrollytelling */}
                             <div>

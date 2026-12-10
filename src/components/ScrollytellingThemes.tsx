@@ -146,6 +146,10 @@ export interface ScrollyPhotoItem {
   instagramHandle?: string;
   gallerySlug?: string;
   avatarUrl?: string;
+  id?: string;
+  rawCollection?: any;
+  objectPosition?: string;
+  associationSeals?: any[];
 }
 
 export interface ScrollySectionBlock {
@@ -153,6 +157,7 @@ export interface ScrollySectionBlock {
   type: ScrollySectionType;
   sourceThemeName: string;
   visible: boolean;
+  isGallerySection?: boolean;
   navLabel?: string;
   hideFromNav?: boolean;
   kicker?: string;
@@ -278,6 +283,7 @@ export function getSectionNavLabel(sec: ScrollySectionBlock, idx: number): strin
   }
   if (sec.type === 'custom_quote_section') return 'ORÇAMENTO';
   if (sec.type === 'custom_footer_section') return 'RODAPÉ';
+  if (sec.isGallerySection) return 'GALERIAS';
   if (idx === 0) return 'INÍCIO';
   if (idx === 1) return 'PORTFÓLIO';
   if (idx === 2) return 'GALERIAS';
@@ -305,6 +311,17 @@ export function getSectionNavLabel(sec: ScrollySectionBlock, idx: number): strin
     default:
       return `ABA 0${idx + 1}`;
   }
+}
+
+export function isGallerySectionBlock(sec: ScrollySectionBlock | null | undefined, idx: number): boolean {
+  if (!sec) return false;
+  if (sec.type === 'custom_quote_section' || sec.type === 'custom_footer_section') return false;
+  const navUp = getSectionNavLabel(sec, idx).toUpperCase();
+  return Boolean(
+    sec.isGallerySection ||
+    sec.type === 'interactive_gallery_showcase' ||
+    navUp.includes('GALERIA')
+  );
 }
 
 export interface ScrollytellingConfig {
@@ -798,6 +815,50 @@ export const QUOTE_EFFECT_CATALOG: Array<{
     label: 'Estúdio Sólido Minimalista',
     badge: 'Atelier Minimal',
     desc: 'Fundo limpo de estúdio focado 100% na tipografia e na Caixa de Pedido de Orçamento'
+  }
+];
+
+export const GALLERY_EFFECT_CATALOG: Array<{
+  type: ScrollySectionType;
+  label: string;
+  badge: string;
+  desc: string;
+}> = [
+  {
+    type: 'interactive_gallery_showcase',
+    label: 'Vitrine de Galerias (5 Estilos de Layout)',
+    badge: 'Vitrine Multi-Estilo',
+    desc: 'Exibe suas galerias publicadas em Grid, Masonry, Lookbook Horizontal, Folha 35mm ou Cinema'
+  },
+  {
+    type: 'horizontal_filmstrip',
+    label: 'Galeria Filme Horizontal 35mm',
+    badge: 'Lumina Editorial',
+    desc: 'Suas galerias publicadas correm horizontalmente em rolo de filme 35mm durante o scroll'
+  },
+  {
+    type: 'floating_masonry_3col',
+    label: 'Masonry 3 Colunas em Parallax',
+    badge: 'Atelier Minimal',
+    desc: 'Suas galerias publicadas organizadas em 3 colunas com velocidades parallax opostas'
+  },
+  {
+    type: 'card_stacking_album',
+    label: 'Álbuns Empilhados em Camadas (100vh)',
+    badge: 'Noir Cinema',
+    desc: 'Cada galeria publicada ocupa a tela inteira e empilha sobre a anterior durante a rolagem'
+  },
+  {
+    type: 'layered_pinning_chapters',
+    label: 'Capítulos de Galerias Fixados',
+    badge: 'Layered Pinning',
+    desc: 'Suas galerias publicadas fixadas em tela cheia alternando cor da marca e abertura direta'
+  },
+  {
+    type: 'bento_zoom_mosaic',
+    label: 'Mosaico Bento Grid Zoom-Out',
+    badge: 'Apple Zoom',
+    desc: 'Mosaico interativo que revela em zoom-out as capas clicáveis das suas galerias publicadas'
   }
 ];
 
@@ -2944,23 +3005,111 @@ function BlockStickyStorySplit({
   );
 }
 
+interface ResolvedGalleryDisplayItem {
+  id: string;
+  rawCollection: any | null;
+  url: string;
+  videoUrl?: string;
+  caption: string;
+  subtitle: string;
+  category: string;
+  objectPosition: string;
+  associationSeals: any[];
+}
+
+function resolveGalleryDisplayItems(
+  collections: any[] | undefined,
+  site: any,
+  blockItems: ScrollyPhotoItem[] | undefined,
+  fallbackItems: ScrollyPhotoItem[]
+): ResolvedGalleryDisplayItem[] {
+  const nonFolders = (collections || []).filter((c: any) => c && c.type !== 'folder');
+  const filtered =
+    nonFolders.length > 0 && site?.selectedCollectionIds && site.selectedCollectionIds.length > 0
+      ? nonFolders.filter((col: any) => site.selectedCollectionIds.includes(String(col.id)))
+      : nonFolders;
+  const effectiveCollections = filtered.length > 0 ? filtered : nonFolders;
+
+  if (effectiveCollections.length > 0) {
+    return effectiveCollections.map((col: any, idx: number) => {
+      const firstMedia = col.media?.[0];
+      const firstMediaUrl =
+        typeof firstMedia === 'string'
+          ? firstMedia
+          : firstMedia?.thumbnailUrl || firstMedia?.url || '';
+      const fallback =
+        fallbackItems[idx % Math.max(1, fallbackItems.length)] ||
+        DEFAULT_SCROLLYTELLING_CONFIG.storyPhotos[idx % 4];
+      return {
+        id: String(col.id || idx),
+        rawCollection: col,
+        url: col.image || col.coverImage || firstMediaUrl || fallback.url,
+        caption: col.coverTitle || col.title || `Galeria 0${idx + 1}`,
+        subtitle: col.coverDateText || `${col.category || 'Galeria'} · ${col.date || '2026'}`,
+        category: `0${idx + 1} · ${(col.category || 'GALERIA').toUpperCase()}`,
+        objectPosition: `${col.coverPositionX ?? 50}% ${col.coverPositionY ?? 50}%`,
+        associationSeals: col.associationSeals || []
+      };
+    });
+  }
+
+  const source = blockItems && blockItems.length > 0 ? blockItems : fallbackItems;
+  return source.map((it, idx) => ({
+    id: `item_${idx}`,
+    rawCollection: null,
+    url: it.url,
+    videoUrl: it.videoUrl,
+    caption: it.caption,
+    subtitle: it.subtitle || 'Série Autoral',
+    category: it.category || `0${idx + 1}`,
+    objectPosition: '50% 50%',
+    associationSeals: []
+  }));
+}
+
 function BlockHorizontalFilmstrip({
   block,
-  site
+  site,
+  collections = [],
+  onOpenGallery,
+  useCollections = false
 }: {
   block: ScrollySectionBlock;
   site: any;
+  collections?: any[];
+  onOpenGallery?: (col: any) => void;
+  useCollections?: boolean;
 }) {
   const ref = useRef<HTMLElement | null>(null);
   const progress = useUniversalScrollProgress(ref, 'pinned');
-  const filmX = useTransform(progress, [0, 1], ['4%', '-68%']);
+
+  const frames: ResolvedGalleryDisplayItem[] = useCollections
+    ? resolveGalleryDisplayItems(
+        collections,
+        site,
+        block.items,
+        DEFAULT_SCROLLYTELLING_CONFIG.filmstripImages
+      )
+    : (block.items && block.items.length > 0
+        ? block.items
+        : DEFAULT_SCROLLYTELLING_CONFIG.filmstripImages
+      ).map((it, idx) => ({
+        id: `film_${idx}`,
+        rawCollection: null,
+        url: it.url,
+        videoUrl: it.videoUrl,
+        caption: it.caption,
+        subtitle: it.subtitle || it.category || `KODAK 400 · 0${idx + 1}A`,
+        category: it.category || `KODAK 400 · 0${idx + 1}A`,
+        objectPosition: '50% 50%',
+        associationSeals: []
+      }));
+
+  const endShiftPct =
+    frames.length <= 2 ? '-16%' : frames.length <= 4 ? '-42%' : '-68%';
+  const filmX = useTransform(progress, [0, 1], ['4%', endShiftPct]);
   const imgParallaxScale = useTransform(progress, [0, 0.5, 1], [1.02, 1.12, 1.02]);
   const [activeIdx, setActiveIdx] = useState(1);
-
-  const frames =
-    block.items && block.items.length > 0
-      ? block.items
-      : DEFAULT_SCROLLYTELLING_CONFIG.filmstripImages;
 
   useEffect(() => {
     const unsub = progress.on('change', (v) => {
@@ -2977,6 +3126,16 @@ function BlockHorizontalFilmstrip({
   const bFont = block.bodyFont || site?.bodyFont || 'Plus Jakarta Sans';
   const titleSizeCls = getSectionTitleSizeClass(block, site, 'xl');
 
+  const kickerText = useCollections && site?.galleryKickerText
+    ? site.galleryKickerText
+    : (block.kicker || 'ROLO DE FILME HORIZONTAL 35MM');
+  const titleText = useCollections && site?.gallerySectionTitle
+    ? site.gallerySectionTitle
+    : block.title;
+  const subtitleText = useCollections && site?.gallerySectionSubtitle !== undefined && site?.gallerySectionSubtitle !== ''
+    ? site.gallerySectionSubtitle
+    : (block.subtitle || 'Role verticalmente para percorrer as galerias horizontalmente');
+
   return (
     <section
       ref={ref}
@@ -2988,15 +3147,15 @@ function BlockHorizontalFilmstrip({
           <div>
             <div className="text-xs uppercase tracking-[0.25em] opacity-60 mb-2 flex items-center gap-2">
               <Film className="w-3.5 h-3.5" style={{ color: accent }} />
-              <span>{block.kicker || 'ROLO DE FILME HORIZONTAL 35MM'}</span>
+              <span>{kickerText}</span>
             </div>
             <h2 style={{ fontFamily: hFont }} className={`${titleSizeCls} font-normal`}>
-              {block.title}
+              {titleText}
             </h2>
           </div>
           <div className="font-mono text-sm md:text-base tracking-widest opacity-80 flex items-center gap-2">
             <span style={{ color: accent }} className="font-bold opacity-100">
-              FRAME {String(activeIdx).padStart(2, '0')}
+              {useCollections ? 'GALERIA' : 'FRAME'} {String(activeIdx).padStart(2, '0')}
             </span>
             <span>/</span>
             <span>{String(frames.length).padStart(2, '0')}</span>
@@ -3013,20 +3172,34 @@ function BlockHorizontalFilmstrip({
 
           <motion.div style={{ x: filmX }} className="flex items-center gap-8 px-6 md:px-16 w-max">
             {frames.map((frame, i) => (
-              <div key={i} className="w-[78vw] sm:w-[52vw] md:w-[40vw] lg:w-[34vw] shrink-0 group">
+              <div
+                key={frame.id || i}
+                onClick={() => frame.rawCollection && onOpenGallery?.(frame.rawCollection)}
+                className={`w-[78vw] sm:w-[52vw] md:w-[40vw] lg:w-[34vw] shrink-0 group ${
+                  frame.rawCollection ? 'cursor-pointer' : ''
+                }`}
+              >
                 <div className="aspect-[16/10] rounded-2xl overflow-hidden bg-neutral-900 border border-current/15 relative shadow-2xl">
                   <motion.div style={{ scale: imgParallaxScale }} className="w-full h-full">
-                    <MediaSlot
-                      imageUrl={frame.url}
-                      videoUrl={frame.videoUrl}
+                    <img
+                      src={frame.url}
                       alt={frame.caption}
+                      style={{ objectPosition: frame.objectPosition }}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
                     />
                   </motion.div>
+                  {frame.rawCollection && (
+                    <div className="absolute top-3 right-3 bg-black/75 backdrop-blur-md px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider border border-white/15 text-white flex items-center gap-1 opacity-90 group-hover:opacity-100 group-hover:bg-[#D05634] transition-all">
+                      <span>{site?.galleryButtonText || 'Ver Galeria'}</span>
+                      <ArrowUpRight className="w-3 h-3" />
+                    </div>
+                  )}
                 </div>
-                <div className="mt-3 flex items-center justify-between text-xs opacity-80">
-                  <span className="font-semibold">{frame.caption}</span>
-                  <span className="font-mono opacity-65">{frame.category || `KODAK 400 · 0${i + 1}A`}</span>
+                <div className="mt-3 flex items-center justify-between text-xs opacity-85 gap-2">
+                  <span className="font-semibold truncate">{frame.caption}</span>
+                  <span className="font-mono opacity-65 shrink-0">
+                    {frame.rawCollection ? frame.subtitle : (frame.category || `KODAK 400 · 0${i + 1}A`)}
+                  </span>
                 </div>
               </div>
             ))}
@@ -3042,7 +3215,7 @@ function BlockHorizontalFilmstrip({
 
         <div className="px-6 md:px-16 flex items-center justify-between gap-6">
           <span className="text-[11px] uppercase tracking-[0.25em] opacity-65">
-            {block.subtitle || 'Role verticalmente para percorrer os fotogramas horizontalmente'}
+            {subtitleText}
           </span>
           <div className="w-52 h-1.5 bg-current/15 rounded-full overflow-hidden">
             <motion.div
@@ -3205,13 +3378,17 @@ function StackedAlbumCardItem({
       >
         <motion.div
           style={{ scale, top: `${index * 14}px` }}
-          className="relative w-full h-[84vh] max-w-7xl rounded-3xl overflow-hidden border border-white/15 bg-[#0A0A0A] shadow-[0_-25px_90px_rgba(0,0,0,0.9)]"
+          onClick={() => collection && onOpenGallery?.(collection)}
+          className={`relative w-full h-[84vh] max-w-7xl rounded-3xl overflow-hidden border border-white/15 bg-[#0A0A0A] shadow-[0_-25px_90px_rgba(0,0,0,0.9)] ${
+            collection ? 'cursor-pointer group' : ''
+          }`}
         >
           <motion.div style={{ scale: innerImgScale }} className="w-full h-full">
-            <MediaSlot
-              imageUrl={project.url}
-              videoUrl={project.videoUrl}
+            <img
+              src={project.url}
               alt={project.caption}
+              style={{ objectPosition: project.objectPosition || '50% 50%' }}
+              className="w-full h-full object-cover"
             />
           </motion.div>
           <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/35" />
@@ -3236,11 +3413,14 @@ function StackedAlbumCardItem({
             {collection && onOpenGallery && (
               <button
                 type="button"
-                onClick={() => onOpenGallery(collection)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenGallery(collection);
+                }}
                 style={{ borderColor: accent, color: accent }}
                 className="px-6 py-3 rounded-full border text-xs font-bold uppercase tracking-widest hover:bg-white/10 transition-colors self-start md:self-auto"
               >
-                Abrir Galeria
+                {site?.galleryButtonText || 'Abrir Galeria'}
               </button>
             )}
           </div>
@@ -3274,33 +3454,16 @@ function BlockCardStackingAlbum({
       : (block.kicker || 'EXPOSIÇÃO EM CAMADAS (CARD STACKING)');
   const title = site?.gallerySectionTitle || block.title;
   const subtitle =
-    site?.gallerySectionSubtitle !== undefined
+    site?.gallerySectionSubtitle !== undefined && site?.gallerySectionSubtitle !== ''
       ? site.gallerySectionSubtitle
       : (block.subtitle || 'Role para empilhar os álbuns');
 
-  const filteredCollections =
-    collections && collections.length > 0
-      ? (site?.selectedCollectionIds && site.selectedCollectionIds.length > 0
-          ? collections.filter((col: any) => site.selectedCollectionIds.includes(String(col.id)))
-          : collections)
-      : [];
-  const effectiveCollections = filteredCollections.length > 0 ? filteredCollections : collections;
-
-  const cards =
-    effectiveCollections && effectiveCollections.length > 0
-      ? effectiveCollections.map((col: any, idx: number) => ({
-          url:
-            col.image ||
-            col.coverImage ||
-            (typeof col.media?.[0] === 'string' ? col.media[0] : col.media?.[0]?.url) ||
-            DEFAULT_SCROLLYTELLING_CONFIG.stackedProjects[idx % 3].url,
-          caption: col.title || `Coleção 0${idx + 1}`,
-          subtitle: `${col.category || 'Galeria'} · ${col.date || '2026'}`,
-          category: `0${idx + 1} / COLEÇÃO REAL`
-        }))
-      : (block.items && block.items.length > 0
-          ? block.items
-          : DEFAULT_SCROLLYTELLING_CONFIG.stackedProjects);
+  const cards = resolveGalleryDisplayItems(
+    collections,
+    site,
+    block.items,
+    DEFAULT_SCROLLYTELLING_CONFIG.stackedProjects
+  );
 
   return (
     <section style={{ backgroundColor: bg, color: txt, fontFamily: bFont }} className="relative">
@@ -3324,7 +3487,7 @@ function BlockCardStackingAlbum({
 
       <div className="relative">
         {cards.map((project, index) => (
-          <React.Fragment key={index}>
+          <React.Fragment key={project.id || index}>
             <StackedAlbumCardItem
               project={project}
               index={index}
@@ -3332,7 +3495,7 @@ function BlockCardStackingAlbum({
               accent={accent}
               hFont={hFont}
               site={site}
-              collection={collections?.[index]}
+              collection={project.rawCollection}
               onOpenGallery={onOpenGallery}
             />
           </React.Fragment>
@@ -3441,10 +3604,16 @@ function BlockManifestoWordReveal({
 
 function BlockBentoZoomMosaic({
   block,
-  site
+  site,
+  collections = [],
+  onOpenGallery,
+  useCollections = false
 }: {
   block: ScrollySectionBlock;
   site: any;
+  collections?: any[];
+  onOpenGallery?: (col: any) => void;
+  useCollections?: boolean;
 }) {
   const ref = useRef<HTMLElement | null>(null);
   const progress = useUniversalScrollProgress(ref, 'pinned');
@@ -3463,10 +3632,64 @@ function BlockBentoZoomMosaic({
   const centerOverlayOpacity = block.overlayOpacity !== undefined ? block.overlayOpacity / 100 : 0.35;
   const titleSizeCls = getSectionTitleSizeClass(block, site, '2xl');
 
-  const imgs =
-    block.items && block.items.length >= 6
-      ? block.items.map((it) => it.url)
-      : DEFAULT_SCROLLYTELLING_CONFIG.bentoImages;
+  const bentoFallback: ScrollyPhotoItem[] = DEFAULT_SCROLLYTELLING_CONFIG.bentoImages.map((url, idx) => ({
+    url,
+    caption: `Mosaico 0${idx + 1}`
+  }));
+
+  const galleryItems = useCollections
+    ? resolveGalleryDisplayItems(collections, site, block.items, bentoFallback)
+    : (block.items && block.items.length >= 6
+        ? block.items
+        : bentoFallback
+      ).map((it, idx) => ({
+        id: `bento_${idx}`,
+        rawCollection: null,
+        url: it.url,
+        videoUrl: it.videoUrl,
+        caption: it.caption,
+        subtitle: it.subtitle || '',
+        category: '',
+        objectPosition: '50% 50%',
+        associationSeals: []
+      }));
+
+  const getCellItem = (slotIdx: number) => galleryItems[slotIdx % Math.max(1, galleryItems.length)];
+
+  const renderBentoTile = (slotIdx: number, extraClass = '') => {
+    const cell = getCellItem(slotIdx);
+    const clickable = Boolean(cell?.rawCollection && onOpenGallery);
+    return (
+      <div
+        onClick={() => clickable && onOpenGallery?.(cell.rawCollection)}
+        className={`rounded-2xl overflow-hidden bg-neutral-900 shadow-lg relative group ${
+          clickable ? 'cursor-pointer' : ''
+        } ${extraClass}`}
+      >
+        <img
+          src={cell.url}
+          alt={cell.caption || `Bento ${slotIdx + 1}`}
+          style={{ objectPosition: cell.objectPosition || '50% 50%' }}
+          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+        />
+        {clickable && (
+          <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end justify-between p-3 text-white">
+            <span className="text-xs font-bold truncate pr-2">{cell.caption}</span>
+            <span
+              style={{ backgroundColor: accent }}
+              className="shrink-0 px-2 py-1 rounded-lg text-[9px] font-bold uppercase tracking-wider flex items-center gap-1"
+            >
+              <span>{site?.galleryButtonText || 'Ver'}</span>
+              <ArrowUpRight className="w-2.5 h-2.5" />
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const centerCell = getCellItem(3);
+  const centerClickable = Boolean(useCollections && centerCell?.rawCollection && onOpenGallery);
 
   return (
     <section
@@ -3479,35 +3702,40 @@ function BlockBentoZoomMosaic({
           style={{ scale: gridScale }}
           className={`w-full max-w-6xl h-[82vh] px-4 grid grid-cols-3 grid-rows-3 ${gridGapClass}`}
         >
-          <div className="rounded-2xl overflow-hidden bg-neutral-900 shadow-lg">
-            <img src={imgs[0]} alt="Bento 1" className="w-full h-full object-cover" />
-          </div>
-          <div className="rounded-2xl overflow-hidden bg-neutral-900 shadow-lg">
-            <img src={imgs[1]} alt="Bento 2" className="w-full h-full object-cover" />
-          </div>
-          <div className="rounded-2xl overflow-hidden bg-neutral-900 shadow-lg">
-            <img src={imgs[2]} alt="Bento 3" className="w-full h-full object-cover" />
-          </div>
-          <div className="rounded-2xl overflow-hidden bg-neutral-900 shadow-lg">
-            <img src={imgs[4] || imgs[0]} alt="Bento 4" className="w-full h-full object-cover" />
-          </div>
-          <div className="rounded-2xl overflow-hidden bg-neutral-900 relative shadow-2xl">
+          {renderBentoTile(0)}
+          {renderBentoTile(1)}
+          {renderBentoTile(2)}
+          {renderBentoTile(4)}
+
+          <div
+            onClick={() => centerClickable && onOpenGallery?.(centerCell.rawCollection)}
+            className={`rounded-2xl overflow-hidden bg-neutral-900 relative shadow-2xl group ${
+              centerClickable ? 'cursor-pointer' : ''
+            }`}
+          >
             <MediaSlot
-              imageUrl={block.primaryImage || imgs[3]}
-              videoUrl={block.primaryVideo}
-              alt={block.title}
+              imageUrl={useCollections ? centerCell.url : (block.primaryImage || centerCell.url)}
+              videoUrl={useCollections ? undefined : block.primaryVideo}
+              alt={useCollections ? centerCell.caption : block.title}
             />
-            <div className="absolute inset-0 bg-black" style={{ opacity: centerOverlayOpacity }} />
+            <div className="absolute inset-0 bg-black pointer-events-none" style={{ opacity: centerOverlayOpacity }} />
+            {centerClickable && (
+              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end justify-between p-3 text-white">
+                <span className="text-xs font-bold truncate pr-2">{centerCell.caption}</span>
+                <span
+                  style={{ backgroundColor: accent }}
+                  className="shrink-0 px-2 py-1 rounded-lg text-[9px] font-bold uppercase tracking-wider flex items-center gap-1"
+                >
+                  <span>{site?.galleryButtonText || 'Ver'}</span>
+                  <ArrowUpRight className="w-2.5 h-2.5" />
+                </span>
+              </div>
+            )}
           </div>
-          <div className="rounded-2xl overflow-hidden bg-neutral-900 shadow-lg">
-            <img src={imgs[5] || imgs[1]} alt="Bento 5" className="w-full h-full object-cover" />
-          </div>
-          <div className="col-span-2 rounded-2xl overflow-hidden bg-neutral-900 shadow-lg">
-            <img src={imgs[6] || imgs[2]} alt="Bento 6" className="w-full h-full object-cover" />
-          </div>
-          <div className="rounded-2xl overflow-hidden bg-neutral-900 shadow-lg">
-            <img src={imgs[0]} alt="Bento 7" className="w-full h-full object-cover" />
-          </div>
+
+          {renderBentoTile(5)}
+          {renderBentoTile(6, 'col-span-2')}
+          {renderBentoTile(0)}
         </motion.div>
 
         <motion.div
@@ -3515,15 +3743,22 @@ function BlockBentoZoomMosaic({
           className="absolute inset-0 z-20 flex flex-col items-center justify-center text-center px-6 pointer-events-none text-white"
         >
           <span className="text-xs uppercase tracking-[0.35em] text-white/80 mb-3">
-            {block.kicker || 'BENTO OPTICAL ZOOM'}
+            {useCollections && site?.galleryKickerText ? site.galleryKickerText : (block.kicker || 'BENTO OPTICAL ZOOM')}
           </span>
           <h1 style={{ fontFamily: hFont }} className={`${titleSizeCls} font-bold tracking-tight max-w-4xl break-words px-2`}>
-            {block.title}
+            {useCollections && site?.gallerySectionTitle ? site.gallerySectionTitle : block.title}
           </h1>
-          {block.subtitle && <p className="mt-3 text-xs sm:text-sm md:text-base text-white/85 max-w-lg px-2">{block.subtitle}</p>}
-          {renderBlockActionButtons(block, site, accent, undefined, false)}
+          {(useCollections && site?.gallerySectionSubtitle ? site.gallerySectionSubtitle : block.subtitle) && (
+            <p className="mt-3 text-xs sm:text-sm md:text-base text-white/85 max-w-lg px-2">
+              {useCollections && site?.gallerySectionSubtitle ? site.gallerySectionSubtitle : block.subtitle}
+            </p>
+          )}
+          {!useCollections && renderBlockActionButtons(block, site, accent, undefined, false)}
           <div className="mt-6">
-            <ScrollCueBadge accent={accent} text="MOSAICO BENTO · ROLE PARA REVELAR AS 7 OBRAS" />
+            <ScrollCueBadge
+              accent={accent}
+              text={useCollections ? 'MOSAICO DE GALERIAS · ROLE PARA REVELAR' : 'MOSAICO BENTO · ROLE PARA REVELAR AS 7 OBRAS'}
+            />
           </div>
         </motion.div>
 
@@ -3532,7 +3767,11 @@ function BlockBentoZoomMosaic({
           className="absolute bottom-6 inset-x-8 z-20 flex items-center justify-between text-xs uppercase tracking-[0.25em] opacity-80 pointer-events-none"
         >
           <span>{site?.photographerName} · Mosaico Curatorial</span>
-          <span>07 Fotografias em Alta Resolução</span>
+          <span>
+            {useCollections
+              ? `${galleryItems.length} ${galleryItems.length === 1 ? 'Galeria Publicada' : 'Galerias Publicadas'}`
+              : '07 Fotografias em Alta Resolução'}
+          </span>
         </motion.div>
       </div>
     </section>
@@ -3639,10 +3878,16 @@ function BlockBeforeAfterGrading({
 
 function BlockFloatingMasonry3Col({
   block,
-  site
+  site,
+  collections = [],
+  onOpenGallery,
+  useCollections = false
 }: {
   block: ScrollySectionBlock;
   site: any;
+  collections?: any[];
+  onOpenGallery?: (col: any) => void;
+  useCollections?: boolean;
 }) {
   const ref = useRef<HTMLElement | null>(null);
   const progress = useUniversalScrollProgress(ref, 'enter-exit');
@@ -3656,10 +3901,72 @@ function BlockFloatingMasonry3Col({
   const hFont = block.headingFont || site?.headingFont || 'Outfit';
   const bFont = block.bodyFont || site?.bodyFont || 'Plus Jakarta Sans';
   const titleSizeCls = getSectionTitleSizeClass(block, site, 'xl');
-  const items =
-    block.items && block.items.length >= 6
-      ? block.items
-      : DEFAULT_SCROLLYTELLING_CONFIG.filmstripImages;
+
+  const items: ResolvedGalleryDisplayItem[] = useCollections
+    ? resolveGalleryDisplayItems(
+        collections,
+        site,
+        block.items,
+        DEFAULT_SCROLLYTELLING_CONFIG.filmstripImages
+      )
+    : (block.items && block.items.length >= 6
+        ? block.items
+        : DEFAULT_SCROLLYTELLING_CONFIG.filmstripImages
+      ).map((it, idx) => ({
+        id: `mason_${idx}`,
+        rawCollection: null,
+        url: it.url,
+        videoUrl: it.videoUrl,
+        caption: it.caption,
+        subtitle: it.subtitle || '',
+        category: it.category || '',
+        objectPosition: '50% 50%',
+        associationSeals: []
+      }));
+
+  const col0 = items.filter((_, i) => i % 3 === 0);
+  const col1 = items.filter((_, i) => i % 3 === 1);
+  const col2 = items.filter((_, i) => i % 3 === 2);
+
+  const renderMasonryCard = (img: ResolvedGalleryDisplayItem, idx: number) => (
+    <div
+      key={img.id || idx}
+      onClick={() => img.rawCollection && onOpenGallery?.(img.rawCollection)}
+      className={`group space-y-2.5 ${img.rawCollection ? 'cursor-pointer' : ''}`}
+    >
+      <div className="aspect-[3/4] rounded-2xl overflow-hidden shadow-xl relative bg-neutral-900/20">
+        <img
+          src={img.url}
+          alt={img.caption}
+          style={{ objectPosition: img.objectPosition || '50% 50%' }}
+          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700"
+        />
+        {img.rawCollection && (
+          <div className="absolute top-3 right-3 bg-black/70 backdrop-blur-md px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider border border-white/15 text-white flex items-center gap-1 opacity-90 group-hover:opacity-100 group-hover:bg-[#D05634] transition-all">
+            <span>{site?.galleryButtonText || 'Ver Galeria'}</span>
+            <ArrowUpRight className="w-3 h-3" />
+          </div>
+        )}
+      </div>
+      {img.rawCollection && (
+        <div className="flex items-center justify-between pt-0.5 px-1">
+          <div className="min-w-0 pr-2">
+            <h3 style={{ fontFamily: hFont }} className="text-lg font-normal truncate group-hover:text-[#D05634] transition-colors">
+              {img.caption}
+            </h3>
+            <p className="text-xs opacity-60 truncate">{img.subtitle}</p>
+          </div>
+          <ArrowUpRight className="w-4 h-4 shrink-0 opacity-60 group-hover:opacity-100 transition-opacity" style={{ color: accent }} />
+        </div>
+      )}
+    </div>
+  );
+
+  const kickerText = useCollections && site?.galleryKickerText ? site.galleryKickerText : (block.kicker || 'CURADORIA EM FLUXO PARALLAX');
+  const titleText = useCollections && site?.gallerySectionTitle ? site.gallerySectionTitle : block.title;
+  const subtitleText = useCollections && site?.gallerySectionSubtitle !== undefined && site?.gallerySectionSubtitle !== ''
+    ? site.gallerySectionSubtitle
+    : block.subtitle;
 
   return (
     <section
@@ -3670,37 +3977,25 @@ function BlockFloatingMasonry3Col({
       <div className="max-w-7xl mx-auto">
         <div className="text-center max-w-2xl mx-auto mb-16 space-y-3">
           <span style={{ color: accent }} className="text-xs uppercase tracking-[0.25em] font-bold block">
-            {block.kicker || 'CURADORIA EM FLUXO PARALLAX'}
+            {kickerText}
           </span>
           <h2 style={{ fontFamily: hFont }} className={`${titleSizeCls} font-bold tracking-tight`}>
-            {block.title}
+            {titleText}
           </h2>
-          {block.subtitle && <p className="text-sm opacity-70">{block.subtitle}</p>}
+          {subtitleText && <p className="text-sm opacity-70">{subtitleText}</p>}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <motion.div style={{ y: fastColY }} className="space-y-6">
-            {items.slice(0, 2).map((img, i) => (
-              <div key={i} className="aspect-[3/4] rounded-2xl overflow-hidden shadow-xl">
-                <MediaSlot imageUrl={img.url} videoUrl={img.videoUrl} alt={img.caption} />
-              </div>
-            ))}
+            {col0.map((img, i) => renderMasonryCard(img, i))}
           </motion.div>
 
           <motion.div style={{ y: slowColY }} className="space-y-6 md:mt-12">
-            {items.slice(2, 4).map((img, i) => (
-              <div key={i} className="aspect-[3/4] rounded-2xl overflow-hidden shadow-xl">
-                <MediaSlot imageUrl={img.url} videoUrl={img.videoUrl} alt={img.caption} />
-              </div>
-            ))}
+            {col1.map((img, i) => renderMasonryCard(img, i))}
           </motion.div>
 
           <motion.div style={{ y: thirdColY }} className="space-y-6">
-            {items.slice(4, 6).map((img, i) => (
-              <div key={i} className="aspect-[3/4] rounded-2xl overflow-hidden shadow-xl">
-                <MediaSlot imageUrl={img.url} videoUrl={img.videoUrl} alt={img.caption} />
-              </div>
-            ))}
+            {col2.map((img, i) => renderMasonryCard(img, i))}
           </motion.div>
         </div>
       </div>
@@ -3715,7 +4010,9 @@ function PinnedChapterItem({
   bg,
   accent,
   hFont,
-  site
+  site,
+  collection,
+  onOpenGallery
 }: {
   chapter: ScrollyPhotoItem;
   idx: number;
@@ -3724,6 +4021,8 @@ function PinnedChapterItem({
   accent: string;
   hFont: string;
   site: any;
+  collection?: any;
+  onOpenGallery?: (col: any) => void;
 }) {
   const slideRef = useRef<HTMLDivElement | null>(null);
   const progress = useUniversalScrollProgress(slideRef, 'pinned');
@@ -3735,13 +4034,16 @@ function PinnedChapterItem({
     <div ref={slideRef} className="relative h-[120vh]" style={{ zIndex: idx + 1 }}>
       <section
         style={{ backgroundColor: isAccent ? accent : bg }}
-        className="sticky top-0 h-screen w-full overflow-hidden flex items-center justify-center border-t border-white/15 shadow-[0_-25px_75px_rgba(0,0,0,0.75)]"
+        onClick={() => collection && onOpenGallery?.(collection)}
+        className={`sticky top-0 h-screen w-full overflow-hidden flex items-center justify-center border-t border-white/15 shadow-[0_-25px_75px_rgba(0,0,0,0.75)] ${
+          collection ? 'cursor-pointer' : ''
+        }`}
       >
         <motion.div style={{ scale: imgScale }} className="absolute inset-0 w-full h-full">
-          <MediaSlot
-            imageUrl={chapter.url}
-            videoUrl={chapter.videoUrl}
+          <img
+            src={chapter.url}
             alt={chapter.caption}
+            style={{ objectPosition: chapter.objectPosition || '50% 50%' }}
             className={`w-full h-full object-cover ${
               isAccent ? 'mix-blend-multiply opacity-45' : 'opacity-55'
             }`}
@@ -3775,12 +4077,27 @@ function PinnedChapterItem({
               {chapter.subtitle}
             </p>
           )}
+          {collection && onOpenGallery && (
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenGallery(collection);
+                }}
+                className="px-6 py-3 rounded-full border border-white/40 bg-black/40 backdrop-blur-md text-white text-xs font-bold uppercase tracking-widest hover:bg-white hover:text-black transition-all inline-flex items-center gap-2"
+              >
+                <span>{site?.galleryButtonText || 'Abrir Galeria'}</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </motion.div>
 
         <div className="absolute bottom-8 inset-x-8 flex items-center justify-between text-[11px] font-mono uppercase tracking-widest text-white/75">
           <span>{site?.title}</span>
           <span>
-            CAMADA 0{idx + 1} / 0{total}
+            {collection ? 'GALERIA' : 'CAMADA'} 0{idx + 1} / 0{total}
           </span>
         </div>
       </section>
@@ -3790,30 +4107,48 @@ function PinnedChapterItem({
 
 function BlockLayeredPinningChapters({
   block,
-  site
+  site,
+  collections = [],
+  onOpenGallery,
+  useCollections = false
 }: {
   block: ScrollySectionBlock;
   site: any;
+  collections?: any[];
+  onOpenGallery?: (col: any) => void;
+  useCollections?: boolean;
 }) {
   const bg = block.bgColor || '#0B0B0B';
   const accent = block.accentColor || site?.primaryColor || '#D05634';
   const hFont = block.headingFont || site?.headingFont || 'Bricolage Grotesque';
   const bFont = block.bodyFont || site?.bodyFont || 'Plus Jakarta Sans';
-  const chapters =
-    block.items && block.items.length > 0
-      ? block.items
-      : DEFAULT_SCROLLYTELLING_CONFIG.pinnedChapters.map((c) => ({
-          url: c.imageUrl,
-          videoUrl: c.videoUrl,
-          caption: c.title,
-          subtitle: c.subtitle,
-          category: c.chapterNumber
-        }));
+
+  const defaultPinned = DEFAULT_SCROLLYTELLING_CONFIG.pinnedChapters.map((c) => ({
+    url: c.imageUrl,
+    videoUrl: c.videoUrl,
+    caption: c.title,
+    subtitle: c.subtitle,
+    category: c.chapterNumber
+  }));
+
+  const chapters: ResolvedGalleryDisplayItem[] = useCollections
+    ? resolveGalleryDisplayItems(collections, site, block.items, defaultPinned)
+    : (block.items && block.items.length > 0 ? block.items : defaultPinned).map((c, idx) => ({
+        id: `pin_${idx}`,
+        rawCollection: null,
+        url: c.url,
+        videoUrl: c.videoUrl,
+        caption: c.caption,
+        subtitle: c.subtitle || '',
+        category: c.category || `CAPÍTULO 0${idx + 1}`,
+        objectPosition: '50% 50%',
+        associationSeals: []
+      }));
 
   return (
     <div style={{ fontFamily: bFont }} className="relative text-white">
       {chapters.map((chapter, idx) => (
-        <React.Fragment key={idx}>
+        <React.Fragment key={chapter.id || idx}>
           <PinnedChapterItem
             chapter={chapter}
             idx={idx}
@@ -3822,6 +4157,8 @@ function BlockLayeredPinningChapters({
             accent={accent}
             hFont={hFont}
             site={site}
+            collection={chapter.rawCollection}
+            onOpenGallery={onOpenGallery}
           />
         </React.Fragment>
       ))}
@@ -4355,39 +4692,12 @@ function BlockInteractiveGalleryShowcase({
       ? 'filter grayscale group-hover:grayscale-0 group-hover:scale-105 transition-all duration-700'
       : 'group-hover:scale-105 transition-transform duration-700';
 
-  // Filter collections if selectedCollectionIds is configured
-  const filteredCollections =
-    collections && collections.length > 0
-      ? (site?.selectedCollectionIds && site.selectedCollectionIds.length > 0
-          ? collections.filter((col: any) => site.selectedCollectionIds.includes(String(col.id)))
-          : collections)
-      : [];
-  const effectiveCollections = filteredCollections.length > 0 ? filteredCollections : collections;
-
-  const displayItems =
-    effectiveCollections && effectiveCollections.length > 0
-      ? effectiveCollections.map((col: any, idx: number) => ({
-          id: col.id,
-          rawCollection: col,
-          url:
-            col.image ||
-            col.coverImage ||
-            (typeof col.media?.[0] === 'string' ? col.media[0] : col.media?.[0]?.url) ||
-            DEFAULT_SCROLLYTELLING_CONFIG.storyPhotos[idx % 4].url,
-          caption: col.title || `Coleção 0${idx + 1}`,
-          subtitle: `${col.category || 'Galeria'} · ${col.date || '2026'}`,
-          category: `0${idx + 1}`,
-          associationSeals: col.associationSeals || []
-        }))
-      : (block.items || DEFAULT_SCROLLYTELLING_CONFIG.storyPhotos).map((it, idx) => ({
-          id: `item_${idx}`,
-          rawCollection: null,
-          url: it.url,
-          caption: it.caption,
-          subtitle: it.subtitle || 'Série Autoral',
-          category: `0${idx + 1}`,
-          associationSeals: []
-        }));
+  const displayItems = resolveGalleryDisplayItems(
+    collections,
+    site,
+    block.items,
+    DEFAULT_SCROLLYTELLING_CONFIG.storyPhotos
+  );
 
   return (
     <section
@@ -5948,6 +6258,7 @@ export function ModularScrollytellingComposer({
   return (
     <div ref={composerRef} className="w-full relative">
       {sections.map((block, idx) => {
+        const isGalleryTab = isGallerySectionBlock(block, idx);
         const renderBlock = () => {
           switch (block.type as string) {
             case 'minimal_editorial_bio_hero':
@@ -5971,7 +6282,15 @@ export function ModularScrollytellingComposer({
             case 'sticky_story_split':
               return <BlockStickyStorySplit block={block} site={site} />;
             case 'horizontal_filmstrip':
-              return <BlockHorizontalFilmstrip block={block} site={site} />;
+              return (
+                <BlockHorizontalFilmstrip
+                  block={block}
+                  site={site}
+                  collections={collections}
+                  onOpenGallery={onOpenGallery}
+                  useCollections={isGalleryTab}
+                />
+              );
             case 'hero_3d_perspective':
               return <BlockHero3DPerspective block={block} site={site} />;
             case 'card_stacking_album':
@@ -5986,14 +6305,38 @@ export function ModularScrollytellingComposer({
             case 'manifesto_word_reveal':
               return <BlockManifestoWordReveal block={block} site={site} />;
             case 'bento_zoom_mosaic':
-              return <BlockBentoZoomMosaic block={block} site={site} />;
+              return (
+                <BlockBentoZoomMosaic
+                  block={block}
+                  site={site}
+                  collections={collections}
+                  onOpenGallery={onOpenGallery}
+                  useCollections={isGalleryTab}
+                />
+              );
             case 'before_after_grading':
               return <BlockBeforeAfterGrading block={block} site={site} />;
             case 'floating_masonry_3col':
             case 'masonry_flow_editorial':
-              return <BlockFloatingMasonry3Col block={block} site={site} />;
+              return (
+                <BlockFloatingMasonry3Col
+                  block={block}
+                  site={site}
+                  collections={collections}
+                  onOpenGallery={onOpenGallery}
+                  useCollections={isGalleryTab}
+                />
+              );
             case 'layered_pinning_chapters':
-              return <BlockLayeredPinningChapters block={block} site={site} />;
+              return (
+                <BlockLayeredPinningChapters
+                  block={block}
+                  site={site}
+                  collections={collections}
+                  onOpenGallery={onOpenGallery}
+                  useCollections={isGalleryTab}
+                />
+              );
             case 'koreo_split_curtain':
             case 'hero_bipartite_curtain':
               return <BlockKoreoSplitCurtain block={block} site={site} />;
