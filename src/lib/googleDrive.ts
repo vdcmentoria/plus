@@ -5,12 +5,16 @@ import firebaseConfig from '../../firebase-applet-config.json';
 // Non-sensitive Google Drive per-file scope (works with official Google Picker without CASA / restricted-scope verification)
 export const SCOPES = ['https://www.googleapis.com/auth/drive.file'];
 
+// Non-secret account metadata only (NEVER store OAuth access tokens in localStorage or sessionStorage)
+const DRIVE_LINKED_ACCOUNT_STORAGE_KEY = 'frameplus_drive_linked_account_v1';
+
 export interface DriveAccountInfo {
   email: string;
   name: string;
   photoURL?: string;
   storageLimitBytes?: number;
   storageUsageBytes?: number;
+  linkedAt?: string;
 }
 
 export interface DriveFolderItem {
@@ -39,25 +43,100 @@ export interface DriveMediaItem {
   webViewLink?: string;
 }
 
-// Access token is cached STRICTLY in memory (never in localStorage or sessionStorage)
+const driveNameCollator = new Intl.Collator('pt-BR', {
+  numeric: true,
+  sensitivity: 'base',
+});
+
+export function sortDriveMediaItems(items: DriveMediaItem[]): DriveMediaItem[] {
+  return [...items].sort((a, b) => {
+    const byName = driveNameCollator.compare(a.name || '', b.name || '');
+    if (byName !== 0) return byName;
+    const timeA = a.createdTime ? Date.parse(a.createdTime) : 0;
+    const timeB = b.createdTime ? Date.parse(b.createdTime) : 0;
+    return timeA - timeB;
+  });
+}
+
+// Access token is cached STRICTLY in memory (never in localStorage, sessionStorage, or DB)
 let cachedDriveAccessToken: string | null = null;
-let cachedDriveAccount: DriveAccountInfo | null = null;
+let cachedDriveTokenExpiresAt = 0;
+let cachedDriveAccount: DriveAccountInfo | null = loadLinkedAccountFromStorage();
 let driveConnectInProgress = false;
 let authListenerInitialized = false;
+let hadFirebaseUser = false;
 let pickerApiLoadPromise: Promise<void> | null = null;
+let gisScriptLoadPromise: Promise<void> | null = null;
+let inFlightTokenRefreshPromise: Promise<string> | null = null;
 
-type DriveAuthListener = (state: {
+type DriveAuthSnapshot = {
   connected: boolean;
+  hasActiveToken: boolean;
   account: DriveAccountInfo | null;
-}) => void;
+};
+
+type DriveAuthListener = (state: DriveAuthSnapshot) => void;
+type DriveAccountSyncHandler = (account: DriveAccountInfo | null, reason: 'connect' | 'disconnect' | 'refresh') => void;
 
 const listeners = new Set<DriveAuthListener>();
+let accountSyncHandler: DriveAccountSyncHandler | null = null;
 
-function notifyDriveListeners() {
-  const snapshot = {
-    connected: Boolean(cachedDriveAccessToken),
+function sanitizeAccountInfo(raw: any): DriveAccountInfo | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const email = typeof raw.email === 'string' ? raw.email.trim() : '';
+  if (!email) return null;
+  return {
+    email,
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : email.split('@')[0],
+    photoURL: typeof raw.photoURL === 'string' && raw.photoURL.trim() ? raw.photoURL.trim() : undefined,
+    storageLimitBytes:
+      typeof raw.storageLimitBytes === 'number' && Number.isFinite(raw.storageLimitBytes)
+        ? raw.storageLimitBytes
+        : undefined,
+    storageUsageBytes:
+      typeof raw.storageUsageBytes === 'number' && Number.isFinite(raw.storageUsageBytes)
+        ? raw.storageUsageBytes
+        : undefined,
+    linkedAt: typeof raw.linkedAt === 'string' ? raw.linkedAt : undefined,
+  };
+}
+
+function loadLinkedAccountFromStorage(): DriveAccountInfo | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(DRIVE_LINKED_ACCOUNT_STORAGE_KEY);
+    if (!raw) return null;
+    return sanitizeAccountInfo(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function saveLinkedAccountToStorage(account: DriveAccountInfo | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!account) {
+      window.localStorage.removeItem(DRIVE_LINKED_ACCOUNT_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(DRIVE_LINKED_ACCOUNT_STORAGE_KEY, JSON.stringify(account));
+    }
+  } catch {}
+}
+
+function hasValidInMemoryToken(): boolean {
+  return Boolean(cachedDriveAccessToken && Date.now() < cachedDriveTokenExpiresAt - 30_000);
+}
+
+function getSnapshot(): DriveAuthSnapshot {
+  return {
+    connected: Boolean(cachedDriveAccount || hasValidInMemoryToken()),
+    hasActiveToken: hasValidInMemoryToken(),
     account: cachedDriveAccount,
   };
+}
+
+function notifyDriveListeners() {
+  const snapshot = getSnapshot();
   listeners.forEach((fn) => {
     try {
       fn(snapshot);
@@ -65,25 +144,68 @@ function notifyDriveListeners() {
   });
 }
 
+export function setDriveAccountSyncHandler(handler: DriveAccountSyncHandler | null): void {
+  accountSyncHandler = handler;
+}
+
 export function subscribeDriveAuth(listener: DriveAuthListener): () => void {
   listeners.add(listener);
-  listener({
-    connected: Boolean(cachedDriveAccessToken),
-    account: cachedDriveAccount,
-  });
+  listener(getSnapshot());
   return () => {
     listeners.delete(listener);
   };
 }
 
+// Hydrate non-secret Drive linked account from user server/R2 profile (survives deploys and new browsers)
+export function hydrateDriveAccountFromProfile(rawAccount: any): void {
+  const clean = sanitizeAccountInfo(rawAccount);
+  if (!clean) return;
+
+  // Keep existing fresher storage stats if same email
+  if (cachedDriveAccount && cachedDriveAccount.email.toLowerCase() === clean.email.toLowerCase()) {
+    cachedDriveAccount = {
+      ...clean,
+      storageLimitBytes: cachedDriveAccount.storageLimitBytes ?? clean.storageLimitBytes,
+      storageUsageBytes: cachedDriveAccount.storageUsageBytes ?? clean.storageUsageBytes,
+      photoURL: cachedDriveAccount.photoURL || clean.photoURL,
+    };
+  } else {
+    cachedDriveAccount = clean;
+  }
+  saveLinkedAccountToStorage(cachedDriveAccount);
+  notifyDriveListeners();
+
+  // Quietly preload GIS script so token renewal is instantaneous on first click
+  loadGisClientApi().catch(() => {});
+}
+
 export function initDriveAuthListener(): () => void {
   if (authListenerInitialized) return () => {};
   authListenerInitialized = true;
+
+  // Preload GIS script quietly if user already has a linked Drive account
+  if (cachedDriveAccount) {
+    loadGisClientApi().catch(() => {});
+  }
+
   return onAuthStateChanged(auth, (user) => {
-    if (!user && !driveConnectInProgress) {
-      if (cachedDriveAccessToken || cachedDriveAccount) {
+    if (user) {
+      hadFirebaseUser = true;
+      return;
+    }
+
+    // Only clear in-memory Drive token when a previously signed-in Firebase user actively signs out
+    // AND there is no active FramePro SSO session (prevents dropping Drive on reload for SSO users!)
+    let hasSsoSession = false;
+    try {
+      hasSsoSession = Boolean(typeof window !== 'undefined' && window.localStorage.getItem('frameplus_sso_session'));
+    } catch {}
+
+    if (hadFirebaseUser && !driveConnectInProgress && !hasSsoSession) {
+      hadFirebaseUser = false;
+      if (cachedDriveAccessToken) {
         cachedDriveAccessToken = null;
-        cachedDriveAccount = null;
+        cachedDriveTokenExpiresAt = 0;
         notifyDriveListeners();
       }
     }
@@ -95,7 +217,7 @@ export function isDriveConnectInProgress(): boolean {
 }
 
 export function getDriveAccessToken(): string | null {
-  return cachedDriveAccessToken;
+  return hasValidInMemoryToken() ? cachedDriveAccessToken : null;
 }
 
 export function getDriveAccount(): DriveAccountInfo | null {
@@ -103,12 +225,31 @@ export function getDriveAccount(): DriveAccountInfo | null {
 }
 
 export function isDriveConnected(): boolean {
-  return Boolean(cachedDriveAccessToken);
+  return Boolean(cachedDriveAccount || hasValidInMemoryToken());
 }
 
-export function clearDriveAuth(): void {
+// Called on explicit "Desconectar" (clears local link, in-memory token, AND server profile link)
+export function disconnectGoogleDrive(): void {
   cachedDriveAccessToken = null;
+  cachedDriveTokenExpiresAt = 0;
   cachedDriveAccount = null;
+  saveLinkedAccountToStorage(null);
+  notifyDriveListeners();
+  try {
+    accountSyncHandler?.(null, 'disconnect');
+  } catch {}
+}
+
+// Called on FramePlus logout (clears local cache & in-memory token without wiping server profile for next login)
+export function clearDriveAuth(options: { clearServerLink?: boolean } = {}): void {
+  if (options.clearServerLink) {
+    disconnectGoogleDrive();
+    return;
+  }
+  cachedDriveAccessToken = null;
+  cachedDriveTokenExpiresAt = 0;
+  cachedDriveAccount = null;
+  saveLinkedAccountToStorage(null);
   notifyDriveListeners();
 }
 
@@ -166,21 +307,216 @@ async function fetchDriveAbout(accessToken: string): Promise<DriveAccountInfo | 
       photoURL: u.photoLink || undefined,
       storageLimitBytes: data?.storageQuota?.limit ? Number(data.storageQuota.limit) : undefined,
       storageUsageBytes: data?.storageQuota?.usage ? Number(data.storageQuota.usage) : undefined,
+      linkedAt: new Date().toISOString(),
     };
   } catch {
     return null;
   }
 }
 
-export async function connectGoogleDrive(): Promise<{
+// Dynamically load Google Identity Services (GIS) script for frictionless in-memory token renewal
+function loadGisClientApi(): Promise<void> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Google Identity Services disponível apenas no navegador.'));
+  }
+  const win = window as any;
+  if (win.google?.accounts?.oauth2?.initTokenClient) {
+    return Promise.resolve();
+  }
+  if (gisScriptLoadPromise) return gisScriptLoadPromise;
+
+  gisScriptLoadPromise = new Promise<void>((resolve, reject) => {
+    const existing = document.querySelector('script[data-google-gis-client="1"]') as HTMLScriptElement | null;
+    if (existing) {
+      if (win.google?.accounts?.oauth2?.initTokenClient) {
+        resolve();
+        return;
+      }
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener(
+        'error',
+        () => {
+          gisScriptLoadPromise = null;
+          reject(new Error('Falha ao carregar Google Identity Services.'));
+        },
+        { once: true }
+      );
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.dataset.googleGisClient = '1';
+    script.onload = () => resolve();
+    script.onerror = () => {
+      gisScriptLoadPromise = null;
+      reject(new Error('Erro de rede ao carregar Google Identity Services.'));
+    };
+    document.head.appendChild(script);
+  });
+
+  return gisScriptLoadPromise;
+}
+
+async function requestGisAccessToken(options: {
+  hintEmail?: string;
+  prompt?: '' | 'select_account' | 'consent';
+}): Promise<{ accessToken: string; expiresInSec: number }> {
+  const clientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId;
+  if (!clientId) {
+    throw new Error('GIS_CLIENT_ID_MISSING');
+  }
+  await loadGisClientApi();
+  const win = window as any;
+  const oauth2 = win.google?.accounts?.oauth2;
+  if (!oauth2?.initTokenClient) {
+    throw new Error('GIS_UNAVAILABLE');
+  }
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      fn();
+    };
+
+    try {
+      const tokenClient = oauth2.initTokenClient({
+        client_id: clientId,
+        scope: SCOPES.join(' '),
+        ...(options.hintEmail ? { hint: options.hintEmail } : {}),
+        callback: (resp: any) => {
+          if (resp?.error) {
+            finish(() => reject(new Error(resp.error_description || resp.error || 'GIS_TOKEN_ERROR')));
+            return;
+          }
+          if (!resp?.access_token) {
+            finish(() => reject(new Error('GIS_EMPTY_TOKEN')));
+            return;
+          }
+          finish(() =>
+            resolve({
+              accessToken: String(resp.access_token),
+              expiresInSec: Number(resp.expires_in) || 3500,
+            })
+          );
+        },
+        error_callback: (err: any) => {
+          const type = err?.type || 'unknown';
+          if (type === 'popup_closed') {
+            finish(() => reject(new Error('Conexão com o Google Drive cancelada.')));
+          } else if (type === 'popup_failed_to_open') {
+            finish(() => reject(new Error('O navegador bloqueou a janela do Google. Permita pop-ups e tente novamente.')));
+          } else {
+            finish(() => reject(new Error(`GIS_ERROR_${type}`)));
+          }
+        },
+      });
+
+      const reqConfig: Record<string, string> = {
+        prompt: options.prompt ?? '',
+      };
+      if (options.hintEmail) {
+        reqConfig.hint = options.hintEmail;
+      }
+      tokenClient.requestAccessToken(reqConfig);
+    } catch (err) {
+      finish(() => reject(err));
+    }
+  });
+}
+
+async function applyFreshDriveToken(
+  token: string,
+  expiresInSec: number,
+  fallbackAccount?: DriveAccountInfo | null,
+  reason: 'connect' | 'refresh' = 'connect'
+): Promise<DriveAccountInfo> {
+  cachedDriveAccessToken = token;
+  cachedDriveTokenExpiresAt = Date.now() + Math.max(300, expiresInSec) * 1000;
+
+  const about = await fetchDriveAbout(token);
+  const resolvedAccount: DriveAccountInfo =
+    about ||
+    fallbackAccount ||
+    cachedDriveAccount || {
+      email: '',
+      name: 'Conta Google',
+      linkedAt: new Date().toISOString(),
+    };
+
+  if (resolvedAccount.email) {
+    cachedDriveAccount = {
+      ...resolvedAccount,
+      linkedAt: cachedDriveAccount?.linkedAt || resolvedAccount.linkedAt || new Date().toISOString(),
+    };
+    saveLinkedAccountToStorage(cachedDriveAccount);
+  }
+
+  notifyDriveListeners();
+  if (cachedDriveAccount) {
+    try {
+      accountSyncHandler?.(cachedDriveAccount, reason);
+    } catch {}
+  }
+
+  return cachedDriveAccount || resolvedAccount;
+}
+
+export async function connectGoogleDrive(options: {
+  forceAccountSelect?: boolean;
+  hintEmail?: string;
+} = {}): Promise<{
   accessToken: string;
   account: DriveAccountInfo;
 }> {
+  const hintEmail = options.hintEmail || (!options.forceAccountSelect ? cachedDriveAccount?.email : undefined);
+
+  // Prefer GIS when already linked (or switching account) so Firebase Auth session is never disturbed
+  // and previously granted permissions renew with zero consent screen
+  const clientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId;
+  if (clientId) {
+    driveConnectInProgress = true;
+    try {
+      const gisRes = await requestGisAccessToken({
+        hintEmail,
+        prompt: options.forceAccountSelect ? 'select_account' : '',
+      });
+      const account = await applyFreshDriveToken(
+        gisRes.accessToken,
+        gisRes.expiresInSec,
+        cachedDriveAccount,
+        options.forceAccountSelect || !cachedDriveAccount ? 'connect' : 'refresh'
+      );
+      return { accessToken: gisRes.accessToken, account };
+    } catch (gisErr: any) {
+      const msg = String(gisErr?.message || '');
+      // If user explicitly cancelled or blocked popup, do NOT open a second popup
+      if (msg.includes('cancelada') || msg.includes('bloqueou')) {
+        throw gisErr;
+      }
+      // Otherwise fall back cleanly to Firebase Auth signInWithPopup below
+    } finally {
+      driveConnectInProgress = false;
+    }
+  }
+
+  // Fallback: Firebase Auth GoogleAuthProvider popup
   const provider = new GoogleAuthProvider();
   SCOPES.forEach((scope) => provider.addScope(scope));
-  provider.setCustomParameters({
-    prompt: 'select_account',
-  });
+  const customParams: Record<string, string> = {};
+  if (options.forceAccountSelect) {
+    customParams.prompt = 'select_account';
+  }
+  if (hintEmail) {
+    customParams.login_hint = hintEmail;
+  }
+  if (Object.keys(customParams).length > 0) {
+    provider.setCustomParameters(customParams);
+  }
 
   driveConnectInProgress = true;
   try {
@@ -190,19 +526,14 @@ export async function connectGoogleDrive(): Promise<{
       throw new Error('Não foi possível obter a autorização de acesso ao Google Drive.');
     }
 
-    const token = credential.accessToken;
-    const about = await fetchDriveAbout(token);
-    const account: DriveAccountInfo = about || {
+    const fallback: DriveAccountInfo = {
       email: result.user.email || '',
       name: result.user.displayName || result.user.email || 'Conta Google',
       photoURL: result.user.photoURL || undefined,
+      linkedAt: new Date().toISOString(),
     };
-
-    cachedDriveAccessToken = token;
-    cachedDriveAccount = account;
-    notifyDriveListeners();
-
-    return { accessToken: token, account };
+    const account = await applyFreshDriveToken(credential.accessToken, 3300, fallback, 'connect');
+    return { accessToken: credential.accessToken, account };
   } catch (err: any) {
     if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
       throw new Error('Conexão com o Google Drive cancelada.');
@@ -222,10 +553,36 @@ export async function connectGoogleDrive(): Promise<{
   }
 }
 
-async function driveFetchJson(url: string, init: RequestInit = {}): Promise<any> {
-  const token = getDriveAccessToken();
+// Ensures a valid in-memory access token exists before any Drive operation.
+// After reload, deploy, or 1h expiry, seamlessly renews using the persisted account hint without dropping the Drive link.
+export async function ensureDriveAccessToken(forceRefresh = false): Promise<string> {
+  if (!forceRefresh && hasValidInMemoryToken() && cachedDriveAccessToken) {
+    return cachedDriveAccessToken;
+  }
+
+  if (inFlightTokenRefreshPromise) {
+    return inFlightTokenRefreshPromise;
+  }
+
+  inFlightTokenRefreshPromise = (async () => {
+    try {
+      const res = await connectGoogleDrive({
+        forceAccountSelect: false,
+        hintEmail: cachedDriveAccount?.email,
+      });
+      return res.accessToken;
+    } finally {
+      inFlightTokenRefreshPromise = null;
+    }
+  })();
+
+  return inFlightTokenRefreshPromise;
+}
+
+async function driveFetchJson(url: string, init: RequestInit = {}, retried = false): Promise<any> {
+  let token = getDriveAccessToken();
   if (!token) {
-    throw new Error('DRIVE_AUTH_REQUIRED');
+    token = await ensureDriveAccessToken();
   }
 
   const res = await fetch(url, {
@@ -237,7 +594,18 @@ async function driveFetchJson(url: string, init: RequestInit = {}): Promise<any>
   });
 
   if (res.status === 401) {
+    // Only invalidate the expired in-memory token — NEVER drop cachedDriveAccount!
     cachedDriveAccessToken = null;
+    cachedDriveTokenExpiresAt = 0;
+    if (!retried) {
+      try {
+        await ensureDriveAccessToken(true);
+        return driveFetchJson(url, init, true);
+      } catch {
+        notifyDriveListeners();
+        throw new Error('DRIVE_AUTH_EXPIRED');
+      }
+    }
     notifyDriveListeners();
     throw new Error('DRIVE_AUTH_EXPIRED');
   }
@@ -356,11 +724,7 @@ export async function openDriveMediaPicker(): Promise<{
   items: DriveMediaItem[];
   detectedFolder: DriveFolderItem | null;
 }> {
-  let token = getDriveAccessToken();
-  if (!token) {
-    const authRes = await connectGoogleDrive();
-    token = authRes.accessToken;
-  }
+  const token = await ensureDriveAccessToken();
 
   await loadGooglePickerApi();
   const win = window as any;
@@ -489,15 +853,11 @@ export async function openDriveMediaPicker(): Promise<{
     }
   }
 
-  return { items, detectedFolder };
+  return { items: sortDriveMediaItems(items), detectedFolder };
 }
 
 export async function openDriveFolderPicker(): Promise<DriveFolderItem | null> {
-  let token = getDriveAccessToken();
-  if (!token) {
-    const authRes = await connectGoogleDrive();
-    token = authRes.accessToken;
-  }
+  const token = await ensureDriveAccessToken();
 
   await loadGooglePickerApi();
   const win = window as any;
@@ -710,22 +1070,21 @@ export async function listDriveFolderMedia(folderId: string): Promise<DriveMedia
     }
   }
 
-  return allItems;
+  return sortDriveMediaItems(allItems);
 }
 
 export async function uploadFileToDriveFolder(
   file: File,
   folderId: string,
   onProgress?: (pct: number) => void,
-  onAbortReady?: (abortFn: () => void) => void
+  onAbortReady?: (abortFn: () => void) => void,
+  retried = false
 ): Promise<DriveMediaItem> {
-  const token = getDriveAccessToken();
-  if (!token) {
-    throw new Error('DRIVE_AUTH_REQUIRED');
-  }
   if (!folderId) {
     throw new Error('Nenhuma pasta do Google Drive vinculada a esta galeria.');
   }
+
+  const token = await ensureDriveAccessToken(retried);
 
   const contentType = file.type || 'application/octet-stream';
   const metadata = {
@@ -750,6 +1109,10 @@ export async function uploadFileToDriveFolder(
 
   if (initRes.status === 401) {
     cachedDriveAccessToken = null;
+    cachedDriveTokenExpiresAt = 0;
+    if (!retried) {
+      return uploadFileToDriveFolder(file, folderId, onProgress, onAbortReady, true);
+    }
     notifyDriveListeners();
     throw new Error('DRIVE_AUTH_EXPIRED');
   }
@@ -796,6 +1159,7 @@ export async function uploadFileToDriveFolder(
         }
       } else if (xhr.status === 401) {
         cachedDriveAccessToken = null;
+        cachedDriveTokenExpiresAt = 0;
         notifyDriveListeners();
         reject(new Error('DRIVE_AUTH_EXPIRED'));
       } else {
@@ -867,8 +1231,14 @@ export async function trashDriveFiles(fileIds: string[]): Promise<{
 
 export function formatDriveBytes(bytes?: number): string {
   if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '0 MB';
+  const tb = bytes / (1024 * 1024 * 1024 * 1024);
+  if (tb >= 1) {
+    return Math.abs(tb - Math.round(tb)) < 0.01
+      ? `${Math.round(tb)} TB`
+      : `${tb.toFixed(2)} TB`;
+  }
   const gb = bytes / (1024 * 1024 * 1024);
-  if (gb >= 1) return `${gb.toFixed(2)} GB`;
+  if (gb >= 1) return `${gb.toFixed(gb >= 100 ? 1 : 2)} GB`;
   const mb = bytes / (1024 * 1024);
   if (mb >= 0.1) return `${mb.toFixed(1)} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;

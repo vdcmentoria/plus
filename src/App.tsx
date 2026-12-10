@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { get, set } from 'idb-keyval';
 import { 
@@ -147,7 +147,11 @@ import {
   subscribeDriveAuth,
   isDriveConnectInProgress,
   connectGoogleDrive,
+  ensureDriveAccessToken,
   clearDriveAuth,
+  disconnectGoogleDrive,
+  hydrateDriveAccountFromProfile,
+  setDriveAccountSyncHandler,
   createDriveFolder,
   ensureDrivePublicRead,
   ensureDriveItemsPublicRead,
@@ -158,6 +162,7 @@ import {
   extractDriveFileIdFromUrl,
   isGoogleDriveUrl,
   formatDriveBytes,
+  sortDriveMediaItems,
 } from './lib/googleDrive';
 import {
   GoogleDriveLogo,
@@ -264,8 +269,21 @@ function Navbar({
   hiddenNavMenus?: string[];
 }) {
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const [isDriveMenuOpen, setIsDriveMenuOpen] = useState(false);
+  const [driveStatus, setDriveStatus] = useState<{ connected: boolean; account: DriveAccountInfo | null }>({
+    connected: false,
+    account: null,
+  });
+  const [connectingDriveNav, setConnectingDriveNav] = useState(false);
   const [avatarLoadError, setAvatarLoadError] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const driveMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    return subscribeDriveAuth((state) => {
+      setDriveStatus({ connected: state.connected, account: state.account });
+    });
+  }, []);
 
   const effectivePhotoUrl = [userProfile?.photoURL, user?.photoURL, userProfile?.avatar_url, user?.avatar_url]
     .find((u) => typeof u === 'string' && u.trim() !== '' && !u.includes('1472099645785-5658abf4ff4e')) || '';
@@ -290,6 +308,9 @@ function Navbar({
     const handleClickOutside = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setIsProfileMenuOpen(false);
+      }
+      if (driveMenuRef.current && !driveMenuRef.current.contains(event.target as Node)) {
+        setIsDriveMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", handleClickOutside);
@@ -334,6 +355,127 @@ function Navbar({
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        {/* Google Drive Status Button (solid green = connected, solid red = disconnected) */}
+        {user && (
+          <div className="relative z-[9996]" ref={driveMenuRef}>
+            <button
+              type="button"
+              disabled={connectingDriveNav}
+              onClick={async () => {
+                if (driveStatus.connected) {
+                  setIsDriveMenuOpen((prev) => !prev);
+                  setIsProfileMenuOpen(false);
+                } else {
+                  setConnectingDriveNav(true);
+                  try {
+                    await connectGoogleDrive();
+                  } catch {
+                    // User closed popup or cancelled
+                  } finally {
+                    setConnectingDriveNav(false);
+                  }
+                }
+              }}
+              className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-xs transition-colors cursor-pointer disabled:opacity-70 ${
+                driveStatus.connected
+                  ? 'bg-emerald-600 hover:bg-emerald-700'
+                  : 'bg-red-600 hover:bg-red-700'
+              }`}
+              title={
+                driveStatus.connected
+                  ? `Google Drive conectado (${driveStatus.account?.email || 'conta vinculada'})`
+                  : 'Google Drive não conectado — clique para conectar'
+              }
+              aria-label={driveStatus.connected ? 'Google Drive conectado' : 'Conectar Google Drive'}
+            >
+              {connectingDriveNav ? (
+                <RefreshCw className="w-4 h-4 animate-spin text-white" />
+              ) : (
+                <GoogleDriveLogo monochrome className="w-4 h-4 text-white" />
+              )}
+            </button>
+
+            <AnimatePresence>
+              {isDriveMenuOpen && driveStatus.connected && (
+                <motion.div
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 8 }}
+                  className="absolute right-0 mt-2 w-64 bg-white dark:bg-zinc-900 rounded-2xl shadow-xl border border-gray-100 dark:border-zinc-800 p-3.5 z-[10000] text-sm"
+                >
+                  <div className="flex items-center gap-2.5 pb-3 border-b border-gray-100 dark:border-zinc-800">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                      <GoogleDriveLogo monochrome className="w-4 h-4 text-white" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-gray-900 dark:text-white truncate">
+                        Google Drive Conectado
+                      </div>
+                      <div className="text-[11px] text-gray-500 dark:text-zinc-400 truncate">
+                        {driveStatus.account?.email}
+                      </div>
+                    </div>
+                  </div>
+
+                  {driveStatus.account?.storageLimitBytes ? (
+                    <div className="py-2.5 border-b border-gray-100 dark:border-zinc-800 text-[11px] text-gray-600 dark:text-zinc-300">
+                      <div className="flex items-center justify-between mb-1">
+                        <span>Espaço usado</span>
+                        <span className="font-semibold">
+                          {formatDriveBytes(driveStatus.account.storageUsageBytes)} / {formatDriveBytes(driveStatus.account.storageLimitBytes)}
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 bg-gray-100 dark:bg-zinc-800 rounded-full overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-emerald-500"
+                          style={{
+                            width: `${Math.min(
+                              100,
+                              ((driveStatus.account.storageUsageBytes || 0) / driveStatus.account.storageLimitBytes) * 100
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="pt-2 space-y-1">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setIsDriveMenuOpen(false);
+                        setConnectingDriveNav(true);
+                        try {
+                          await connectGoogleDrive({ forceAccountSelect: true });
+                        } catch {
+                          // ignore cancel
+                        } finally {
+                          setConnectingDriveNav(false);
+                        }
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-gray-700 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 text-gray-500" />
+                      Trocar conta do Drive
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsDriveMenuOpen(false);
+                        disconnectGoogleDrive();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      Desconectar Drive
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        )}
+
         {/* Global Dark / Light Mode Toggle */}
         <button
           type="button"
@@ -1760,7 +1902,7 @@ function CollectionsView({
   const [newGalleryName, setNewGalleryName] = useState('');
   const [newGalleryDesc, setNewGalleryDesc] = useState('');
   const [newGalleryDate, setNewGalleryDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [newGallerySource, setNewGallerySource] = useState<'frame' | 'google_drive'>('frame');
+  const [newGallerySource, setNewGallerySource] = useState<'frame' | 'google_drive'>('google_drive');
   const [driveFolderMode, setDriveFolderMode] = useState<'auto' | 'existing'>('auto');
   const [selectedDriveFolder, setSelectedDriveFolder] = useState<DriveFolderItem | null>(null);
   const [drivePreviewItems, setDrivePreviewItems] = useState<DriveMediaItem[]>([]);
@@ -1878,7 +2020,7 @@ function CollectionsView({
     setIsModalOpen(false);
     setNewGalleryName('');
     setNewGalleryDesc('');
-    setNewGallerySource('frame');
+    setNewGallerySource('google_drive');
     setDriveFolderMode('auto');
     setSelectedDriveFolder(null);
     setDrivePreviewItems([]);
@@ -1972,7 +2114,7 @@ function CollectionsView({
       folderItems.forEach((it) => {
         if (!mergedMap.has(it.fileId)) mergedMap.set(it.fileId, it);
       });
-      const driveItems = Array.from(mergedMap.values());
+      const driveItems = sortDriveMediaItems(Array.from(mergedMap.values()));
 
       const mediaUrls: string[] = [];
       const mediaSizes: Record<string, number> = {};
@@ -2234,7 +2376,7 @@ function CollectionsView({
   const trialDaysRemaining = getTrialDaysRemaining(userProfile);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-6 sm:py-12">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 pt-3 sm:pt-4 pb-8 sm:pb-12">
       {userProfile && !isUserAdmin(user, userProfile) && (
         <div className="mb-6">
           {isExpired ? (
@@ -2283,32 +2425,76 @@ function CollectionsView({
         </div>
       )}
 
-      {/* Storage Bar */}
-      <div className="border border-gray-200 rounded-2xl p-4 sm:p-6 mb-8 sm:mb-12 bg-white shadow-sm">
-        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center text-sm mb-3 gap-2">
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className={`w-2 h-2 rounded-full ${computedStorage.isOverLimit ? 'bg-red-500' : 'bg-[#D05634]'} animate-pulse`}></div>
-            <span className="font-bold text-gray-700">Uso de Armazenamento</span>
-            {userProfile?.planName && (
-              <span className="text-[11px] bg-[#FFF0EB] text-[#D05634] font-bold px-2.5 py-0.5 rounded-full uppercase tracking-wider">
-                Plano {userProfile.planName}
-              </span>
-            )}
+      {/* Compact Unified Storage Summary */}
+      <div
+        className={`grid gap-3 sm:gap-6 mb-5 sm:mb-7 pb-3.5 border-b border-gray-200/70 dark:border-zinc-800 ${
+          driveAuthState.connected && driveAuthState.account ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
+        }`}
+      >
+        <div>
+          <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${computedStorage.isOverLimit ? 'bg-red-500' : 'bg-[#D05634]'}`} />
+              <span className="font-semibold text-gray-700 dark:text-zinc-200 truncate">Armazenamento</span>
+              {userProfile?.planName && (
+                <span className="text-[11px] text-[#D05634] font-semibold uppercase tracking-wide shrink-0">
+                  · {userProfile.planName}
+                </span>
+              )}
+            </div>
+            <span className={`font-semibold text-[11px] shrink-0 tabular-nums ${computedStorage.isOverLimit ? 'text-red-500' : 'text-gray-500 dark:text-zinc-400'}`}>
+              {computedStorage.formattedUsed} / {computedStorage.formattedLimit} ({computedStorage.formattedPercent})
+            </span>
           </div>
-          <span className={`font-bold text-xs sm:text-sm ${computedStorage.isOverLimit ? 'text-red-500' : 'text-gray-600'}`}>
-            {computedStorage.formattedUsed} de {computedStorage.formattedLimit} usado ({computedStorage.formattedPercent})
-          </span>
+          <div className="w-full h-1.5 bg-gray-200/70 dark:bg-zinc-800 rounded-full overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-700 ease-out ${
+                computedStorage.isOverLimit
+                  ? 'bg-red-500'
+                  : 'bg-gradient-to-r from-[#D05634] to-[#f4744d]'
+              }`}
+              style={{ width: `${Math.min(100, computedStorage.percent)}%` }}
+            />
+          </div>
         </div>
-        <div className="w-full h-3 bg-gray-100 rounded-full overflow-hidden border border-gray-50">
-          <div 
-            className={`h-full rounded-full transition-all duration-1000 ease-out ${
-              computedStorage.isOverLimit 
-                ? 'bg-red-500' 
-                : 'bg-gradient-to-r from-[#D05634] to-[#f4744d] shadow-[0_0_10px_rgba(208,86,52,0.3)]'
-            }`} 
-            style={{ width: `${Math.min(100, computedStorage.percent)}%` }}
-          ></div>
-        </div>
+
+        {driveAuthState.connected && driveAuthState.account && (() => {
+          const driveUsed = driveAuthState.account.storageUsageBytes || 0;
+          const driveLimit = driveAuthState.account.storageLimitBytes || 0;
+          const hasLimit = driveLimit > 0;
+          const drivePercent = hasLimit ? Math.min(100, (driveUsed / driveLimit) * 100) : 0;
+          const isDriveNearLimit = hasLimit && drivePercent >= 95;
+          return (
+            <div className="md:border-l md:border-gray-200/70 dark:md:border-zinc-800 md:pl-6">
+              <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <GoogleDriveLogo className="w-3.5 h-3.5 shrink-0" />
+                  <span className="font-semibold text-gray-700 dark:text-zinc-200 shrink-0">Google Drive</span>
+                  {driveAuthState.account.email && (
+                    <span className="text-[11px] text-gray-400 dark:text-zinc-500 truncate">
+                      · {driveAuthState.account.email}
+                    </span>
+                  )}
+                </div>
+                <span className={`font-semibold text-[11px] shrink-0 tabular-nums ${isDriveNearLimit ? 'text-red-500' : 'text-gray-500 dark:text-zinc-400'}`}>
+                  {hasLimit
+                    ? `${formatDriveBytes(driveUsed)} / ${formatDriveBytes(driveLimit)} (${drivePercent.toFixed(1)}%)`
+                    : `${formatDriveBytes(driveUsed)} usado`}
+                </span>
+              </div>
+              <div className="w-full h-1.5 bg-gray-200/70 dark:bg-zinc-800 rounded-full overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-700 ease-out ${
+                    isDriveNearLimit
+                      ? 'bg-red-500'
+                      : 'bg-gradient-to-r from-emerald-500 to-teal-500'
+                  }`}
+                  style={{ width: `${drivePercent}%` }}
+                />
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Header Actions */}
@@ -2358,34 +2544,10 @@ function CollectionsView({
             <FolderPlus className="w-4 h-4" />
             Pasta
           </button>
-
-          {driveAuthState.connected ? (
-            <button
-              type="button"
-              onClick={() => {
-                setNewGallerySource('google_drive');
-                setIsModalOpen(true);
-              }}
-              className="flex items-center justify-center gap-2 border border-emerald-200 bg-emerald-50 text-emerald-800 px-3.5 py-2 rounded-full font-medium hover:bg-emerald-100 text-xs sm:text-sm transition-colors cursor-pointer"
-              title={`Google Drive conectado: ${driveAuthState.account?.email || ''}`}
-            >
-              <GoogleDriveLogo className="w-4 h-4 shrink-0" />
-              <span className="hidden md:inline max-w-[140px] truncate">{driveAuthState.account?.email || 'Drive Conectado'}</span>
-              <span className="md:hidden">Drive</span>
-            </button>
-          ) : (
-            <GoogleSignInDriveButton
-              compact
-              label="Google Drive"
-              onConnected={() => {
-                setNewGallerySource('google_drive');
-              }}
-            />
-          )}
           
           <button 
             onClick={() => {
-              setNewGallerySource('frame');
+              setNewGallerySource('google_drive');
               setIsModalOpen(true);
             }}
             className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-[#D05634] text-white px-4 sm:px-5 py-2 rounded-full font-medium hover:bg-[#b84a2b] text-xs sm:text-sm shadow-sm"
@@ -2650,7 +2812,7 @@ function CollectionsView({
       {isModalOpen && (
         <div className="fixed inset-0 bg-black/60 z-[1000] flex items-center justify-center p-4 backdrop-blur-sm">
           <div className="bg-white rounded-2xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
-            <div className="flex justify-between items-center p-6 pb-3 shrink-0">
+            <div className="flex justify-between items-center px-6 pt-5 pb-2 shrink-0">
               <div>
                 <h2 className="text-xl font-bold text-gray-900">Nova Galeria</h2>
                 <p className="text-xs text-gray-500 mt-0.5">
@@ -2666,63 +2828,63 @@ function CollectionsView({
               </button>
             </div>
 
-            <div className="px-6 pb-6 pt-2 overflow-y-auto flex-1 space-y-5">
-              {/* Storage Source Selector */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNewGallerySource('frame');
-                    setDriveModalError(null);
-                  }}
-                  className={`text-left p-4 rounded-xl border-2 transition-all cursor-pointer ${
-                    newGallerySource === 'frame'
-                      ? 'border-[#D05634] bg-[#FFF8F5] shadow-xs'
-                      : 'border-gray-200 hover:border-gray-300 bg-white'
-                  }`}
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <div className={`w-9 h-9 rounded-lg flex items-center justify-center ${newGallerySource === 'frame' ? 'bg-[#D05634] text-white' : 'bg-gray-100 text-gray-600'}`}>
-                      <ImageIcon className="w-5 h-5" />
-                    </div>
-                    {newGallerySource === 'frame' && (
-                      <span className="w-5 h-5 rounded-full bg-[#D05634] text-white flex items-center justify-center">
-                        <Check className="w-3 h-3" strokeWidth={3} />
-                      </span>
-                    )}
-                  </div>
-                  <div className="font-bold text-sm text-gray-900">Nova Galeria (Fora do Drive)</div>
-                  <div className="text-xs text-gray-500 mt-0.5 leading-snug">
-                    Hospede suas fotos e vídeos diretamente na nuvem do Frame+.
-                  </div>
-                </button>
-
+            <div className="px-6 pb-5 pt-1 overflow-y-auto flex-1 space-y-3">
+              {/* Storage Source Selector (compact, summarized, Drive on left & Frame+ on right) */}
+              <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
                     setNewGallerySource('google_drive');
                     setDriveModalError(null);
                   }}
-                  className={`text-left p-4 rounded-xl border-2 transition-all cursor-pointer ${
+                  className={`flex items-center justify-between gap-2 text-left px-3 py-2.5 rounded-xl border-2 transition-all cursor-pointer ${
                     newGallerySource === 'google_drive'
-                      ? 'border-[#D05634] bg-[#FFF8F5] shadow-xs'
+                      ? 'border-[#D05634] bg-[#FFF8F5] shadow-2xs'
                       : 'border-gray-200 hover:border-gray-300 bg-white'
                   }`}
                 >
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="w-9 h-9 rounded-lg bg-white border border-gray-200 flex items-center justify-center shadow-2xs">
-                      <GoogleDriveLogo className="w-5 h-5" />
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-white border border-gray-200 flex items-center justify-center shrink-0">
+                      <GoogleDriveLogo className="w-4 h-4" />
                     </div>
-                    {newGallerySource === 'google_drive' && (
-                      <span className="w-5 h-5 rounded-full bg-[#D05634] text-white flex items-center justify-center">
-                        <Check className="w-3 h-3" strokeWidth={3} />
-                      </span>
-                    )}
+                    <div className="min-w-0">
+                      <div className="font-bold text-xs sm:text-sm text-gray-900 truncate">Google Drive</div>
+                      <div className="text-[11px] text-gray-500 truncate">Usar seu Drive</div>
+                    </div>
                   </div>
-                  <div className="font-bold text-sm text-gray-900">Galeria do Google Drive</div>
-                  <div className="text-xs text-gray-500 mt-0.5 leading-snug">
-                    Puxe fotos de uma pasta do seu Drive e envie novas imagens direto para lá.
+                  {newGallerySource === 'google_drive' && (
+                    <span className="w-4 h-4 rounded-full bg-[#D05634] text-white flex items-center justify-center shrink-0">
+                      <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewGallerySource('frame');
+                    setDriveModalError(null);
+                  }}
+                  className={`flex items-center justify-between gap-2 text-left px-3 py-2.5 rounded-xl border-2 transition-all cursor-pointer ${
+                    newGallerySource === 'frame'
+                      ? 'border-[#D05634] bg-[#FFF8F5] shadow-2xs'
+                      : 'border-gray-200 hover:border-gray-300 bg-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${newGallerySource === 'frame' ? 'bg-[#D05634] text-white' : 'bg-gray-100 text-gray-600'}`}>
+                      <ImageIcon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-bold text-xs sm:text-sm text-gray-900 truncate">Fora do Drive</div>
+                      <div className="text-[11px] text-gray-500 truncate">Nuvem Frame+</div>
+                    </div>
                   </div>
+                  {newGallerySource === 'frame' && (
+                    <span className="w-4 h-4 rounded-full bg-[#D05634] text-white flex items-center justify-center shrink-0">
+                      <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                    </span>
+                  )}
                 </button>
               </div>
 
@@ -3176,9 +3338,7 @@ function EditorView({
     setUploadErrorMessage(null);
     setIsSyncingDrive(true);
     try {
-      if (!driveAuthState.connected) {
-        await connectGoogleDrive();
-      }
+      await ensureDriveAccessToken();
       const driveItems = await listDriveFolderMedia(collection.driveFolderId);
       const existingMedia: string[] = Array.isArray(collection?.media) ? [...collection.media] : [...media];
       const existingSizes: Record<string, number> = { ...(collection?.mediaSizes || {}) };
@@ -3383,9 +3543,9 @@ function EditorView({
   const executeUploadQueue = async (files: File[], uploadToDrive: boolean) => {
     if (!files || files.length === 0) return;
 
-    if (uploadToDrive && !driveAuthState.connected) {
+    if (uploadToDrive) {
       try {
-        await connectGoogleDrive();
+        await ensureDriveAccessToken();
       } catch (authErr: any) {
         setUploadErrorMessage(authErr?.message || 'Conecte sua conta do Google Drive para enviar arquivos para esta galeria.');
         return;
@@ -3957,9 +4117,7 @@ function EditorView({
                             if (fid) driveIdsToTrash.push(String(fid));
                           }
                           if (driveIdsToTrash.length > 0) {
-                            if (!driveAuthState.connected) {
-                              await connectGoogleDrive();
-                            }
+                            await ensureDriveAccessToken();
                             await trashDriveFiles(driveIdsToTrash);
                           }
                         }
@@ -4711,6 +4869,44 @@ function EditorView({
                   className="w-full accent-[#D05634] h-1.5 bg-gray-200 rounded-lg appearance-none" 
                 />
               </div>
+
+              <div>
+                <h4 className="text-sm font-semibold text-gray-900 mb-3">Largura da Galeria (Desktop)</h4>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateCollection(collection.id, { gridWidth: 'centered' })}
+                    className={`p-3.5 rounded-xl flex flex-col items-center gap-2 border transition-all cursor-pointer ${
+                      (collection?.gridWidth || 'centered') === 'centered'
+                        ? 'border-[#D05634] text-[#D05634] bg-[#FFF0EB]'
+                        : 'border-gray-200 text-gray-500 hover:border-gray-300 bg-white'
+                    }`}
+                  >
+                    <div className="w-12 h-7 rounded border border-current/40 flex items-center justify-center px-2.5">
+                      <div className="w-full h-3.5 rounded-xs bg-current opacity-80" />
+                    </div>
+                    <span className="text-[10px] uppercase font-bold tracking-wider">Centralizado</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onUpdateCollection(collection.id, { gridWidth: 'full' })}
+                    className={`p-3.5 rounded-xl flex flex-col items-center gap-2 border transition-all cursor-pointer ${
+                      collection?.gridWidth === 'full'
+                        ? 'border-[#D05634] text-[#D05634] bg-[#FFF0EB]'
+                        : 'border-gray-200 text-gray-500 hover:border-gray-300 bg-white'
+                    }`}
+                  >
+                    <div className="w-12 h-7 rounded border border-current/40 flex items-center justify-center px-0.5">
+                      <div className="w-full h-3.5 rounded-xs bg-current opacity-80" />
+                    </div>
+                    <span className="text-[10px] uppercase font-bold tracking-wider">Tela Inteira</span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-gray-400 mt-2 leading-snug">
+                  Em Tela Inteira, as fotos ocupam toda a largura da página de ponta a ponta no desktop.
+                </p>
+              </div>
             </>
           ) : editorTab === 'privacidade' ? (
             <div className="space-y-6">
@@ -5110,7 +5306,7 @@ function EditorView({
                   )}
                 </div>
                 
-                <div className="p-8 pt-6 pb-20 flex flex-col min-h-screen">
+                <div className={`${collection?.gridWidth === 'full' ? 'px-1.5 sm:px-2 pt-6 pb-20' : 'p-6 sm:p-8 pt-6 pb-20'} flex flex-col min-h-screen`}>
                   <div 
                     className="flex items-center justify-center gap-6 mb-8 w-full sticky top-0 z-10 py-4 shadow-sm border-b border-gray-50 transition-colors duration-300"
                     style={{ backgroundColor: previewTheme.bg, color: previewTheme.text, borderColor: previewTheme.bg === '#FFFFFF' ? '#F9FAFB' : `${previewTheme.text}10` }}
@@ -5121,7 +5317,7 @@ function EditorView({
                     )}
                   </div>
                   
-                  <div className="w-full px-4">
+                  <div className={collection?.gridWidth === 'full' ? 'w-full px-0.5' : 'w-full max-w-4xl mx-auto px-4'}>
                     <GalleryGrid 
                       collection={collection} 
                       media={media} 
@@ -5291,16 +5487,31 @@ function EditorView({
   );
 }
 
-function ImageWrap({
+function getFastGridImageUrl(url: string, targetWidth = 1000): string {
+  if (!url || typeof url !== 'string') return url;
+  if (url.includes('drive.google.com/thumbnail?') && url.includes('sz=w')) {
+    return url.replace(/sz=w\d+/i, `sz=w${targetWidth}`);
+  }
+  return url;
+}
+
+const ImageWrap = React.memo(function ImageWrap({
   url,
+  displayUrl,
   imgClassName,
   photobookSelection,
   togglePhotobookSelection,
   collection,
   onClick,
-  clientEmail
+  clientEmail,
+  itemIndex = -1,
+  isPurchasedProp,
+  aspectRatio,
+  staggerMs = 0,
+  isPriority = false,
 }: {
   url: string;
+  displayUrl?: string;
   imgClassName?: string;
   photobookSelection?: string[];
   togglePhotobookSelection?: (url: string) => void;
@@ -5308,26 +5519,57 @@ function ImageWrap({
   collection?: any;
   onClick?: () => void;
   clientEmail?: string;
+  itemIndex?: number;
+  isPurchasedProp?: boolean;
+  aspectRatio?: number;
+  staggerMs?: number;
+  isPriority?: boolean;
 }) {
   const isSelected = photobookSelection?.includes(url);
   const showIcon = photobookSelection !== undefined;
-  
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [isLoaded, setIsLoaded] = useState(false);
+
+  const resolvedSrc = displayUrl || url;
+
+  useEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setIsLoaded(true);
+    }
+  }, [resolvedSrc]);
+
   const IconComponent = collection?.storeEnabled ? Store : BookOpen;
   const accentColor = collection?.theme === 'dark' ? '#FFFFFF' : '#D05634';
 
-  const clientKey = clientEmail?.replace(/\./g, '_');
-  const localSyncKey = clientKey ? `acquired_${collection?.id}_${clientKey}` : null;
-  const localDownloadedIndices = localSyncKey ? JSON.parse(localStorage.getItem(localSyncKey) || '[]') : [];
-  const firestoreDownloadedIndices = clientKey ? collection?.clientSelections?.[clientKey]?.downloadedIndices || [] : [];
-  const downloadedIndices = Array.from(new Set([...firestoreDownloadedIndices, ...localDownloadedIndices]));
-  const isPurchased = collection?.media && downloadedIndices.includes(collection.media.indexOf(url));
+  const imageIndex = itemIndex >= 0 ? itemIndex : (collection?.media ? collection.media.indexOf(url) : -1);
+  const isPurchased = useMemo(() => {
+    if (typeof isPurchasedProp === 'boolean') return isPurchasedProp;
+    if (!clientEmail || imageIndex < 0) return false;
+    const clientKey = clientEmail.replace(/\./g, '_');
+    const localSyncKey = `acquired_${collection?.id}_${clientKey}`;
+    let localDownloadedIndices: number[] = [];
+    try {
+      localDownloadedIndices = JSON.parse(localStorage.getItem(localSyncKey) || '[]');
+    } catch {}
+    const firestoreDownloadedIndices = collection?.clientSelections?.[clientKey]?.downloadedIndices || [];
+    return localDownloadedIndices.includes(imageIndex) || firestoreDownloadedIndices.includes(imageIndex);
+  }, [isPurchasedProp, clientEmail, collection?.id, collection?.clientSelections, imageIndex]);
 
   const isAntiPrint = !!collection?.antiPrintEnabled;
-  const clientName = localStorage.getItem(`client_name_${collection?.id}`) || clientEmail?.split('@')[0] || 'Cliente';
+  const clientName = useMemo(() => {
+    try {
+      return localStorage.getItem(`client_name_${collection?.id}`) || clientEmail?.split('@')[0] || 'Cliente';
+    } catch {
+      return clientEmail?.split('@')[0] || 'Cliente';
+    }
+  }, [collection?.id, clientEmail]);
   const sessionSecret = useRef(generateLocalSessionSecret()).current;
   const sessionId = useRef('SES-' + Math.random().toString(36).substring(2, 9).toUpperCase()).current;
-  const imageIndex = collection?.media ? collection.media.indexOf(url) : -1;
-  const signedToken = generateSignedToken(imageIndex, clientEmail || 'anon@anon.com', sessionSecret);
+  const signedToken = useMemo(
+    () => (isAntiPrint ? generateSignedToken(imageIndex, clientEmail || 'anon@anon.com', sessionSecret) : null),
+    [isAntiPrint, imageIndex, clientEmail, sessionSecret]
+  );
 
   const roundingClass = {
     'none': 'rounded-none',
@@ -5341,8 +5583,16 @@ function ImageWrap({
   const videoPosterUrl = itemIsVideo ? getMediaThumbnailUrl(url, collection) : null;
   const videoDuration = itemIsVideo ? getMediaDuration(url, collection) : null;
 
+  const placeholderBg = collection?.theme === 'dark' ? 'bg-white/[0.04]' : 'bg-black/[0.04]';
+
   return (
-    <div className={`relative group w-full h-full cursor-pointer ${roundingClass} overflow-hidden`} onClick={onClick}>
+    <div
+      className={`relative group w-full h-full cursor-pointer ${roundingClass} overflow-hidden ${
+        !isLoaded && !itemIsVideo ? `${placeholderBg} ${aspectRatio ? '' : 'min-h-[220px]'}` : ''
+      }`}
+      style={aspectRatio ? { aspectRatio: `${aspectRatio}` } : undefined}
+      onClick={onClick}
+    >
       {itemIsVideo ? (
         <GalleryVideoThumbnail
           url={url}
@@ -5353,7 +5603,7 @@ function ImageWrap({
           isProtected={isAntiPrint || collection?.allowDownload === false}
           onExpand={onClick}
         />
-      ) : isAntiPrint ? (
+      ) : isAntiPrint && signedToken ? (
         <SecureCanvasViewer
           imageIndex={imageIndex}
           url={url}
@@ -5370,7 +5620,31 @@ function ImageWrap({
           aspectRatioClass={imgClassName?.includes('aspect-square') ? 'aspect-square' : imgClassName?.includes('aspect-[4/3]') ? 'aspect-[4/3]' : imgClassName?.includes('aspect-[3/4]') ? 'aspect-[3/4]' : 'aspect-auto'}
         />
       ) : (
-        <img src={url} className={imgClassName} loading="lazy" referrerPolicy="no-referrer" draggable={false} style={{ userSelect: 'none', WebkitUserSelect: 'none' }} />
+        <img
+          ref={imgRef}
+          src={resolvedSrc}
+          className={`${imgClassName || ''} block transition-[opacity,transform] duration-300 ease-out will-change-[opacity,transform] ${
+            isLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1.5'
+          }`}
+          loading={isPriority ? 'eager' : 'lazy'}
+          decoding="async"
+          fetchPriority={isPriority ? 'high' : 'auto'}
+          onLoad={() => setIsLoaded(true)}
+          onError={(e) => {
+            if (resolvedSrc !== url) {
+              (e.currentTarget as HTMLImageElement).src = url;
+            } else {
+              setIsLoaded(true);
+            }
+          }}
+          referrerPolicy="no-referrer"
+          draggable={false}
+          style={{
+            userSelect: 'none',
+            WebkitUserSelect: 'none',
+            transitionDelay: isLoaded ? `${Math.min(140, staggerMs)}ms` : '0ms',
+          }}
+        />
       )}
       
       {isPurchased && (
@@ -5409,11 +5683,57 @@ function ImageWrap({
           }}
           className={`absolute bottom-3 right-3 p-2 bg-black/40 rounded-full hover:bg-black/60 transition-colors shadow-sm backdrop-blur-sm z-10 ${isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
         >
-          <IconComponent className={`w-5 h-5 transition-colors ${isSelected ? `text-[${accentColor}] fill-[${accentColor}]` : 'text-white/90'}`} />
+          <IconComponent
+            className="w-5 h-5 transition-colors"
+            style={isSelected ? { color: accentColor, fill: accentColor } : { color: 'rgba(255,255,255,0.9)' }}
+          />
         </button>
       )}
     </div>
   );
+});
+
+function useResponsiveMasonryColumns(isFullWidth: boolean, containerRef: React.RefObject<HTMLDivElement | null>) {
+  const computeCols = useCallback(
+    (width: number) => {
+      if (width < 520) return 1;
+      if (width < 768) return 2;
+      if (width < 1024) return 3;
+      if (isFullWidth && width >= 1480) return 5;
+      return 4;
+    },
+    [isFullWidth]
+  );
+
+  const [cols, setCols] = useState<number>(() =>
+    computeCols(typeof window !== 'undefined' ? window.innerWidth : 1280)
+  );
+
+  useEffect(() => {
+    const updateFromWidth = (w: number) => {
+      if (!w || w <= 0) return;
+      const next = computeCols(w);
+      setCols((prev) => (prev === next ? prev : next));
+    };
+
+    const el = containerRef.current;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      updateFromWidth(el.clientWidth);
+      const ro = new ResizeObserver((entries) => {
+        const width = entries[0]?.contentRect?.width;
+        if (width) updateFromWidth(width);
+      });
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+
+    const onResize = () => updateFromWidth(window.innerWidth);
+    onResize();
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, [computeCols, containerRef]);
+
+  return cols;
 }
 
 function GalleryGrid({ 
@@ -5431,6 +5751,92 @@ function GalleryGrid({
   onImageClick?: (index: number) => void,
   clientEmail?: string
 }) {
+  const INITIAL_BATCH = 32;
+  const LOAD_MORE_BATCH = 28;
+  const [visibleCount, setVisibleCount] = useState<number>(() => Math.min(media?.length || 0, INITIAL_BATCH));
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const masonryContainerRef = useRef<HTMLDivElement | null>(null);
+  const prevCollectionIdRef = useRef<any>(collection?.id);
+
+  const isFullWidth = collection?.gridWidth === 'full';
+  const masonryColCount = useResponsiveMasonryColumns(isFullWidth, masonryContainerRef);
+
+  // Reset batch count only when switching to a different gallery; otherwise preserve scroll & grow cleanly
+  useEffect(() => {
+    if (prevCollectionIdRef.current !== collection?.id) {
+      prevCollectionIdRef.current = collection?.id;
+      setVisibleCount(Math.min(media?.length || 0, INITIAL_BATCH));
+    } else if (media && media.length > 0 && visibleCount < Math.min(media.length, INITIAL_BATCH)) {
+      setVisibleCount(Math.min(media.length, INITIAL_BATCH));
+    } else if (media && visibleCount > media.length) {
+      setVisibleCount(media.length);
+    }
+  }, [collection?.id, media?.length]);
+
+  // Progressive bottom-queue loader: strictly appends new batches at the bottom before user scrolls there
+  useEffect(() => {
+    if (!media || visibleCount >= media.length) return;
+    const node = sentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setVisibleCount(media.length);
+      return;
+    }
+    let scheduled = false;
+    let timerId: number | null = null;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!scheduled && entries.some((entry) => entry.isIntersecting)) {
+          scheduled = true;
+          timerId = window.setTimeout(() => {
+            setVisibleCount((prev) => Math.min(media.length, prev + LOAD_MORE_BATCH));
+          }, 120);
+        }
+      },
+      { rootMargin: '900px 0px' }
+    );
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [media?.length, visibleCount]);
+
+  // Precompute metadata map & purchased indices once per render (O(1) per card)
+  const metaByUrl = useMemo(() => {
+    const map = new Map<string, { width?: number; height?: number }>();
+    if (Array.isArray(collection?.mediaMetadata)) {
+      for (const m of collection.mediaMetadata) {
+        if (m?.url) {
+          map.set(m.url, { width: Number(m.width) || undefined, height: Number(m.height) || undefined });
+        }
+      }
+    }
+    return map;
+  }, [collection?.mediaMetadata]);
+
+  const purchasedSet = useMemo(() => {
+    const set = new Set<number>();
+    if (!clientEmail) return set;
+    const clientKey = clientEmail.replace(/\./g, '_');
+    try {
+      const localArr = JSON.parse(localStorage.getItem(`acquired_${collection?.id}_${clientKey}`) || '[]');
+      if (Array.isArray(localArr)) localArr.forEach((idx: number) => set.add(idx));
+    } catch {}
+    const fsArr = collection?.clientSelections?.[clientKey]?.downloadedIndices;
+    if (Array.isArray(fsArr)) fsArr.forEach((idx: number) => set.add(idx));
+    return set;
+  }, [clientEmail, collection?.id, collection?.clientSelections]);
+
+  const originalIndexByUrl = useMemo(() => {
+    const map = new Map<string, number>();
+    if (Array.isArray(collection?.media)) {
+      collection.media.forEach((u: string, idx: number) => {
+        if (!map.has(u)) map.set(u, idx);
+      });
+    }
+    return map;
+  }, [collection?.media]);
+
   if (!media || media.length === 0) {
     return (
       <div className="text-center py-20 text-gray-400">
@@ -5440,6 +5846,9 @@ function GalleryGrid({
     );
   }
 
+  const visibleMedia = media.slice(0, visibleCount);
+  const hasMore = visibleCount < media.length;
+
   const roundingClass = {
     'none': 'rounded-none',
     'sm': 'rounded-md',
@@ -5448,95 +5857,168 @@ function GalleryGrid({
     'full': 'rounded-full'
   }[collection?.imageRounding || 'none'] || 'rounded-none';
 
-  const gapValue = collection?.imageSpacing !== undefined ? collection.imageSpacing : 2; 
-
+  const gapValue = collection?.imageSpacing !== undefined ? collection.imageSpacing : 2;
   const layout = collection?.layoutStyle || 'mosaico';
 
+  const getItemProps = (url: string, idx: number, colCountForStagger: number, wideTile = false) => {
+    const origIdx = originalIndexByUrl.get(url) ?? idx;
+    const meta = metaByUrl.get(url);
+    const ratio = meta?.width && meta?.height ? meta.width / meta.height : undefined;
+    const targetW = wideTile ? 1400 : isFullWidth ? 1100 : 1000;
+    return {
+      url,
+      displayUrl: getFastGridImageUrl(url, targetW),
+      itemIndex: origIdx,
+      isPurchasedProp: purchasedSet.has(origIdx),
+      aspectRatio: ratio,
+      staggerMs: (idx % Math.max(1, colCountForStagger)) * 35,
+      isPriority: idx < 12,
+      collection,
+      photobookSelection,
+      togglePhotobookSelection,
+      clientEmail,
+      onClick: () => onImageClick?.(idx),
+    };
+  };
+
+  const sentinelEl = hasMore ? (
+    <div ref={sentinelRef} className="w-full py-8 flex items-center justify-center">
+      <div className="w-5 h-5 rounded-full border-2 border-[#D05634]/25 border-t-[#D05634] animate-spin" />
+    </div>
+  ) : null;
+
   if (layout === 'vertical') {
+    const gridColsClass = isFullWidth
+      ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5'
+      : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4';
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4" style={{ gap: `${gapValue}px` }}>
-        {media.map((url: string, i: number) => (
-          <ImageWrap key={i} url={url} collection={collection} photobookSelection={photobookSelection} togglePhotobookSelection={togglePhotobookSelection} onClick={() => onImageClick?.(i)} imgClassName={`w-full aspect-[3/4] object-cover ${roundingClass}`} clientEmail={clientEmail} />
-        ))}
-      </div>
+      <>
+        <div className={`grid ${gridColsClass}`} style={{ gap: `${gapValue}px` }}>
+          {visibleMedia.map((url: string, i: number) => (
+            <div key={`${url}_${i}`} className="aspect-[3/4]">
+              <ImageWrap {...getItemProps(url, i, isFullWidth ? 5 : 4)} aspectRatio={undefined} imgClassName={`w-full h-full object-cover ${roundingClass}`} />
+            </div>
+          ))}
+        </div>
+        {sentinelEl}
+      </>
     );
   }
 
   if (layout === 'horizontal') {
+    const gridColsClass = isFullWidth
+      ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4'
+      : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3';
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3" style={{ gap: `${gapValue}px` }}>
-        {media.map((url: string, i: number) => (
-          <ImageWrap key={i} url={url} collection={collection} photobookSelection={photobookSelection} togglePhotobookSelection={togglePhotobookSelection} onClick={() => onImageClick?.(i)} imgClassName={`w-full aspect-[4/3] object-cover ${roundingClass}`} clientEmail={clientEmail} />
-        ))}
-      </div>
+      <>
+        <div className={`grid ${gridColsClass}`} style={{ gap: `${gapValue}px` }}>
+          {visibleMedia.map((url: string, i: number) => (
+            <div key={`${url}_${i}`} className="aspect-[4/3]">
+              <ImageWrap {...getItemProps(url, i, isFullWidth ? 4 : 3)} aspectRatio={undefined} imgClassName={`w-full h-full object-cover ${roundingClass}`} />
+            </div>
+          ))}
+        </div>
+        {sentinelEl}
+      </>
     );
   }
 
   if (layout === 'assimetrico') {
     return (
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4" style={{ gap: `${gapValue}px` }}>
-        {media.map((url: string, i: number) => (
-          <div key={i} className={i % 5 === 0 || i % 7 === 0 ? "col-span-2 row-span-2" : "col-span-1"}>
-            <ImageWrap url={url} collection={collection} photobookSelection={photobookSelection} togglePhotobookSelection={togglePhotobookSelection} onClick={() => onImageClick?.(i)} imgClassName={`w-full h-full object-cover ${roundingClass}`} clientEmail={clientEmail} />
-          </div>
-        ))}
-      </div>
+      <>
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 grid-flow-dense" style={{ gap: `${gapValue}px` }}>
+          {visibleMedia.map((url: string, i: number) => {
+            const isLarge = i % 5 === 0 || i % 7 === 0;
+            return (
+              <div key={`${url}_${i}`} className={isLarge ? 'col-span-2 row-span-2 aspect-square' : 'col-span-1 aspect-square'}>
+                <ImageWrap {...getItemProps(url, i, 4, isLarge)} aspectRatio={undefined} imgClassName={`w-full h-full object-cover ${roundingClass}`} />
+              </div>
+            );
+          })}
+        </div>
+        {sentinelEl}
+      </>
     );
   }
 
   if (layout === 'dinamico') {
     return (
-      <div className="grid grid-cols-2 md:grid-cols-3" style={{ gap: `${gapValue}px` }}>
-        {media.map((url: string, i: number) => {
-          return (
-            <div key={i} className={i % 3 === 0 ? "col-span-2 row-span-2" : "col-span-1"}>
-              <ImageWrap url={url} collection={collection} photobookSelection={photobookSelection} togglePhotobookSelection={togglePhotobookSelection} onClick={() => onImageClick?.(i)} imgClassName={`w-full h-full object-cover ${roundingClass}`} clientEmail={clientEmail} />
-            </div>
-          );
-        })}
-      </div>
+      <>
+        <div className="grid grid-cols-2 md:grid-cols-3 grid-flow-dense" style={{ gap: `${gapValue}px` }}>
+          {visibleMedia.map((url: string, i: number) => {
+            const isLarge = i % 3 === 0;
+            return (
+              <div key={`${url}_${i}`} className={isLarge ? 'col-span-2 row-span-2 aspect-square' : 'col-span-1 aspect-square'}>
+                <ImageWrap {...getItemProps(url, i, 3, isLarge)} aspectRatio={undefined} imgClassName={`w-full h-full object-cover ${roundingClass}`} />
+              </div>
+            );
+          })}
+        </div>
+        {sentinelEl}
+      </>
     );
   }
 
   if (layout === 'equilibrado') {
+    const gridColsClass = isFullWidth
+      ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5'
+      : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4';
     return (
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4" style={{ gap: `${gapValue}px` }}>
-        {media.map((url: string, i: number) => (
-          <ImageWrap key={i} url={url} collection={collection} photobookSelection={photobookSelection} togglePhotobookSelection={togglePhotobookSelection} onClick={() => onImageClick?.(i)} imgClassName={`w-full aspect-square object-cover ${roundingClass}`} clientEmail={clientEmail} />
-        ))}
-      </div>
+      <>
+        <div className={`grid ${gridColsClass}`} style={{ gap: `${gapValue}px` }}>
+          {visibleMedia.map((url: string, i: number) => (
+            <div key={`${url}_${i}`} className="aspect-square">
+              <ImageWrap {...getItemProps(url, i, isFullWidth ? 5 : 4)} aspectRatio={undefined} imgClassName={`w-full h-full object-cover ${roundingClass}`} />
+            </div>
+          ))}
+        </div>
+        {sentinelEl}
+      </>
     );
   }
 
   if (layout === 'fluido') {
     return (
-      <div className="flex flex-wrap" style={{ gap: `${gapValue}px` }}>
-        {media.map((url: string, i: number) => (
-          <div key={i} className="flex-auto" style={{ width: i % 3 === 0 ? '40%' : i % 2 === 0 ? '30%' : '20%' }}>
-             <ImageWrap url={url} collection={collection} photobookSelection={photobookSelection} togglePhotobookSelection={togglePhotobookSelection} onClick={() => onImageClick?.(i)} imgClassName={`w-full h-64 md:h-80 object-cover ${roundingClass}`} clientEmail={clientEmail} />
-          </div>
-        ))}
-      </div>
+      <>
+        <div className="flex flex-wrap" style={{ gap: `${gapValue}px` }}>
+          {visibleMedia.map((url: string, i: number) => (
+            <div key={`${url}_${i}`} className="flex-auto h-64 md:h-80" style={{ width: i % 3 === 0 ? '40%' : i % 2 === 0 ? '30%' : '20%' }}>
+              <ImageWrap {...getItemProps(url, i, 4, i % 3 === 0)} aspectRatio={undefined} imgClassName={`w-full h-full object-cover ${roundingClass}`} />
+            </div>
+          ))}
+        </div>
+        {sentinelEl}
+      </>
     );
   }
 
-  // default to mosaico
+  // Deterministic Left-to-Right Masonry Columns for "mosaico" (zero column-reshuffling, zero flicker, strictly appends at bottom)
+  const columns: Array<Array<{ url: string; index: number }>> = Array.from({ length: masonryColCount }, () => []);
+  visibleMedia.forEach((url, index) => {
+    columns[index % masonryColCount].push({ url, index });
+  });
+
   return (
-    <div className="columns-1 sm:columns-2 md:columns-3 lg:columns-4" style={{ columnGap: `${gapValue}px` }}>
-      {media.map((url: string, i: number) => (
-        <div key={i} className="break-inside-avoid" style={{ marginBottom: `${gapValue}px` }}>
-          <ImageWrap 
-            url={url}
-            collection={collection}
-            photobookSelection={photobookSelection} 
-            togglePhotobookSelection={togglePhotobookSelection} 
-            onClick={() => onImageClick?.(i)}
-            imgClassName={`w-full h-auto ${roundingClass}`} 
-            clientEmail={clientEmail}
-          />
-        </div>
-      ))}
-    </div>
+    <>
+      <div ref={masonryContainerRef} className="flex items-start w-full" style={{ gap: `${gapValue}px` }}>
+        {columns.map((colItems, colIdx) => (
+          <div key={colIdx} className="flex-1 min-w-0 flex flex-col" style={{ gap: `${gapValue}px` }}>
+            {colItems.map(({ url, index }) => {
+              const itemProps = getItemProps(url, index, masonryColCount);
+              return (
+                <div key={`${url}_${index}`} className="w-full">
+                  <ImageWrap
+                    {...itemProps}
+                    imgClassName={`w-full ${itemProps.aspectRatio ? 'h-full object-cover' : 'h-auto'} ${roundingClass}`}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      {sentinelEl}
+    </>
   );
 }
 
@@ -8460,7 +8942,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
         </div>
       )}
 
-      <div className={`max-w-7xl mx-auto px-8 ${collection.image ? 'py-0 pb-16' : 'py-16'}`}>
+      <div className={`${collection.gridWidth === 'full' ? 'w-full max-w-none px-1.5 sm:px-2 md:px-3' : 'max-w-7xl mx-auto px-4 sm:px-8'} ${collection.image ? 'py-0 pb-16' : 'py-16'}`}>
         {!collection.image && (
           <div className="text-center mb-16">
               <h1 className="text-4xl md:text-5xl font-bold mb-4 tracking-tight" style={{ color: themeVars.text }}>{collection.title}</h1>
@@ -10814,12 +11296,13 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
                     <div className="flex items-center gap-2">
                       <GoogleSignInDriveButton
                         compact
+                        forceAccountSelect
                         label="Trocar conta"
                         onError={(msg) => setDriveSettingsError(msg)}
                       />
                       <button
                         type="button"
-                        onClick={() => clearDriveAuth()}
+                        onClick={() => disconnectGoogleDrive()}
                         className="px-3.5 py-2 rounded-full text-xs font-bold text-red-600 bg-white border border-red-200 hover:bg-red-50 transition-colors cursor-pointer"
                       >
                         Desconectar
@@ -10830,7 +11313,7 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
               ) : (
                 <div className="rounded-2xl border border-dashed border-gray-200 bg-gray-50/70 p-8 text-center space-y-4">
                   <p className="text-sm font-medium text-gray-700">
-                    Nenhuma conta do Google Drive conectada nesta sessão.
+                    Nenhuma conta do Google Drive conectada.
                   </p>
                   <div className="flex justify-center">
                     <GoogleSignInDriveButton
@@ -10914,6 +11397,7 @@ export default function App() {
     return 'inicio';
   });
   const [collectionsState, setCollectionsState] = useState<any[] | null>(null);
+  const [collectionsReloadTick, setCollectionsReloadTick] = useState(0);
   const [isInitialized, setIsInitialized] = useState(false);
   const [hiddenNavMenus, setHiddenNavMenus] = useState<string[]>(['ai-studio']);
 
@@ -11019,12 +11503,14 @@ export default function App() {
       sessionStorage.removeItem('framepro_explicit_logout');
     } catch {}
     const queryParams = new URLSearchParams(window.location.search);
-    if (!queryParams.get('gallery')) {
+    const isSwitchingUser = Boolean(user?.uid && user.uid !== normalized.uid);
+    if (!queryParams.get('gallery') && (isSwitchingUser || collectionsLatestRef.current === null)) {
       setCollectionsState(null);
     }
     setUser(normalized);
     setUserProfile(normalized);
     setIsAuthInited(true);
+    setCollectionsReloadTick((t) => t + 1);
     const requestedTab = queryParams.get('tab');
     setActiveTab(requestedTab || 'colecoes');
   };
@@ -11060,6 +11546,9 @@ export default function App() {
             data.photoURL = '';
           }
           setUserProfile(data);
+          if (data?.driveLinkedAccount) {
+            hydrateDriveAccountFromProfile(data.driveLinkedAccount);
+          }
           // Sync latest profile fields back to local session if SSO
           try {
             const saved = localStorage.getItem('frameplus_sso_session');
@@ -11078,6 +11567,44 @@ export default function App() {
     };
     loadProfile();
   }, [user]);
+
+  // Persist non-secret Drive account link on the user's server profile (R2 + disk) so connection survives reloads & deploys
+  useEffect(() => {
+    if (!user?.uid) {
+      setDriveAccountSyncHandler(null);
+      return;
+    }
+    const uid = user.uid;
+    const email = (user.email || '').toLowerCase().trim();
+    setDriveAccountSyncHandler((account, reason) => {
+      if (reason === 'refresh' && !account) return;
+      fetch(`/api/users/${encodeURIComponent(uid)}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(email ? { 'x-user-email': email } : {}),
+          'x-user-id': uid,
+        },
+        body: JSON.stringify({
+          uid,
+          ...(email ? { email } : {}),
+          driveLinkedAccount: account
+            ? {
+                email: account.email,
+                name: account.name,
+                photoURL: account.photoURL || '',
+                storageLimitBytes: account.storageLimitBytes,
+                storageUsageBytes: account.storageUsageBytes,
+                linkedAt: account.linkedAt || new Date().toISOString(),
+              }
+            : null,
+        }),
+      }).catch(() => {});
+    });
+    return () => {
+      setDriveAccountSyncHandler(null);
+    };
+  }, [user?.uid, user?.email]);
 
   const updateUserProfile = async (updates: any) => {
     if (!user) return;
@@ -11228,41 +11755,51 @@ export default function App() {
       const finalRefreshToken = hashRefreshToken || cookieRefreshToken;
       const hasSsoPayload = Boolean(finalTicket || finalAccessToken);
 
+      const fetchJsonWithTimeout = async (url: string, init: RequestInit, timeoutMs = 8000) => {
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+        try {
+          return await fetch(url, { ...init, signal: controller.signal });
+        } finally {
+          window.clearTimeout(timer);
+        }
+      };
+
       if (hasSsoPayload) {
         try {
-          if (!isPublic) {
-            setCollectionsState(null);
-          }
-
           let verifiedUser: any = null;
 
           // Step 1: Verify via FramePlus server proxy (/api/sso/verify)
-          const verifyRes = await fetch('/api/sso/verify', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(finalAccessToken ? { 'Authorization': `Bearer ${finalAccessToken}` } : {})
-            },
-            body: JSON.stringify({
-              ticket: finalTicket,
-              access_token: finalAccessToken,
-              refresh_token: finalRefreshToken,
-              sso_origin: ssoOrigin
-            })
-          });
+          try {
+            const verifyRes = await fetchJsonWithTimeout('/api/sso/verify', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(finalAccessToken ? { 'Authorization': `Bearer ${finalAccessToken}` } : {})
+              },
+              body: JSON.stringify({
+                ticket: finalTicket,
+                access_token: finalAccessToken,
+                refresh_token: finalRefreshToken,
+                sso_origin: ssoOrigin
+              })
+            }, 8000);
 
-          if (verifyRes.ok) {
-            const verifyData = await verifyRes.json();
-            if (verifyData && verifyData.valid && verifyData.user) {
-              verifiedUser = verifyData.user;
+            if (verifyRes.ok) {
+              const verifyData = await verifyRes.json();
+              if (verifyData && verifyData.valid && verifyData.user) {
+                verifiedUser = verifyData.user;
+              }
             }
+          } catch (proxyErr) {
+            console.warn("SSO server proxy verify failed or timed out:", proxyErr);
           }
 
           // Step 2: Direct browser fallback to CRM /api/sso/verify if ticket/token present
           if (!verifiedUser && (finalTicket || finalAccessToken)) {
             const crmEndpoint = `${(ssoOrigin || 'https://crm.framepro.click').replace(/\/+$/, '')}/api/sso/verify`;
             try {
-              const directRes = await fetch(crmEndpoint, {
+              const directRes = await fetchJsonWithTimeout(crmEndpoint, {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
@@ -11272,34 +11809,45 @@ export default function App() {
                   ...(finalTicket ? { ticket: finalTicket } : {}),
                   ...(finalAccessToken ? { access_token: finalAccessToken } : {})
                 })
-              });
+              }, 8000);
               if (directRes.ok) {
                 const directData = await directRes.json();
                 if (directData && directData.valid && directData.user) {
                   const crmU = directData.user;
                   const crmAvatar = crmU.avatar_url || crmU.avatarUrl || crmU.photoURL || crmU.photo_url || crmU.avatar || '';
-                  const syncRes = await fetch(`/api/users/${crmU.id}`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
+                  try {
+                    const syncRes = await fetchJsonWithTimeout(`/api/users/${crmU.id}`, {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        uid: crmU.id,
+                        crmId: crmU.id,
+                        email: crmU.email,
+                        displayName: crmU.name || crmU.full_name || crmU.email?.split('@')[0],
+                        photoURL: crmAvatar,
+                        role: crmU.role || 'user',
+                        crmPlan: crmU.plan || '',
+                        sso_origin: ssoOrigin || 'https://crm.framepro.click'
+                      })
+                    }, 6000);
+                    verifiedUser = syncRes.ok ? await syncRes.json() : {
                       uid: crmU.id,
                       crmId: crmU.id,
                       email: crmU.email,
                       displayName: crmU.name || crmU.full_name || crmU.email?.split('@')[0],
                       photoURL: crmAvatar,
-                      role: crmU.role || 'user',
-                      crmPlan: crmU.plan || '',
-                      sso_origin: ssoOrigin || 'https://crm.framepro.click'
-                    })
-                  });
-                  verifiedUser = syncRes.ok ? await syncRes.json() : {
-                    uid: crmU.id,
-                    crmId: crmU.id,
-                    email: crmU.email,
-                    displayName: crmU.name || crmU.full_name || crmU.email?.split('@')[0],
-                    photoURL: crmAvatar,
-                    role: crmU.role || 'user'
-                  };
+                      role: crmU.role || 'user'
+                    };
+                  } catch {
+                    verifiedUser = {
+                      uid: crmU.id,
+                      crmId: crmU.id,
+                      email: crmU.email,
+                      displayName: crmU.name || crmU.full_name || crmU.email?.split('@')[0],
+                      photoURL: crmAvatar,
+                      role: crmU.role || 'user'
+                    };
+                  }
                 }
               }
             } catch (directErr) {
@@ -11334,14 +11882,20 @@ export default function App() {
           const parsedUser = JSON.parse(savedSession);
           if (parsedUser && parsedUser.uid) {
             if (isMounted) {
-              if (!isPublic) setCollectionsState(null);
-              setUser(parsedUser);
+              setUser((prev: any) => (prev?.uid === parsedUser.uid ? prev : parsedUser));
               setIsAuthInited(true);
+              setCollectionsReloadTick((t) => t + 1);
             }
             return;
           }
         }
       } catch {}
+
+      // If SSO verification failed and no saved session exists, never leave collectionsState stuck at null
+      if (hasSsoPayload && isMounted && !auth.currentUser) {
+        setIsAuthInited(true);
+        setCollectionsState((prev) => (prev === null ? initialCollections : prev));
+      }
     };
 
     initUnifiedAuth();
@@ -11404,7 +11958,12 @@ export default function App() {
           const queryParams = new URLSearchParams(window.location.search);
           const isPublic = !!queryParams.get('gallery');
           if (!isPublic && prevUid !== nextUid) {
-            setCollectionsState(null);
+            if (nextUid) {
+              setCollectionsState(null);
+              setCollectionsReloadTick((t) => t + 1);
+            } else {
+              setCollectionsState(initialCollections);
+            }
           }
           return u;
         });
@@ -11513,8 +12072,11 @@ export default function App() {
       let list: any[] | null = null;
 
       for (let attempt = 0; attempt < 3; attempt++) {
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 9000);
         try {
           const response = await fetch(`/api/collections?${queryParams.toString()}`, {
+            signal: controller.signal,
             headers: {
               ...(userEmail ? { 'x-user-email': userEmail } : {}),
               'x-user-id': user.uid
@@ -11531,10 +12093,12 @@ export default function App() {
           lastErr = new Error(`HTTP ${response.status}`);
         } catch (err) {
           lastErr = err;
+        } finally {
+          window.clearTimeout(timeoutId);
         }
         if (!active) return;
         if (attempt < 2) {
-          await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+          await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
         }
       }
 
@@ -11568,75 +12132,6 @@ export default function App() {
             }
           }
           owned = Array.from(byId.values());
-        }
-
-        // One-time safe Firestore recovery for legacy collections belonging to signed-in Firebase UID
-        const fsUser = auth.currentUser;
-        const recoveryFlagKey = `frameplus_fs_recovered_${user.uid}`;
-        const alreadyRecovered = (() => {
-          try {
-            return localStorage.getItem(recoveryFlagKey) === '1';
-          } catch {
-            return false;
-          }
-        })();
-
-        if (
-          fsUser &&
-          !alreadyRecovered &&
-          !quotaExceeded &&
-          !(window as any).isFirestoreQuotaExceeded
-        ) {
-          try {
-            const fsSnap = await getDocs(
-              query(collection(db, 'collections'), where('ownerId', '==', fsUser.uid))
-            );
-            const existingIds = new Set(owned.map((c: any) => String(c.id)));
-            const recoveredItems: any[] = [];
-            for (const docSnap of fsSnap.docs) {
-              if (existingIds.has(docSnap.id)) continue;
-              const fsData: any = { ...docSnap.data(), id: docSnap.id };
-              if (!Array.isArray(fsData.media) || fsData.media.length === 0) {
-                try {
-                  const mediaSnap = await getDocs(collection(db, 'collections', docSnap.id, 'media'));
-                  if (!mediaSnap.empty) {
-                    fsData.media = mediaSnap.docs
-                      .map((m) => m.data()?.url)
-                      .filter((u): u is string => typeof u === 'string' && u.length > 0);
-                  }
-                } catch {}
-              }
-              fsData.createdAt = fsData.createdAt?.toDate ? fsData.createdAt.toDate().toISOString() : new Date().toISOString();
-              fsData.updatedAt = fsData.updatedAt?.toDate ? fsData.updatedAt.toDate().toISOString() : new Date().toISOString();
-              fsData.ownerEmail = userEmail || fsData.ownerEmail || '';
-              try {
-                const saveRes = await fetch('/api/collections', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ ...fsData, __fromFirestoreRecovery: true })
-                });
-                if (saveRes.ok) {
-                  const savedJson = await saveRes.json();
-                  if (!savedJson?.skipped && savedJson?.id) {
-                    recoveredItems.push(savedJson);
-                  }
-                }
-              } catch {}
-            }
-            if (recoveredItems.length > 0 && active) {
-              owned = [...recoveredItems, ...owned];
-            }
-            try {
-              localStorage.setItem(recoveryFlagKey, '1');
-            } catch {}
-          } catch (fsErr: any) {
-            if (fsErr?.code === 'resource-exhausted' || fsErr?.message?.includes('Quota exceeded')) {
-              try {
-                sessionStorage.setItem('firestore_quota_exceeded', 'true');
-                (window as any).isFirestoreQuotaExceeded = true;
-              } catch {}
-            }
-          }
         }
 
         // Safety guard: if server returned [] (e.g. cold deploy wipe before R2 sync) and user didn't clear collections,
@@ -11688,9 +12183,88 @@ export default function App() {
           } catch {}
         }
 
+        // Unblock the UI immediately — never block login on slow/offline Firestore legacy recovery
         if (active) {
           setCollectionsState(owned);
           setIsInitialized(true);
+        }
+
+        // One-time non-blocking Firestore recovery for legacy collections belonging to signed-in Firebase UID
+        const fsUser = auth.currentUser;
+        const recoveryFlagKey = `frameplus_fs_recovered_${user.uid}`;
+        const alreadyRecovered = (() => {
+          try {
+            return localStorage.getItem(recoveryFlagKey) === '1';
+          } catch {
+            return false;
+          }
+        })();
+
+        if (
+          fsUser &&
+          !alreadyRecovered &&
+          !quotaExceeded &&
+          !(window as any).isFirestoreQuotaExceeded
+        ) {
+          (async () => {
+            try {
+              const fsSnap = await Promise.race([
+                getDocs(query(collection(db, 'collections'), where('ownerId', '==', fsUser.uid))),
+                new Promise<null>((resolve) => setTimeout(() => resolve(null), 6000))
+              ]);
+              if (!fsSnap || !active) return;
+              const existingIds = new Set(owned.map((c: any) => String(c.id)));
+              const recoveredItems: any[] = [];
+              for (const docSnap of fsSnap.docs) {
+                if (existingIds.has(docSnap.id)) continue;
+                const fsData: any = { ...docSnap.data(), id: docSnap.id };
+                if (!Array.isArray(fsData.media) || fsData.media.length === 0) {
+                  try {
+                    const mediaSnap = await getDocs(collection(db, 'collections', docSnap.id, 'media'));
+                    if (!mediaSnap.empty) {
+                      fsData.media = mediaSnap.docs
+                        .map((m) => m.data()?.url)
+                        .filter((u): u is string => typeof u === 'string' && u.length > 0);
+                    }
+                  } catch {}
+                }
+                fsData.createdAt = fsData.createdAt?.toDate ? fsData.createdAt.toDate().toISOString() : new Date().toISOString();
+                fsData.updatedAt = fsData.updatedAt?.toDate ? fsData.updatedAt.toDate().toISOString() : new Date().toISOString();
+                fsData.ownerEmail = userEmail || fsData.ownerEmail || '';
+                try {
+                  const saveRes = await fetch('/api/collections', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ...fsData, __fromFirestoreRecovery: true })
+                  });
+                  if (saveRes.ok) {
+                    const savedJson = await saveRes.json();
+                    if (!savedJson?.skipped && savedJson?.id) {
+                      recoveredItems.push(savedJson);
+                    }
+                  }
+                } catch {}
+              }
+              if (recoveredItems.length > 0 && active) {
+                setCollectionsState((prev) => {
+                  const base = Array.isArray(prev) ? prev : [];
+                  const seen = new Set(base.map((c: any) => String(c.id)));
+                  const fresh = recoveredItems.filter((c) => !seen.has(String(c.id)));
+                  return fresh.length > 0 ? [...fresh, ...base] : base;
+                });
+              }
+              try {
+                localStorage.setItem(recoveryFlagKey, '1');
+              } catch {}
+            } catch (fsErr: any) {
+              if (fsErr?.code === 'resource-exhausted' || fsErr?.message?.includes('Quota exceeded')) {
+                try {
+                  sessionStorage.setItem('firestore_quota_exceeded', 'true');
+                  (window as any).isFirestoreQuotaExceeded = true;
+                } catch {}
+              }
+            }
+          })();
         }
       } else {
         console.error("Error loading collections from server API after retries:", lastErr);
@@ -11715,8 +12289,32 @@ export default function App() {
     userProfile?.email,
     Array.isArray(userProfile?.linkedUids) ? userProfile.linkedUids.join(',') : '',
     isAuthInited,
-    isPublicView
+    isPublicView,
+    collectionsReloadTick
   ]);
+
+  // Safety watchdog: never allow the full-screen loader to hang indefinitely
+  useEffect(() => {
+    if (collectionsState !== null || isPublicView) return;
+    const watchdog = window.setTimeout(async () => {
+      setIsAuthInited(true);
+      if (user?.uid) {
+        try {
+          const cached = await get(`frame_collections_${user.uid}`);
+          if (Array.isArray(cached)) {
+            setCollectionsState((prev) => (prev === null ? cached : prev));
+            setIsInitialized(true);
+            return;
+          }
+        } catch {}
+        setCollectionsState((prev) => (prev === null ? [] : prev));
+      } else {
+        setCollectionsState((prev) => (prev === null ? initialCollections : prev));
+      }
+      setIsInitialized(true);
+    }, 8500);
+    return () => window.clearTimeout(watchdog);
+  }, [collectionsState, isPublicView, user?.uid]);
 
   // 3. Plans Loader
   useEffect(() => {
@@ -12177,13 +12775,16 @@ export default function App() {
 
   if (collectionsState === null) {
     return (
-      <div className="min-h-screen bg-[#FAFAFA] flex items-center justify-center">
-        <img 
-          src="https://cdn.plus.framepro.click/uploads/m30bw01epp9ab69/1778539446000-FMiPg.gif" 
-          alt="Carregando..." 
-          className="w-48 h-auto"
-          referrerPolicy="no-referrer"
-        />
+      <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#121212] flex flex-col items-center justify-center gap-4">
+        <div className="relative flex items-center justify-center w-20 h-20">
+          <div className="absolute inset-0 rounded-full border-[3px] border-[#D05634]/20 border-t-[#D05634] animate-spin [animation-duration:1s]" />
+          <img
+            src="https://cdn.plus.framepro.click/uploads/m30bw01epp9ab69/1778538219920-favicon%20fplus.webp"
+            alt="Frame+"
+            className="w-11 h-11 object-contain animate-spin [animation-duration:2.2s]"
+            referrerPolicy="no-referrer"
+          />
+        </div>
       </div>
     );
   }
