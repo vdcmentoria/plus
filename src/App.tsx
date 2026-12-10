@@ -2294,6 +2294,8 @@ function CollectionsView({
       slug: fullLinkSlug,
       linkPrefix: normPrefix,
       linkName: normLinkName,
+      albumEnabled: false,
+      albumPhotoPrice: 20,
       parentId: currentFolderId,
       ownerId: user?.uid,
       ...(ownerEmail ? { ownerEmail } : {}),
@@ -3837,6 +3839,34 @@ function EditorView({
   }, [initialLinkParts.prefix, initialLinkParts.name]);
 
   const [editorTab, setEditorTab] = useState<'midia' | 'design' | 'layout' | 'loja' | 'aparencia' | 'privacidade' | 'download' | 'album'>('midia');
+  const [albumPriceDraft, setAlbumPriceDraft] = useState<string>(() =>
+    collection?.albumPhotoPrice !== undefined && collection?.albumPhotoPrice !== null
+      ? String(collection.albumPhotoPrice)
+      : '20'
+  );
+  const [albumPriceSaved, setAlbumPriceSaved] = useState(false);
+
+  useEffect(() => {
+    setAlbumPriceDraft(
+      collection?.albumPhotoPrice !== undefined && collection?.albumPhotoPrice !== null
+        ? String(collection.albumPhotoPrice)
+        : '20'
+    );
+  }, [collection?.id, collection?.albumPhotoPrice]);
+
+  const handleSaveAlbumPrice = () => {
+    if (!collection?.id) return;
+    const normalized = String(albumPriceDraft).replace(',', '.').trim();
+    const parsed = normalized === '' ? 0 : Math.max(0, Number(normalized));
+    const finalPrice = Number.isFinite(parsed) ? parsed : 20;
+    setAlbumPriceDraft(String(finalPrice));
+    onUpdateCollection(collection.id, { albumPhotoPrice: finalPrice });
+    setAlbumPriceSaved(true);
+    setToastMessage('Preço por foto no álbum salvo!');
+    setShowToast(true);
+    setTimeout(() => setShowToast(false), 2500);
+    setTimeout(() => setAlbumPriceSaved(false), 2500);
+  };
 
   useEffect(() => {
     if (editorTab !== 'privacidade' || !collection?.id) return;
@@ -5885,7 +5915,45 @@ function EditorView({
             <div className="space-y-6">
               <div>
                 <h3 className="text-lg font-bold text-gray-900 mb-1 flex items-center gap-2"><BookOpen className="w-5 h-5 text-[#D05634]" /> Configuração de Álbum</h3>
-                <p className="text-sm text-gray-500">Visualize as seleções de fotos para álbuns e defina o preço por foto.</p>
+                <p className="text-sm text-gray-500">Ative os botões de álbum na galeria pública e defina o preço por foto.</p>
+              </div>
+
+              {/* Ativar botões de álbum na galeria pública */}
+              <div className="border border-gray-200 rounded-xl p-4 shadow-sm bg-white">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-10 h-10 rounded-full bg-[#FFF0EB] flex items-center justify-center text-[#D05634] shrink-0">
+                      <BookOpen className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="text-sm font-semibold text-gray-900">Ativar Botões de Álbum</div>
+                      <p className="text-xs text-gray-500 mt-0.5 max-w-[185px]">
+                        Exibe os ícones e botões de Fotolivro na galeria pública para o cliente criar um álbum.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextEnabled = !Boolean(collection?.albumEnabled);
+                      const updates: any = { albumEnabled: nextEnabled };
+                      if (nextEnabled && (collection?.albumPhotoPrice === undefined || collection?.albumPhotoPrice === null)) {
+                        updates.albumPhotoPrice = 20;
+                      }
+                      onUpdateCollection(collection.id, updates);
+                    }}
+                    className={`w-11 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection?.albumEnabled ? 'bg-[#D05634]' : 'bg-gray-200'}`}
+                    title={collection?.albumEnabled ? 'Desativar botões de álbum' : 'Ativar botões de álbum'}
+                  >
+                    <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection?.albumEnabled ? 'translate-x-5' : 'translate-x-0'}`}></div>
+                  </button>
+                </div>
+                <div className="mt-3 pl-[54px] flex items-center gap-2">
+                  <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${collection?.albumEnabled ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${collection?.albumEnabled ? 'bg-emerald-500' : 'bg-gray-400'}`} />
+                    {collection?.albumEnabled ? 'Álbum ativado na galeria' : 'Desativado na galeria'}
+                  </span>
+                </div>
               </div>
 
               {/* Preço do álbum */}
@@ -5894,19 +5962,35 @@ function EditorView({
                   <BookOpen className="w-4 h-4" />
                   Preço por Foto no Álbum (R$)
                 </label>
-                <div className="relative">
-                  <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-sm font-bold">R$</span>
-                  <input 
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={collection.albumPhotoPrice || 0}
-                    onChange={(e) => onUpdateCollection(collection.id, { albumPhotoPrice: Number(e.target.value) })}
-                    className="w-full border border-gray-200/80 rounded-xl pl-10 pr-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#D05634]/50 focus:border-[#D05634] font-medium"
-                    placeholder="0,00"
-                  />
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-sm font-bold">R$</span>
+                    <input 
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={albumPriceDraft}
+                      onChange={(e) => setAlbumPriceDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveAlbumPrice();
+                        }
+                      }}
+                      className="w-full border border-gray-200/80 rounded-xl pl-10 pr-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#D05634]/50 focus:border-[#D05634] font-medium"
+                      placeholder="20,00"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSaveAlbumPrice}
+                    className="px-4 py-2.5 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold uppercase tracking-wider transition-colors shadow-xs shrink-0 cursor-pointer flex items-center gap-1.5"
+                  >
+                    {albumPriceSaved ? <Check className="w-4 h-4" /> : null}
+                    <span>{albumPriceSaved ? 'Salvo' : 'Salvar'}</span>
+                  </button>
                 </div>
-                <p className="text-[10px] text-gray-400 mt-2 leading-normal">Valor cobrado por cada foto selecionada pelo cliente para o álbum impresso.</p>
+                <p className="text-[10px] text-gray-500 mt-2 leading-normal">Padrão de R$ 20,00 por foto. Altere o valor e clique em Salvar para atualizar na galeria.</p>
               </div>
 
               <div className="pt-2 border-t border-gray-100">
@@ -6219,10 +6303,10 @@ function EditorView({
                 )}
               </div>
               
-              {(collection.albumPhotoPrice || 0) > 0 && (
+              {((collection.albumPhotoPrice ?? 20) > 0) && (
                 <div className="mb-6 p-4 bg-[#FFF0EB] rounded-2xl flex items-center justify-between border border-[#D05634]/10">
                    <div className="text-xs font-bold uppercase tracking-widest text-[#D05634]">Valor Total</div>
-                   <div className="text-xl font-black text-[#D05634]">R$ {((selectedClientDetails.data.selection?.length || 0) * (collection.albumPhotoPrice || 0)).toFixed(2).replace('.', ',')}</div>
+                   <div className="text-xl font-black text-[#D05634]">R$ {((selectedClientDetails.data.selection?.length || 0) * (collection.albumPhotoPrice ?? 20)).toFixed(2).replace('.', ',')}</div>
                 </div>
               )}
               
@@ -6316,7 +6400,7 @@ const ImageWrap = React.memo(function ImageWrap({
   isPriority?: boolean;
 }) {
   const isSelected = photobookSelection?.includes(url);
-  const showIcon = photobookSelection !== undefined;
+  const showIcon = photobookSelection !== undefined && (Boolean(collection?.storeEnabled) || Boolean(collection?.albumEnabled));
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
 
@@ -6847,7 +6931,7 @@ function StoreCartModal({
   const clientKey = finalEmail.replace(/\./g, '_');
 
   const freePhotos = isAlbum ? 0 : (galleryCollection.freePhotos || 0);
-  const photoPrice = isAlbum ? (galleryCollection.albumPhotoPrice || 0) : (galleryCollection.photoPrice || 0);
+  const photoPrice = isAlbum ? (galleryCollection.albumPhotoPrice ?? 20) : (galleryCollection.photoPrice || 0);
   
   const clientData = galleryCollection.clientSelections?.[clientKey] || {};
   
@@ -9804,17 +9888,19 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
           {/* Cover Action Buttons */}
           <div className="absolute top-6 right-6 flex flex-wrap items-center gap-2.5 z-40">
             {/* Fotolivro */}
-            <button 
-              onClick={handleFotolivroClick}
-              className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider backdrop-blur-md border border-white/20 transition-all cursor-pointer relative ${
-                activeGalleryTab === 'album' 
-                  ? 'bg-white text-gray-950 shadow-lg' 
-                  : 'bg-black/35 hover:bg-black/50 text-white'
-              }`}
-            >
-              <BookOpen className="w-4 h-4" />
-              <span>Fotolivro {photobookSelection.length > 0 && `(${photobookSelection.length})`}</span>
-            </button>
+            {!collection.storeEnabled && Boolean(collection.albumEnabled) && (
+              <button 
+                onClick={handleFotolivroClick}
+                className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider backdrop-blur-md border border-white/20 transition-all cursor-pointer relative ${
+                  activeGalleryTab === 'album' 
+                    ? 'bg-white text-gray-950 shadow-lg' 
+                    : 'bg-black/35 hover:bg-black/50 text-white'
+                }`}
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>Fotolivro {photobookSelection.length > 0 && `(${photobookSelection.length})`}</span>
+              </button>
+            )}
 
             {/* Baixar todas as fotos */}
             {collection.allowDownload !== false && !collection.storeEnabled && (
@@ -9917,17 +10003,19 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
               {/* Center Action Buttons */}
               <div className="flex flex-wrap items-center justify-center gap-2.5 mt-6">
                 {/* Fotolivro */}
-                <button 
-                  onClick={handleFotolivroClick}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider border transition-all cursor-pointer ${
-                    activeGalleryTab === 'album' 
-                      ? 'bg-[#D05634] text-white border-[#D05634] shadow-md' 
-                      : 'bg-transparent border-gray-300 dark:border-neutral-700 hover:bg-gray-50'
-                  }`}
-                >
-                  <BookOpen className="w-4 h-4" />
-                  <span>Fotolivro {photobookSelection.length > 0 && `(${photobookSelection.length})`}</span>
-                </button>
+                {!collection.storeEnabled && Boolean(collection.albumEnabled) && (
+                  <button 
+                    onClick={handleFotolivroClick}
+                    className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider border transition-all cursor-pointer ${
+                      activeGalleryTab === 'album' 
+                        ? 'bg-[#D05634] text-white border-[#D05634] shadow-md' 
+                        : 'bg-transparent border-gray-300 dark:border-neutral-700 hover:bg-gray-50'
+                    }`}
+                  >
+                    <BookOpen className="w-4 h-4" />
+                    <span>Fotolivro {photobookSelection.length > 0 && `(${photobookSelection.length})`}</span>
+                  </button>
+                )}
 
                 {/* Baixar todas as fotos */}
                 {collection.allowDownload !== false && !collection.storeEnabled && (
@@ -10035,10 +10123,10 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
                 <div>
                   <h3 className="text-xl font-bold mb-1">Construção do seu Álbum</h3>
                   <p className="text-sm opacity-70">Você selecionou {photobookSelection.length} fotos para seu álbum impresso.</p>
-                  {collection.albumPhotoPrice > 0 && (
+                  {((collection.albumPhotoPrice ?? 20) > 0) && (
                     <div className="flex items-center gap-2 mt-2">
-                       <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded font-black uppercase tracking-widest">Preço por foto: R${collection.albumPhotoPrice.toFixed(2).replace('.', ',')}</span>
-                       <span className="text-sm font-bold">Total: R${(photobookSelection.length * collection.albumPhotoPrice).toFixed(2).replace('.', ',')}</span>
+                       <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded font-black uppercase tracking-widest">Preço por foto: R${(collection.albumPhotoPrice ?? 20).toFixed(2).replace('.', ',')}</span>
+                       <span className="text-sm font-bold">Total: R${(photobookSelection.length * (collection.albumPhotoPrice ?? 20)).toFixed(2).replace('.', ',')}</span>
                     </div>
                   )}
                 </div>
@@ -10106,7 +10194,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
                 </span>
               </button>
             )}
-            {!collection.storeEnabled && (
+            {!collection.storeEnabled && Boolean(collection.albumEnabled) && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -10283,7 +10371,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
         </div>
       )}
 
-      {photobookSelection.length > 0 && (
+      {photobookSelection.length > 0 && (Boolean(collection.storeEnabled) || Boolean(collection.albumEnabled)) && (
         <div className="fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-md border-t border-gray-200 p-4 flex justify-center z-40 shadow-[0_-10px_20px_-10px_rgba(0,0,0,0.1)]">
            <div className="max-w-7xl w-full px-4 flex flex-col md:flex-row justify-between items-center gap-4">
              <div className="flex items-center gap-3">
