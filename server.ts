@@ -8,6 +8,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import { Readable } from 'stream';
+import dns from 'dns/promises';
+import net from 'net';
 import JSZip from 'jszip';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
@@ -1604,6 +1606,106 @@ async function startServer() {
       console.error('[Drive Media Proxy] Error:', error?.message || error);
       if (!res.headersSent) {
         res.status(502).json({ error: 'Erro ao carregar mídia do Google Drive.' });
+      }
+    }
+  });
+
+  // Safe same-origin download proxy for external CDN/S3/R2 media URLs so browsers download directly instead of navigating
+  const isPrivateOrLoopbackIp = (ip: string): boolean => {
+    const clean = ip.replace(/^::ffff:/i, '').toLowerCase();
+    if (clean === '::1' || clean === '::' || clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80:')) {
+      return true;
+    }
+    const parts = clean.split('.').map((n) => parseInt(n, 10));
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+      return net.isIP(clean) !== 0;
+    }
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  };
+
+  app.get('/api/download-media', async (req, res) => {
+    try {
+      const rawUrl = String(req.query.url || '').trim();
+      const rawFilename = String(req.query.filename || '').trim();
+      if (!rawUrl) {
+        return res.status(400).json({ error: 'URL de mídia ausente.' });
+      }
+
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        return res.status(400).json({ error: 'URL inválida.' });
+      }
+
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return res.status(400).json({ error: 'Protocolo não permitido.' });
+      }
+
+      const hostname = parsed.hostname.toLowerCase();
+      if (
+        hostname === 'localhost' ||
+        hostname.endsWith('.local') ||
+        hostname.endsWith('.internal') ||
+        isPrivateOrLoopbackIp(hostname)
+      ) {
+        return res.status(403).json({ error: 'Host não permitido.' });
+      }
+
+      try {
+        const resolved = await dns.lookup(hostname, { all: true });
+        if (resolved.some((entry) => isPrivateOrLoopbackIp(entry.address))) {
+          return res.status(403).json({ error: 'Destino não permitido.' });
+        }
+      } catch {
+        return res.status(400).json({ error: 'Não foi possível resolver o host da mídia.' });
+      }
+
+      const upstream = await fetch(parsed.toString(), { redirect: 'follow' });
+      if (!upstream.ok || !upstream.body) {
+        return res.status(upstream.status === 404 ? 404 : 502).json({
+          error: 'Não foi possível baixar a mídia.',
+        });
+      }
+
+      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      if (contentType.toLowerCase().includes('text/html')) {
+        return res.status(400).json({ error: 'O link não aponta para um arquivo de mídia.' });
+      }
+
+      const fallbackName = path.basename(parsed.pathname || '') || 'arquivo';
+      const safeName = (rawFilename || fallbackName)
+        .replace(/[\r\n"\\\/]/g, '_')
+        .trim() || 'arquivo';
+
+      res.status(200);
+      res.setHeader('Content-Type', contentType);
+      const contentLength = upstream.headers.get('content-length');
+      if (contentLength) res.setHeader('Content-Length', contentLength);
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+
+      const nodeStream = Readable.fromWeb(upstream.body as any);
+      nodeStream.on('error', () => {
+        if (!res.headersSent) res.status(502).end();
+        else res.end();
+      });
+      req.on('close', () => {
+        try {
+          nodeStream.destroy();
+        } catch {}
+      });
+      nodeStream.pipe(res);
+    } catch (error: any) {
+      console.error('[Download Media Proxy] Error:', error?.message || error);
+      if (!res.headersSent) {
+        res.status(502).json({ error: 'Erro ao baixar arquivo de mídia.' });
       }
     }
   });

@@ -63,6 +63,7 @@ import {
   Twitter,
   Github,
   Users,
+  Loader2,
   HardDrive,
   Search,
   RotateCcw,
@@ -446,8 +447,8 @@ function Navbar({
       </div>
 
       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-        {/* Google Drive Status Button (solid green = connected, solid red = disconnected) */}
-        {user && (
+        {/* Google Drive Status Button (only visible on Coleções tab) */}
+        {user && activeTab === 'colecoes' && (
           <div className="relative z-[9996]" ref={driveMenuRef}>
             <button
               type="button"
@@ -6793,15 +6794,20 @@ function StoreCartModal({
         localStorage.setItem(localSyncKey, JSON.stringify(updatedLocal));
       }
 
-      images.forEach((url, i) => {
-        const a = document.createElement('a');
-        a.href = url;
-        const filename = url.split('/').pop()?.split('?')[0] || `foto-${i+1}.jpg`;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-      });
+      for (let i = 0; i < images.length; i++) {
+        const url = images[i];
+        const filename = getFilenameFromUrl(
+          url,
+          isVideoUrl(url, galleryCollection?.mediaMetadata) ? 'video' : 'foto',
+          i
+        );
+        await downloadMediaToDevice({
+          url,
+          fileName: filename,
+          metadata: galleryCollection?.mediaMetadata,
+          askDirectory: false,
+        });
+      }
 
       if (newIndices.length > 0 && finalEmail) {
         try {
@@ -6897,15 +6903,20 @@ function StoreCartModal({
         localStorage.setItem(localSyncKey, JSON.stringify(updatedLocal));
       }
 
-      images.forEach((url, i) => {
-        const a = document.createElement('a');
-        a.href = url;
-        const filename = url.split('/').pop()?.split('?')[0] || `foto-${i+1}.jpg`;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-      });
+      for (let i = 0; i < images.length; i++) {
+        const url = images[i];
+        const filename = getFilenameFromUrl(
+          url,
+          isVideoUrl(url, galleryCollection?.mediaMetadata) ? 'video' : 'foto',
+          i
+        );
+        await downloadMediaToDevice({
+          url,
+          fileName: filename,
+          metadata: galleryCollection?.mediaMetadata,
+          askDirectory: false,
+        });
+      }
 
       if (newIndices.length > 0 && finalEmail) {
         try {
@@ -8783,6 +8794,108 @@ async function resizeImage(url: string, targetSize: number | null): Promise<Blob
   });
 }
 
+async function fetchMediaBlobForDownload(url: string, fileName: string, metadata?: any[]): Promise<Blob> {
+  const metaItem = Array.isArray(metadata) ? metadata.find((m: any) => m?.url === url) : null;
+  const driveId = metaItem?.driveFileId || extractDriveFileIdFromUrl(url);
+  const proxyUrl = driveId
+    ? `/api/drive-media/${encodeURIComponent(driveId)}?download=1&filename=${encodeURIComponent(fileName)}`
+    : url.startsWith('/') || url.startsWith('blob:') || url.startsWith('data:')
+      ? url
+      : `/api/download-media?url=${encodeURIComponent(url)}&filename=${encodeURIComponent(fileName)}`;
+
+  try {
+    const res = await fetch(proxyUrl);
+    if (res.ok) {
+      return await res.blob();
+    }
+  } catch {
+    // Fallback to direct fetch below
+  }
+
+  const directRes = await fetch(url);
+  if (!directRes.ok) {
+    throw new Error('Não foi possível baixar o arquivo.');
+  }
+  return await directRes.blob();
+}
+
+async function downloadMediaToDevice({
+  url,
+  fileName,
+  metadata,
+  askDirectory = true,
+  onDownloadStart,
+}: {
+  url: string;
+  fileName: string;
+  metadata?: any[];
+  askDirectory?: boolean;
+  onDownloadStart?: () => void;
+}): Promise<{ status: 'saved-directory' | 'saved-file' | 'downloaded' | 'cancelled' }> {
+  let directoryHandle: any = null;
+  let saveFileHandle: any = null;
+
+  if (askDirectory && typeof window !== 'undefined') {
+    if ('showDirectoryPicker' in window) {
+      try {
+        directoryHandle = await (window as any).showDirectoryPicker({ mode: 'readwrite' });
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          return { status: 'cancelled' };
+        }
+        // In iframes or restricted contexts, fall back to Save File Picker or Blob download
+      }
+    }
+
+    if (!directoryHandle && 'showSaveFilePicker' in window) {
+      try {
+        saveFileHandle = await (window as any).showSaveFilePicker({ suggestedName: fileName });
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          return { status: 'cancelled' };
+        }
+      }
+    }
+  }
+
+  onDownloadStart?.();
+  const blob = await fetchMediaBlobForDownload(url, fileName, metadata);
+
+  if (directoryHandle) {
+    try {
+      const fileHandle = await directoryHandle.getFileHandle(fileName, { create: true });
+      const writable = await fileHandle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return { status: 'saved-directory' };
+    } catch (writeErr) {
+      console.warn('Falha ao gravar no diretório selecionado, iniciando download padrão:', writeErr);
+    }
+  }
+
+  if (saveFileHandle) {
+    try {
+      const writable = await saveFileHandle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return { status: 'saved-file' };
+    } catch (writeErr) {
+      console.warn('Falha ao gravar arquivo escolhido, iniciando download padrão:', writeErr);
+    }
+  }
+
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = blobUrl;
+  a.download = fileName;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+  return { status: 'downloaded' };
+}
+
 function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { collection: any, parentFolder?: any, onUpdateCollection?: (id: any, updates: any) => void }) {
   const [photobookSelection, setPhotobookSelection] = useState<string[]>([]);
   const [showPhotobook, setShowPhotobook] = useState(false);
@@ -8796,6 +8909,8 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
   const [errorInput, setErrorInput] = useState(false);
   const [clientError, setClientError] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [isDownloadingSingle, setIsDownloadingSingle] = useState(false);
+  const [singleDownloadNotice, setSingleDownloadNotice] = useState<string | null>(null);
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [isBlackout, setIsBlackout] = useState(false);
@@ -9828,11 +9943,14 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
                 </span>
               </button>
             )}
-            {!collection.storeEnabled && (
+            {!collection.storeEnabled && collection.allowDownload !== false && (
               <button 
-                 onClick={(e) => {
+                 type="button"
+                 disabled={isDownloadingSingle}
+                 onClick={async (e) => {
                    e.stopPropagation();
-                   
+                   if (isDownloadingSingle) return;
+
                    if (collection.downloadPinEnabled) {
                      const pin = prompt('Digite o PIN de download:');
                      if (pin !== collection.downloadPin) {
@@ -9841,19 +9959,53 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
                      }
                    }
 
-                   const a = document.createElement('a');
-                   a.href = collection.media[lightboxIndex];
-                   a.download = getFilenameFromUrl(
-                     collection.media[lightboxIndex],
-                     isVideoUrl(collection.media[lightboxIndex], collection.mediaMetadata) ? 'video' : 'foto',
-                     lightboxIndex
-                   );
-                   a.click();
+                   const currentUrl = collection.media[lightboxIndex];
+                   const itemIsVideo = isVideoUrl(currentUrl, collection.mediaMetadata);
+                   const metaItem = Array.isArray(collection.mediaMetadata)
+                     ? collection.mediaMetadata.find((m: any) => m?.url === currentUrl)
+                     : null;
+                   const fileName =
+                     metaItem?.name ||
+                     getFilenameFromUrl(currentUrl, itemIsVideo ? 'video' : 'foto', lightboxIndex);
+
+                   try {
+                     const result = await downloadMediaToDevice({
+                       url: currentUrl,
+                       fileName,
+                       metadata: collection.mediaMetadata,
+                       askDirectory: true,
+                       onDownloadStart: () => setIsDownloadingSingle(true),
+                     });
+
+                     if (result.status === 'saved-directory' || result.status === 'saved-file') {
+                       setSingleDownloadNotice('Salvo na pasta selecionada!');
+                       setTimeout(() => setSingleDownloadNotice(null), 3000);
+                     } else if (result.status === 'downloaded') {
+                       setSingleDownloadNotice('Download concluído!');
+                       setTimeout(() => setSingleDownloadNotice(null), 3000);
+                     }
+                   } catch (err) {
+                     console.error('Erro ao baixar mídia em tela cheia:', err);
+                     setSingleDownloadNotice('Erro ao baixar o arquivo.');
+                     setTimeout(() => setSingleDownloadNotice(null), 3000);
+                   } finally {
+                     setIsDownloadingSingle(false);
+                   }
                  }}
-                 className="p-3 bg-white/10 hover:bg-white/20 text-white rounded-full transition-colors backdrop-blur-md"
+                 className="p-3 bg-white/10 hover:bg-white/20 text-white rounded-full transition-colors backdrop-blur-md cursor-pointer disabled:opacity-60"
+                 title="Baixar foto"
               >
-                <Download className="w-6 h-6" />
+                {isDownloadingSingle ? (
+                  <Loader2 className="w-6 h-6 animate-spin" />
+                ) : (
+                  <Download className="w-6 h-6" />
+                )}
               </button>
+            )}
+            {singleDownloadNotice && (
+              <div className="px-3.5 py-2 rounded-full bg-black/80 border border-white/15 text-white text-xs font-medium backdrop-blur-md">
+                {singleDownloadNotice}
+              </div>
             )}
             <button 
               onClick={() => setLightboxIndex(null)}
