@@ -3151,7 +3151,7 @@ export function LinkBioBuilderView({
           {previewDevice === 'mobile' ? (
             <div className="w-full max-w-[404px] bg-zinc-900 rounded-[44px] p-3 shadow-2xl border border-zinc-800">
               <div className="w-28 h-5 bg-zinc-900 rounded-b-2xl mx-auto -mb-2 relative z-20" />
-              <div className="w-full h-[700px] rounded-[34px] overflow-y-auto overflow-x-hidden bg-white shadow-inner">
+              <div className="theme-preview-isolation w-full h-[700px] rounded-[34px] overflow-y-auto overflow-x-hidden bg-white shadow-inner">
                 <BioPageCanvas data={bio} isPreview />
               </div>
             </div>
@@ -3167,7 +3167,7 @@ export function LinkBioBuilderView({
                   {publicUrl}
                 </div>
               </div>
-              <div className="h-[680px] overflow-y-auto">
+              <div className="theme-preview-isolation h-[680px] overflow-y-auto">
                 <BioPageCanvas data={bio} isPreview />
               </div>
             </div>

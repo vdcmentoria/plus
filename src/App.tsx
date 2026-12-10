@@ -423,7 +423,7 @@ function Navbar({
         />
       </div>
 
-      <div className="flex space-x-1 sm:space-x-2 overflow-x-auto no-scrollbar py-0.5 mx-2">
+      <div className="flex space-x-2 sm:space-x-4 overflow-x-auto no-scrollbar py-0.5 mx-2">
         {visibleTabs.map(tab => (
           <a
             key={tab.id}
@@ -434,10 +434,10 @@ function Navbar({
                 setActiveTab(tab.id);
               }
             }}
-            className={`px-3 sm:px-5 py-1.5 sm:py-2 rounded-full text-xs sm:text-sm font-medium transition-colors shrink-0 whitespace-nowrap ${
+            className={`px-2 sm:px-3 py-1.5 sm:py-2 border-b-2 text-xs sm:text-sm font-medium transition-colors shrink-0 whitespace-nowrap ${
               activeTab === tab.id 
-                ? 'bg-[#FFF0EB] text-[#D05634] dark:bg-[#D05634]/20 dark:text-[#ff7854]' 
-                : 'text-gray-500 hover:text-gray-900 hover:bg-gray-50 dark:text-zinc-400 dark:hover:text-white dark:hover:bg-zinc-800'
+                ? 'border-[#D05634] text-[#D05634] dark:text-[#ff7854]' 
+                : 'border-transparent text-gray-500 hover:text-gray-900 dark:text-zinc-400 dark:hover:text-white'
             }`}
           >
             {tab.label}
@@ -1214,11 +1214,11 @@ function HomeView({ setActiveTab }: { setActiveTab: (t: string) => void }) {
   };
 
   return (
-    <div className="bg-[#FAFAFA] min-h-screen">
+    <div className="bg-[#FAFAFA] dark:bg-[#121212] min-h-screen">
       {/* 1. Hero Section */}
       <div className="max-w-7xl mx-auto px-8 py-20 flex flex-col lg:flex-row items-center justify-between gap-12">
         <div className="flex-1 max-w-xl">
-          <div className="inline-flex items-center gap-2 bg-[#FFF0EB] text-[#D05634] px-4 py-1.5 rounded-full text-sm font-medium mb-6">
+          <div className="inline-flex items-center gap-2 bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634] dark:text-[#ff8361] px-4 py-1.5 rounded-full text-sm font-medium mb-6">
             <div className="w-2 h-2 rounded-full bg-[#D05634]"></div>
             A plataforma definitiva para fotógrafos
           </div>
@@ -1301,14 +1301,14 @@ function HomeView({ setActiveTab }: { setActiveTab: (t: string) => void }) {
           </div>
           
           {/* Soft blob shadow behind the device */}
-          <div className="absolute top-10 right-10 w-full h-full bg-[#FFF0EB] rounded-full blur-[100px] -z-10 opacity-70"></div>
+          <div className="absolute top-10 right-10 w-full h-full bg-[#FFF0EB] dark:bg-[#D05634]/15 rounded-full blur-[100px] -z-10 opacity-70"></div>
         </div>
       </div>
 
       {/* 2. First Fold: Tudo o que você precisa */}
-      <div className="max-w-7xl mx-auto px-8 py-24 border-t border-gray-100">
+      <div className="max-w-7xl mx-auto px-8 py-24 border-t border-gray-100 dark:border-zinc-800">
         <div className="max-w-4xl mx-auto text-center mb-20">
-          <h2 className="text-3xl md:text-5xl font-extrabold text-[#111827] tracking-tight leading-tight">
+          <h2 className="text-3xl md:text-5xl font-extrabold text-[#111827] dark:text-white tracking-tight leading-tight">
             Tudo o que você precisa para<br />gerenciar seu negócio de fotografia
           </h2>
           <p className="text-gray-500 text-sm md:text-base max-w-2xl mx-auto mt-4 leading-relaxed">
@@ -1438,9 +1438,9 @@ function HomeView({ setActiveTab }: { setActiveTab: (t: string) => void }) {
       </div>
 
       {/* 4. Third Fold: Planos de Armazenamento */}
-      <div className="max-w-7xl mx-auto px-8 py-24 border-t border-gray-100">
+      <div className="max-w-7xl mx-auto px-8 py-24 border-t border-gray-100 dark:border-zinc-800">
         <div className="text-center mb-16">
-          <h2 className="text-3xl md:text-5xl font-extrabold text-[#111827] tracking-tight leading-none mb-4">
+          <h2 className="text-3xl md:text-5xl font-extrabold text-[#111827] dark:text-white tracking-tight leading-none mb-4">
             Planos de Armazenamento
           </h2>
           <p className="text-gray-500 text-sm md:text-base max-w-2xl mx-auto">
@@ -2931,7 +2931,7 @@ function CollectionsView({
             className={`flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full font-medium text-xs sm:text-sm border transition-all cursor-pointer ${
               isReorderMode
                 ? 'bg-[#D05634] text-white border-[#D05634] shadow-sm'
-                : 'border-gray-200 text-gray-700 hover:bg-gray-50 bg-white'
+                : 'border-gray-200 dark:border-zinc-700 text-gray-700 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-800 bg-white dark:bg-zinc-900'
             }`}
             title={
               isReorderMode
@@ -2945,7 +2945,7 @@ function CollectionsView({
           
           <button 
             onClick={() => setIsFolderModalOpen(true)}
-            className="flex-1 sm:flex-none flex items-center justify-center gap-2 border border-gray-200 text-gray-700 px-4 sm:px-5 py-2 rounded-full font-medium hover:bg-gray-50 text-xs sm:text-sm"
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2 border border-gray-200 dark:border-zinc-700 text-gray-700 dark:text-zinc-200 bg-white dark:bg-zinc-900 px-4 sm:px-5 py-2 rounded-full font-medium hover:bg-gray-50 dark:hover:bg-zinc-800 text-xs sm:text-sm"
           >
             <FolderPlus className="w-4 h-4" />
             Pasta
@@ -4499,7 +4499,7 @@ function EditorView({
   };
 
   return (
-    <div className="flex flex-col min-h-[calc(100vh-73px)] border-t border-gray-200 relative">
+    <div className="flex flex-col min-h-[calc(100vh-73px)] border-t border-gray-200 dark:border-zinc-800 bg-[#FAFAFA] dark:bg-[#121212] relative">
       {/* Toast Notification */}
       {showToast && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[1100] bg-white border border-gray-200 shadow-lg rounded-xl px-4 py-3 flex items-center gap-3 animate-in fade-in slide-in-from-top-4 duration-300">
@@ -4745,7 +4745,7 @@ function EditorView({
 
         {/* Main Editor Area */}
         {editorTab === 'midia' ? (
-          <div className="flex-1 bg-[#fcfcfc] flex flex-col p-8 min-w-0 overflow-y-auto">
+          <div className="flex-1 bg-[#fcfcfc] dark:bg-[#121212] flex flex-col p-8 min-w-0 overflow-y-auto">
             {isDriveGallery && (
               <div className="mb-6 rounded-2xl border border-emerald-200/80 bg-white p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
@@ -6232,7 +6232,8 @@ const ImageWrap = React.memo(function ImageWrap({
       ) : isAntiPrint && signedToken ? (
         <SecureCanvasViewer
           imageIndex={imageIndex}
-          url={url}
+          url={resolvedSrc}
+          fallbackUrl={url}
           clientEmail={clientEmail || 'anon@anon.com'}
           clientName={clientName}
           sessionId={sessionId}
@@ -6243,7 +6244,19 @@ const ImageWrap = React.memo(function ImageWrap({
           collectionId={collection?.id}
           isPurchased={isPurchased}
           imageRounding={roundingClass}
-          aspectRatioClass={imgClassName?.includes('aspect-square') ? 'aspect-square' : imgClassName?.includes('aspect-[4/3]') ? 'aspect-[4/3]' : imgClassName?.includes('aspect-[3/4]') ? 'aspect-[3/4]' : 'aspect-auto'}
+          fillMode={aspectRatio || !imgClassName?.includes('h-auto') ? 'cover' : 'auto'}
+          aspectRatioClass={
+            aspectRatio || imgClassName?.includes('h-full')
+              ? 'w-full h-full'
+              : imgClassName?.includes('aspect-square')
+                ? 'aspect-square w-full'
+                : imgClassName?.includes('aspect-[4/3]')
+                  ? 'aspect-[4/3] w-full'
+                  : imgClassName?.includes('aspect-[3/4]')
+                    ? 'aspect-[3/4] w-full'
+                    : 'aspect-auto w-full'
+          }
+          onLoadSuccess={() => setIsLoaded(true)}
         />
       ) : (
         <img
@@ -8926,65 +8939,114 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
     } catch (_) {}
   }, [collection.id]);
 
-  // Sync selections with Server for client (works for both store and regular select)
+  const hydratedSelectionKeyRef = useRef<string | null>(null);
+  const skipNextSelectionSyncRef = useRef<boolean>(false);
+
+  // Sync selections with Server & localStorage for client (works for both store and regular select)
   useEffect(() => {
-    if (isClientAuthenticated && clientEmail) {
-      const selections = photobookSelection.map(url => collection.media.indexOf(url)).filter(i => i !== -1);
-      
-      const updateSelection = async () => {
-        try {
-          const sanitizedKey = clientEmail.trim().replace(/\./g, '_');
-          const cachedName = localStorage.getItem(`client_name_${collection.id}`) || '';
-          
-          // Verify if selections actually changed compared to currently stored selections to avoid update loops
-          const storedData = collection.clientSelections?.[sanitizedKey];
-          const storedSelections = storedData?.selection || [];
-          const isSame = storedSelections.length === selections.length && 
-                         storedSelections.every((val: number, idx: number) => val === selections[idx]);
-          
-          if (isSame) {
-            return; // Skip if no change in selections
-          }
+    if (!isClientAuthenticated || !clientEmail) return;
+    const sanitizedKey = clientEmail.trim().replace(/\./g, '_');
+    const sessionKey = `${collection.id}_${sanitizedKey}`;
 
-          const newSelections = {
-            ...(collection.clientSelections || {}),
-            [sanitizedKey]: {
-              ...(collection.clientSelections?.[sanitizedKey] || {}),
-              selection: selections,
-              updatedAt: new Date().toISOString(),
-              email: clientEmail,
-              ...(cachedName ? { name: cachedName } : {})
-            }
-          };
-
-          if (onUpdateCollection) {
-            onUpdateCollection(collection.id, { clientSelections: newSelections });
-          }
-        } catch (err: any) {
-          console.error("Error updating local client selection:", err);
-        }
-      };
-
-      // Debounce the update
-      const timer = setTimeout(updateSelection, 3000);
-      return () => clearTimeout(timer);
+    // Wait until initial saved selection has been hydrated before writing back
+    if (hydratedSelectionKeyRef.current !== sessionKey) return;
+    if (skipNextSelectionSyncRef.current) {
+      skipNextSelectionSyncRef.current = false;
+      return;
     }
-  }, [photobookSelection, isClientAuthenticated, clientEmail, collection.id, collection.media, onUpdateCollection]);
 
-  // Load initial selections if any
-  useEffect(() => {
-    if (isClientAuthenticated && clientEmail && collection.clientSelections) {
-      const key = clientEmail.replace(/\./g, '_');
-      const data = collection.clientSelections[key];
-      if (data && data.selection) {
-        const urls = data.selection.map((idx: number) => collection.media[idx]).filter(Boolean);
-        // Only update state if URLs list is different to avoid state-trigger loop
-        if (JSON.stringify(urls) !== JSON.stringify(photobookSelection)) {
-          setPhotobookSelection(urls);
+    const mediaArr = Array.isArray(collection.media) ? collection.media : [];
+    const selections = Array.from(
+      new Set(photobookSelection.map((url) => mediaArr.indexOf(url)).filter((i) => i !== -1))
+    );
+
+    // Persist locally immediately so refreshes never lose selections
+    try {
+      localStorage.setItem(
+        `client_selection_${collection.id}_${sanitizedKey}`,
+        JSON.stringify(selections)
+      );
+    } catch {}
+
+    const updateSelection = async () => {
+      try {
+        const cachedName = localStorage.getItem(`client_name_${collection.id}`) || '';
+        const storedData = collection.clientSelections?.[sanitizedKey];
+        const storedSelections = Array.isArray(storedData?.selection) ? storedData.selection : [];
+        const isSame =
+          storedSelections.length === selections.length &&
+          storedSelections.every((val: number, idx: number) => val === selections[idx]);
+
+        if (isSame) return;
+
+        const newSelections = {
+          ...(collection.clientSelections || {}),
+          [sanitizedKey]: {
+            ...(collection.clientSelections?.[sanitizedKey] || {}),
+            selection: selections,
+            updatedAt: new Date().toISOString(),
+            email: clientEmail,
+            ...(cachedName ? { name: cachedName } : {})
+          }
+        };
+
+        if (onUpdateCollection) {
+          onUpdateCollection(collection.id, { clientSelections: newSelections });
         }
+      } catch (err: any) {
+        console.error("Error updating local client selection:", err);
+      }
+    };
+
+    const timer = setTimeout(updateSelection, 500);
+    return () => clearTimeout(timer);
+  }, [photobookSelection, isClientAuthenticated, clientEmail, collection.id, collection.media, collection.clientSelections, onUpdateCollection]);
+
+  // Hydrate saved selections ONCE per authenticated client + collection (never overwrite active picks)
+  useEffect(() => {
+    if (!isClientAuthenticated || !clientEmail) {
+      hydratedSelectionKeyRef.current = null;
+      return;
+    }
+    const key = clientEmail.trim().replace(/\./g, '_');
+    const sessionKey = `${collection.id}_${key}`;
+    if (hydratedSelectionKeyRef.current === sessionKey) {
+      return;
+    }
+
+    const mediaArr = Array.isArray(collection.media) ? collection.media : [];
+    if (mediaArr.length === 0) return;
+
+    hydratedSelectionKeyRef.current = sessionKey;
+    const serverSelection = collection.clientSelections?.[key]?.selection;
+    let localSelection: number[] | null = null;
+    try {
+      const rawLocal = localStorage.getItem(`client_selection_${collection.id}_${key}`);
+      if (rawLocal) {
+        const parsed = JSON.parse(rawLocal);
+        if (Array.isArray(parsed)) localSelection = parsed;
+      }
+    } catch {}
+
+    const initialIndices =
+      Array.isArray(localSelection) && localSelection.length >= (Array.isArray(serverSelection) ? serverSelection.length : 0)
+        ? localSelection
+        : Array.isArray(serverSelection)
+          ? serverSelection
+          : [];
+
+    if (initialIndices.length > 0) {
+      const urls = Array.from(
+        new Set(initialIndices.map((idx: number) => mediaArr[idx]).filter(Boolean))
+      );
+      if (urls.length > 0) {
+        skipNextSelectionSyncRef.current = true;
+        setPhotobookSelection((prev) =>
+          prev.length > 0 ? Array.from(new Set([...urls, ...prev])) : urls
+        );
       }
     }
-  }, [isClientAuthenticated, clientEmail, collection.clientSelections, collection.media, photobookSelection]);
+  }, [isClientAuthenticated, clientEmail, collection.id, collection.clientSelections, collection.media]);
 
   const startBatchDownload = async () => {
     if (!collection.media || collection.media.length === 0) return;
@@ -9832,7 +9894,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
                 className="max-w-full max-h-[85vh] w-auto rounded-lg shadow-2xl bg-black outline-none"
               />
             ) : collection?.antiPrintEnabled ? (
-              <div onClick={(e) => e.stopPropagation()} className="w-full max-w-4xl max-h-[85vh] p-2">
+              <div onClick={(e) => e.stopPropagation()} className="w-full max-w-5xl h-[82vh] flex items-center justify-center p-2">
                 <SecureCanvasViewer
                   imageIndex={lightboxIndex}
                   url={collection.media[lightboxIndex]}
@@ -9845,7 +9907,8 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
                   antiPrintEnabled={true}
                   collectionId={collection.id}
                   isPurchased={downloadedIndices.includes(lightboxIndex)}
-                  aspectRatioClass="aspect-video sm:aspect-auto w-full h-[75vh]"
+                  fillMode="contain"
+                  aspectRatioClass="w-full h-full"
                 />
               </div>
             ) : (
@@ -9937,7 +10000,8 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
           themeVars={themeVars}
           clientEmail={clientEmail}
           isAlbum={cartIsAlbum || activeGalleryTab === 'album'}
-          onClose={() => setShowCart(false)} 
+          onClose={() => setShowCart(false)}
+          onUpdateCollection={onUpdateCollection}
         />
       )}
 
@@ -12065,17 +12129,6 @@ export default function App() {
     return 'light';
   });
 
-  useEffect(() => {
-    try {
-      if (globalTheme === 'dark') {
-        document.documentElement.classList.add('dark');
-      } else {
-        document.documentElement.classList.remove('dark');
-      }
-      localStorage.setItem('frameplus_theme', globalTheme);
-    } catch {}
-  }, [globalTheme]);
-
   const toggleGlobalTheme = () => {
     setGlobalTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
   };
@@ -12338,6 +12391,19 @@ export default function App() {
     currentHost.endsWith('.pages.dev');
   const isCustomDomainHost = !isPlatformHost && !gallerySlug && !bioSlug && (!pathSegment || !reservedPaths.includes(pathSegment.toLowerCase()));
   const isPublicView = !forceMainApp && (!!gallerySlug || !!bioSlug || !!siteSlug || isCustomDomainHost);
+
+  useEffect(() => {
+    try {
+      if (!isPublicView && globalTheme === 'dark') {
+        document.documentElement.classList.add('dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+      }
+      if (!isPublicView) {
+        localStorage.setItem('frameplus_theme', globalTheme);
+      }
+    } catch {}
+  }, [globalTheme, isPublicView]);
 
   // Sync internal app tabs & gallery editor with clean URL paths (/inicio, /planos, /galerias, /galerias/:id, /site, /link)
   useEffect(() => {
@@ -13534,7 +13600,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] font-sans selection:bg-[#FFF0EB] selection:text-[#D05634]">
+    <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#121212] dark:text-zinc-100 font-sans selection:bg-[#FFF0EB] selection:text-[#D05634]">
       {quotaExceeded && (
         <div className="bg-red-600 py-3 px-4 flex items-center justify-center gap-3 text-white text-xs font-black uppercase tracking-widest animate-pulse sticky top-0 z-[9999] shadow-lg">
           <AlertTriangle className="w-5 h-5" />

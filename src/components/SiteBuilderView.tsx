@@ -10481,7 +10481,7 @@ export function SiteBuilderView({
             }`}
           >
             {/* LIVE SITE VIEWPORT - FULL CANVAS */}
-            <div data-scrolly-viewport="true" className="flex-1 overflow-y-auto scrollbar-thin h-full">
+            <div data-scrolly-viewport="true" className="theme-preview-isolation flex-1 overflow-y-auto scrollbar-thin h-full">
               <PublicWebsiteView 
                 site={siteData} 
                 collections={collections}

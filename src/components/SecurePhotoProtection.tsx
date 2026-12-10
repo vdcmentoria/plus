@@ -243,6 +243,7 @@ export function useSecurityEnforcer({
 export interface SecureCanvasViewerProps {
   imageIndex: number;
   url: string;
+  fallbackUrl?: string;
   clientEmail: string;
   clientName: string;
   sessionId: string;
@@ -254,13 +255,16 @@ export interface SecureCanvasViewerProps {
   isPurchased: boolean;
   imageRounding?: string;
   aspectRatioClass?: string;
+  fillMode?: 'cover' | 'auto' | 'contain';
   onDirectClick?: () => void;
   onAuditLogged?: () => void;
+  onLoadSuccess?: () => void;
 }
 
 export function SecureCanvasViewer({
   imageIndex,
   url,
+  fallbackUrl,
   clientEmail,
   clientName,
   sessionId,
@@ -271,9 +275,11 @@ export function SecureCanvasViewer({
   collectionId,
   isPurchased,
   imageRounding = 'rounded-none',
-  aspectRatioClass = 'aspect-[3/4]',
+  aspectRatioClass = 'aspect-auto w-full',
+  fillMode = 'cover',
   onDirectClick,
-  onAuditLogged
+  onAuditLogged,
+  onLoadSuccess
 }: SecureCanvasViewerProps) {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -281,9 +287,13 @@ export function SecureCanvasViewer({
   
   const [loadState, setLoadState] = useState<'idle' | 'loading' | 'success' | 'error' | 'expired'>('idle');
   const [useFallbackElement, setUseFallbackElement] = useState(false);
+  const [activeSrc, setActiveSrc] = useState<string>(url);
   const [canvasZoom, setCanvasZoom] = useState(1);
   const [tabIsBlurred, setTabIsBlurred] = useState(false);
+  const [naturalAspect, setNaturalAspect] = useState<number | null>(null);
   const triggerLogOnce = useRef(false);
+  const onLoadSuccessRef = useRef(onLoadSuccess);
+  onLoadSuccessRef.current = onLoadSuccess;
 
   // Parse limited low resolution source dynamically
   const getLowResUrl = (rawUrl: string) => {
@@ -292,15 +302,19 @@ export function SecureCanvasViewer({
     // Unsplash supports dynamic width
     if (rawUrl.includes('unsplash.com')) {
       let cleaned = rawUrl;
-      // strip standard and add max-width limit parameters (800w, 65q)
-      cleaned = cleaned.replace(/w=\d+/g, 'w=850').replace(/q=\d+/g, 'q=60');
+      cleaned = cleaned.replace(/w=\d+/g, 'w=950').replace(/q=\d+/g, 'q=65');
       if (!cleaned.includes('w=')) {
-        cleaned += '&w=850&q=60';
+        cleaned += '&w=950&q=65';
       }
       return cleaned;
     }
     return rawUrl;
   };
+
+  useEffect(() => {
+    setActiveSrc(url);
+    setUseFallbackElement(false);
+  }, [url]);
 
   // Blur layout during local tab focus changes
   useEffect(() => {
@@ -331,6 +345,7 @@ export function SecureCanvasViewer({
       return;
     }
 
+    let cancelled = false;
     setLoadState('loading');
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -339,99 +354,114 @@ export function SecureCanvasViewer({
     if (!ctx) {
       setLoadState('error');
       setUseFallbackElement(true);
+      onLoadSuccessRef.current?.();
       return;
     }
 
-    const img = new Image();
-    // Do not set crossOrigin="anonymous" to avoid CORS failures across external image servers
-    img.src = getLowResUrl(url);
+    const loadImageSource = (srcToLoad: string, allowRetryFallback: boolean) => {
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      img.src = getLowResUrl(srcToLoad);
 
-    img.onload = () => {
-      setLoadState('success');
-      
-      // Determine canvas sizes fitting responsive design
-      const containerWidth = containerRef.current?.getBoundingClientRect().width || 400;
-      const containerHeight = containerRef.current?.getBoundingClientRect().height || 500;
-      
-      const imgWidth = img.naturalWidth;
-      const imgHeight = img.naturalHeight;
-      
-      // Calculate responsive best fit
-      const fitFactor = Math.min(containerWidth / imgWidth, containerHeight / imgHeight, 1);
-      const drawWidth = imgWidth * fitFactor;
-      const drawHeight = imgHeight * fitFactor;
+      img.onload = () => {
+        if (cancelled) return;
+        const imgWidth = img.naturalWidth || 1;
+        const imgHeight = img.naturalHeight || 1;
+        setNaturalAspect(imgWidth / imgHeight);
+        setLoadState('success');
+        onLoadSuccessRef.current?.();
 
-      // Adjust pixel density elements
-      canvas.width = drawWidth * 1.5;
-      canvas.height = drawHeight * 1.5;
-      
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.scale(1.5, 1.5);
+        const containerWidth = containerRef.current?.getBoundingClientRect().width || 600;
+        const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1.5, 2) : 1.5;
+        const targetW = Math.min(imgWidth, Math.max(Math.round(containerWidth * dpr), 900));
+        const targetH = Math.max(1, Math.round((imgHeight / imgWidth) * targetW));
 
-      // Draw Base Low-Res Image
-      ctx.drawImage(img, 0, 0, drawWidth, drawHeight);
+        canvas.width = targetW;
+        canvas.height = targetH;
 
-      // Render SECURITY WATERMARK (Removed by user request to keep image normal)
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.clearRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
 
-      // Trigger Audit Log view precisely ONCE per mount to avoid firing on minor state updates
-      if (!triggerLogOnce.current && collectionId) {
-        addAuditLog(collectionId, {
-          clientEmail,
-          clientName,
-          sessionId,
-          action: 'view_image',
-          imageIndex,
-          severity: 'info',
-          details: `Foto #${imageIndex + 1} renderizada com sucesso em Canvas seguro.`
-        });
-        triggerLogOnce.current = true;
-        onAuditLogged?.();
-      }
+        if (!triggerLogOnce.current && collectionId) {
+          addAuditLog(collectionId, {
+            clientEmail,
+            clientName,
+            sessionId,
+            action: 'view_image',
+            imageIndex,
+            severity: 'info',
+            details: `Foto #${imageIndex + 1} renderizada com sucesso em Canvas seguro.`
+          });
+          triggerLogOnce.current = true;
+          onAuditLogged?.();
+        }
+      };
+
+      img.onerror = () => {
+        if (cancelled) return;
+        if (allowRetryFallback && fallbackUrl && fallbackUrl !== srcToLoad) {
+          setActiveSrc(fallbackUrl);
+          loadImageSource(fallbackUrl, false);
+          return;
+        }
+        console.warn("CORS/Fetch error on canvas block. Proceeding with hybrid layout overlay.");
+        setLoadState('success');
+        setUseFallbackElement(true);
+        onLoadSuccessRef.current?.();
+
+        if (!triggerLogOnce.current && collectionId) {
+          addAuditLog(collectionId, {
+            clientEmail,
+            clientName,
+            sessionId,
+            action: 'view_image',
+            imageIndex,
+            severity: 'info',
+            details: `Foto #${imageIndex + 1} renderizada com sucesso em elemento hídrico pós-CORS.`
+          });
+          triggerLogOnce.current = true;
+        }
+      };
     };
 
-    img.onerror = () => {
-      console.warn("CORS/Fetch error on canvas block. Proceeding with hybrid layout overlay.");
-      setLoadState('success');
-      setUseFallbackElement(true); // Falls back to standard image block with pointer disables + watermarked canvas background
+    loadImageSource(url, true);
 
-      if (!triggerLogOnce.current && collectionId) {
-        addAuditLog(collectionId, {
-          clientEmail,
-          clientName,
-          sessionId,
-          action: 'view_image',
-          imageIndex,
-          severity: 'info',
-          details: `Foto #${imageIndex + 1} renderizada com sucesso em elemento hídrico pós-CORS.`
-        });
-        triggerLogOnce.current = true;
-      }
+    return () => {
+      cancelled = true;
     };
+  }, [imageIndex, url, fallbackUrl, clientEmail, clientName, sessionId, sessionSecret, expires, signature, isPurchased, antiPrintEnabled, collectionId]);
 
-  }, [imageIndex, url, clientEmail, clientName, sessionId, sessionSecret, expires, signature, isPurchased, antiPrintEnabled, collectionId]);
-
-  // Handle minor zooms for stellar interactive UX (double-click zoom)
   const handleDoubleTap = () => {
     setCanvasZoom(prev => prev === 1 ? 1.4 : 1);
   };
+
+  const isNaturalAuto = fillMode === 'auto' || (aspectRatioClass.includes('aspect-auto') && !aspectRatioClass.includes('h-full'));
+  const canvasMediaClass =
+    fillMode === 'contain'
+      ? 'max-w-full max-h-full w-auto h-auto object-contain cursor-zoom-in transition-transform duration-300 block'
+      : isNaturalAuto
+        ? 'w-full h-auto block cursor-zoom-in transition-transform duration-300'
+        : 'w-full h-full object-cover block cursor-zoom-in transition-transform duration-300';
 
   return (
     <div 
       ref={containerRef}
       onDoubleClick={handleDoubleTap}
       onClick={onDirectClick}
-      className={`relative select-none overflow-hidden ${aspectRatioClass} ${imageRounding} bg-neutral-900 border border-neutral-800 flex items-center justify-center transition-all ${tabIsBlurred ? 'blur-[18px]' : ''}`}
+      className={`relative select-none overflow-hidden ${aspectRatioClass} ${imageRounding} ${
+        fillMode === 'contain' ? 'flex items-center justify-center' : 'block w-full'
+      } transition-all ${tabIsBlurred ? 'blur-[18px]' : ''}`}
       style={{
-        touchAction: 'none',
+        touchAction: fillMode === 'contain' ? 'none' : 'pan-y',
         WebkitUserSelect: 'none',
-        userSelect: 'none'
+        userSelect: 'none',
+        ...(isNaturalAuto && naturalAspect ? { aspectRatio: `${naturalAspect}` } : {})
       }}
     >
-
-
       {loadState === 'expired' && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-neutral-950 p-6 text-center text-white z-10">
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-neutral-950/90 p-6 text-center text-white z-10">
           <Lock className="w-8 h-8 text-amber-500 mb-3" />
           <h4 className="text-sm font-black uppercase tracking-wider text-amber-500">Acesso Expirado</h4>
           <p className="text-[11px] text-gray-400 mt-1 max-w-[185px]">Sua sessão para esta foto expirou por segurança. Recarregue a página.</p>
@@ -439,7 +469,7 @@ export function SecureCanvasViewer({
       )}
 
       {loadState === 'error' && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-neutral-900 p-6 text-center text-white z-10">
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-neutral-900/80 p-6 text-center text-white z-10">
           <ShieldAlert className="w-8 h-8 text-red-500 mb-3" />
           <h4 className="text-sm font-black uppercase tracking-wider text-red-500">Erro de Transmissão</h4>
           <p className="text-[11px] text-gray-400 mt-1">Carregue novamente.</p>
@@ -450,32 +480,28 @@ export function SecureCanvasViewer({
       {!useFallbackElement ? (
         <canvas 
           ref={canvasRef}
-          className="max-w-full max-h-full object-contain cursor-zoom-in transition-transform duration-300"
+          className={canvasMediaClass}
           style={{ 
             pointerEvents: 'none',
-            transform: `scale(${canvasZoom})` 
+            transform: canvasZoom !== 1 ? `scale(${canvasZoom})` : undefined
           }}
         />
       ) : (
         /* Dynamic Hybrid Fallback for general non-CORS images */
-        <div className="relative w-full h-full flex items-center justify-center">
-          <img 
-            src={getLowResUrl(url)} 
-            className="w-full h-full object-cover select-none pointer-events-none"
-            alt="Protected preview"
-            draggable={false}
-            referrerPolicy="no-referrer"
-            style={{ 
-              userSelect: 'none', 
-              WebkitUserSelect: 'none',
-              transform: `scale(${canvasZoom})`
-            }}
-          />
-          {/* Strict structural watermarks overlay burned dynamically (Removed) */}
-        </div>
+        <img 
+          src={getLowResUrl(activeSrc)} 
+          className={`${canvasMediaClass} select-none pointer-events-none`}
+          alt="Protected preview"
+          draggable={false}
+          referrerPolicy="no-referrer"
+          onLoad={() => onLoadSuccessRef.current?.()}
+          style={{ 
+            userSelect: 'none', 
+            WebkitUserSelect: 'none',
+            transform: canvasZoom !== 1 ? `scale(${canvasZoom})` : undefined
+          }}
+        />
       )}
-
-      {/* Small UI visual key stating it is canvas protected (Removed) */}
 
       {tabIsBlurred && (
         <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/75 backdrop-blur-md text-center p-4">

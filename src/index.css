@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @keyframes kenburns {
   0% { transform: scale(1); }
@@ -10,64 +11,95 @@
   animation: kenburns 22s ease-in-out infinite;
 }
 
+html.dark,
 .dark {
   background-color: #121212 !important;
   color: #e5e5e5 !important;
+  color-scheme: dark;
 }
 
-.dark .bg-white {
-  background-color: #1e1e1e !important;
+.dark .bg-white:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .bg-white\/95:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .bg-white\/90:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .bg-white\/80:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .bg-white\/75:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *) {
+  background-color: #18181b !important;
 }
 
-.dark .bg-[#fafafa],
-.dark .bg-\[\#fcfcfc\],
-.dark .bg-gray-50,
-.dark .bg-gray-100,
-.dark .bg-[#F8FAFC] {
+.dark .bg-\[\#fafafa\]:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .bg-\[\#FAFAFA\]:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .bg-\[\#fcfcfc\]:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .bg-\[\#FCFCFC\]:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .bg-\[\#F8FAFC\]:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .bg-\[\#F7F7F8\]:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .bg-\[\#F5F5F5\]:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *) {
   background-color: #121212 !important;
+}
+
+.dark .bg-gray-50:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .bg-gray-50\/50:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .bg-gray-50\/80:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .bg-gray-100:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *) {
+  background-color: #27272a !important;
+}
+
+.dark .bg-\[\#FFF0EB\]:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *) {
+  background-color: rgba(208, 86, 52, 0.16) !important;
+}
+
+.dark .bg-\[\#FFF8F5\]:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *) {
+  background-color: rgba(208, 86, 52, 0.12) !important;
+}
+
+.dark .bg-\[\#EFF6FF\]:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *) {
+  background-color: rgba(59, 130, 246, 0.15) !important;
+}
+
+.dark .bg-\[\#F0FDF4\]:not([class*="dark:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *) {
+  background-color: rgba(34, 197, 94, 0.15) !important;
 }
 
 /* Force border colors */
-.dark .border-gray-200,
-.dark .border-gray-100,
-.dark .border-gray-300,
-.dark .divide-gray-200 > * {
-  border-color: #333333 !important;
+.dark .border-gray-200:not([class*="dark:border-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .border-gray-100:not([class*="dark:border-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .border-gray-300:not([class*="dark:border-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .border-gray-200\/70:not([class*="dark:border-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .border-gray-200\/80:not([class*="dark:border-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .divide-gray-200:not([class*="dark:divide-"]):not(.theme-preview-isolation) > *,
+.dark .divide-gray-100:not([class*="dark:divide-"]):not(.theme-preview-isolation) > * {
+  border-color: #27272a !important;
 }
 
 /* Text colors */
-.dark .text-gray-900,
-.dark .text-gray-800,
-.dark .text-gray-700 {
-  color: #f3f4f6 !important;
+.dark .text-gray-900:not([class*="dark:text-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .text-gray-800:not([class*="dark:text-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .text-gray-700:not([class*="dark:text-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .text-\[\#111827\]:not([class*="dark:text-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *) {
+  color: #f4f4f5 !important;
 }
 
-.dark .text-gray-600,
-.dark .text-gray-500,
-.dark .text-gray-400 {
-  color: #9ca3af !important;
+.dark .text-gray-600:not([class*="dark:text-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .text-gray-500:not([class*="dark:text-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .text-gray-400:not([class*="dark:text-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *) {
+  color: #a1a1aa !important;
 }
 
 /* Hover effects */
-.dark .hover\:bg-gray-50:hover {
-  background-color: #2a2a2a !important;
+.dark .hover\:bg-gray-50:hover:not([class*="dark:hover:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .hover\:bg-gray-100:hover:not([class*="dark:hover:bg-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *) {
+  background-color: #27272a !important;
 }
 
-.dark .hover\:text-gray-900:hover {
+.dark .hover\:text-gray-900:hover:not([class*="dark:hover:text-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .hover\:text-black:hover:not([class*="dark:hover:text-"]):not(.theme-preview-isolation):not(.theme-preview-isolation *) {
   color: #ffffff !important;
 }
 
-/* Nav specific */
-.dark nav.bg-white {
-  background-color: #121212 !important;
-  border-color: #333 !important;
-}
-
 /* Shadows */
-.dark .shadow-sm,
-.dark .shadow-md,
-.dark .shadow-lg {
-  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.5) !important;
+.dark .shadow-sm:not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .shadow-md:not(.theme-preview-isolation):not(.theme-preview-isolation *),
+.dark .shadow-lg:not(.theme-preview-isolation):not(.theme-preview-isolation *) {
+  box-shadow: 0 4px 12px -2px rgba(0, 0, 0, 0.55) !important;
 }
 
 /* Elegant Slim Modern Scrollbar */
