@@ -64,7 +64,8 @@ import {
   Film,
   Layers,
   Database,
-  Calendar
+  Calendar,
+  BookOpen
 } from 'lucide-react';
 import { PublicWebsiteView, SiteData, BlogPost, SavedLayoutTheme, SavedSectionLayout } from './PublicWebsiteView';
 import {
@@ -2080,178 +2081,380 @@ export function SiteBuilderView({
           <nav className="flex-1 overflow-y-auto p-3.5 space-y-5 scrollbar-thin">
             
             {/* GROUP 1: ESTRUTURA & DOBRAS DO SITE (UNIFICADO NO MENU ESQUERDO) */}
-            <div className="space-y-1.5">
-              {!isSidebarCollapsed && (
-                <div className="flex items-center justify-between px-2 pt-1 mb-1">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-black dark:text-white truncate">
-                    ABAS & MENUS ({activeSections.length})
-                  </span>
-                </div>
-              )}
+            {activeScrollyId === 'classic' ? (() => {
+              const classicOrder =
+                siteData.sectionsOrder && siteData.sectionsOrder.length > 0
+                  ? siteData.sectionsOrder
+                  : ['hero', 'portfolio', 'about', 'pricing', 'leads', 'blog'];
+              const classicMetaMap: Record<string, { label: string; menuId: typeof activeMenuId; scrollId: string }> = {
+                hero: { label: 'INÍCIO (HERO)', menuId: 'hero', scrollId: 'scrolly-sec-hero' },
+                portfolio: { label: 'PORTFÓLIO & GALERIAS', menuId: 'galerias', scrollId: 'scrolly-sec-portfolio' },
+                about: { label: 'SOBRE O ESTÚDIO', menuId: 'sobre', scrollId: 'scrolly-sec-about' },
+                pricing: { label: 'PACOTES & INVESTIMENTO', menuId: 'pacotes', scrollId: 'scrolly-sec-pricing' },
+                leads: { label: 'ORÇAMENTO & CAIXA PRO', menuId: 'orcamento', scrollId: 'scrolly-sec-leads' },
+                blog: { label: 'BLOG & ARTIGOS', menuId: 'blog', scrollId: 'scrolly-sec-blog' }
+              };
+              const footerSec = activeSections.find((s) => s.type === 'custom_footer_section');
 
-              {/* Ordered list of all active abas/menus */}
-              {!isSidebarCollapsed && (
-                <div className="space-y-1 mt-1">
-                  {activeSections.map((sec, idx) => {
-                    const isSelected = activeMenuId === 'dobras' && (selectedScrollySectionId === sec.id || (!selectedScrollySectionId && idx === 0));
-                    const isVisible = sec.visible !== false;
-                    const isHiddenFromMenuOnly = isVisible && sec.hideFromNav === true;
-                    const abaLabel = getSectionNavLabel(sec, idx).toUpperCase();
+              return (
+                <div className="space-y-1.5">
+                  {!isSidebarCollapsed && (
+                    <div className="flex items-center justify-between px-2 pt-1 mb-1">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-black dark:text-white truncate">
+                        DOBRAS DO SITE ({classicOrder.length + 1})
+                      </span>
+                    </div>
+                  )}
 
-                    return (
-                      <div
-                        key={sec.id}
-                        onClick={() => {
-                          setSelectedScrollySectionId(sec.id);
-                          setActiveMenuId('dobras');
-                          setIsDrawerCollapsed(false);
-                          setMobileEditorSubtab('drawer');
-                          if (sec.type === 'cta_zoom_whatsapp' || abaLabel.includes('CONTATO')) {
-                            setOpenHeroCascades((prev) => ({ ...prev, botoes: true }));
-                          }
-                          setTimeout(() => {
-                            const viewport = document.querySelector('[data-scrolly-viewport="true"]');
-                            const target =
-                              viewport?.querySelector(`#scrolly-sec-${sec.id}`) ||
-                              document.getElementById(`scrolly-sec-${sec.id}`);
-                            if (target) {
-                              target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                            }
-                          }, 80);
-                        }}
-                        className={`group w-full flex items-center justify-between px-2.5 py-2 rounded-xl border text-xs cursor-pointer transition-all ${
-                          isSelected
-                            ? isDarkShell
-                              ? 'bg-zinc-800 border-zinc-600 text-white font-black shadow-sm'
-                              : 'bg-gray-100 border-gray-300 text-black font-black shadow-sm'
-                            : isDarkShell
-                              ? 'bg-zinc-900/60 border-zinc-800 text-zinc-200 hover:border-zinc-700 hover:bg-zinc-800/60'
-                              : 'bg-white border-gray-200 text-black hover:border-gray-300 hover:bg-gray-50'
-                        }`}
-                      >
-                        <div className="min-w-0 flex-1 pr-1.5">
-                          <span className={`text-[11px] font-black uppercase tracking-wider truncate block ${
-                            !isVisible ? 'opacity-40 line-through' : ''
-                          }`}>
-                            {abaLabel}
+                  {!isSidebarCollapsed ? (
+                    <div className="space-y-1 mt-1">
+                      {classicOrder.map((secKey, idx) => {
+                        const meta = classicMetaMap[secKey];
+                        if (!meta) return null;
+                        const isSelected = activeMenuId === meta.menuId;
+                        const isVisible = siteData.sectionsVisibility?.[secKey] !== false;
+
+                        return (
+                          <div
+                            key={secKey}
+                            onClick={() => {
+                              setActiveSection(secKey);
+                              setActiveMenuId(meta.menuId);
+                              setIsDrawerCollapsed(false);
+                              setMobileEditorSubtab('drawer');
+                              setTimeout(() => {
+                                const viewport = document.querySelector('[data-scrolly-viewport="true"]');
+                                const target =
+                                  viewport?.querySelector(`#${meta.scrollId}`) ||
+                                  document.getElementById(meta.scrollId);
+                                if (target) {
+                                  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                }
+                              }, 80);
+                            }}
+                            className={`group w-full flex items-center justify-between px-2.5 py-2 rounded-xl border text-xs cursor-pointer transition-all ${
+                              isSelected
+                                ? isDarkShell
+                                  ? 'bg-zinc-800 border-zinc-600 text-white font-black shadow-sm'
+                                  : 'bg-gray-100 border-gray-300 text-black font-black shadow-sm'
+                                : isDarkShell
+                                  ? 'bg-zinc-900/60 border-zinc-800 text-zinc-200 hover:border-zinc-700 hover:bg-zinc-800/60'
+                                  : 'bg-white border-gray-200 text-black hover:border-gray-300 hover:bg-gray-50'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1 pr-1.5">
+                              <span className={`text-[11px] font-black uppercase tracking-wider truncate block ${
+                                !isVisible ? 'opacity-40 line-through' : ''
+                              }`}>
+                                {meta.label}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                onClick={() => toggleSectionVisibility(secKey)}
+                                className={`p-1 rounded transition-colors ${
+                                  !isVisible ? 'text-gray-400 opacity-40 hover:opacity-80' : 'text-emerald-500 hover:bg-emerald-500/15'
+                                }`}
+                                title={isVisible ? 'Ocultar dobra do site' : 'Exibir dobra no site'}
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveSection(secKey, 'up')}
+                                className="p-0.5 text-gray-400 hover:text-black dark:hover:text-white disabled:opacity-20"
+                                title="Mover para cima"
+                              >
+                                <ChevronUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === classicOrder.length - 1}
+                                onClick={() => moveSection(secKey, 'down')}
+                                className="p-0.5 text-gray-400 hover:text-black dark:hover:text-white disabled:opacity-20"
+                                title="Mover para baixo"
+                              >
+                                <ChevronDown className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {footerSec && (
+                        <div
+                          onClick={() => {
+                            setSelectedScrollySectionId(footerSec.id);
+                            setActiveMenuId('dobras');
+                            setIsDrawerCollapsed(false);
+                            setMobileEditorSubtab('drawer');
+                          }}
+                          className={`group w-full flex items-center justify-between px-2.5 py-2 rounded-xl border text-xs cursor-pointer transition-all ${
+                            activeMenuId === 'dobras' && selectedScrollySectionId === footerSec.id
+                              ? isDarkShell
+                                ? 'bg-zinc-800 border-zinc-600 text-white font-black shadow-sm'
+                                : 'bg-gray-100 border-gray-300 text-black font-black shadow-sm'
+                              : isDarkShell
+                                ? 'bg-zinc-900/60 border-zinc-800 text-zinc-200 hover:border-zinc-700 hover:bg-zinc-800/60'
+                                : 'bg-white border-gray-200 text-black hover:border-gray-300 hover:bg-gray-50'
+                          }`}
+                        >
+                          <span className="text-[11px] font-black uppercase tracking-wider truncate block">
+                            RODAPÉ & SELOS
                           </span>
                         </div>
-
-                        <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-1 pt-1">
+                      {classicOrder.map((secKey, idx) => {
+                        const meta = classicMetaMap[secKey];
+                        if (!meta) return null;
+                        const isSelected = activeMenuId === meta.menuId;
+                        return (
                           <button
+                            key={secKey}
                             type="button"
-                            onClick={() => handleCycleSectionVisibility(sec)}
-                            className={`p-1 rounded transition-colors ${
-                              !isVisible
-                                ? 'text-gray-400 opacity-40 hover:opacity-80'
-                                : isHiddenFromMenuOnly
-                                  ? 'text-red-500 hover:bg-red-500/15'
-                                  : 'text-emerald-500 hover:bg-emerald-500/15'
+                            onClick={() => {
+                              setActiveSection(secKey);
+                              setActiveMenuId(meta.menuId);
+                              setIsDrawerCollapsed(false);
+                              setMobileEditorSubtab('drawer');
+                            }}
+                            className={`w-full p-2 rounded-xl text-center text-[10px] font-black ${
+                              isSelected ? 'bg-[#D05634] text-white' : 'text-gray-400 hover:text-white hover:bg-zinc-800'
                             }`}
-                            title={
-                              !isVisible
-                                ? 'Oculta do site e do menu (Clique para exibir nos dois)'
-                                : isHiddenFromMenuOnly
-                                  ? 'Nível 1: Oculta do menu, visível no site (Clique para ocultar do site)'
-                                  : 'Visível no menu e no site (Clique para ocultar apenas do menu)'
-                            }
+                            title={meta.label}
                           >
-                            <Eye className="w-3.5 h-3.5" />
+                            0{idx + 1}
                           </button>
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() => moveSectionBlock(idx, -1)}
-                            className="p-0.5 text-gray-400 hover:text-black dark:hover:text-white disabled:opacity-20"
-                            title="Mover para cima"
-                          >
-                            <ChevronUp className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === activeSections.length - 1}
-                            onClick={() => moveSectionBlock(idx, 1)}
-                            className="p-0.5 text-gray-400 hover:text-black dark:hover:text-white disabled:opacity-20"
-                            title="Mover para baixo"
-                          >
-                            <ChevronDown className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeSectionBlock(sec.id)}
-                            className="p-1 text-gray-400 hover:text-red-500 hover:bg-red-500/10 rounded"
-                            title="Excluir Aba"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              )}
+              );
+            })() : (
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  {!isSidebarCollapsed && (
+                    <div className="flex items-center justify-between px-2 pt-1 mb-1">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-black dark:text-white truncate">
+                        ABAS & MENUS ({activeSections.length})
+                      </span>
+                    </div>
+                  )}
 
-              {/* Selector NOVA ABA+ abaixo de todas as dobras */}
-              {!isSidebarCollapsed && (
-                <div className="pt-1">
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      if (e.target.value) {
-                        handleAddMixedSection(e.target.value as ScrollySectionType);
-                      }
-                    }}
-                    className={`w-full px-2.5 py-2 rounded-xl border text-[11px] font-black uppercase tracking-wider cursor-pointer transition-colors ${
-                      isDarkShell
-                        ? 'bg-zinc-900 border-zinc-800 text-white hover:bg-zinc-800'
-                        : 'bg-white border-gray-200 text-black hover:bg-gray-50'
-                    }`}
-                  >
-                    <option value="">NOVA ABA+</option>
-                    {SCROLLY_CATEGORIES.map((cat) => (
-                      <optgroup key={cat.id} label={`── ${cat.name.toUpperCase()} ──`}>
-                        {cat.types.map((t) => {
-                          const item = SCROLLY_SECTION_LIBRARY.find((l) => l.type === t);
-                          if (!item) return null;
-                          return (
-                            <option key={item.type} value={item.type}>
-                              + {item.label.toUpperCase()}
-                            </option>
-                          );
-                        })}
-                      </optgroup>
-                    ))}
-                  </select>
+                  {/* Ordered list of all active abas/menus */}
+                  {!isSidebarCollapsed && (
+                    <div className="space-y-1 mt-1">
+                      {activeSections.map((sec, idx) => {
+                        const isSelected = activeMenuId === 'dobras' && (selectedScrollySectionId === sec.id || (!selectedScrollySectionId && idx === 0));
+                        const isVisible = sec.visible !== false;
+                        const isHiddenFromMenuOnly = isVisible && sec.hideFromNav === true;
+                        const abaLabel = getSectionNavLabel(sec, idx).toUpperCase();
+
+                        return (
+                          <div
+                            key={sec.id}
+                            onClick={() => {
+                              setSelectedScrollySectionId(sec.id);
+                              setActiveMenuId('dobras');
+                              setIsDrawerCollapsed(false);
+                              setMobileEditorSubtab('drawer');
+                              if (sec.type === 'cta_zoom_whatsapp' || abaLabel.includes('CONTATO')) {
+                                setOpenHeroCascades((prev) => ({ ...prev, botoes: true }));
+                              }
+                              setTimeout(() => {
+                                const viewport = document.querySelector('[data-scrolly-viewport="true"]');
+                                const target =
+                                  viewport?.querySelector(`#scrolly-sec-${sec.id}`) ||
+                                  document.getElementById(`scrolly-sec-${sec.id}`);
+                                if (target) {
+                                  target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                }
+                              }, 80);
+                            }}
+                            className={`group w-full flex items-center justify-between px-2.5 py-2 rounded-xl border text-xs cursor-pointer transition-all ${
+                              isSelected
+                                ? isDarkShell
+                                  ? 'bg-zinc-800 border-zinc-600 text-white font-black shadow-sm'
+                                  : 'bg-gray-100 border-gray-300 text-black font-black shadow-sm'
+                                : isDarkShell
+                                  ? 'bg-zinc-900/60 border-zinc-800 text-zinc-200 hover:border-zinc-700 hover:bg-zinc-800/60'
+                                  : 'bg-white border-gray-200 text-black hover:border-gray-300 hover:bg-gray-50'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1 pr-1.5">
+                              <span className={`text-[11px] font-black uppercase tracking-wider truncate block ${
+                                !isVisible ? 'opacity-40 line-through' : ''
+                              }`}>
+                                {abaLabel}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                onClick={() => handleCycleSectionVisibility(sec)}
+                                className={`p-1 rounded transition-colors ${
+                                  !isVisible
+                                    ? 'text-gray-400 opacity-40 hover:opacity-80'
+                                    : isHiddenFromMenuOnly
+                                      ? 'text-red-500 hover:bg-red-500/15'
+                                      : 'text-emerald-500 hover:bg-emerald-500/15'
+                                }`}
+                                title={
+                                  !isVisible
+                                    ? 'Oculta do site e do menu (Clique para exibir nos dois)'
+                                    : isHiddenFromMenuOnly
+                                      ? 'Nível 1: Oculta do menu, visível no site (Clique para ocultar do site)'
+                                      : 'Visível no menu e no site (Clique para ocultar apenas do menu)'
+                                }
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => moveSectionBlock(idx, -1)}
+                                className="p-0.5 text-gray-400 hover:text-black dark:hover:text-white disabled:opacity-20"
+                                title="Mover para cima"
+                              >
+                                <ChevronUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === activeSections.length - 1}
+                                onClick={() => moveSectionBlock(idx, 1)}
+                                className="p-0.5 text-gray-400 hover:text-black dark:hover:text-white disabled:opacity-20"
+                                title="Mover para baixo"
+                              >
+                                <ChevronDown className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeSectionBlock(sec.id)}
+                                className="p-1 text-gray-400 hover:text-red-500 hover:bg-red-500/10 rounded"
+                                title="Excluir Aba"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Selector NOVA ABA+ abaixo de todas as dobras */}
+                  {!isSidebarCollapsed && (
+                    <div className="pt-1">
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            handleAddMixedSection(e.target.value as ScrollySectionType);
+                          }
+                        }}
+                        className={`w-full px-2.5 py-2 rounded-xl border text-[11px] font-black uppercase tracking-wider cursor-pointer transition-colors ${
+                          isDarkShell
+                            ? 'bg-zinc-900 border-zinc-800 text-white hover:bg-zinc-800'
+                            : 'bg-white border-gray-200 text-black hover:bg-gray-50'
+                        }`}
+                      >
+                        <option value="">NOVA ABA+</option>
+                        {SCROLLY_CATEGORIES.map((cat) => (
+                          <optgroup key={cat.id} label={`── ${cat.name.toUpperCase()} ──`}>
+                            {cat.types.map((t) => {
+                              const item = SCROLLY_SECTION_LIBRARY.find((l) => l.type === t);
+                              if (!item) return null;
+                              return (
+                                <option key={item.type} value={item.type}>
+                                  + {item.label.toUpperCase()}
+                                </option>
+                              );
+                            })}
+                          </optgroup>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {/* Collapsed sidebar mode */}
+                  {isSidebarCollapsed && (
+                    <div className="space-y-1 pt-1">
+                      {activeSections.map((sec, idx) => {
+                        const isSelected = activeMenuId === 'dobras' && (selectedScrollySectionId === sec.id || (!selectedScrollySectionId && idx === 0));
+                        return (
+                          <button
+                            key={sec.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedScrollySectionId(sec.id);
+                              setActiveMenuId('dobras');
+                              setIsDrawerCollapsed(false);
+                              setMobileEditorSubtab('drawer');
+                            }}
+                            className={`w-full p-2 rounded-xl text-center text-[10px] font-black ${
+                              isSelected ? 'bg-[#D05634] text-white' : 'text-gray-400 hover:text-white hover:bg-zinc-800'
+                            }`}
+                            title={`0${idx + 1}. ${sec.title || 'Dobra'}`}
+                          >
+                            0{idx + 1}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              )}
 
-              {/* Collapsed sidebar mode */}
-              {isSidebarCollapsed && (
-                <div className="space-y-1 pt-1">
-                  {activeSections.map((sec, idx) => {
-                    const isSelected = activeMenuId === 'dobras' && (selectedScrollySectionId === sec.id || (!selectedScrollySectionId && idx === 0));
+                {/* GROUP 1B: CONTEÚDO & PÁGINAS DEDICADAS */}
+                <div className="space-y-1">
+                  {!isSidebarCollapsed && (
+                    <span className="text-[10px] font-black uppercase tracking-widest text-gray-400 dark:text-zinc-500 px-3 block mb-2 truncate">
+                      Conteúdo & Páginas
+                    </span>
+                  )}
+
+                  {[
+                    { id: 'pacotes', label: 'Pacotes & Investimento', icon: Tag },
+                    { id: 'sobre', label: 'Sobre & Associações', icon: User },
+                    { id: 'galerias', label: 'Galerias do Site', icon: ImageIcon },
+                    { id: 'orcamento', label: 'Orçamento & Caixa PRO', icon: FileText },
+                    { id: 'blog', label: 'Blog & Artigos', icon: BookOpen }
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    const isActive = activeMenuId === item.id;
+
                     return (
                       <button
-                        key={sec.id}
+                        key={item.id}
                         type="button"
                         onClick={() => {
-                          setSelectedScrollySectionId(sec.id);
-                          setActiveMenuId('dobras');
+                          setActiveMenuId(item.id as any);
                           setIsDrawerCollapsed(false);
                           setMobileEditorSubtab('drawer');
                         }}
-                        className={`w-full p-2 rounded-xl text-center text-[10px] font-black ${
-                          isSelected ? 'bg-[#D05634] text-white' : 'text-gray-400 hover:text-white hover:bg-zinc-800'
+                        className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl text-xs font-bold transition-all relative ${
+                          isActive
+                            ? 'bg-[#D05634] text-white shadow-lg shadow-[#D05634]/25 scale-[1.02]'
+                            : isDarkShell ? 'text-zinc-400 hover:text-white hover:bg-zinc-800/60' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
                         }`}
-                        title={`0${idx + 1}. ${sec.title || 'Dobra'}`}
+                        title={item.label}
                       >
-                        0{idx + 1}
+                        <div className="flex items-center gap-3">
+                          <Icon className="w-4 h-4 shrink-0" />
+                          {!isSidebarCollapsed && <span className="truncate">{item.label}</span>}
+                        </div>
                       </button>
                     );
                   })}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
             {/* GROUP 2: ESTILO, FONTES & CORES */}
             <div className="space-y-1">
@@ -2443,8 +2646,146 @@ export function SiteBuilderView({
             isFullScreenConfigMenu ? 'p-6 md:p-10' : 'p-5 space-y-6'
           }`}>
             
-            {/* FUNCTION 1 & 2: HERO & LOGO */}
-                        {(activeMenuId === 'dobras' || activeMenuId === 'hero') && (() => {
+            {/* FUNCTION 1A: HERO CLÁSSICO */}
+            {activeMenuId === 'hero' && (
+              <div className="space-y-5">
+                <div className={`p-3.5 rounded-2xl border flex items-center justify-between ${
+                  isDarkShell ? 'bg-zinc-950 border-zinc-800' : 'bg-gray-50 border-gray-200'
+                }`}>
+                  <span className="text-xs font-bold">Exibir Dobra Hero no Site</span>
+                  <button
+                    type="button"
+                    onClick={() => toggleSectionVisibility('hero')}
+                    className={`w-10 h-5 rounded-full p-0.5 transition-colors ${
+                      siteData.sectionsVisibility?.hero !== false ? 'bg-[#D05634]' : 'bg-gray-400'
+                    }`}
+                  >
+                    <div className={`w-4 h-4 bg-white rounded-full transition-transform ${
+                      siteData.sectionsVisibility?.hero !== false ? 'translate-x-5' : 'translate-x-0'
+                    }`} />
+                  </button>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-widest text-gray-500 mb-1.5">Estilo do Hero</label>
+                  <select
+                    value={siteData.heroStyle || 'magic_spotlight'}
+                    onChange={(e) => {
+                      const val = e.target.value as any;
+                      setSiteData((prev) => ({ ...prev, heroStyle: val }));
+                      handleSaveSite({ heroStyle: val });
+                    }}
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-bold ${
+                      isDarkShell ? 'bg-zinc-950 border-zinc-800 text-white' : 'bg-gray-50 border-gray-200 text-gray-900'
+                    }`}
+                  >
+                    <option value="magic_spotlight">Spotlight Editorial (Padrão)</option>
+                    <option value="split_showcase">Tela Dividida (Split Showcase)</option>
+                    <option value="minimal_luxury">Minimalista Centralizado Luxo</option>
+                    <option value="floating_glass">Glass Card Flutuante</option>
+                    <option value="cinematic_video">Cinema Fullscreen</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-widest text-gray-500 mb-1">Nicho / Kicker Superior</label>
+                  <input
+                    type="text"
+                    value={siteData.niche || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSiteData((prev) => ({ ...prev, niche: val }));
+                      handleSaveSite({ niche: val });
+                    }}
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-xs ${
+                      isDarkShell ? 'bg-zinc-950 border-zinc-800 text-white' : 'bg-gray-50 border-gray-200 text-gray-900'
+                    }`}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-widest text-gray-500 mb-1">Título Principal (Hero)</label>
+                  <input
+                    type="text"
+                    value={siteData.heroTitle || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSiteData((prev) => ({ ...prev, heroTitle: val }));
+                      handleSaveSite({ heroTitle: val });
+                    }}
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-bold ${
+                      isDarkShell ? 'bg-zinc-950 border-zinc-800 text-white' : 'bg-gray-50 border-gray-200 text-gray-900'
+                    }`}
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-widest text-gray-500 mb-1">Subtítulo</label>
+                  <textarea
+                    rows={3}
+                    value={siteData.heroSubtitle || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSiteData((prev) => ({ ...prev, heroSubtitle: val }));
+                      handleSaveSite({ heroSubtitle: val });
+                    }}
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-xs resize-none ${
+                      isDarkShell ? 'bg-zinc-950 border-zinc-800 text-white' : 'bg-gray-50 border-gray-200 text-gray-900'
+                    }`}
+                  />
+                </div>
+
+                <div className={`p-4 rounded-2xl border space-y-3 ${
+                  isDarkShell ? 'bg-zinc-950 border-zinc-800' : 'bg-gray-50 border-gray-200'
+                }`}>
+                  <label className="block text-xs font-bold uppercase tracking-widest text-[#D05634]">
+                    Imagem de Fundo do Hero
+                  </label>
+                  <input
+                    type="text"
+                    value={siteData.heroImageUrl || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSiteData((prev) => ({ ...prev, heroImageUrl: val }));
+                      handleSaveSite({ heroImageUrl: val });
+                    }}
+                    placeholder="URL da foto principal..."
+                    className={`w-full px-3 py-2 rounded-xl border text-xs ${
+                      isDarkShell ? 'bg-zinc-900 border-zinc-800 text-white' : 'bg-white border-gray-200 text-gray-900'
+                    }`}
+                  />
+                  <label className={`flex items-center justify-center gap-2 p-2.5 border border-dashed rounded-xl cursor-pointer transition-all text-xs font-bold ${
+                    isDarkShell ? 'bg-zinc-900 border-zinc-700 text-zinc-300' : 'bg-white border-gray-300 text-gray-700'
+                  }`}>
+                    <Upload className="w-4 h-4 text-[#D05634]" />
+                    <span>{isUploading ? 'Enviando...' : 'Upload Foto Hero'}</span>
+                    <input type="file" accept="image/*" className="hidden" onChange={(e) => handleImageUpload(e, 'heroImageUrl')} />
+                  </label>
+
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-gray-400 mb-1">
+                      <span>Reenquadramento Vertical</span>
+                      <span className="font-mono text-[#D05634]">{siteData.heroImageYOffset ?? 50}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={siteData.heroImageYOffset ?? 50}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        setSiteData((prev) => ({ ...prev, heroImageYOffset: val }));
+                        handleSaveSite({ heroImageYOffset: val });
+                      }}
+                      className="w-full accent-[#D05634]"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* FUNCTION 1 & 2: DOBRAS DO SCROLLYTELLING */}
+            {activeMenuId === 'dobras' && (() => {
               const selectedSec =
                 activeSections.find((s) => s.id === selectedScrollySectionId) ||
                 activeSections[0];
@@ -2619,8 +2960,9 @@ export function SiteBuilderView({
                       <QuoteBuilderDrawerPanel
                         siteData={siteData}
                         isDarkShell={isDarkShell}
-                        userId={user?.crmId || userProfile?.crmId || user?.uid || user?.id || userProfile?.id || user?.email}
-                        userEmail={user?.email || userProfile?.email || siteData.contactEmail}
+                        userId={user?.crmId || userProfile?.crmId || siteData.quoteFormConfig?.crmUserId || user?.uid || user?.id || userProfile?.id || user?.email}
+                        userEmail={user?.email || userProfile?.email || siteData.ownerEmail || siteData.contactEmail}
+                        crmOrigin={siteData.quoteFormConfig?.crmOrigin}
                         onChangeQuoteConfig={(nextQuoteConfig: QuoteFormConfig) => {
                           setSiteData((prev) => {
                             const updated = {
@@ -2630,11 +2972,26 @@ export function SiteBuilderView({
                             siteDataRef.current = updated;
                             return updated;
                           });
+                          handleSaveSite({ quoteFormConfig: nextQuoteConfig });
                         }}
                         onUpdateQuoteSection={(patch) => {
                           updateSectionBlock(selectedSec.id, patch);
                         }}
                       />
+                    </div>
+                  )}
+
+                  {/* QUANDO FOR A ABA DE PACOTES: ATALHO DIRETO PARA EDITAR OS PACOTES */}
+                  {secType === 'pricing_packages' && (
+                    <div className="pb-4 mb-3 border-b border-gray-200 dark:border-zinc-800">
+                      <button
+                        type="button"
+                        onClick={() => setActiveMenuId('pacotes')}
+                        className="w-full py-2.5 px-3 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-md cursor-pointer"
+                      >
+                        <Tag className="w-3.5 h-3.5" />
+                        <span>Editar Pacotes, Valores & Itens</span>
+                      </button>
                     </div>
                   )}
 
@@ -6190,23 +6547,130 @@ export function SiteBuilderView({
             {/* FUNCTION 4: PACOTES */}
             {activeMenuId === 'pacotes' && (
               <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase text-gray-500">Pacotes & Serviços</span>
+                <div className={`p-3.5 rounded-2xl border flex items-center justify-between ${
+                  isDarkShell ? 'bg-zinc-950 border-zinc-800' : 'bg-gray-50 border-gray-200'
+                }`}>
+                  <span className="text-xs font-bold">Exibir Pacotes no Site</span>
+                  <button
+                    type="button"
+                    onClick={() => toggleSectionVisibility('pricing')}
+                    className={`w-10 h-5 rounded-full p-0.5 transition-colors ${
+                      siteData.sectionsVisibility?.pricing !== false ? 'bg-[#D05634]' : 'bg-gray-400'
+                    }`}
+                  >
+                    <div className={`w-4 h-4 bg-white rounded-full transition-transform ${
+                      siteData.sectionsVisibility?.pricing !== false ? 'translate-x-5' : 'translate-x-0'
+                    }`} />
+                  </button>
+                </div>
+
+                {activeScrollyId !== 'classic' && !activeSections.some((s) => s.type === 'pricing_packages') && (
+                  <button
+                    type="button"
+                    onClick={() => handleAddMixedSection('pricing_packages')}
+                    className="w-full py-2.5 px-3 rounded-xl bg-[#D05634]/15 hover:bg-[#D05634] text-[#D05634] hover:text-white border border-[#D05634]/40 text-xs font-black uppercase tracking-wider transition-all cursor-pointer"
+                  >
+                    + Inserir Dobra de Pacotes no Site Atual
+                  </button>
+                )}
+
+                <div className={`p-3.5 rounded-2xl border space-y-2.5 ${
+                  isDarkShell ? 'bg-zinc-950 border-zinc-800' : 'bg-gray-50 border-gray-200'
+                }`}>
+                  <span className="block text-[10px] font-black uppercase tracking-widest text-[#D05634]">
+                    Títulos da Dobra
+                  </span>
+                  <div>
+                    <label className="block text-[10px] font-bold text-gray-400 mb-1">Kicker Superior</label>
+                    <input
+                      type="text"
+                      value={siteData.pricingKicker ?? 'Valores & Proposta'}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSiteData((prev) => ({ ...prev, pricingKicker: val }));
+                        handleSaveSite({ pricingKicker: val });
+                      }}
+                      className={`w-full px-3 py-2 rounded-xl border text-xs ${
+                        isDarkShell ? 'bg-zinc-900 border-zinc-800 text-white' : 'bg-white border-gray-200 text-gray-900'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-gray-400 mb-1">Título Principal</label>
+                    <input
+                      type="text"
+                      value={siteData.pricingTitle ?? 'Investimento & Pacotes'}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSiteData((prev) => ({ ...prev, pricingTitle: val }));
+                        handleSaveSite({ pricingTitle: val });
+                      }}
+                      className={`w-full px-3 py-2 rounded-xl border text-xs font-bold ${
+                        isDarkShell ? 'bg-zinc-900 border-zinc-800 text-white' : 'bg-white border-gray-200 text-gray-900'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-xs font-bold uppercase text-gray-500">
+                    Pacotes ({(siteData.services || []).length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const current = siteData.services || [];
+                      const next = [
+                        ...current,
+                        {
+                          id: `pkg_${Date.now()}`,
+                          name: 'Novo Pacote',
+                          price: 'R$ 2.500',
+                          description: 'Descrição resumida do pacote e entregáveis.',
+                          features: ['Até 6h de cobertura', 'Galeria digital privada', 'Fotos tratadas em alta resolução']
+                        }
+                      ];
+                      setSiteData((prev) => ({ ...prev, services: next }));
+                      handleSaveSite({ services: next });
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-[11px] font-black uppercase tracking-wider flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Novo Pacote</span>
+                  </button>
                 </div>
 
                 {siteData.services?.map((svc, idx) => (
                   <div key={svc.id} className={`p-4 rounded-2xl border space-y-3 ${
                     isDarkShell ? 'bg-zinc-950 border-zinc-800' : 'bg-gray-50 border-gray-200'
                   }`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-gray-400">
+                        Pacote {idx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = (siteData.services || []).filter((_, i) => i !== idx);
+                          setSiteData((prev) => ({ ...prev, services: next }));
+                          handleSaveSite({ services: next });
+                        }}
+                        className="p-1 text-gray-400 hover:text-red-500 rounded cursor-pointer"
+                        title="Remover Pacote"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                     <input 
                       type="text"
                       value={svc.name}
                       onChange={e => {
                         const newSvcs = [...(siteData.services || [])];
-                        newSvcs[idx].name = e.target.value;
+                        newSvcs[idx] = { ...newSvcs[idx], name: e.target.value };
                         setSiteData(prev => ({ ...prev, services: newSvcs }));
                         handleSaveSite({ services: newSvcs });
                       }}
+                      placeholder="Nome do Pacote"
                       className="w-full px-3 py-2 rounded-lg bg-transparent border border-gray-300 dark:border-zinc-800 font-bold text-xs"
                     />
                     <input 
@@ -6214,12 +6678,74 @@ export function SiteBuilderView({
                       value={svc.price}
                       onChange={e => {
                         const newSvcs = [...(siteData.services || [])];
-                        newSvcs[idx].price = e.target.value;
+                        newSvcs[idx] = { ...newSvcs[idx], price: e.target.value };
                         setSiteData(prev => ({ ...prev, services: newSvcs }));
                         handleSaveSite({ services: newSvcs });
                       }}
+                      placeholder="Valor (ex: R$ 4.500)"
                       className="w-full px-3 py-2 rounded-lg bg-transparent border border-gray-300 dark:border-zinc-800 text-xs font-mono text-[#D05634]"
                     />
+                    <textarea
+                      rows={2}
+                      value={svc.description || ''}
+                      onChange={e => {
+                        const newSvcs = [...(siteData.services || [])];
+                        newSvcs[idx] = { ...newSvcs[idx], description: e.target.value };
+                        setSiteData(prev => ({ ...prev, services: newSvcs }));
+                        handleSaveSite({ services: newSvcs });
+                      }}
+                      placeholder="Descrição do pacote..."
+                      className="w-full px-3 py-2 rounded-lg bg-transparent border border-gray-300 dark:border-zinc-800 text-xs resize-none"
+                    />
+
+                    <div className="space-y-1.5 pt-1 border-t border-gray-200 dark:border-zinc-800">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-bold uppercase text-gray-400">Itens Inclusos</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const newSvcs = [...(siteData.services || [])];
+                            const feats = [...(newSvcs[idx].features || []), 'Novo benefício incluso'];
+                            newSvcs[idx] = { ...newSvcs[idx], features: feats };
+                            setSiteData(prev => ({ ...prev, services: newSvcs }));
+                            handleSaveSite({ services: newSvcs });
+                          }}
+                          className="text-[10px] font-bold text-[#D05634] hover:underline cursor-pointer"
+                        >
+                          + Item
+                        </button>
+                      </div>
+                      {(svc.features || []).map((feat, fIdx) => (
+                        <div key={fIdx} className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={feat}
+                            onChange={(e) => {
+                              const newSvcs = [...(siteData.services || [])];
+                              const feats = [...(newSvcs[idx].features || [])];
+                              feats[fIdx] = e.target.value;
+                              newSvcs[idx] = { ...newSvcs[idx], features: feats };
+                              setSiteData(prev => ({ ...prev, services: newSvcs }));
+                              handleSaveSite({ services: newSvcs });
+                            }}
+                            className="flex-1 px-2.5 py-1.5 rounded-lg bg-transparent border border-gray-300 dark:border-zinc-800 text-[11px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const newSvcs = [...(siteData.services || [])];
+                              const feats = (newSvcs[idx].features || []).filter((_, i) => i !== fIdx);
+                              newSvcs[idx] = { ...newSvcs[idx], features: feats };
+                              setSiteData(prev => ({ ...prev, services: newSvcs }));
+                              handleSaveSite({ services: newSvcs });
+                            }}
+                            className="p-1 text-gray-400 hover:text-red-500 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -9551,8 +10077,9 @@ export function SiteBuilderView({
               <QuoteBuilderDrawerPanel
                 siteData={siteData}
                 isDarkShell={isDarkShell}
-                userId={user?.crmId || userProfile?.crmId || user?.uid || user?.id || userProfile?.id || user?.email}
-                userEmail={user?.email || userProfile?.email || siteData.contactEmail}
+                userId={user?.crmId || userProfile?.crmId || siteData.quoteFormConfig?.crmUserId || user?.uid || user?.id || userProfile?.id || user?.email}
+                userEmail={user?.email || userProfile?.email || siteData.ownerEmail || siteData.contactEmail}
+                crmOrigin={siteData.quoteFormConfig?.crmOrigin}
                 onChangeQuoteConfig={(nextQuoteConfig: QuoteFormConfig) => {
                   setSiteData((prev) => {
                     const updated = {
@@ -9562,6 +10089,7 @@ export function SiteBuilderView({
                     siteDataRef.current = updated;
                     return updated;
                   });
+                  handleSaveSite({ quoteFormConfig: nextQuoteConfig });
                 }}
                 onUpdateQuoteSection={(patch) => {
                   const qSec = activeSections.find((s) => s.type === 'custom_quote_section');
@@ -9958,35 +10486,54 @@ export function SiteBuilderView({
                 site={siteData} 
                 collections={collections}
                 isEditorPreview={true}
-                activeSection={selectedScrollySectionId || activeSection}
+                activeSection={
+                  activeScrollyId === 'classic'
+                    ? activeSection
+                    : (selectedScrollySectionId || activeSection)
+                }
                 onSelectSection={(secId) => {
                   setIsDrawerCollapsed(false);
+                  setMobileEditorSubtab('drawer');
                   if (activeSections.some((s) => s.id === secId) || secId.startsWith('sec_')) {
                     setSelectedScrollySectionId(secId);
                     setActiveMenuId('dobras');
                     return;
                   }
                   setActiveSection(secId);
-                  if (secId === 'hero' && activeSections.length > 0) {
-                    setSelectedScrollySectionId(activeSections[0].id);
-                  }
-                  if (secId === 'orcamento' || secId === 'leads') {
-                    const qSec = activeSections.find((s) => s.type === 'custom_quote_section');
-                    if (qSec) {
-                      setSelectedScrollySectionId(qSec.id);
+                  if (secId === 'hero') {
+                    if (activeScrollyId === 'classic') {
+                      setActiveMenuId('hero');
+                      return;
+                    }
+                    if (activeSections.length > 0) {
+                      setSelectedScrollySectionId(activeSections[0].id);
                     }
                     setActiveMenuId('dobras');
                     return;
                   }
+                  if (secId === 'orcamento' || secId === 'leads') {
+                    if (activeScrollyId === 'classic') {
+                      setActiveMenuId('orcamento');
+                      return;
+                    }
+                    const qSec = activeSections.find((s) => s.type === 'custom_quote_section');
+                    if (qSec) {
+                      setSelectedScrollySectionId(qSec.id);
+                      setActiveMenuId('dobras');
+                    } else {
+                      setActiveMenuId('orcamento');
+                    }
+                    return;
+                  }
                   const secToMenuMap: Record<string, any> = {
-                    hero: 'dobras',
-                    portfolio: 'dobras',
-                    about: 'dobras',
-                    pricing: 'dobras',
-                    leads: 'dobras',
-                    blog: 'dobras',
+                    hero: 'hero',
+                    portfolio: 'galerias',
+                    about: 'sobre',
+                    pricing: 'pacotes',
+                    leads: 'orcamento',
+                    blog: 'blog',
                     temas: 'temas',
-                    orcamento: 'dobras'
+                    orcamento: 'orcamento'
                   };
                   setActiveMenuId(secToMenuMap[secId] || 'dobras');
                 }}

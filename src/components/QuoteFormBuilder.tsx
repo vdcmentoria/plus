@@ -133,6 +133,7 @@ export interface QuoteFormConfig {
   crmIntegrationEnabled: boolean;
   crmOrigin?: string;
   crmUserId?: string;
+  crmOwnerEmail?: string;
   crmApiToken?: string;
   crmPipelineId: string;
   crmPipelineName: string;
@@ -140,6 +141,54 @@ export interface QuoteFormConfig {
   crmColumnName: string;
   // Direct Product Purchase + Calendar Booking + Pix/Gateway Checkout Config
   bookingCheckout?: BookingCheckoutConfig;
+}
+
+const DEFAULT_CRM_ORIGIN = 'https://crm.framepro.click';
+
+function readStoredSsoSession(): {
+  access_token?: string;
+  crmId?: string;
+  uid?: string;
+  email?: string;
+  sso_origin?: string;
+} | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem('frameplus_sso_session');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeRemoteCrmPipelines(data: any): CrmPipelineItem[] {
+  const rawList = Array.isArray(data)
+    ? data
+    : Array.isArray(data?.pipelines)
+      ? data.pipelines
+      : Array.isArray(data?.funnels)
+        ? data.funnels
+        : Array.isArray(data?.data)
+          ? data.data
+          : null;
+  if (!rawList || rawList.length === 0) return [];
+  return rawList.map((p: any, idx: number) => {
+    const rawCols = p.columns || p.stages || p.kanban_columns || p.steps || [];
+    return {
+      id: String(p.id ?? p.pipeline_id ?? `pipe_${idx}`),
+      name: p.name || p.title || `Funil ${idx + 1}`,
+      columns:
+        Array.isArray(rawCols) && rawCols.length > 0
+          ? rawCols.map((c: any, cIdx: number) => ({
+              id: String(c.id ?? c.column_id ?? c.stage_id ?? `col_${cIdx}`),
+              name: c.name || c.title || `Coluna ${cIdx + 1}`,
+              order: c.order ?? c.position ?? cIdx
+            }))
+          : [{ id: 'novo_lead', name: 'Novos Leads', order: 0 }]
+    };
+  });
 }
 
 export const ATELIER_CHAMPAGNE_FIELDS: QuoteFieldConfig[] = [
@@ -721,28 +770,108 @@ export function InteractiveQuoteFormBox({
 
     try {
       const targetSiteId = site?.id || site?.slug || 'default';
-      await fetch(`/api/sites/${targetSiteId}/leads`, {
+      const resolvedOwnerEmail = String(
+        site?.ownerEmail || site?.contactEmail || cfg.crmOwnerEmail || ''
+      )
+        .trim()
+        .toLowerCase();
+      const resolvedOwnerCrmId = String(cfg.crmUserId || site?.ownerId || '').trim();
+      const resolvedCrmOrigin = String(cfg.crmOrigin || DEFAULT_CRM_ORIGIN)
+        .trim()
+        .replace(/\/+$/, '');
+
+      const leadPostBody = {
+        name: name || 'Cliente Site',
+        email,
+        phone,
+        eventType,
+        eventDate,
+        dateUndefined,
+        location,
+        budget,
+        servicesWanted,
+        addons,
+        customFields,
+        message: fullSummaryMessage,
+        ownerEmail: resolvedOwnerEmail,
+        ownerCrmId: resolvedOwnerCrmId,
+        crmPipelineId: cfg.crmPipelineId,
+        crmPipelineName: cfg.crmPipelineName,
+        crmColumnId: cfg.crmColumnId,
+        crmColumnName: cfg.crmColumnName
+      };
+
+      const leadResp = await fetch(`/api/sites/${targetSiteId}/leads`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name || 'Cliente Site',
-          email,
-          phone,
-          eventType,
-          eventDate,
-          dateUndefined,
-          location,
-          budget,
-          servicesWanted,
-          addons,
-          customFields,
-          message: fullSummaryMessage,
-          crmPipelineId: cfg.crmPipelineId,
-          crmPipelineName: cfg.crmPipelineName,
-          crmColumnId: cfg.crmColumnId,
-          crmColumnName: cfg.crmColumnName
-        })
+        body: JSON.stringify(leadPostBody)
       });
+      const leadRespJson: any = await leadResp.json().catch(() => null);
+
+      // Browser fallback direto para FramePro CRM se o servidor da hospedagem nao alcancou o CRM
+      if (
+        cfg.crmIntegrationEnabled !== false &&
+        leadRespJson?.crm?.liveDelivered !== true &&
+        (resolvedOwnerCrmId || resolvedOwnerEmail)
+      ) {
+        const crmOrigins = Array.from(
+          new Set([resolvedCrmOrigin, DEFAULT_CRM_ORIGIN].filter(Boolean))
+        );
+        const directCrmPayload = {
+          user_id: resolvedOwnerCrmId || resolvedOwnerEmail,
+          owner_id: resolvedOwnerCrmId || resolvedOwnerEmail,
+          user_email: resolvedOwnerEmail,
+          account_email: resolvedOwnerEmail,
+          pipeline_id: cfg.crmPipelineId || 'default_crm_pipeline',
+          pipeline_name: cfg.crmPipelineName || 'Funil Principal (FramePRO CRM)',
+          column_id: cfg.crmColumnId || 'novo_lead',
+          column_name: cfg.crmColumnName || 'Novos Leads',
+          stage_id: cfg.crmColumnId || 'novo_lead',
+          stage: cfg.crmColumnName || 'Novos Leads',
+          status: cfg.crmColumnName || 'Novos Leads',
+          name: name || 'Cliente Site',
+          client_name: name || 'Cliente Site',
+          email: email || '',
+          phone: phone || '',
+          whatsapp: phone || '',
+          event_type: eventType || 'Casamento',
+          event_date: eventDate || (dateUndefined ? 'Ainda não definida' : ''),
+          date_undefined: Boolean(dateUndefined),
+          city: location || '',
+          location: location || '',
+          budget: budget || '',
+          estimated_value: budget || '',
+          services_wanted: servicesWanted,
+          addons,
+          custom_fields: customFields,
+          notes: fullSummaryMessage || '',
+          source: 'Frame+ Site · Formulário PRO',
+          site_id: site?.id || targetSiteId,
+          created_at: new Date().toISOString()
+        };
+
+        for (const origin of crmOrigins) {
+          try {
+            // Headers estritamente permitidos pelo CORS de crm.framepro.click
+            const corsSafeHeaders: Record<string, string> = {
+              'Content-Type': 'application/json',
+              Accept: 'application/json'
+            };
+            if (resolvedOwnerCrmId && resolvedOwnerCrmId !== 'default') {
+              corsSafeHeaders['x-user-id'] = resolvedOwnerCrmId;
+            }
+            if (cfg.crmApiToken) {
+              corsSafeHeaders['Authorization'] = `Bearer ${cfg.crmApiToken}`;
+            }
+            const directResp = await fetch(`${origin}/api/integrations/frameplus/leads`, {
+              method: 'POST',
+              headers: corsSafeHeaders,
+              body: JSON.stringify(directCrmPayload)
+            });
+            if (directResp.ok) break;
+          } catch {}
+        }
+      }
 
       // Fire Facebook Pixel Lead event if configured
       if (typeof window !== 'undefined' && typeof (window as any).fbq === 'function' && site?.facebookPixelId) {
@@ -1288,6 +1417,7 @@ export function QuoteBuilderDrawerPanel({
   isDarkShell,
   userId,
   userEmail,
+  crmOrigin,
   onChangeQuoteConfig,
   onUpdateQuoteSection
 }: {
@@ -1295,6 +1425,7 @@ export function QuoteBuilderDrawerPanel({
   isDarkShell: boolean;
   userId?: string;
   userEmail?: string;
+  crmOrigin?: string;
   onChangeQuoteConfig: (nextCfg: QuoteFormConfig) => void;
   onUpdateQuoteSection?: (patch: { primaryImage?: string; overlayOpacity?: number }) => void;
 }) {
@@ -1382,17 +1513,130 @@ export function QuoteBuilderDrawerPanel({
   const fetchCrmPipelines = async () => {
     setLoadingPipelines(true);
     try {
-      const uid = userId || siteData.ownerId || 'default';
-      const email = userEmail || siteData.ownerEmail || siteData.contactEmail || (String(uid).includes('@') ? uid : '');
-      const res = await fetch(
-        `/api/crm/pipelines?userId=${encodeURIComponent(uid)}&email=${encodeURIComponent(email)}`
-      );
-      if (res.ok) {
-        const data = await res.json();
-        setCrmLiveSynced(Boolean(data.liveSynced));
-        if (Array.isArray(data.pipelines) && data.pipelines.length > 0) {
-          setPipelines(data.pipelines);
+      const sso = readStoredSsoSession();
+      const uid = String(
+        userId || cfg.crmUserId || sso?.crmId || sso?.uid || siteData.ownerId || 'default'
+      ).trim();
+      const email = String(
+        userEmail ||
+          cfg.crmOwnerEmail ||
+          sso?.email ||
+          siteData.ownerEmail ||
+          siteData.contactEmail ||
+          (uid.includes('@') ? uid : '')
+      )
+        .trim()
+        .toLowerCase();
+      const effectiveOrigin = String(
+        crmOrigin || cfg.crmOrigin || sso?.sso_origin || DEFAULT_CRM_ORIGIN
+      )
+        .trim()
+        .replace(/\/+$/, '');
+      const bearerToken = String(cfg.crmApiToken || sso?.access_token || '').trim();
+
+      let finalPipes: CrmPipelineItem[] = [];
+      let isLive = false;
+      let resolvedUidFromServer = uid;
+      let resolvedEmailFromServer = email;
+
+      try {
+        const res = await fetch(
+          `/api/crm/pipelines?userId=${encodeURIComponent(uid)}&email=${encodeURIComponent(email)}&crmOrigin=${encodeURIComponent(effectiveOrigin)}`,
+          bearerToken ? { headers: { Authorization: `Bearer ${bearerToken}` } } : undefined
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (data.crmUserId) resolvedUidFromServer = String(data.crmUserId);
+          if (data.userEmail) resolvedEmailFromServer = String(data.userEmail).toLowerCase();
+          if (Array.isArray(data.pipelines) && data.pipelines.length > 0) {
+            finalPipes = data.pipelines;
+          }
+          isLive = Boolean(
+            data.liveSynced &&
+              data.source !== 'framepro_crm_default' &&
+              finalPipes.length > 0 &&
+              finalPipes[0]?.id !== 'default_crm_pipeline'
+          );
         }
+      } catch {}
+
+      // Fallback direto no navegador caso o servidor da hospedagem (site.framepro.click) nao alcance crm.framepro.click
+      if (!isLive && (resolvedEmailFromServer || (resolvedUidFromServer && resolvedUidFromServer !== 'default'))) {
+        const origins = Array.from(new Set([effectiveOrigin, DEFAULT_CRM_ORIGIN].filter(Boolean)));
+        const qp = `email=${encodeURIComponent(resolvedEmailFromServer)}&userId=${encodeURIComponent(resolvedUidFromServer || resolvedEmailFromServer)}`;
+        const corsSafeHeaders: Record<string, string> = { Accept: 'application/json' };
+        if (resolvedUidFromServer && resolvedUidFromServer !== 'default') {
+          corsSafeHeaders['x-user-id'] = resolvedUidFromServer;
+        }
+        if (bearerToken) {
+          corsSafeHeaders['Authorization'] = `Bearer ${bearerToken}`;
+        }
+
+        for (const origin of origins) {
+          const candidates = [
+            `${origin}/api/integrations/frameplus/pipelines?${qp}`,
+            `${origin}/api/crm/pipelines?${qp}`
+          ];
+          for (const url of candidates) {
+            try {
+              const directRes = await fetch(url, {
+                method: 'GET',
+                headers: corsSafeHeaders
+              });
+              if (directRes.ok) {
+                const directJson = await directRes.json().catch(() => null);
+                const normalized = normalizeRemoteCrmPipelines(directJson);
+                if (normalized.length > 0) {
+                  finalPipes = normalized;
+                  isLive = true;
+                  // Cache pipelines on local backend as well
+                  fetch('/api/crm/pipelines', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      userId: resolvedUidFromServer || 'default',
+                      email: resolvedEmailFromServer,
+                      pipelines: normalized
+                    })
+                  }).catch(() => {});
+                  break;
+                }
+              }
+            } catch {}
+          }
+          if (isLive) break;
+        }
+      }
+
+      setCrmLiveSynced(isLive);
+      if (finalPipes.length > 0) {
+        setPipelines(finalPipes);
+      }
+
+      // Garante que os dados de roteamento do CRM fiquem salvos no site para os visitantes no link publico
+      const patchCfg: Partial<QuoteFormConfig> = {};
+      if (resolvedUidFromServer && resolvedUidFromServer !== 'default' && cfg.crmUserId !== resolvedUidFromServer) {
+        patchCfg.crmUserId = resolvedUidFromServer;
+      }
+      if (resolvedEmailFromServer && cfg.crmOwnerEmail !== resolvedEmailFromServer) {
+        patchCfg.crmOwnerEmail = resolvedEmailFromServer;
+      }
+      if (effectiveOrigin && cfg.crmOrigin !== effectiveOrigin) {
+        patchCfg.crmOrigin = effectiveOrigin;
+      }
+      if (isLive && finalPipes.length > 0) {
+        const hasValidSelected = finalPipes.some((p) => p.id === cfg.crmPipelineId);
+        if (!hasValidSelected || cfg.crmPipelineId === 'default_crm_pipeline' || cfg.crmPipelineId === 'pipe_casamentos') {
+          const firstPipe = finalPipes[0];
+          const firstCol = firstPipe.columns?.[0] || { id: 'novo_lead', name: 'Novos Leads' };
+          patchCfg.crmPipelineId = firstPipe.id;
+          patchCfg.crmPipelineName = firstPipe.name;
+          patchCfg.crmColumnId = firstCol.id;
+          patchCfg.crmColumnName = firstCol.name;
+        }
+      }
+      if (Object.keys(patchCfg).length > 0) {
+        updateCfg(patchCfg);
       }
     } catch (err) {
       console.error('Erro ao buscar pipelines do CRM:', err);
@@ -1403,13 +1647,14 @@ export function QuoteBuilderDrawerPanel({
 
   useEffect(() => {
     fetchCrmPipelines();
-  }, [userId, userEmail, siteData.ownerId]);
+  }, [userId, userEmail, crmOrigin, siteData.ownerId]);
 
   const handleSavePipelinesToServer = async (nextPipelines: CrmPipelineItem[]) => {
     setPipelines(nextPipelines);
     try {
-      const uid = userId || siteData.ownerId || 'default';
-      const email = userEmail || siteData.ownerEmail || siteData.contactEmail || (String(uid).includes('@') ? uid : '');
+      const sso = readStoredSsoSession();
+      const uid = userId || cfg.crmUserId || sso?.crmId || siteData.ownerId || 'default';
+      const email = userEmail || cfg.crmOwnerEmail || sso?.email || siteData.ownerEmail || siteData.contactEmail || (String(uid).includes('@') ? uid : '');
       await fetch('/api/crm/pipelines', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

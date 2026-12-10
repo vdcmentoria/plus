@@ -99,6 +99,9 @@ export interface SiteData {
   gallerySectionTitle?: string;
   gallerySectionSubtitle?: string;
   galleryKickerText?: string;
+  pricingKicker?: string;
+  pricingTitle?: string;
+  pricingSubtitle?: string;
   galleryCardRadius?: 'rounded-3xl' | 'rounded-2xl' | 'rounded-xl' | 'rounded-none';
   galleryHoverEffect?: 'zoom' | 'lift' | 'grayscale';
   // Hero Image Re-framing & Visual Effects
@@ -265,7 +268,9 @@ export interface BlogPost {
 
 function SectionWrapper({
   sectionId,
+  title,
   isEditorPreview,
+  activeSection,
   onSelectSection,
   children
 }: {
@@ -276,6 +281,7 @@ function SectionWrapper({
   onSelectSection?: (id: string) => void;
   children: React.ReactNode;
 }) {
+  const isSelected = Boolean(isEditorPreview && activeSection === sectionId);
   return (
     <div 
       id={`scrolly-sec-${sectionId}`}
@@ -287,8 +293,27 @@ function SectionWrapper({
           onSelectSection(sectionId);
         }
       }}
-      className={`relative scroll-mt-20 md:scroll-mt-24 ${isEditorPreview ? 'cursor-pointer transition-all duration-200' : ''}`}
+      className={`relative scroll-mt-20 md:scroll-mt-24 ${
+        isEditorPreview
+          ? `cursor-pointer group/dobra transition-all duration-200 ${
+              isSelected
+                ? 'ring-2 ring-inset ring-[#D05634]/85'
+                : 'hover:ring-2 hover:ring-inset hover:ring-[#D05634]/45'
+            }`
+          : ''
+      }`}
     >
+      {isEditorPreview && (
+        <div
+          className={`absolute top-4 right-4 z-40 pointer-events-none px-3 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest shadow-2xl border transition-all flex items-center gap-1.5 ${
+            isSelected
+              ? 'bg-[#D05634] text-white border-white/25 opacity-100'
+              : 'bg-black/80 text-white border-white/15 opacity-0 group-hover/dobra:opacity-100'
+          }`}
+        >
+          <span>{(title || sectionId).toUpperCase()}</span>
+        </div>
+      )}
       {children}
     </div>
   );
@@ -1302,9 +1327,14 @@ export function PublicWebsiteView({
           </div>
         ) : (
           <>
-            {/* HERO BANNER SECTION (SUPPORTS 5 MAGIC UI HERO STYLES) */}
-            {isVisible('hero') && (activeNav === 'home') && (
-              <SectionWrapper sectionId="hero" title="Banner Principal (Hero)" isEditorPreview={isEditorPreview} activeSection={activeSection} onSelectSection={onSelectSection}>
+            {(site.sectionsOrder && site.sectionsOrder.length > 0
+              ? site.sectionsOrder
+              : ['hero', 'portfolio', 'about', 'pricing', 'leads', 'blog']
+            ).map((secKey) => {
+              if (secKey === 'hero') {
+                return isVisible('hero') && activeNav === 'home' ? (
+              <div key="hero" className="contents">
+              <SectionWrapper sectionId="hero" title="Início (Hero)" isEditorPreview={isEditorPreview} activeSection={activeSection} onSelectSection={onSelectSection}>
                 
                 {/* Editor-Only Small Reajustar Imagem Button (Top Left) */}
                 {isEditorPreview && (
@@ -1575,11 +1605,13 @@ export function PublicWebsiteView({
                 )}
 
               </SectionWrapper>
-            )}
-
-            {/* PORTFOLIO SECTION */}
-            {isVisible('portfolio') && (activeNav === 'home' || activeNav === 'portfolio') && (
-              <SectionWrapper sectionId="portfolio" title={site.gallerySectionTitle || "Portfólio em Destaque"} isEditorPreview={isEditorPreview} activeSection={activeSection} onSelectSection={onSelectSection}>
+              </div>
+                ) : null;
+              }
+              if (secKey === 'portfolio') {
+                return isVisible('portfolio') && (activeNav === 'home' || activeNav === 'portfolio') ? (
+              <div key="portfolio" className="contents">
+              <SectionWrapper sectionId="portfolio" title={site.gallerySectionTitle || "Portfólio & Galerias"} isEditorPreview={isEditorPreview} activeSection={activeSection} onSelectSection={onSelectSection}>
                 <section className="max-w-7xl mx-auto px-6 py-20">
                   <div className="text-center max-w-2xl mx-auto mb-16 space-y-3">
                     {site.galleryKickerText !== '' && (
@@ -1705,11 +1737,13 @@ export function PublicWebsiteView({
                   )}
                 </section>
               </SectionWrapper>
-            )}
-
-            {/* ABOUT / BIOGRAPHY SECTION */}
-            {isVisible('about') && (activeNav === 'home' || activeNav === 'sobre') && (
-              <SectionWrapper sectionId="about" title="Sobre o Estúdio & Biografia" isEditorPreview={isEditorPreview} activeSection={activeSection} onSelectSection={onSelectSection}>
+              </div>
+                ) : null;
+              }
+              if (secKey === 'about') {
+                return isVisible('about') && (activeNav === 'home' || activeNav === 'sobre') ? (
+              <div key="about" className="contents">
+              <SectionWrapper sectionId="about" title="Sobre o Estúdio" isEditorPreview={isEditorPreview} activeSection={activeSection} onSelectSection={onSelectSection}>
                 <section className="max-w-7xl mx-auto px-6 py-20 border-t border-white/5">
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
                     
@@ -1834,15 +1868,24 @@ export function PublicWebsiteView({
                   </div>
                 )}
               </SectionWrapper>
-            )}
-
-            {/* SERVICES & PACKAGES SECTION */}
-            {isVisible('pricing') && site.services && site.services.length > 0 && (activeNav === 'home' || activeNav === 'servicos') && (
+              </div>
+                ) : null;
+              }
+              if (secKey === 'pricing') {
+                return isVisible('pricing') && site.services && site.services.length > 0 && (activeNav === 'home' || activeNav === 'servicos') ? (
+              <div key="pricing" className="contents">
               <SectionWrapper sectionId="pricing" title="Pacotes & Investimento" isEditorPreview={isEditorPreview} activeSection={activeSection} onSelectSection={onSelectSection}>
                 <section className="max-w-7xl mx-auto px-6 py-20 border-t border-white/5">
                   <div className="text-center max-w-2xl mx-auto mb-16 space-y-3">
-                    <span className="text-xs font-bold uppercase tracking-widest" style={{ color: accentColor }}>Valores & Proposta</span>
-                    <h2 className="text-3xl md:text-5xl font-black tracking-tight text-white" style={headingStyle}>Investimento & Pacotes</h2>
+                    <span className="text-xs font-bold uppercase tracking-widest" style={{ color: accentColor }}>
+                      {site.pricingKicker || 'Valores & Proposta'}
+                    </span>
+                    <h2 className="text-3xl md:text-5xl font-black tracking-tight text-white" style={headingStyle}>
+                      {site.pricingTitle || 'Investimento & Pacotes'}
+                    </h2>
+                    {site.pricingSubtitle && (
+                      <p className="text-sm text-zinc-400">{site.pricingSubtitle}</p>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
@@ -1863,8 +1906,16 @@ export function PublicWebsiteView({
                         </div>
 
                         <button 
-                          onClick={() => { setActiveNav('contato'); setFormEventType(svc.name); }}
-                          className="w-full py-3.5 rounded-2xl text-xs font-black uppercase tracking-widest text-white shadow-lg"
+                          onClick={() => {
+                            const leadsEl = document.getElementById('scrolly-sec-leads');
+                            if (leadsEl) {
+                              leadsEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            } else {
+                              setActiveNav('contato');
+                            }
+                            setFormEventType(svc.name);
+                          }}
+                          className="w-full py-3.5 rounded-2xl text-xs font-black uppercase tracking-widest text-white shadow-lg cursor-pointer"
                           style={{ backgroundColor: accentColor }}
                         >
                           Solicitar Este Pacote
@@ -1874,10 +1925,11 @@ export function PublicWebsiteView({
                   </div>
                 </section>
               </SectionWrapper>
-            )}
-
-            {/* FORMULÁRIO PRO & CUSTOM QUOTE BUILDER SECTION */}
-            {isVisible('leads') && (activeNav === 'home' || activeNav === 'contato') && (() => {
+              </div>
+                ) : null;
+              }
+              if (secKey === 'leads') {
+                return isVisible('leads') && (activeNav === 'home' || activeNav === 'contato') ? (() => {
               const qCfg = (site.quoteFormConfig || {}) as any;
               const qSec = allScrollySections.find((s) => s.type === 'custom_quote_section');
               const bgImg =
@@ -1893,6 +1945,7 @@ export function PublicWebsiteView({
               const overlayAlpha = Math.max(0, Math.min(100, overlayPct)) / 100;
 
               return (
+                <div key="leads" className="contents">
                 <SectionWrapper sectionId="leads" title="Orçamento & Disponibilidade" isEditorPreview={isEditorPreview} activeSection={activeSection} onSelectSection={onSelectSection}>
                   <section className="relative w-full py-20 border-t border-white/5 overflow-hidden">
                     {bgImg && bgImg !== 'none' && (
@@ -1917,7 +1970,11 @@ export function PublicWebsiteView({
                           isEditorPreview && onSelectSection
                             ? () => {
                                 const quoteBlock = allScrollySections.find((s) => s.type === 'custom_quote_section');
-                                onSelectSection(quoteBlock?.id || 'sec_custom_quote_section_default');
+                                onSelectSection(
+                                  (site.scrollytellingThemeId || site.theme_id) === 'classic'
+                                    ? 'leads'
+                                    : quoteBlock?.id || 'sec_custom_quote_section_default'
+                                );
                               }
                             : undefined
                         }
@@ -1926,8 +1983,76 @@ export function PublicWebsiteView({
                     </div>
                   </section>
                 </SectionWrapper>
+                </div>
               );
-            })()}
+                })() : null;
+              }
+              if (secKey === 'blog') {
+                return isVisible('blog') && (activeNav === 'blog' || (activeNav === 'home' && blogPosts.length > 0)) ? (
+                  <div key="blog" className="contents">
+                  <SectionWrapper sectionId="blog" title="Blog & Artigos" isEditorPreview={isEditorPreview} activeSection={activeSection} onSelectSection={onSelectSection}>
+                    <section className="max-w-7xl mx-auto px-6 py-20 border-t border-white/5">
+                      <div className="text-center max-w-2xl mx-auto mb-14 space-y-3">
+                        <span className="text-xs font-bold uppercase tracking-widest" style={{ color: accentColor }}>
+                          Histórias & Dicas
+                        </span>
+                        <h2 className="text-3xl md:text-5xl font-black tracking-tight text-white" style={headingStyle}>
+                          Blog & Diário Editorial
+                        </h2>
+                      </div>
+                      {blogPosts.length > 0 ? (
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                          {blogPosts.map((post) => (
+                            <article
+                              key={post.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedPost(post);
+                              }}
+                              className="group bg-zinc-900/90 rounded-3xl overflow-hidden border border-white/10 shadow-xl cursor-pointer flex flex-col"
+                            >
+                              {post.coverImage && (
+                                <div className="aspect-[16/10] overflow-hidden">
+                                  <img
+                                    src={post.coverImage}
+                                    alt={post.title}
+                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                                  />
+                                </div>
+                              )}
+                              <div className="p-6 space-y-3 flex-1 flex flex-col justify-between">
+                                <div className="space-y-2">
+                                  <span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: accentColor }}>
+                                    {post.category || 'Artigo'} • {post.readTime || '3 min'}
+                                  </span>
+                                  <h3 className="text-lg font-black text-white leading-snug" style={headingStyle}>
+                                    {post.title}
+                                  </h3>
+                                  {post.excerpt && (
+                                    <p className="text-xs text-zinc-400 line-clamp-3">{post.excerpt}</p>
+                                  )}
+                                </div>
+                                <span className="text-xs font-bold uppercase tracking-wider pt-2 inline-flex items-center gap-1" style={{ color: accentColor }}>
+                                  Ler Artigo <ArrowUpRight className="w-3.5 h-3.5" />
+                                </span>
+                              </div>
+                            </article>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-center py-12 px-6 rounded-3xl bg-zinc-900/50 border border-white/5 space-y-2">
+                          <BookOpen className="w-10 h-10 text-zinc-600 mx-auto" />
+                          <p className="text-sm font-bold text-white">Nenhuma matéria publicada ainda</p>
+                          <p className="text-xs text-zinc-500">Crie artigos manualmente ou com IA no menu Blog do editor.</p>
+                        </div>
+                      )}
+                    </section>
+                  </SectionWrapper>
+                  </div>
+                ) : null;
+              }
+              return null;
+            })}
           </>
         )}
       </main>

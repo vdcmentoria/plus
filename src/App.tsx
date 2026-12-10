@@ -2158,6 +2158,9 @@ function CollectionsView({
   const [newFolderName, setNewFolderName] = useState('');
   const [currentFolderId, setCurrentFolderId] = useState<any>(null);
   const [dragOverFolderId, setDragOverFolderId] = useState<any>(null);
+  const [isReorderMode, setIsReorderMode] = useState(false);
+  const [draggedReorderId, setDraggedReorderId] = useState<string | null>(null);
+  const [dragOverReorderId, setDragOverReorderId] = useState<string | null>(null);
   const [itemToDelete, setItemToDelete] = useState<any>(null);
 
   const executeDelete = async (id: string | number) => {
@@ -2588,20 +2591,34 @@ function CollectionsView({
   };
 
   const handleDragStart = (e: React.DragEvent, item: any) => {
+    if (isReorderMode) {
+      e.dataTransfer.effectAllowed = 'move';
+      const idStr = item.id.toString();
+      e.dataTransfer.setData('reorderItemId', idStr);
+      setDraggedReorderId(idStr);
+      return;
+    }
     e.dataTransfer.setData('itemId', item.id.toString());
   };
 
   const handleDragOver = (e: React.DragEvent, targetFolder: any) => {
+    if (isReorderMode) return;
     e.preventDefault();
     setDragOverFolderId(targetFolder.id);
   };
 
   const handleDragLeave = (e: React.DragEvent, targetFolder: any) => {
+    if (isReorderMode) return;
     e.preventDefault();
     setDragOverFolderId(null);
   };
 
   const handleDrop = async (e: React.DragEvent, targetFolder: any) => {
+    if (isReorderMode) {
+      e.preventDefault();
+      setDragOverFolderId(null);
+      return;
+    }
     e.preventDefault();
     setDragOverFolderId(null);
     const itemIdString = e.dataTransfer.getData('itemId');
@@ -2641,11 +2658,100 @@ function CollectionsView({
     }
   };
 
-  const visibleCollections = (collections || []).filter(c => {
-    const itemParentId = c.parentId?.toString() || null;
+  const handleReorderDragOver = (e: React.DragEvent, targetItem: any) => {
+    if (!isReorderMode) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const targetIdStr = targetItem.id.toString();
+    if (dragOverReorderId !== targetIdStr) {
+      setDragOverReorderId(targetIdStr);
+    }
+  };
+
+  const handleReorderDragLeave = (e: React.DragEvent, targetItem: any) => {
+    if (!isReorderMode) return;
+    const targetIdStr = targetItem.id.toString();
+    if (dragOverReorderId === targetIdStr) {
+      setDragOverReorderId(null);
+    }
+  };
+
+  const handleReorderDrop = async (e: React.DragEvent, targetItem: any) => {
+    if (!isReorderMode) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const draggedId = (draggedReorderId || e.dataTransfer.getData('reorderItemId') || '').toString();
+    const targetId = targetItem.id.toString();
+    setDraggedReorderId(null);
+    setDragOverReorderId(null);
+    setDragOverFolderId(null);
+
+    if (!draggedId || draggedId === targetId) return;
+
     const folderId = currentFolderId?.toString() || null;
-    return itemParentId === folderId;
-  });
+    const isVisibleItem = (c: any) => (c?.parentId?.toString() || null) === folderId;
+
+    const visibleItems = (collections || []).filter(isVisibleItem);
+    const fromIdx = visibleItems.findIndex((c: any) => c.id.toString() === draggedId);
+    const toIdx = visibleItems.findIndex((c: any) => c.id.toString() === targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+
+    const reorderedVisible = [...visibleItems];
+    const [movedItem] = reorderedVisible.splice(fromIdx, 1);
+    reorderedVisible.splice(toIdx, 0, movedItem);
+
+    let visCursor = 0;
+    const nextCollections = (collections || []).map((c: any) => {
+      if (isVisibleItem(c)) {
+        const replacement = reorderedVisible[visCursor];
+        visCursor += 1;
+        return replacement;
+      }
+      return c;
+    }).map((c: any, idx: number) => ({ ...c, displayOrder: idx }));
+
+    setCollections(nextCollections);
+
+    if (user) {
+      try {
+        await fetch('/api/collections/reorder', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(userProfile?.email || user?.email ? { 'x-user-email': String(userProfile?.email || user?.email) } : {}),
+            ...(user?.uid ? { 'x-user-id': user.uid } : {})
+          },
+          body: JSON.stringify({
+            orderedIds: nextCollections.map((c: any) => c.id.toString())
+          })
+        });
+      } catch (err) {
+        console.error('[ReorderCollections] Error:', err);
+      }
+    }
+  };
+
+  const handleReorderDragEnd = () => {
+    setDraggedReorderId(null);
+    setDragOverReorderId(null);
+    setDragOverFolderId(null);
+  };
+
+  const visibleCollections = (collections || [])
+    .filter(c => {
+      const itemParentId = c.parentId?.toString() || null;
+      const folderId = currentFolderId?.toString() || null;
+      return itemParentId === folderId;
+    })
+    .map((c, idx) => ({ c, idx }))
+    .sort((a, b) => {
+      const ao = typeof a.c?.displayOrder === 'number' ? a.c.displayOrder : Number.MAX_SAFE_INTEGER;
+      const bo = typeof b.c?.displayOrder === 'number' ? b.c.displayOrder : Number.MAX_SAFE_INTEGER;
+      if (ao !== bo) return ao - bo;
+      return a.idx - b.idx;
+    })
+    .map(entry => entry.c);
 
   const computedStorage = storageInfo || calculateUserStorage(collections, userProfile);
   const isExpired = isTrialExpired(userProfile);
@@ -2795,7 +2901,7 @@ function CollectionsView({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 sm:gap-4 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto">
           <div className="flex bg-gray-50 rounded-xl p-1 gap-1 border border-gray-100 shadow-inner">
             <button 
               onClick={() => setViewMode('loose')}
@@ -2812,6 +2918,30 @@ function CollectionsView({
               <Grid3X3 className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsReorderMode((prev) => !prev);
+              setDraggedReorderId(null);
+              setDragOverReorderId(null);
+              setDragOverFolderId(null);
+            }}
+            aria-pressed={isReorderMode}
+            className={`flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full font-medium text-xs sm:text-sm border transition-all cursor-pointer ${
+              isReorderMode
+                ? 'bg-[#D05634] text-white border-[#D05634] shadow-sm'
+                : 'border-gray-200 text-gray-700 hover:bg-gray-50 bg-white'
+            }`}
+            title={
+              isReorderMode
+                ? 'Reordenação ativa: arraste para trocar de lugar (mover para pastas fica bloqueado enquanto ativo)'
+                : 'Ativar reordenação de galerias por drag and drop'
+            }
+          >
+            {isReorderMode ? <Check className="w-3.5 h-3.5" /> : <ArrowDownUp className="w-3.5 h-3.5" />}
+            <span>{isReorderMode ? 'Concluir' : 'Reordenar'}</span>
+          </button>
           
           <button 
             onClick={() => setIsFolderModalOpen(true)}
@@ -2870,16 +3000,48 @@ function CollectionsView({
             </button>
           </div>
         ) : (
-          visibleCollections.map((item) => (
+          visibleCollections.map((item) => {
+            const itemIdStr = item.id.toString();
+            const isBeingDragged = isReorderMode && draggedReorderId === itemIdStr;
+            const isReorderDropTarget = isReorderMode && dragOverReorderId === itemIdStr && draggedReorderId !== itemIdStr;
+            return (
             <div 
               key={item.id} 
-              className="flex flex-col group cursor-pointer relative animate-in fade-in slide-in-from-bottom-4 duration-500 hover:scale-[1.03] transition-transform duration-300" 
-              draggable={item.type === 'collection'}
-              onDragStart={item.type === 'collection' ? (e) => handleDragStart(e, item) : undefined}
-              onDragOver={item.type === 'folder' ? (e) => handleDragOver(e, item) : undefined}
-              onDragLeave={item.type === 'folder' ? (e) => handleDragLeave(e, item) : undefined}
-              onDrop={item.type === 'folder' ? (e) => handleDrop(e, item) : undefined}
+              className={`flex flex-col group relative animate-in fade-in slide-in-from-bottom-4 duration-500 transition-transform duration-300 ${
+                isReorderMode
+                  ? `cursor-grab active:cursor-grabbing ${isBeingDragged ? 'opacity-40 scale-95' : ''} ${isReorderDropTarget ? 'ring-2 ring-[#D05634] ring-offset-4 rounded-[2rem] scale-[1.02]' : ''}`
+                  : 'cursor-pointer hover:scale-[1.03]'
+              }`} 
+              draggable={isReorderMode || item.type === 'collection'}
+              onDragStart={(e) => {
+                if (isReorderMode || item.type === 'collection') {
+                  handleDragStart(e, item);
+                }
+              }}
+              onDragOver={(e) => {
+                if (isReorderMode) {
+                  handleReorderDragOver(e, item);
+                } else if (item.type === 'folder') {
+                  handleDragOver(e, item);
+                }
+              }}
+              onDragLeave={(e) => {
+                if (isReorderMode) {
+                  handleReorderDragLeave(e, item);
+                } else if (item.type === 'folder') {
+                  handleDragLeave(e, item);
+                }
+              }}
+              onDrop={(e) => {
+                if (isReorderMode) {
+                  handleReorderDrop(e, item);
+                } else if (item.type === 'folder') {
+                  handleDrop(e, item);
+                }
+              }}
+              onDragEnd={handleReorderDragEnd}
               onClick={() => {
+                if (isReorderMode) return;
                 if (item.type === 'folder') {
                   setCurrentFolderId(item.id);
                 } else {
@@ -2888,8 +3050,14 @@ function CollectionsView({
                 }
               }}
             >
+              {isReorderMode && (
+                <div className="absolute top-3 right-3 z-40 pointer-events-none bg-[#D05634] text-white px-2 py-1 rounded-full text-[9px] font-bold uppercase tracking-wider shadow-md flex items-center gap-1">
+                  <ArrowDownUp className="w-2.5 h-2.5" />
+                  Mover
+                </div>
+              )}
               {item.type === 'folder' ? (
-                <div className={`border-2 rounded-[2rem] bg-white flex flex-col relative shadow-sm hover:shadow-xl transition-all duration-300 ${viewMode === 'dense' ? 'h-[240px]' : 'h-[320px]'} ${dragOverFolderId === item.id ? 'border-[#D05634] ring-4 ring-[#D05634]/10 scale-105' : 'border-gray-50 hover:border-gray-100'}`}>
+                <div className={`border-2 rounded-[2rem] bg-white flex flex-col relative shadow-sm hover:shadow-xl transition-all duration-300 ${viewMode === 'dense' ? 'h-[240px]' : 'h-[320px]'} ${!isReorderMode && dragOverFolderId === item.id ? 'border-[#D05634] ring-4 ring-[#D05634]/10 scale-105' : isReorderMode ? 'border-dashed border-[#D05634]/40' : 'border-gray-50 hover:border-gray-100'}`}>
                   <div className={`${viewMode === 'dense' ? 'h-[100px]' : 'h-[160px]'} bg-gray-50 relative w-full overflow-hidden rounded-t-[1.85rem]`}>
                     <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity z-10 pointer-events-none" />
                     {item.image ? (
@@ -2956,14 +3124,11 @@ function CollectionsView({
                 </div>
               ) : (
                 <div className={`flex flex-col ${viewMode === 'dense' ? 'gap-2' : 'gap-4'}`}>
-                  <div className={`aspect-[3/4] rounded-[2rem] bg-white border-2 overflow-hidden relative shadow-sm group-hover:shadow-2xl transition-all duration-500 cursor-pointer border-gray-50 group-hover:border-white group-hover:-translate-y-1`}>
-                    {/* Google Drive Storage Badge */}
+                  <div className={`aspect-[3/4] rounded-[2rem] bg-white border-2 overflow-hidden relative shadow-sm group-hover:shadow-2xl transition-all duration-500 ${isReorderMode ? 'cursor-grab active:cursor-grabbing border-dashed border-[#D05634]/40' : 'cursor-pointer border-gray-50 group-hover:border-white group-hover:-translate-y-1'}`}>
+                    {/* Google Drive Storage Logo (transparent overlay icon only, no background) */}
                     {item.storageProvider === 'google_drive' && (
-                      <div className={`absolute ${item.associationSeals && item.associationSeals.length > 0 ? 'bottom-14 left-3' : 'top-3 left-3'} z-30 pointer-events-none`}>
-                        <div className={`inline-flex items-center gap-1.5 bg-white/95 backdrop-blur-md border border-gray-200/80 text-gray-800 rounded-full shadow-md font-bold ${viewMode === 'dense' ? 'px-2 py-0.5 text-[8px]' : 'px-2.5 py-1 text-[10px]'}`}>
-                          <GoogleDriveLogo className={viewMode === 'dense' ? 'w-3 h-3 shrink-0' : 'w-3.5 h-3.5 shrink-0'} />
-                          <span>Google Drive</span>
-                        </div>
+                      <div className={`absolute ${item.associationSeals && item.associationSeals.length > 0 ? 'bottom-14 left-3.5' : 'top-3.5 left-3.5'} z-30 pointer-events-none`}>
+                        <GoogleDriveLogo className={viewMode === 'dense' ? 'w-[14px] h-[14px] opacity-75' : 'w-[17px] h-[17px] opacity-75'} />
                       </div>
                     )}
                     {/* Overlaid Association Seals on Gallery Card */}
@@ -2995,6 +3160,7 @@ function CollectionsView({
                       </div>
                     )}
                     <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity z-10 pointer-events-none" />
+                    {!isReorderMode && (
                     <div className="absolute top-4 right-4 z-30 flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-all translate-y-[-10px] group-hover:translate-y-0 duration-300">
                       {item.parentId && (
                         <button 
@@ -3020,6 +3186,7 @@ function CollectionsView({
                         <Trash className="w-4 h-4" />
                       </button>
                     </div>
+                    )}
                     {(() => {
                       const coverUrl = getSafeImageCoverUrl(item);
                       const fallbackVideo = !coverUrl && Array.isArray(item.media) ? item.media.find((u: string) => isVideoUrl(u, item.mediaMetadata)) : null;
@@ -3137,7 +3304,8 @@ function CollectionsView({
                 </div>
               )}
             </div>
-          ))
+            );
+          })
         )}
       </div>
 

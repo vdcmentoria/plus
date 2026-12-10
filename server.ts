@@ -1750,13 +1750,71 @@ async function startServer() {
       const linkedRaw = typeof req.query.linkedIds === 'string' ? req.query.linkedIds : '';
       const extraIds = linkedRaw ? linkedRaw.split(',').map((s) => s.trim()).filter(Boolean) : [];
 
-      let collections = readCollections();
+      let collections = [...readCollections()];
 
       if (ownerId && ownerId !== 'default') {
         const { ids, normalizedEmails } = resolveLinkedOwnerIds(ownerId, email, extraIds);
         collections = collections.filter((c: any) => recordMatchesOwner(c, ids, normalizedEmails));
       }
+
+      // Preserve explicit custom displayOrder when configured
+      collections = collections
+        .map((c: any, idx: number) => ({ c, idx }))
+        .sort((a, b) => {
+          const ao = typeof a.c?.displayOrder === 'number' ? a.c.displayOrder : Number.MAX_SAFE_INTEGER;
+          const bo = typeof b.c?.displayOrder === 'number' ? b.c.displayOrder : Number.MAX_SAFE_INTEGER;
+          if (ao !== bo) return ao - bo;
+          return a.idx - b.idx;
+        })
+        .map((entry) => entry.c);
+
       return res.json(collections);
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // Persist custom drag-and-drop order of collections/folders
+  app.post('/api/collections/reorder', async (req, res) => {
+    try {
+      const orderedIds: string[] = Array.isArray(req.body?.orderedIds)
+        ? req.body.orderedIds.map((id: any) => String(id))
+        : [];
+      if (orderedIds.length === 0) {
+        return res.status(400).json({ error: 'orderedIds é obrigatório.' });
+      }
+
+      const orderMap = new Map<string, number>();
+      orderedIds.forEach((id, index) => {
+        if (!orderMap.has(id)) orderMap.set(id, index);
+      });
+
+      const current = [...readCollections()];
+      const updated = current.map((item: any) => {
+        const idStr = String(item?.id || '');
+        if (orderMap.has(idStr)) {
+          return {
+            ...item,
+            displayOrder: orderMap.get(idStr),
+            updatedAt: new Date().toISOString()
+          };
+        }
+        return item;
+      });
+
+      // Reorder array so both raw array order and displayOrder stay in sync
+      updated.sort((a: any, b: any) => {
+        const ai = orderMap.has(String(a?.id)) ? orderMap.get(String(a?.id))! : Number.MAX_SAFE_INTEGER;
+        const bi = orderMap.has(String(b?.id)) ? orderMap.get(String(b?.id))! : Number.MAX_SAFE_INTEGER;
+        if (ai !== bi) return ai - bi;
+        const ao = typeof a?.displayOrder === 'number' ? a.displayOrder : Number.MAX_SAFE_INTEGER;
+        const bo = typeof b?.displayOrder === 'number' ? b.displayOrder : Number.MAX_SAFE_INTEGER;
+        return ao - bo;
+      });
+
+      writeCollections(updated);
+      await flushDbSyncNow('collections', () => collectionsCache);
+      return res.json({ success: true, count: orderedIds.length });
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
@@ -4989,7 +5047,10 @@ B) Publicar Direto para Galeria Frame+:
     try {
       const userId = ((req.query.userId as string) || 'default').trim();
       const queryEmail = ((req.query.email as string) || '').trim().toLowerCase();
-      const crmOrigin = ((req.query.crmOrigin as string) || CRM_DEFAULT_ORIGIN).replace(/\/+$/, '');
+      const requestedOrigin = ((req.query.crmOrigin as string) || '').trim().replace(/\/+$/, '');
+      const crmOrigins = Array.from(
+        new Set([requestedOrigin, CRM_DEFAULT_ORIGIN.replace(/\/+$/, ''), 'https://crm.framepro.click'].filter(Boolean))
+      );
       const authHeader = req.headers.authorization || '';
 
       const users = readUsers();
@@ -5004,31 +5065,51 @@ B) Publicar Direto para Galeria Frame+:
         ) ||
         {};
 
-      const crmUserId = String(userObj.crmId || (!userId.includes('@') ? userId : '') || '').trim();
-      const userEmail = String(queryEmail || userObj.email || (userId.includes('@') ? userId : '') || '').trim().toLowerCase();
+      // Also resolve from saved sites in case users.json hasn't linked this account yet
+      const sites = readSites();
+      const matchingSite: any =
+        sites.find(
+          (s: any) =>
+            String(s.ownerId || '') === userId ||
+            String(s.quoteFormConfig?.crmUserId || '') === userId ||
+            (queryEmail && String(s.ownerEmail || s.contactEmail || '').toLowerCase() === queryEmail)
+        ) || {};
+
+      const crmUserId = String(
+        userObj.crmId || matchingSite.quoteFormConfig?.crmUserId || (!userId.includes('@') && userId !== 'default' ? userId : '') || ''
+      ).trim();
+      const userEmail = String(
+        queryEmail || userObj.email || matchingSite.ownerEmail || matchingSite.contactEmail || (userId.includes('@') ? userId : '') || ''
+      )
+        .trim()
+        .toLowerCase();
       const sharedSecret = process.env.CRM_SSO_SECRET || 'framepro-ecosystem-bridge-2026';
 
       let remotePipelines: any[] | null = null;
 
       // Try fetching live pipelines from FramePro CRM using both email and crmUserId
       const queryStr = `email=${encodeURIComponent(userEmail)}&userId=${encodeURIComponent(crmUserId || userEmail)}`;
-      const candidateUrls = [
-        `${crmOrigin}/api/integrations/frameplus/pipelines?${queryStr}`,
-        `${crmOrigin}/api/crm/pipelines?${queryStr}`,
-        `${crmOrigin}/api/pipelines?${queryStr}`,
-        ...(crmUserId
-          ? [`${crmOrigin}/rest/v1/pipelines?user_id=eq.${encodeURIComponent(crmUserId)}&select=*,columns(*),stages(*)`]
-          : [])
-      ];
+      const candidateUrls: string[] = [];
+      for (const origin of crmOrigins) {
+        candidateUrls.push(`${origin}/api/integrations/frameplus/pipelines?${queryStr}`);
+        candidateUrls.push(`${origin}/api/crm/pipelines?${queryStr}`);
+        candidateUrls.push(`${origin}/api/pipelines?${queryStr}`);
+      }
+      if (crmUserId) {
+        candidateUrls.push(
+          `${crmOrigins[0]}/rest/v1/pipelines?user_id=eq.${encodeURIComponent(crmUserId)}&select=*,columns(*),stages(*)`
+        );
+      }
 
       for (const url of candidateUrls) {
         try {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 4500);
+          const timer = setTimeout(() => controller.abort(), 8000);
           const resp = await fetch(url, {
             method: 'GET',
             headers: {
               'Accept': 'application/json',
+              'User-Agent': 'Mozilla/5.0 (compatible; FramePlus-Bridge/1.0)',
               'x-framepro-integration': 'frameplus-site-builder',
               'x-user-email': userEmail,
               'x-user-id': crmUserId || userId,
@@ -5073,11 +5154,10 @@ B) Publicar Direto para Galeria Frame+:
       }
 
       const allSaved = readCrmPipelines();
-      const cacheKey = userEmail || crmUserId || userId;
       if (remotePipelines && remotePipelines.length > 0) {
         if (userEmail) allSaved[userEmail] = remotePipelines;
         if (crmUserId) allSaved[crmUserId] = remotePipelines;
-        allSaved[userId] = remotePipelines;
+        if (userId && userId !== 'default') allSaved[userId] = remotePipelines;
         writeCrmPipelines(allSaved);
         return res.json({
           connected: true,
@@ -5196,11 +5276,26 @@ B) Publicar Direto para Galeria Frame+:
     const ownerId = siteObj?.ownerId || lead.ownerId || 'default';
     const ownerUser: any =
       users[ownerId] ||
-      Object.values(users).find((u: any) => u.uid === ownerId || u.crmId === ownerId) ||
+      Object.values(users).find(
+        (u: any) =>
+          u.uid === ownerId ||
+          u.crmId === ownerId ||
+          (siteObj?.ownerEmail && String(u.email || '').toLowerCase() === String(siteObj.ownerEmail).toLowerCase())
+      ) ||
       {};
-    const crmUserId = String(quoteCfg.crmUserId || ownerUser.crmId || ownerUser.uid || ownerId);
-    const ownerEmail = String(ownerUser.email || siteObj?.ownerEmail || siteObj?.contactEmail || (ownerId.includes('@') ? ownerId : '')).trim().toLowerCase();
-    const crmOrigin = (quoteCfg.crmOrigin || CRM_DEFAULT_ORIGIN).replace(/\/+$/, '');
+    const crmUserId = String(lead.ownerCrmId || quoteCfg.crmUserId || ownerUser.crmId || ownerUser.uid || ownerId);
+    const ownerEmail = String(
+      lead.ownerEmail || ownerUser.email || siteObj?.ownerEmail || siteObj?.contactEmail || (ownerId.includes('@') ? ownerId : '')
+    )
+      .trim()
+      .toLowerCase();
+    const crmOrigins = Array.from(
+      new Set([
+        (quoteCfg.crmOrigin || '').replace(/\/+$/, ''),
+        CRM_DEFAULT_ORIGIN.replace(/\/+$/, ''),
+        'https://crm.framepro.click'
+      ].filter(Boolean))
+    );
     const sharedSecret = process.env.CRM_SSO_SECRET || 'framepro-ecosystem-bridge-2026';
 
     const pipelineId = lead.crmPipelineId || quoteCfg.crmPipelineId || 'default_crm_pipeline';
@@ -5241,23 +5336,25 @@ B) Publicar Direto para Galeria Frame+:
       created_at: lead.createdAt || new Date().toISOString()
     };
 
-    const candidateEndpoints = [
-      `${crmOrigin}/api/integrations/frameplus/leads`,
-      `${crmOrigin}/api/crm/leads`,
-      `${crmOrigin}/api/leads`,
-      `${crmOrigin}/api/webhooks/leads`,
-      `${crmOrigin}/rest/v1/leads`
-    ];
+    const candidateEndpoints: string[] = [];
+    for (const origin of crmOrigins) {
+      candidateEndpoints.push(`${origin}/api/integrations/frameplus/leads`);
+      candidateEndpoints.push(`${origin}/api/crm/leads`);
+      candidateEndpoints.push(`${origin}/api/leads`);
+      candidateEndpoints.push(`${origin}/api/webhooks/leads`);
+    }
+    candidateEndpoints.push(`${crmOrigins[0]}/rest/v1/leads`);
 
     for (const endpoint of candidateEndpoints) {
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 5000);
+        const timer = setTimeout(() => controller.abort(), 8000);
         const resp = await fetch(endpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'Accept': 'application/json',
+            'User-Agent': 'Mozilla/5.0 (compatible; FramePlus-Bridge/1.0)',
             'x-framepro-integration': 'frameplus-site-builder',
             'x-user-email': ownerEmail,
             'x-user-id': crmUserId,
@@ -5322,6 +5419,9 @@ B) Publicar Direto para Galeria Frame+:
       const newLead: any = {
         id: `lead_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
         siteId: siteObj?.id || siteId,
+        ownerId: siteObj?.ownerId || leadData.ownerId || '',
+        ownerCrmId: leadData.ownerCrmId || quoteCfg.crmUserId || siteObj?.ownerId || '',
+        ownerEmail: String(leadData.ownerEmail || siteObj?.ownerEmail || siteObj?.contactEmail || '').toLowerCase().trim(),
         name: leadData.name || leadData.coupleName || 'Cliente Sem Nome',
         email: leadData.email || '',
         phone: leadData.phone || leadData.whatsapp || '',
@@ -5334,10 +5434,10 @@ B) Publicar Direto para Galeria Frame+:
         addons: Array.isArray(leadData.addons) ? leadData.addons : [],
         customFields: leadData.customFields || {},
         message: leadData.message || '',
-        crmPipelineId: leadData.crmPipelineId || quoteCfg.crmPipelineId || 'pipe_casamentos',
-        crmPipelineName: leadData.crmPipelineName || quoteCfg.crmPipelineName || 'Funil Principal · Casamentos & Eventos',
-        crmColumnId: leadData.crmColumnId || quoteCfg.crmColumnId || 'col_novo_lead',
-        crmColumnName: leadData.crmColumnName || quoteCfg.crmColumnName || 'Novo Lead (Orçamento Site)',
+        crmPipelineId: leadData.crmPipelineId || quoteCfg.crmPipelineId || 'default_crm_pipeline',
+        crmPipelineName: leadData.crmPipelineName || quoteCfg.crmPipelineName || 'Funil Principal (FramePRO CRM)',
+        crmColumnId: leadData.crmColumnId || quoteCfg.crmColumnId || 'novo_lead',
+        crmColumnName: leadData.crmColumnName || quoteCfg.crmColumnName || 'Novos Leads',
         status: 'Novo',
         createdAt: new Date().toISOString()
       };
@@ -5345,6 +5445,7 @@ B) Publicar Direto para Galeria Frame+:
       // Dispatch to FramePro CRM Pipeline & Column
       const crmResult = await pushLeadToFrameProCrm(newLead, siteObj);
       newLead.crmSynced = crmResult.synced;
+      newLead.crmDeliveredLive = Boolean(crmResult.liveDelivered);
       newLead.crmLeadId = crmResult.crmLeadId || null;
       if (crmResult.pipelineName) newLead.crmPipelineName = crmResult.pipelineName;
       if (crmResult.columnName) newLead.crmColumnName = crmResult.columnName;

@@ -118,6 +118,7 @@ export type ScrollySectionType =
   | 'cta_zoom_whatsapp'
   | 'client_testimonials'
   | 'instagram_feed_banner'
+  | 'pricing_packages'
   | 'custom_quote_section'
   | 'custom_footer_section';
 
@@ -281,6 +282,7 @@ export function getSectionNavLabel(sec: ScrollySectionBlock, idx: number): strin
   if (sec.navLabel && sec.navLabel.trim().length > 0) {
     return sec.navLabel.trim();
   }
+  if (sec.type === 'pricing_packages') return 'PACOTES';
   if (sec.type === 'custom_quote_section') return 'ORÇAMENTO';
   if (sec.type === 'custom_footer_section') return 'RODAPÉ';
   if (sec.isGallerySection) return 'GALERIAS';
@@ -638,6 +640,12 @@ export const SCROLLY_SECTION_LIBRARY: Array<{
     desc: 'Grid de fotos/reels do Instagram com selo do perfil, @handle e botão "Siga no Instagram"'
   },
   {
+    type: 'pricing_packages',
+    label: 'Investimento & Pacotes de Serviços',
+    originTheme: 'Universal',
+    desc: 'Cards com seus pacotes, valores, lista de entregáveis e botão direto para o orçamento'
+  },
+  {
     type: 'custom_quote_section',
     label: 'Orçamento & Caixa Pro (CRM)',
     originTheme: 'Universal',
@@ -711,11 +719,12 @@ export const SCROLLY_CATEGORIES: ScrollyCategoryMeta[] = [
   },
   {
     id: 'conversao',
-    name: 'Prova Social & Encerramentos',
-    badge: '3 Efeitos',
+    name: 'Prova Social, Pacotes & Encerramentos',
+    badge: '4 Efeitos',
     iconName: 'Award',
-    desc: 'Depoimentos em vídeo, feed do Instagram e chamada final para WhatsApp',
+    desc: 'Pacotes e investimento, depoimentos em vídeo, feed do Instagram e chamada final para WhatsApp',
     types: [
+      'pricing_packages',
       'client_testimonials',
       'instagram_feed_banner',
       'cta_zoom_whatsapp'
@@ -1588,6 +1597,25 @@ export function createSectionFromTemplate(
         overlayOpacity: 62,
         primaryImage: DEFAULT_SCROLLYTELLING_CONFIG.ctaBackgroundImage,
         secondaryImage: DEFAULT_SCROLLYTELLING_CONFIG.manifestoLeftImage
+      };
+
+    case 'pricing_packages':
+      return {
+        id,
+        type: 'pricing_packages',
+        sourceThemeName: 'Investimento & Pacotes',
+        visible: true,
+        navLabel: 'PACOTES',
+        hideFromNav: false,
+        kicker: site?.pricingKicker || 'VALORES & PROPOSTA',
+        title: site?.pricingTitle || 'Investimento & Pacotes',
+        subtitle: site?.pricingSubtitle || 'Selecione a cobertura ideal para a sua história.',
+        buttonText: 'Solicitar Este Pacote',
+        headingFont: hFont,
+        bodyFont: bFont,
+        bgColor: themeOverride?.bgColor || '#09090B',
+        textColor: themeOverride?.textColor || '#FFFFFF',
+        accentColor: brandAccent
       };
 
     case 'cta_zoom_whatsapp':
@@ -6209,6 +6237,132 @@ export function BlockCustomFooterSection({
   );
 }
 
+function BlockPricingPackages({
+  block,
+  site,
+  onNavigateSection
+}: {
+  block: ScrollySectionBlock;
+  site: any;
+  onNavigateSection?: (sec: string) => void;
+}) {
+  const bg = block.bgColor || '#09090B';
+  const txt = block.textColor || '#FFFFFF';
+  const accent = block.accentColor || site?.primaryColor || '#D05634';
+  const hFont = block.headingFont || site?.headingFont || 'Outfit';
+  const bFont = block.bodyFont || site?.bodyFont || 'Plus Jakarta Sans';
+  const titleSizeCls = getSectionTitleSizeClass(block, site, 'xl');
+
+  const services =
+    Array.isArray(site?.services) && site.services.length > 0
+      ? site.services
+      : [
+          {
+            id: '1',
+            name: 'Cobertura de Casamento',
+            price: 'R$ 4.500',
+            description: 'Cobertura fotográfica completa do pré-wedding à festa.',
+            features: ['Até 10h de cobertura', 'Galeria digital privada', 'Fotos tratadas em alta resolução']
+          },
+          {
+            id: '2',
+            name: 'Ensaio de Casal / Pré-Wedding',
+            price: 'R$ 1.200',
+            description: 'Sessão fotográfica externa com luz natural.',
+            features: ['2 horas de ensaio', '50 fotos tratadas em alta resolução', 'Entrega em 7 dias']
+          }
+        ];
+
+  const handleRequestPackage = () => {
+    const quoteEl =
+      document.querySelector('[data-section-type="custom_quote_section"]') ||
+      document.getElementById('scrolly-sec-leads') ||
+      document.querySelector('[data-section-type="cta_zoom_whatsapp"]');
+    if (quoteEl) {
+      quoteEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else if (onNavigateSection) {
+      onNavigateSection('contato');
+    }
+  };
+
+  return (
+    <section
+      style={{ backgroundColor: bg, color: txt, fontFamily: bFont }}
+      className="py-24 px-6 border-t border-current/10"
+    >
+      <div className="max-w-7xl mx-auto">
+        <div className="text-center max-w-2xl mx-auto mb-16 space-y-3">
+          {(block.kicker || site?.pricingKicker) && (
+            <span
+              className="text-xs font-bold uppercase tracking-[0.28em] block"
+              style={{ color: accent }}
+            >
+              {block.kicker || site?.pricingKicker || 'VALORES & PROPOSTA'}
+            </span>
+          )}
+          <h2
+            style={{ fontFamily: hFont, color: block.titleColor || txt }}
+            className={`${titleSizeCls} font-black tracking-tight`}
+          >
+            {block.title || site?.pricingTitle || 'Investimento & Pacotes'}
+          </h2>
+          {(block.subtitle || site?.pricingSubtitle) && (
+            <p className="text-sm opacity-75">
+              {block.subtitle || site?.pricingSubtitle}
+            </p>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+          {services.map((svc: any) => (
+            <div
+              key={svc.id}
+              className="rounded-3xl p-8 border border-current/15 bg-black/25 backdrop-blur-sm flex flex-col justify-between space-y-6 shadow-xl"
+            >
+              <div className="space-y-4">
+                <h3
+                  style={{ fontFamily: hFont }}
+                  className="text-xl font-black uppercase tracking-wider"
+                >
+                  {svc.name}
+                </h3>
+                <div className="text-3xl font-black" style={{ color: accent }}>
+                  {svc.price}
+                </div>
+                {svc.description && (
+                  <p className="text-xs opacity-75 leading-relaxed">{svc.description}</p>
+                )}
+                {Array.isArray(svc.features) && svc.features.length > 0 && (
+                  <div className="space-y-2 pt-4 border-t border-current/10">
+                    {svc.features.map((feat: string, idx: number) => (
+                      <div key={idx} className="flex items-center gap-2 text-xs font-medium opacity-90">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span>{feat}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleRequestPackage}
+                className="w-full py-3.5 rounded-2xl text-xs font-black uppercase tracking-widest shadow-lg cursor-pointer transition-opacity hover:opacity-95"
+                style={{
+                  backgroundColor: block.buttonBgColor || accent,
+                  color: block.buttonTextColor || '#FFFFFF'
+                }}
+              >
+                {block.buttonText || 'Solicitar Este Pacote'}
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 // ============================================================================
 // MASTER MODULAR SCROLLYTELLING COMPOSER (Renders Mixed & Matched Sections)
 // IMPORTANT: Never place overflow-x-hidden on this root wrapper, so CSS
@@ -6366,6 +6520,14 @@ export function ModularScrollytellingComposer({
               );
             case 'instagram_feed_banner':
               return <BlockInstagramFeedBanner block={block} site={site} />;
+            case 'pricing_packages':
+              return (
+                <BlockPricingPackages
+                  block={block}
+                  site={site}
+                  onNavigateSection={onNavigateSection}
+                />
+              );
             case 'custom_quote_section':
               return (
                 <BlockCustomQuoteSection
