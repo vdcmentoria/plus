@@ -4141,6 +4141,314 @@ function CollectionsView({
   );
 }
 
+type CoverExtraTextItem = {
+  id: string;
+  text: string;
+  fontFamily?: string;
+  sizeDesktop: number;
+  sizeMobile: number;
+  weight?: 'light' | 'normal' | 'semibold' | 'bold';
+  uppercase?: boolean;
+  italic?: boolean;
+};
+
+const COVER_FONT_OPTIONS: Array<{ value: string; label: string; stack: string }> = [
+  { value: 'Poppins', label: 'Poppins (Moderna)', stack: "'Poppins', sans-serif" },
+  { value: 'Plus Jakarta Sans', label: 'Plus Jakarta Sans (Limpa)', stack: "'Plus Jakarta Sans', sans-serif" },
+  { value: 'Raleway', label: 'Raleway (Elegante)', stack: "'Raleway', sans-serif" },
+  { value: 'Montserrat', label: 'Montserrat (Geométrica)', stack: "'Montserrat', sans-serif" },
+  { value: 'DM Sans', label: 'DM Sans (Minimalista)', stack: "'DM Sans', sans-serif" },
+  { value: 'Playfair Display', label: 'Playfair Display (Editorial)', stack: "'Playfair Display', serif" },
+  { value: 'Cormorant Garamond', label: 'Cormorant Garamond (Poética)', stack: "'Cormorant Garamond', serif" },
+  { value: 'Cinzel', label: 'Cinzel (Clássica Luxo)', stack: "'Cinzel', serif" },
+  { value: 'Lora', label: 'Lora (Serifada)', stack: "'Lora', serif" },
+  { value: 'Great Vibes', label: 'Great Vibes (Caligráfica)', stack: "'Great Vibes', cursive" },
+];
+
+function resolveCoverFontStack(fontName?: string): string {
+  const found = COVER_FONT_OPTIONS.find((f) => f.value === fontName);
+  return found ? found.stack : "'Poppins', sans-serif";
+}
+
+function getDefaultCoverFontSizes(coverLayout?: string) {
+  switch (coverLayout) {
+    case 'contorno':
+      return { titleDesktop: 68, titleMobile: 30, dateDesktop: 16, dateMobile: 12 };
+    case 'novela':
+      return { titleDesktop: 60, titleMobile: 28, dateDesktop: 18, dateMobile: 13 };
+    case 'diario':
+      return { titleDesktop: 40, titleMobile: 22, dateDesktop: 13, dateMobile: 11 };
+    default:
+      return { titleDesktop: 52, titleMobile: 26, dateDesktop: 16, dateMobile: 12 };
+  }
+}
+
+function EditorAccordionSection({
+  title,
+  icon,
+  summary,
+  isOpen,
+  onToggle,
+  children,
+}: {
+  title: string;
+  icon?: React.ReactNode;
+  summary?: string;
+  isOpen: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="border border-gray-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-zinc-900 shadow-xs overflow-hidden transition-colors">
+      <button
+        type="button"
+        onClick={onToggle}
+        className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-gray-50/80 dark:hover:bg-zinc-800/60 transition-colors cursor-pointer group"
+      >
+        <div className="flex items-center gap-2.5 min-w-0">
+          {icon && (
+            <span className={`shrink-0 transition-colors ${isOpen ? 'text-[#D05634]' : 'text-gray-400 dark:text-zinc-500 group-hover:text-[#D05634]'}`}>
+              {icon}
+            </span>
+          )}
+          <div className="min-w-0">
+            <span className={`block text-xs font-bold uppercase tracking-wider transition-colors ${isOpen ? 'text-[#D05634]' : 'text-gray-800 dark:text-zinc-200 group-hover:text-[#D05634]'}`}>
+              {title}
+            </span>
+            {summary && !isOpen && (
+              <span className="block text-[11px] text-gray-400 dark:text-zinc-500 truncate mt-0.5">
+                {summary}
+              </span>
+            )}
+          </div>
+        </div>
+        <ChevronDown
+          className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+            isOpen ? 'rotate-180 text-[#D05634]' : 'text-gray-400 dark:text-zinc-500 group-hover:text-gray-700 dark:group-hover:text-zinc-300'
+          }`}
+        />
+      </button>
+      {isOpen && (
+        <div className="px-4 pb-4 pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-4">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type CoverHeroEffectId =
+  | 'none'
+  | 'parallax'
+  | 'ken_burns'
+  | 'scroll_zoom'
+  | 'bw_to_color'
+  | 'curtain_reveal'
+  | 'film_grain'
+  | 'blur_focus';
+
+const COVER_HERO_EFFECT_OPTIONS: Array<{
+  id: CoverHeroEffectId;
+  label: string;
+  desc: string;
+  usesScroll?: boolean;
+}> = [
+  { id: 'none', label: 'Padrão', desc: 'Imagem fixa limpa sem animação' },
+  { id: 'parallax', label: 'Parallax no Scroll', desc: 'Profundidade suave ao rolar para as fotos', usesScroll: true },
+  { id: 'ken_burns', label: 'Ken Burns Cinema', desc: 'Zoom lento e contínuo de cinema' },
+  { id: 'scroll_zoom', label: 'Zoom-Out no Scroll', desc: 'Foto aproxima e recua suavemente no scroll', usesScroll: true },
+  { id: 'bw_to_color', label: 'P&B → Colorido', desc: 'Abre em preto e branco e revela cor no scroll', usesScroll: true },
+  { id: 'curtain_reveal', label: 'Abertura Cortina', desc: 'Moldura editorial que expande até a borda', usesScroll: true },
+  { id: 'film_grain', label: 'Filme 35mm', desc: 'Grão analógico sutil com vinheta cinematográfica' },
+  { id: 'blur_focus', label: 'Desfoque no Scroll', desc: 'Foco nítido que suaviza ao descer para a galeria', usesScroll: true },
+];
+
+const FILM_GRAIN_SVG_URI =
+  "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E\")";
+
+function CoverHeroMedia({
+  imageUrl,
+  alt,
+  posX,
+  posY,
+  effect = 'none',
+  intensity = 'medio',
+  overlayOpacity = 30,
+  scrollContainerRef,
+  className = '',
+  children,
+}: {
+  imageUrl?: string | null;
+  alt: string;
+  posX: number;
+  posY: number;
+  effect?: CoverHeroEffectId;
+  intensity?: 'suave' | 'medio' | 'intenso';
+  overlayOpacity?: number;
+  scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
+  className?: string;
+  children?: React.ReactNode;
+}) {
+  const heroRef = useRef<HTMLDivElement | null>(null);
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const [isHovered, setIsHovered] = useState(false);
+
+  const isScrollEffect =
+    effect === 'parallax' ||
+    effect === 'scroll_zoom' ||
+    effect === 'bw_to_color' ||
+    effect === 'curtain_reveal' ||
+    effect === 'blur_focus';
+
+  useEffect(() => {
+    if (!isScrollEffect) {
+      setScrollProgress(0);
+      return;
+    }
+
+    let rafId = 0;
+    const computeProgress = () => {
+      rafId = 0;
+      const heroEl = heroRef.current;
+      if (!heroEl) return;
+      const container = scrollContainerRef?.current;
+      const heroHeight = Math.max(1, heroEl.offsetHeight);
+      let raw = 0;
+      if (container) {
+        raw = container.scrollTop / heroHeight;
+      } else {
+        const rect = heroEl.getBoundingClientRect();
+        raw = -rect.top / heroHeight;
+      }
+      const clamped = Math.min(1, Math.max(0, raw));
+      setScrollProgress((prev) => (Math.abs(prev - clamped) > 0.002 ? clamped : prev));
+    };
+
+    const handleScroll = () => {
+      if (!rafId) {
+        rafId = window.requestAnimationFrame(computeProgress);
+      }
+    };
+
+    computeProgress();
+    const target: EventTarget = scrollContainerRef?.current || window;
+    target.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('resize', handleScroll, { passive: true });
+    return () => {
+      target.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('resize', handleScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [isScrollEffect, scrollContainerRef]);
+
+  const factor = intensity === 'suave' ? 0.65 : intensity === 'intenso' ? 1.45 : 1;
+  const p = scrollProgress;
+
+  // Compute GPU-composited image styles per selected effect
+  const imgStyle: React.CSSProperties = {
+    objectPosition: `${posX}% ${posY}%`,
+  };
+  let imgExtraClass = '';
+
+  if (effect === 'parallax') {
+    const shiftPx = p * 84 * factor;
+    const baseScale = 1.12 + 0.04 * factor;
+    imgStyle.transform = `translate3d(0, ${shiftPx.toFixed(1)}px, 0) scale(${baseScale.toFixed(3)})`;
+    imgStyle.willChange = 'transform';
+  } else if (effect === 'ken_burns') {
+    imgExtraClass =
+      intensity === 'suave'
+        ? 'animate-ken-burns-soft'
+        : intensity === 'intenso'
+        ? 'animate-ken-burns-strong'
+        : 'animate-ken-burns';
+  } else if (effect === 'scroll_zoom') {
+    const zoomScale = 1 + (1 - p) * 0.16 * factor;
+    imgStyle.transform = `scale(${zoomScale.toFixed(3)})`;
+    imgStyle.willChange = 'transform';
+  } else if (effect === 'bw_to_color') {
+    const effectiveReveal = isHovered ? Math.max(p, 0.72) : p;
+    const grayPct = Math.max(0, 100 - effectiveReveal * 165 * factor);
+    const contrastVal = 1 + (grayPct / 100) * 0.08;
+    imgStyle.filter = `grayscale(${grayPct.toFixed(0)}%) contrast(${contrastVal.toFixed(2)})`;
+    imgStyle.transition = 'filter 320ms ease-out';
+  } else if (effect === 'blur_focus') {
+    const blurPx = p * 9 * factor;
+    const scaleVal = 1 + p * 0.07 * factor;
+    imgStyle.filter = blurPx > 0.1 ? `blur(${blurPx.toFixed(1)}px)` : 'none';
+    imgStyle.transform = `scale(${scaleVal.toFixed(3)})`;
+    imgStyle.willChange = 'transform, filter';
+  } else if (effect === 'film_grain') {
+    const contrast = 1 + 0.05 * factor;
+    const sepia = 0.08 * factor;
+    imgStyle.filter = `contrast(${contrast.toFixed(2)}) sepia(${sepia.toFixed(2)})`;
+  }
+
+  // Curtain reveal clips outer frame gently and opens edge-to-edge on scroll
+  const wrapperStyle: React.CSSProperties = {};
+  if (effect === 'curtain_reveal' && imageUrl) {
+    const insetPct = Math.max(0, (1 - p * 1.65) * 4.5 * factor);
+    const radiusPx = Math.max(0, (1 - p * 1.65) * 22 * factor);
+    wrapperStyle.clipPath = `inset(${insetPct.toFixed(2)}% ${insetPct.toFixed(2)}% round ${radiusPx.toFixed(1)}px)`;
+    wrapperStyle.transition = 'clip-path 120ms linear';
+  }
+
+  const clampedOpacity = Math.min(80, Math.max(0, Number(overlayOpacity ?? 30)));
+  const topAlpha = (clampedOpacity * 0.45) / 100;
+  const midAlpha = (clampedOpacity * 0.85) / 100;
+  const botAlpha = Math.min(0.88, (clampedOpacity * 1.45) / 100);
+
+  return (
+    <div
+      ref={heroRef}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      className={`relative w-full overflow-hidden ${className}`}
+      style={wrapperStyle}
+    >
+      {imageUrl ? (
+        <>
+          <img
+            src={imageUrl}
+            alt={alt}
+            className={`w-full h-full object-cover ${imgExtraClass}`}
+            style={imgStyle}
+            referrerPolicy="no-referrer"
+          />
+
+          {/* Customizable dark gradient scrim for reliable text contrast */}
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background: `linear-gradient(to bottom, rgba(0,0,0,${topAlpha.toFixed(2)}) 0%, rgba(0,0,0,${midAlpha.toFixed(2)}) 50%, rgba(0,0,0,${botAlpha.toFixed(2)}) 100%)`,
+            }}
+          />
+
+          {/* 35mm Analog Film Grain & Cinematic Vignette Overlay */}
+          {effect === 'film_grain' && (
+            <>
+              <div
+                className="absolute inset-0 pointer-events-none mix-blend-overlay"
+                style={{
+                  backgroundImage: FILM_GRAIN_SVG_URI,
+                  opacity: Math.min(0.32, 0.14 * factor),
+                }}
+              />
+              <div
+                className="absolute inset-0 pointer-events-none"
+                style={{
+                  background: `radial-gradient(circle at center, transparent 48%, rgba(0,0,0,${Math.min(0.68, 0.36 * factor).toFixed(2)}) 100%)`,
+                }}
+              />
+            </>
+          )}
+        </>
+      ) : null}
+      {children}
+    </div>
+  );
+}
+
 function EditorView({ 
   setActiveTab, 
   collection,
@@ -4243,6 +4551,46 @@ function EditorView({
   }, [initialLinkParts.prefix, initialLinkParts.name]);
 
   const [editorTab, setEditorTab] = useState<'midia' | 'design' | 'layout' | 'loja' | 'aparencia' | 'privacidade' | 'download' | 'album'>('midia');
+  const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
+  const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const [openDesignSections, setOpenDesignSections] = useState<Record<string, boolean>>({});
+  const toggleDesignSection = (sectionKey: string) => {
+    setOpenDesignSections((prev) => ({ ...prev, [sectionKey]: !prev[sectionKey] }));
+  };
+
+  const coverDefaults = getDefaultCoverFontSizes(collection?.coverLayout);
+  const resolvedCoverFont = collection?.coverFontFamily || 'Poppins';
+  const resolvedTitleFont = collection?.coverTitleFont || resolvedCoverFont;
+  const resolvedDateFont = collection?.coverDateFont || resolvedCoverFont;
+  const resolvedTitleSizeDesktop = typeof collection?.coverTitleSizeDesktop === 'number' ? collection.coverTitleSizeDesktop : coverDefaults.titleDesktop;
+  const resolvedTitleSizeMobile = typeof collection?.coverTitleSizeMobile === 'number' ? collection.coverTitleSizeMobile : coverDefaults.titleMobile;
+  const resolvedDateSizeDesktop = typeof collection?.coverDateSizeDesktop === 'number' ? collection.coverDateSizeDesktop : coverDefaults.dateDesktop;
+  const resolvedDateSizeMobile = typeof collection?.coverDateSizeMobile === 'number' ? collection.coverDateSizeMobile : coverDefaults.dateMobile;
+  const coverExtraTexts: CoverExtraTextItem[] = Array.isArray(collection?.coverExtraTexts) ? collection.coverExtraTexts : [];
+
+  const handleAddCoverExtraText = () => {
+    const newItem: CoverExtraTextItem = {
+      id: `txt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      text: 'Novo texto na capa',
+      fontFamily: '',
+      sizeDesktop: 18,
+      sizeMobile: 13,
+      weight: 'normal',
+      uppercase: false,
+      italic: false,
+    };
+    onUpdateCollection(collection.id, { coverExtraTexts: [...coverExtraTexts, newItem] });
+  };
+
+  const handleUpdateCoverExtraText = (textId: string, patch: Partial<CoverExtraTextItem>) => {
+    const updated = coverExtraTexts.map((t) => (t.id === textId ? { ...t, ...patch } : t));
+    onUpdateCollection(collection.id, { coverExtraTexts: updated });
+  };
+
+  const handleDeleteCoverExtraText = (textId: string) => {
+    const updated = coverExtraTexts.filter((t) => t.id !== textId);
+    onUpdateCollection(collection.id, { coverExtraTexts: updated });
+  };
   const [albumPriceDraft, setAlbumPriceDraft] = useState<string>(() =>
     collection?.albumPhotoPrice !== undefined && collection?.albumPhotoPrice !== null
       ? String(collection.albumPhotoPrice)
@@ -5912,223 +6260,645 @@ function EditorView({
             )}
           </div>
         ) : editorTab === 'design' || editorTab === 'layout' || editorTab === 'privacidade' || editorTab === 'download' || editorTab === 'aparencia' || editorTab === 'loja' || editorTab === 'album' ? (
-          <div className="flex-1 flex overflow-hidden bg-[#fafafa]">
+          <div className="flex-1 flex overflow-hidden bg-[#fafafa] dark:bg-zinc-950">
             {/* Sidebar */}
-            <div className="w-80 border-r border-gray-200 bg-white overflow-y-auto p-6 space-y-8 shrink-0">
+            <div className={`w-80 border-r border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-y-auto shrink-0 ${editorTab === 'design' ? 'p-4 space-y-3' : 'p-6 space-y-8'}`}>
               {editorTab === 'design' ? (
-
                 <>
-                  <div>
-                    <h4 className="text-sm font-semibold text-gray-900 mb-4">Ajuste de Posição da Capa</h4>
-                <div className="flex gap-4">
-                  <div className="flex flex-col items-center gap-2">
-                    <div className="h-24 flex items-center">
-                      <input 
-                        type="range" 
-                        min="0" max="100"
-                        value={collection?.coverPositionY ?? 50}
-                        onChange={(e) => onUpdateCollection(collection.id, { coverPositionY: Number(e.target.value) })}
-                        className="w-24 -rotate-90 appearance-none bg-gray-200 h-1 rounded-lg accent-[#D05634]" 
-                      />
-                    </div>
-                    <span className="text-[10px] text-gray-500 font-medium uppercase mt-2">Y: {collection?.coverPositionY ?? 50}%</span>
-                  </div>
-                  <div className="flex-1 flex flex-col justify-center gap-6">
-                    <input 
-                      type="range" 
-                      min="0" max="100"
-                      value={collection?.coverPositionX ?? 50}
-                      onChange={(e) => onUpdateCollection(collection.id, { coverPositionX: Number(e.target.value) })}
-                      className="w-full accent-[#D05634] h-1 bg-gray-200 rounded-lg appearance-none" 
-                    />
-                    <span className="text-[10px] text-gray-500 font-medium text-center uppercase">X: {collection?.coverPositionX ?? 50}%</span>
-                  </div>
-                </div>
-                <p className="text-[11px] text-gray-500 mt-6 leading-relaxed">Arraste os controles para ajustar o enquadramento da imagem de capa. As alterações são salvas automaticamente.</p>
-              </div>
-
-              <div className="border border-gray-200 rounded-xl p-4 shadow-sm">
-                <h4 className="text-sm font-semibold text-[#D05634] mb-4 flex items-center gap-2">
-                  <ImageIcon className="w-4 h-4" />
-                  Imagem de Capa
-                </h4>
-                <div className="aspect-[896/500] rounded-lg bg-gray-100 overflow-hidden mb-4 border border-gray-200">
-                  {collection?.image ? (
-                    <img 
-                      src={collection.image} 
-                      className="w-full h-full object-cover" 
-                      style={{ objectPosition: `${collection?.coverPositionX ?? 50}% ${collection?.coverPositionY ?? 50}%` }}
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center text-gray-400 gap-2">
-                      <ImageIcon className="w-6 h-6 opacity-50" />
-                      <span className="text-xs">Sem Capa</span>
-                    </div>
-                  )}
-                </div>
-                <div className="flex gap-2">
-                  <button onClick={() => setEditorTab('midia')} className="flex-1 flex items-center justify-center gap-2 py-2 text-sm font-medium border border-gray-200 rounded-lg text-gray-700 hover:bg-gray-50 transition-colors">
-                    <Upload className="w-4 h-4" />
-                    Trocar
-                  </button>
-                  <button 
-                    onClick={() => onUpdateCollection(collection.id, { image: null })}
-                    className="p-2 bg-red-50 text-red-600 hover:bg-red-100 rounded-lg transition-colors border border-red-100"
-                    title="Remover Capa"
+                  {/* 1. Imagem de Capa + Barras de Posição (X e Y) nas laterais */}
+                  <EditorAccordionSection
+                    title="Imagem de Capa"
+                    icon={<ImageIcon className="w-4 h-4" />}
+                    summary={collection?.image ? `Posição X: ${collection?.coverPositionX ?? 50}% · Y: ${collection?.coverPositionY ?? 50}%` : 'Sem imagem selecionada'}
+                    isOpen={Boolean(openDesignSections['cover_image'])}
+                    onToggle={() => toggleDesignSection('cover_image')}
                   >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
+                    <div className="space-y-3">
+                      <div className="flex items-stretch gap-2">
+                        {/* Lateral Esquerda: Controle Vertical (Y) */}
+                        <div className="flex flex-col items-center justify-between py-0.5 w-7 shrink-0">
+                          <span className="text-[9px] font-bold text-gray-400 dark:text-zinc-500 uppercase leading-none">Y</span>
+                          <div className="flex-1 flex items-center justify-center relative w-6 min-h-[116px] overflow-visible">
+                            <input
+                              type="range"
+                              min="0"
+                              max="100"
+                              value={collection?.coverPositionY ?? 50}
+                              onChange={(e) => onUpdateCollection(collection.id, { coverPositionY: Number(e.target.value) })}
+                              title={`Posição vertical (Y): ${collection?.coverPositionY ?? 50}%`}
+                              className="absolute w-24 rotate-90 appearance-none bg-gray-200 dark:bg-zinc-700 h-1.5 rounded-lg accent-[#D05634] cursor-pointer"
+                            />
+                          </div>
+                          <span className="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 tabular-nums leading-none">
+                            {collection?.coverPositionY ?? 50}%
+                          </span>
+                        </div>
 
-              <div className="border border-gray-200 rounded-xl p-4 shadow-sm">
-                <h4 className="text-sm font-semibold text-[#D05634] mb-4 flex items-center gap-2">
-                  <Type className="w-4 h-4" />
-                  Exibição na Capa
-                </h4>
-                
-                <div className="space-y-5">
-                  <div className="space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <div className="pr-4">
-                        <div className="text-sm font-medium text-gray-900">Mostrar Título na Capa</div>
-                        <div className="text-xs text-gray-500 mt-0.5">Exibe o texto principal sobre a imagem de capa</div>
-                      </div>
-                      <div 
-                        onClick={() => onUpdateCollection(collection.id, { showTitleOnCover: !(collection?.showTitleOnCover ?? true) })}
-                        className={`w-10 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection?.showTitleOnCover !== false ? 'bg-[#D05634]' : 'bg-gray-200'}`}
-                      >
-                        <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection?.showTitleOnCover !== false ? 'translate-x-4' : 'translate-x-0'}`}></div>
-                      </div>
-                    </div>
-                    {collection?.showTitleOnCover !== false && (
-                      <div>
-                        <label className="block text-[11px] font-medium text-gray-500 mb-1">
-                          Texto do título na capa (não altera o nome da galeria)
-                        </label>
-                        <input
-                          type="text"
-                          value={collection?.coverTitle ?? ''}
-                          onChange={(e) => onUpdateCollection(collection.id, { coverTitle: e.target.value })}
-                          placeholder={collection?.title || 'Título exibido na capa'}
-                          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]"
-                        />
-                      </div>
-                    )}
-                  </div>
-                  
-                  <div className="space-y-2.5 pt-1 border-t border-gray-100">
-                    <div className="flex items-center justify-between pt-2">
-                      <div className="pr-4">
-                        <div className="text-sm font-medium text-gray-900">Mostrar Data / Subtítulo na Capa</div>
-                        <div className="text-xs text-gray-500 mt-0.5">Exibe a data ou texto secundário sobre a capa</div>
-                      </div>
-                      <div 
-                        onClick={() => onUpdateCollection(collection.id, { showDateOnCover: !(collection?.showDateOnCover ?? true) })}
-                        className={`w-10 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection?.showDateOnCover !== false ? 'bg-[#D05634]' : 'bg-gray-200'}`}
-                      >
-                        <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection?.showDateOnCover !== false ? 'translate-x-4' : 'translate-x-0'}`}></div>
-                      </div>
-                    </div>
-                    {collection?.showDateOnCover !== false && (
-                      <div>
-                        <label className="block text-[11px] font-medium text-gray-500 mb-1">
-                          Texto abaixo do título (data, local ou frase)
-                        </label>
-                        <input
-                          type="text"
-                          value={collection?.coverDateText ?? ''}
-                          onChange={(e) => onUpdateCollection(collection.id, { coverDateText: e.target.value })}
-                          placeholder={collection?.date || 'Ex: 09/12/2026 ou Florianópolis, SC'}
-                          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]"
-                        />
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
+                        {/* Miniatura da Capa + Barra Horizontal (X) logo abaixo */}
+                        <div className="flex-1 min-w-0 flex flex-col gap-2">
+                          <div className="aspect-[896/500] rounded-lg bg-gray-100 dark:bg-zinc-800 overflow-hidden border border-gray-200 dark:border-zinc-700">
+                            {collection?.image ? (
+                              <img
+                                src={collection.image}
+                                alt={collection?.title || 'Capa'}
+                                className="w-full h-full object-cover"
+                                style={{ objectPosition: `${collection?.coverPositionX ?? 50}% ${collection?.coverPositionY ?? 50}%` }}
+                                referrerPolicy="no-referrer"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex flex-col items-center justify-center text-gray-400 gap-2">
+                                <ImageIcon className="w-6 h-6 opacity-50" />
+                                <span className="text-xs">Sem Capa</span>
+                              </div>
+                            )}
+                          </div>
 
-              <div className="border border-gray-200 rounded-xl p-4 shadow-sm">
-                <h4 className="text-sm font-semibold text-[#D05634] mb-4 flex items-center gap-2">
-                  <Layout className="w-4 h-4" />
-                  Layout da Capa
-                </h4>
-                <div className="grid grid-cols-2 gap-3">
-                  <button onClick={() => onUpdateCollection(collection.id, { coverLayout: 'centered' })} className={`p-4 rounded-xl border flex flex-col items-center gap-2 ${collection?.coverLayout === 'centered' || !collection?.coverLayout ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
-                    <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
-                      <div className="w-4 h-1.5 bg-current rounded-sm"></div>
-                    </div>
-                    <span className="text-xs font-medium">Centralizado</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { coverLayout: 'left-aligned' })} className={`p-4 rounded-xl border flex flex-col items-center gap-2 ${collection?.coverLayout === 'left-aligned' ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
-                    <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-start px-1.5 shadow-sm">
-                      <div className="w-4 h-1.5 bg-current rounded-sm"></div>
-                    </div>
-                    <span className="text-xs font-medium">Esquerda</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { coverLayout: 'novela' })} className={`p-4 rounded-xl border flex flex-col items-center gap-2 ${collection?.coverLayout === 'novela' ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
-                    <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-end pb-1 shadow-sm">
-                      <div className="w-5 h-1 bg-current rounded-sm"></div>
-                    </div>
-                    <span className="text-xs font-medium">Novela</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { coverLayout: 'vintage' })} className={`p-4 rounded-xl border flex flex-col items-center gap-2 ${collection?.coverLayout === 'vintage' ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
-                    <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
-                      <div className="w-4 h-4 border border-current rounded-full flex items-center justify-center">
-                        <div className="w-2 h-0.5 bg-current"></div>
+                          {/* Lateral Inferior: Controle Horizontal (X) */}
+                          <div className="flex items-center gap-2">
+                            <span className="text-[9px] font-bold text-gray-400 dark:text-zinc-500 uppercase shrink-0">X</span>
+                            <input
+                              type="range"
+                              min="0"
+                              max="100"
+                              value={collection?.coverPositionX ?? 50}
+                              onChange={(e) => onUpdateCollection(collection.id, { coverPositionX: Number(e.target.value) })}
+                              title={`Posição horizontal (X): ${collection?.coverPositionX ?? 50}%`}
+                              className="flex-1 accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
+                            />
+                            <span className="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 tabular-nums shrink-0 w-7 text-right">
+                              {collection?.coverPositionX ?? 50}%
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] text-gray-400 dark:text-zinc-500 leading-snug">
+                          Arraste as barras laterais para enquadrar a capa.
+                        </p>
+                        {((collection?.coverPositionX ?? 50) !== 50 || (collection?.coverPositionY ?? 50) !== 50) && (
+                          <button
+                            type="button"
+                            onClick={() => onUpdateCollection(collection.id, { coverPositionX: 50, coverPositionY: 50 })}
+                            className="text-[11px] font-semibold text-[#D05634] hover:underline shrink-0 cursor-pointer"
+                          >
+                            Centralizar
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setEditorTab('midia')}
+                          className="flex-1 flex items-center justify-center gap-2 py-2 text-sm font-medium border border-gray-200 dark:border-zinc-700 rounded-lg text-gray-700 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                        >
+                          <Upload className="w-4 h-4" />
+                          Trocar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateCollection(collection.id, { image: null })}
+                          className="p-2 bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-500/20 rounded-lg transition-colors border border-red-100 dark:border-red-500/20 cursor-pointer"
+                          title="Remover Capa"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
-                    <span className="text-xs font-medium">Vintage</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { coverLayout: 'moldura' })} className={`p-4 rounded-xl border flex flex-col items-center gap-2 ${collection?.coverLayout === 'moldura' ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
-                    <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center p-1 shadow-sm">
-                       <div className="w-full h-full border border-current rounded-sm flex items-center justify-center">
-                         <div className="w-3 h-0.5 bg-current"></div>
-                       </div>
+                  </EditorAccordionSection>
+
+                  {/* 2. Textos e Fontes da Capa (Desktop & Mobile + Caixas Extras) */}
+                  <EditorAccordionSection
+                    title="Textos e Fontes da Capa"
+                    icon={<Type className="w-4 h-4" />}
+                    summary={`${resolvedCoverFont} · ${(collection?.showTitleOnCover !== false ? 1 : 0) + (collection?.showDateOnCover !== false ? 1 : 0) + coverExtraTexts.length} texto(s)`}
+                    isOpen={Boolean(openDesignSections['cover_texts'])}
+                    onToggle={() => toggleDesignSection('cover_texts')}
+                  >
+                    <div className="space-y-4">
+                      {/* Fonte principal da capa */}
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-1.5">
+                          Fonte Padrão da Capa
+                        </label>
+                        <select
+                          value={resolvedCoverFont}
+                          onChange={(e) => onUpdateCollection(collection.id, { coverFontFamily: e.target.value })}
+                          style={{ fontFamily: resolveCoverFontStack(resolvedCoverFont) }}
+                          className="w-full border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 rounded-lg px-3 py-2 text-sm text-gray-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]"
+                        >
+                          {COVER_FONT_OPTIONS.map((font) => (
+                            <option key={font.value} value={font.value} style={{ fontFamily: font.stack }}>
+                              {font.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Caixa 1: Título Principal */}
+                      {collection?.showTitleOnCover !== false ? (
+                        <div className="rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/70 dark:bg-zinc-800/40 p-3 space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-gray-800 dark:text-zinc-200">Título Principal</span>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateCollection(collection.id, { showTitleOnCover: false })}
+                              className="p-1 text-gray-400 hover:text-red-500 dark:hover:text-red-400 rounded transition-colors cursor-pointer"
+                              title="Deletar texto do título na capa"
+                            >
+                              <Trash className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <input
+                            type="text"
+                            value={collection?.coverTitle ?? ''}
+                            onChange={(e) => onUpdateCollection(collection.id, { coverTitle: e.target.value })}
+                            placeholder={collection?.title || 'Título exibido na capa'}
+                            className="w-full border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 rounded-lg px-2.5 py-1.5 text-sm text-gray-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]"
+                          />
+
+                          <div>
+                            <label className="block text-[10px] font-semibold text-gray-500 dark:text-zinc-400 mb-1">
+                              Tipo de Fonte
+                            </label>
+                            <select
+                              value={collection?.coverTitleFont || ''}
+                              onChange={(e) => onUpdateCollection(collection.id, { coverTitleFont: e.target.value })}
+                              className="w-full border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 rounded-lg px-2.5 py-1.5 text-xs text-gray-800 dark:text-zinc-200 focus:outline-none focus:border-[#D05634]"
+                            >
+                              <option value="">Usar fonte padrão ({resolvedCoverFont})</option>
+                              {COVER_FONT_OPTIONS.map((font) => (
+                                <option key={font.value} value={font.value}>
+                                  {font.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-2.5 pt-1">
+                            <div>
+                              <div className="flex items-center justify-between text-[11px] mb-1">
+                                <span className="flex items-center gap-1 text-gray-600 dark:text-zinc-400 font-medium">
+                                  <Monitor className="w-3 h-3" /> Tamanho Desktop
+                                </span>
+                                <span className="font-bold text-gray-800 dark:text-zinc-200 tabular-nums">{resolvedTitleSizeDesktop}px</span>
+                              </div>
+                              <input
+                                type="range"
+                                min="20"
+                                max="110"
+                                value={resolvedTitleSizeDesktop}
+                                onChange={(e) => onUpdateCollection(collection.id, { coverTitleSizeDesktop: Number(e.target.value) })}
+                                className="w-full accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
+                              />
+                            </div>
+                            <div>
+                              <div className="flex items-center justify-between text-[11px] mb-1">
+                                <span className="flex items-center gap-1 text-gray-600 dark:text-zinc-400 font-medium">
+                                  <Smartphone className="w-3 h-3" /> Tamanho Mobile
+                                </span>
+                                <span className="font-bold text-[#D05634] tabular-nums">{resolvedTitleSizeMobile}px</span>
+                              </div>
+                              <input
+                                type="range"
+                                min="14"
+                                max="56"
+                                value={resolvedTitleSizeMobile}
+                                onChange={(e) => onUpdateCollection(collection.id, { coverTitleSizeMobile: Number(e.target.value) })}
+                                className="w-full accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateCollection(collection.id, { showTitleOnCover: true })}
+                          className="w-full py-2 px-3 rounded-lg border border-dashed border-gray-300 dark:border-zinc-700 text-xs font-medium text-gray-500 dark:text-zinc-400 hover:border-[#D05634] hover:text-[#D05634] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Restaurar Título Principal
+                        </button>
+                      )}
+
+                      {/* Caixa 2: Data / Subtítulo */}
+                      {collection?.showDateOnCover !== false ? (
+                        <div className="rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/70 dark:bg-zinc-800/40 p-3 space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-gray-800 dark:text-zinc-200">Data / Subtítulo</span>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateCollection(collection.id, { showDateOnCover: false })}
+                              className="p-1 text-gray-400 hover:text-red-500 dark:hover:text-red-400 rounded transition-colors cursor-pointer"
+                              title="Deletar data/subtítulo da capa"
+                            >
+                              <Trash className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <input
+                            type="text"
+                            value={collection?.coverDateText ?? ''}
+                            onChange={(e) => onUpdateCollection(collection.id, { coverDateText: e.target.value })}
+                            placeholder={collection?.date || 'Ex: 09/12/2026 ou Florianópolis, SC'}
+                            className="w-full border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 rounded-lg px-2.5 py-1.5 text-sm text-gray-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]"
+                          />
+
+                          <div>
+                            <label className="block text-[10px] font-semibold text-gray-500 dark:text-zinc-400 mb-1">
+                              Tipo de Fonte
+                            </label>
+                            <select
+                              value={collection?.coverDateFont || ''}
+                              onChange={(e) => onUpdateCollection(collection.id, { coverDateFont: e.target.value })}
+                              className="w-full border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 rounded-lg px-2.5 py-1.5 text-xs text-gray-800 dark:text-zinc-200 focus:outline-none focus:border-[#D05634]"
+                            >
+                              <option value="">Usar fonte padrão ({resolvedCoverFont})</option>
+                              {COVER_FONT_OPTIONS.map((font) => (
+                                <option key={font.value} value={font.value}>
+                                  {font.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-2.5 pt-1">
+                            <div>
+                              <div className="flex items-center justify-between text-[11px] mb-1">
+                                <span className="flex items-center gap-1 text-gray-600 dark:text-zinc-400 font-medium">
+                                  <Monitor className="w-3 h-3" /> Tamanho Desktop
+                                </span>
+                                <span className="font-bold text-gray-800 dark:text-zinc-200 tabular-nums">{resolvedDateSizeDesktop}px</span>
+                              </div>
+                              <input
+                                type="range"
+                                min="10"
+                                max="48"
+                                value={resolvedDateSizeDesktop}
+                                onChange={(e) => onUpdateCollection(collection.id, { coverDateSizeDesktop: Number(e.target.value) })}
+                                className="w-full accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
+                              />
+                            </div>
+                            <div>
+                              <div className="flex items-center justify-between text-[11px] mb-1">
+                                <span className="flex items-center gap-1 text-gray-600 dark:text-zinc-400 font-medium">
+                                  <Smartphone className="w-3 h-3" /> Tamanho Mobile
+                                </span>
+                                <span className="font-bold text-[#D05634] tabular-nums">{resolvedDateSizeMobile}px</span>
+                              </div>
+                              <input
+                                type="range"
+                                min="10"
+                                max="32"
+                                value={resolvedDateSizeMobile}
+                                onChange={(e) => onUpdateCollection(collection.id, { coverDateSizeMobile: Number(e.target.value) })}
+                                className="w-full accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateCollection(collection.id, { showDateOnCover: true })}
+                          className="w-full py-2 px-3 rounded-lg border border-dashed border-gray-300 dark:border-zinc-700 text-xs font-medium text-gray-500 dark:text-zinc-400 hover:border-[#D05634] hover:text-[#D05634] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Restaurar Data / Subtítulo
+                        </button>
+                      )}
+
+                      {/* Caixas de Texto Adicionais */}
+                      {coverExtraTexts.map((extra, idx) => (
+                        <div
+                          key={extra.id}
+                          className="rounded-lg border border-gray-200 dark:border-zinc-800 bg-gray-50/70 dark:bg-zinc-800/40 p-3 space-y-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-gray-800 dark:text-zinc-200">
+                              Texto Extra {idx + 1}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCoverExtraText(extra.id)}
+                              className="p-1 text-gray-400 hover:text-red-500 dark:hover:text-red-400 rounded transition-colors cursor-pointer"
+                              title="Deletar caixa de texto"
+                            >
+                              <Trash className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <input
+                            type="text"
+                            value={extra.text}
+                            onChange={(e) => handleUpdateCoverExtraText(extra.id, { text: e.target.value })}
+                            placeholder="Digite o texto..."
+                            className="w-full border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 rounded-lg px-2.5 py-1.5 text-sm text-gray-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]"
+                          />
+
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              value={extra.fontFamily || ''}
+                              onChange={(e) => handleUpdateCoverExtraText(extra.id, { fontFamily: e.target.value })}
+                              className="flex-1 min-w-0 border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 rounded-lg px-2 py-1.5 text-xs text-gray-800 dark:text-zinc-200 focus:outline-none focus:border-[#D05634]"
+                            >
+                              <option value="">Padrão ({resolvedCoverFont})</option>
+                              {COVER_FONT_OPTIONS.map((font) => (
+                                <option key={font.value} value={font.value}>
+                                  {font.value}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateCoverExtraText(extra.id, {
+                                  weight: extra.weight === 'bold' ? 'normal' : 'bold',
+                                })
+                              }
+                              className={`px-2 py-1.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                                extra.weight === 'bold'
+                                  ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634]'
+                                  : 'border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-gray-600 dark:text-zinc-400'
+                              }`}
+                              title="Negrito"
+                            >
+                              B
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateCoverExtraText(extra.id, { italic: !extra.italic })}
+                              className={`px-2 py-1.5 rounded-lg text-xs italic font-semibold border transition-colors cursor-pointer ${
+                                extra.italic
+                                  ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634]'
+                                  : 'border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-gray-600 dark:text-zinc-400'
+                              }`}
+                              title="Itálico"
+                            >
+                              I
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateCoverExtraText(extra.id, { uppercase: !extra.uppercase })}
+                              className={`px-2 py-1.5 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
+                                extra.uppercase
+                                  ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634]'
+                                  : 'border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-gray-600 dark:text-zinc-400'
+                              }`}
+                              title="Maiúsculas"
+                            >
+                              AA
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-2.5 pt-0.5">
+                            <div>
+                              <div className="flex items-center justify-between text-[11px] mb-1">
+                                <span className="flex items-center gap-1 text-gray-600 dark:text-zinc-400 font-medium">
+                                  <Monitor className="w-3 h-3" /> Desktop
+                                </span>
+                                <span className="font-bold text-gray-800 dark:text-zinc-200 tabular-nums">{extra.sizeDesktop}px</span>
+                              </div>
+                              <input
+                                type="range"
+                                min="10"
+                                max="80"
+                                value={extra.sizeDesktop}
+                                onChange={(e) => handleUpdateCoverExtraText(extra.id, { sizeDesktop: Number(e.target.value) })}
+                                className="w-full accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
+                              />
+                            </div>
+                            <div>
+                              <div className="flex items-center justify-between text-[11px] mb-1">
+                                <span className="flex items-center gap-1 text-gray-600 dark:text-zinc-400 font-medium">
+                                  <Smartphone className="w-3 h-3" /> Mobile
+                                </span>
+                                <span className="font-bold text-[#D05634] tabular-nums">{extra.sizeMobile}px</span>
+                              </div>
+                              <input
+                                type="range"
+                                min="10"
+                                max="44"
+                                value={extra.sizeMobile}
+                                onChange={(e) => handleUpdateCoverExtraText(extra.id, { sizeMobile: Number(e.target.value) })}
+                                className="w-full accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+
+                      <button
+                        type="button"
+                        onClick={handleAddCoverExtraText}
+                        className="w-full py-2.5 px-3 rounded-lg bg-[#FFF0EB] dark:bg-[#D05634]/15 hover:bg-[#ffe3d9] dark:hover:bg-[#D05634]/25 text-[#D05634] dark:text-[#FF9E80] border border-[#D05634]/25 text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" /> Adicionar Caixa de Texto
+                      </button>
                     </div>
-                    <span className="text-xs font-medium">Moldura</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { coverLayout: 'faixa' })} className={`p-4 rounded-xl border flex flex-col items-center gap-2 ${collection?.coverLayout === 'faixa' ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
-                    <div className="w-8 h-6 border-2 border-current rounded flex items-center shadow-sm">
-                       <div className="w-full h-2 bg-current/20 flex items-center justify-center">
-                         <div className="w-4 h-0.5 bg-current"></div>
-                       </div>
+                  </EditorAccordionSection>
+
+                  {/* 3. Layout da Capa */}
+                  <EditorAccordionSection
+                    title="Layout da Capa"
+                    icon={<Layout className="w-4 h-4" />}
+                    summary={
+                      ({
+                        centered: 'Centralizado',
+                        'left-aligned': 'Esquerda',
+                        novela: 'Novela',
+                        vintage: 'Vintage',
+                        moldura: 'Moldura',
+                        faixa: 'Faixa',
+                        divisor: 'Divisor',
+                        diario: 'Diário',
+                        selo: 'Selo',
+                        contorno: 'Contorno',
+                      } as Record<string, string>)[collection?.coverLayout || 'centered'] || 'Centralizado'
+                    }
+                    isOpen={Boolean(openDesignSections['cover_layout'])}
+                    onToggle={() => toggleDesignSection('cover_layout')}
+                  >
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'centered' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'centered' || !collection?.coverLayout ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
+                          <div className="w-4 h-1.5 bg-current rounded-sm"></div>
+                        </div>
+                        <span className="text-xs font-medium">Centralizado</span>
+                      </button>
+                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'left-aligned' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'left-aligned' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-start px-1.5 shadow-sm">
+                          <div className="w-4 h-1.5 bg-current rounded-sm"></div>
+                        </div>
+                        <span className="text-xs font-medium">Esquerda</span>
+                      </button>
+                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'novela' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'novela' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-end pb-1 shadow-sm">
+                          <div className="w-5 h-1 bg-current rounded-sm"></div>
+                        </div>
+                        <span className="text-xs font-medium">Novela</span>
+                      </button>
+                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'vintage' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'vintage' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
+                          <div className="w-4 h-4 border border-current rounded-full flex items-center justify-center">
+                            <div className="w-2 h-0.5 bg-current"></div>
+                          </div>
+                        </div>
+                        <span className="text-xs font-medium">Vintage</span>
+                      </button>
+                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'moldura' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'moldura' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center p-1 shadow-sm">
+                          <div className="w-full h-full border border-current rounded-sm flex items-center justify-center">
+                            <div className="w-3 h-0.5 bg-current"></div>
+                          </div>
+                        </div>
+                        <span className="text-xs font-medium">Moldura</span>
+                      </button>
+                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'faixa' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'faixa' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <div className="w-8 h-6 border-2 border-current rounded flex items-center shadow-sm">
+                          <div className="w-full h-2 bg-current/20 flex items-center justify-center">
+                            <div className="w-4 h-0.5 bg-current"></div>
+                          </div>
+                        </div>
+                        <span className="text-xs font-medium">Faixa</span>
+                      </button>
+                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'divisor' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'divisor' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-center gap-1 shadow-sm">
+                          <div className="w-4 h-px bg-current"></div>
+                          <div className="w-3 h-0.5 bg-current"></div>
+                          <div className="w-4 h-px bg-current"></div>
+                        </div>
+                        <span className="text-xs font-medium">Divisor</span>
+                      </button>
+                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'diario' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'diario' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <div className="w-8 h-6 border-2 border-current rounded flex items-end justify-start p-1 shadow-sm">
+                          <div className="w-3 h-1 bg-current rounded-sm"></div>
+                        </div>
+                        <span className="text-xs font-medium">Diário</span>
+                      </button>
+                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'selo' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'selo' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <div className="w-8 h-6 border-2 border-current rounded relative shadow-sm">
+                          <div className="absolute top-1 right-1 w-3 h-3 border border-current rounded-sm flex items-center justify-center">
+                            <div className="w-1.5 h-0.5 bg-current"></div>
+                          </div>
+                        </div>
+                        <span className="text-xs font-medium">Selo</span>
+                      </button>
+                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'contorno' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'contorno' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
+                          <div className="w-5 h-3 border border-current rounded-sm flex items-center justify-center bg-transparent">
+                            <div className="w-3 h-0.5 bg-current"></div>
+                          </div>
+                        </div>
+                        <span className="text-xs font-medium">Contorno</span>
+                      </button>
                     </div>
-                    <span className="text-xs font-medium">Faixa</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { coverLayout: 'divisor' })} className={`p-4 rounded-xl border flex flex-col items-center gap-2 ${collection?.coverLayout === 'divisor' ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
-                    <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-center gap-1 shadow-sm">
-                       <div className="w-4 h-px bg-current"></div>
-                       <div className="w-3 h-0.5 bg-current"></div>
-                       <div className="w-4 h-px bg-current"></div>
+                  </EditorAccordionSection>
+
+                  {/* 4. Efeitos da Capa (Hero) — trazidos do Editor de Site */}
+                  <EditorAccordionSection
+                    title="Efeitos da Capa (Hero)"
+                    icon={<Sparkles className="w-4 h-4" />}
+                    summary={
+                      COVER_HERO_EFFECT_OPTIONS.find((e) => e.id === (collection?.coverEffect || 'none'))?.label ||
+                      'Padrão'
+                    }
+                    isOpen={Boolean(openDesignSections['cover_effects'])}
+                    onToggle={() => toggleDesignSection('cover_effects')}
+                  >
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-1 gap-2">
+                        {COVER_HERO_EFFECT_OPTIONS.map((opt) => {
+                          const isSelected = (collection?.coverEffect || 'none') === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => onUpdateCollection(collection.id, { coverEffect: opt.id })}
+                              className={`w-full text-left px-3 py-2.5 rounded-xl border transition-all cursor-pointer flex items-start justify-between gap-2 ${
+                                isSelected
+                                  ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]'
+                                  : 'border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-gray-50 dark:hover:bg-zinc-800 text-gray-800 dark:text-zinc-200'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className={`text-xs font-bold ${isSelected ? 'text-[#D05634] dark:text-[#FF9E80]' : 'text-gray-800 dark:text-zinc-200'}`}>
+                                  {opt.label}
+                                </div>
+                                <div className="text-[11px] text-gray-500 dark:text-zinc-400 leading-snug mt-0.5">
+                                  {opt.desc}
+                                </div>
+                              </div>
+                              {isSelected && <Check className="w-4 h-4 shrink-0 mt-0.5 text-[#D05634]" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {(collection?.coverEffect || 'none') !== 'none' && (
+                        <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 space-y-2">
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
+                            Intensidade do Efeito
+                          </label>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {(
+                              [
+                                { id: 'suave', label: 'Suave' },
+                                { id: 'medio', label: 'Médio' },
+                                { id: 'intenso', label: 'Intenso' },
+                              ] as const
+                            ).map((lvl) => {
+                              const activeLvl = (collection?.coverEffectIntensity || 'medio') === lvl.id;
+                              return (
+                                <button
+                                  key={lvl.id}
+                                  type="button"
+                                  onClick={() => onUpdateCollection(collection.id, { coverEffectIntensity: lvl.id })}
+                                  className={`py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                                    activeLvl
+                                      ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634] dark:text-[#FF9E80]'
+                                      : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                                  }`}
+                                >
+                                  {lvl.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {COVER_HERO_EFFECT_OPTIONS.find((e) => e.id === collection?.coverEffect)?.usesScroll && (
+                            <p className="text-[11px] text-gray-400 dark:text-zinc-500 leading-snug">
+                              Role o preview ao lado para testar o efeito em tempo real.
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Opacidade da máscara escura sobre a foto da capa */}
+                      <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
+                            Escurecimento da Capa
+                          </span>
+                          <span className="font-bold text-gray-800 dark:text-zinc-200 tabular-nums">
+                            {collection?.coverOverlayOpacity ?? 30}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min="0"
+                          max="80"
+                          step="5"
+                          value={collection?.coverOverlayOpacity ?? 30}
+                          onChange={(e) => onUpdateCollection(collection.id, { coverOverlayOpacity: Number(e.target.value) })}
+                          className="w-full accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
+                        />
+                        <p className="text-[10px] text-gray-400 dark:text-zinc-500 leading-snug">
+                          Aumenta o contraste dos textos sobre fotos muito claras.
+                        </p>
+                      </div>
                     </div>
-                    <span className="text-xs font-medium">Divisor</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { coverLayout: 'diario' })} className={`p-4 rounded-xl border flex flex-col items-center gap-2 ${collection?.coverLayout === 'diario' ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
-                    <div className="w-8 h-6 border-2 border-current rounded flex items-end justify-start p-1 shadow-sm">
-                       <div className="w-3 h-1 bg-current rounded-sm"></div>
-                    </div>
-                    <span className="text-xs font-medium">Diário</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { coverLayout: 'selo' })} className={`p-4 rounded-xl border flex flex-col items-center gap-2 ${collection?.coverLayout === 'selo' ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
-                    <div className="w-8 h-6 border-2 border-current rounded relative shadow-sm">
-                       <div className="absolute top-1 right-1 w-3 h-3 border border-current rounded-sm flex items-center justify-center">
-                         <div className="w-1.5 h-0.5 bg-current"></div>
-                       </div>
-                    </div>
-                    <span className="text-xs font-medium">Selo</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { coverLayout: 'contorno' })} className={`p-4 rounded-xl border flex flex-col items-center gap-2 ${collection?.coverLayout === 'contorno' ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}>
-                    <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
-                       <div className="w-5 h-3 border border-current rounded-sm flex items-center justify-center bg-transparent">
-                         <div className="w-3 h-0.5 bg-current"></div>
-                       </div>
-                    </div>
-                    <span className="text-xs font-medium">Contorno</span>
-                  </button>
-                </div>
-              </div>
-            </>
+                  </EditorAccordionSection>
+                </>
           ) : editorTab === 'layout' ? (
             <>
               <div>
@@ -6676,69 +7446,168 @@ function EditorView({
         </div>
 
         {/* Design Preview */}
-        <div className="flex-1 overflow-y-auto p-8 relative flex justify-center">
-              <div className="absolute top-6 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-white p-1 rounded-full shadow-sm border border-gray-200 text-sm font-medium text-gray-700 z-10">
-                <button className="flex items-center gap-1.5 px-3 py-1.5 rounded-full hover:bg-gray-50 text-gray-500 transition-colors"><Smartphone className="w-4 h-4"/> Mobile</button>
-                <button className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#FFF0EB] text-[#D05634] transition-colors"><Monitor className="w-4 h-4"/> Desktop</button>
+        <div className="flex-1 overflow-y-auto p-6 sm:p-8 relative flex flex-col items-center">
+              <div className="sticky top-0 mb-5 flex items-center gap-1 bg-white dark:bg-zinc-900 p-1 rounded-full shadow-sm border border-gray-200 dark:border-zinc-700 text-sm font-medium z-20">
+                <button
+                  type="button"
+                  onClick={() => setPreviewDevice('mobile')}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap ${
+                    previewDevice === 'mobile'
+                      ? 'bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634] dark:text-[#FF9E80] font-semibold'
+                      : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  <Smartphone className="w-4 h-4" /> Mobile
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewDevice('desktop')}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-full transition-colors cursor-pointer whitespace-nowrap ${
+                    previewDevice === 'desktop'
+                      ? 'bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634] dark:text-[#FF9E80] font-semibold'
+                      : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  <Monitor className="w-4 h-4" /> Desktop
+                </button>
               </div>
 
-              <div 
-                className="w-full max-w-4xl mt-16 shadow-xl rounded-t-2xl border border-gray-200 overflow-y-auto flex flex-col h-[800px] scroll-smooth [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:bg-gray-200 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-transparent transition-colors duration-300"
+              <div
+                ref={previewScrollRef}
+                className={`${
+                  previewDevice === 'mobile'
+                    ? 'w-[390px] max-w-full rounded-[32px] border-[6px] border-gray-800 dark:border-zinc-700 h-[760px]'
+                    : 'w-full max-w-4xl rounded-t-2xl border border-gray-200 dark:border-zinc-800 h-[800px]'
+                } shadow-xl overflow-y-auto flex flex-col [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:bg-gray-200 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-transparent transition-all duration-300`}
                 style={{ backgroundColor: previewTheme.bg }}
               >
-                <div className="relative w-full aspect-[896/500] bg-gray-100 shrink-0">
-                  {collection?.image ? (
-                    <img 
-                      src={collection.image} 
-                      className="w-full h-full object-cover" 
-                      style={{ objectPosition: `${collection?.coverPositionX ?? 50}% ${collection?.coverPositionY ?? 50}%` }}
-                    />
-                  ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center text-gray-400">
-                      <ImageIcon className="w-16 h-16 mb-4 opacity-20" />
-                      <p>Adicione uma imagem de capa selecionando uma mídia</p>
+                <CoverHeroMedia
+                  imageUrl={collection?.image}
+                  alt={collection?.title || 'Capa da galeria'}
+                  posX={collection?.coverPositionX ?? 50}
+                  posY={collection?.coverPositionY ?? 50}
+                  effect={(collection?.coverEffect as CoverHeroEffectId) || 'none'}
+                  intensity={collection?.coverEffectIntensity || 'medio'}
+                  overlayOpacity={collection?.coverOverlayOpacity ?? 30}
+                  scrollContainerRef={previewScrollRef}
+                  className={`bg-gray-100 shrink-0 ${previewDevice === 'mobile' ? 'aspect-[4/5] min-h-[340px]' : 'aspect-[896/500]'}`}
+                >
+                  {!collection?.image && (
+                    <div className="w-full h-full flex flex-col items-center justify-center text-gray-400 px-6 text-center">
+                      <ImageIcon className="w-14 h-14 mb-3 opacity-20" />
+                      <p className="text-sm">Adicione uma imagem de capa selecionando uma mídia</p>
                     </div>
                   )}
                   {collection?.image && (
-                    <div className={`absolute inset-0 bg-black/20 flex flex-col ${
-                      collection.coverLayout === 'left-aligned' ? 'items-start justify-center px-16' :
-                      collection.coverLayout === 'novela' ? 'items-center justify-end pb-16' :
-                      collection.coverLayout === 'diario' ? 'items-start justify-end p-8' :
-                      collection.coverLayout === 'selo' ? 'items-end justify-start p-8' :
-                      'items-center justify-center px-4'
-                    }`}>
-                      <div className={`flex flex-col ${
-                        collection.coverLayout === 'left-aligned' ? 'items-start' :
-                        collection.coverLayout === 'novela' ? 'items-center space-y-1' :
-                        collection.coverLayout === 'moldura' ? 'border-2 border-white/40 p-6 md:p-10 backdrop-blur-sm items-center' :
-                        collection.coverLayout === 'faixa' ? 'w-full bg-black/30 py-8 backdrop-blur-md items-center' :
-                        collection.coverLayout === 'divisor' ? 'items-center' :
-                        collection.coverLayout === 'selo' ? 'bg-white/10 backdrop-blur-md p-4 border border-white/20 items-end' :
-                        'items-center'
-                      }`}>
+                    <div
+                      className={`absolute inset-0 flex flex-col ${
+                        collection.coverLayout === 'left-aligned'
+                          ? previewDevice === 'mobile'
+                            ? 'items-start justify-center px-6'
+                            : 'items-start justify-center px-16'
+                          : collection.coverLayout === 'novela'
+                          ? previewDevice === 'mobile'
+                            ? 'items-center justify-end pb-10 px-5'
+                            : 'items-center justify-end pb-16 px-8'
+                          : collection.coverLayout === 'diario'
+                          ? previewDevice === 'mobile'
+                            ? 'items-start justify-end p-5'
+                            : 'items-start justify-end p-8'
+                          : collection.coverLayout === 'selo'
+                          ? previewDevice === 'mobile'
+                            ? 'items-end justify-start p-5'
+                            : 'items-end justify-start p-8'
+                          : 'items-center justify-center px-5'
+                      }`}
+                    >
+                      <div
+                        className={`flex flex-col max-w-full ${
+                          collection.coverLayout === 'left-aligned'
+                            ? 'items-start text-left'
+                            : collection.coverLayout === 'novela'
+                            ? 'items-center text-center space-y-1'
+                            : collection.coverLayout === 'moldura'
+                            ? previewDevice === 'mobile'
+                              ? 'border-2 border-white/40 px-4 py-5 backdrop-blur-sm items-center text-center'
+                              : 'border-2 border-white/40 p-6 md:p-10 backdrop-blur-sm items-center text-center'
+                            : collection.coverLayout === 'faixa'
+                            ? previewDevice === 'mobile'
+                              ? 'w-full bg-black/35 py-5 px-4 backdrop-blur-md items-center text-center'
+                              : 'w-full bg-black/30 py-8 px-6 backdrop-blur-md items-center text-center'
+                            : collection.coverLayout === 'divisor'
+                            ? 'items-center text-center'
+                            : collection.coverLayout === 'selo'
+                            ? 'bg-white/10 backdrop-blur-md p-4 border border-white/20 items-end text-right'
+                            : collection.coverLayout === 'diario'
+                            ? 'items-start text-left'
+                            : 'items-center text-center'
+                        }`}
+                      >
                         {collection.coverLayout === 'divisor' && <div className="w-10 h-0.5 bg-white mb-4 opacity-60"></div>}
-                        
+
                         {collection.showTitleOnCover !== false && (
-                          <h1 className={`font-bold text-white tracking-tight leading-tight ${
-                            collection.coverLayout === 'left-aligned' ? 'text-3xl md:text-5xl text-left max-w-xl' :
-                            collection.coverLayout === 'novela' ? 'text-4xl md:text-6xl uppercase text-center' :
-                            collection.coverLayout === 'diario' ? 'text-2xl md:text-4xl font-light text-left' :
-                            collection.coverLayout === 'contorno' ? 'text-4xl md:text-7xl text-transparent [-webkit-text-stroke:1px_white] text-center' :
-                            'text-3xl md:text-5xl text-center max-w-xl'
-                          }`}>
+                          <h1
+                            style={{
+                              fontFamily: resolveCoverFontStack(resolvedTitleFont),
+                              fontSize: `${previewDevice === 'mobile' ? resolvedTitleSizeMobile : resolvedTitleSizeDesktop}px`,
+                            }}
+                            className={`font-bold text-white tracking-tight leading-[1.12] break-words [text-wrap:balance] ${
+                              collection.coverLayout === 'left-aligned'
+                                ? 'text-left max-w-xl'
+                                : collection.coverLayout === 'novela'
+                                ? 'uppercase text-center'
+                                : collection.coverLayout === 'diario'
+                                ? 'font-light text-left'
+                                : collection.coverLayout === 'contorno'
+                                ? 'text-transparent [-webkit-text-stroke:1px_white] text-center'
+                                : 'text-center max-w-xl'
+                            }`}
+                          >
                             {(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
                           </h1>
                         )}
-                        
+
                         {collection.showDateOnCover !== false && ((collection.coverDateText && collection.coverDateText.trim()) || collection.date) && (
-                          <p className={`text-white/90 font-medium ${
-                            collection.coverLayout === 'novela' ? 'text-lg tracking-[0.15em] uppercase mt-3' :
-                            collection.coverLayout === 'vintage' ? 'mt-3 border-t border-b border-white/30 py-1 px-4 italic text-sm' :
-                            collection.coverLayout === 'diario' ? 'text-xs mt-1 opacity-60 font-mono' :
-                            'text-sm mt-3'
-                          }`}>
+                          <p
+                            style={{
+                              fontFamily: resolveCoverFontStack(resolvedDateFont),
+                              fontSize: `${previewDevice === 'mobile' ? resolvedDateSizeMobile : resolvedDateSizeDesktop}px`,
+                            }}
+                            className={`text-white/90 font-medium leading-snug break-words ${
+                              collection.coverLayout === 'novela'
+                                ? 'tracking-[0.15em] uppercase mt-2.5'
+                                : collection.coverLayout === 'vintage'
+                                ? 'mt-2.5 border-t border-b border-white/30 py-1 px-4 italic'
+                                : collection.coverLayout === 'diario'
+                                ? 'mt-1 opacity-75 font-mono'
+                                : 'mt-2.5'
+                            }`}
+                          >
                             {(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
                           </p>
+                        )}
+
+                        {coverExtraTexts.map((extra) =>
+                          extra.text?.trim() ? (
+                            <p
+                              key={extra.id}
+                              style={{
+                                fontFamily: resolveCoverFontStack(extra.fontFamily || resolvedCoverFont),
+                                fontSize: `${previewDevice === 'mobile' ? extra.sizeMobile : extra.sizeDesktop}px`,
+                              }}
+                              className={`text-white/95 leading-snug break-words mt-2 ${
+                                extra.weight === 'bold'
+                                  ? 'font-bold'
+                                  : extra.weight === 'semibold'
+                                  ? 'font-semibold'
+                                  : extra.weight === 'light'
+                                  ? 'font-light'
+                                  : 'font-normal'
+                              } ${extra.uppercase ? 'uppercase tracking-wider' : ''} ${extra.italic ? 'italic' : ''}`}
+                            >
+                              {extra.text}
+                            </p>
+                          ) : null
                         )}
 
                         {collection.coverLayout === 'divisor' && <div className="w-10 h-0.5 bg-white mt-4 opacity-60"></div>}
@@ -6749,7 +7618,7 @@ function EditorView({
                             {collection.associationSeals.map((seal: any, idx: number) => {
                               const resolvedLogo = getAssociationSealLogoUrl(seal.id || seal.name, seal.iconUrl);
                               return (
-                                <div 
+                                <div
                                   key={seal.id || idx}
                                   className="px-3 py-1.5 rounded-full bg-black/40 backdrop-blur-md border border-white/25 text-white flex items-center gap-2 shadow-lg"
                                 >
@@ -6770,11 +7639,11 @@ function EditorView({
                       </div>
                     </div>
                   )}
-                </div>
-                
-                <div className={`${collection?.gridWidth === 'full' ? 'px-1.5 sm:px-2 pt-6 pb-20' : 'p-6 sm:p-8 pt-6 pb-20'} flex flex-col min-h-screen`}>
-                  <div 
-                    className="flex items-center justify-center gap-6 mb-8 w-full sticky top-0 z-10 py-4 shadow-sm border-b border-gray-50 transition-colors duration-300"
+                </CoverHeroMedia>
+
+                <div className={`${previewDevice === 'mobile' ? 'px-2.5 pt-4 pb-16' : collection?.gridWidth === 'full' ? 'px-1.5 sm:px-2 pt-6 pb-20' : 'p-6 sm:p-8 pt-6 pb-20'} flex flex-col min-h-screen`}>
+                  <div
+                    className="flex items-center justify-center gap-6 mb-6 w-full sticky top-0 z-10 py-3.5 shadow-sm border-b border-gray-50 transition-colors duration-300"
                     style={{ backgroundColor: previewTheme.bg, color: previewTheme.text, borderColor: previewTheme.bg === '#FFFFFF' ? '#F9FAFB' : `${previewTheme.text}10` }}
                   >
                     <ImageIcon className="w-5 h-5 cursor-pointer hover:opacity-70" />
@@ -6782,11 +7651,11 @@ function EditorView({
                       <Download className="w-5 h-5 cursor-pointer hover:opacity-70" />
                     )}
                   </div>
-                  
-                  <div className={collection?.gridWidth === 'full' ? 'w-full px-0.5' : 'w-full max-w-4xl mx-auto px-4'}>
-                    <GalleryGrid 
-                      collection={collection} 
-                      media={media} 
+
+                  <div className={previewDevice === 'mobile' || collection?.gridWidth === 'full' ? 'w-full px-0.5' : 'w-full max-w-4xl mx-auto px-4'}>
+                    <GalleryGrid
+                      collection={collection}
+                      media={media}
                       onImageClick={(index) => setEditorLightboxIndex(index)}
                     />
                   </div>
@@ -10468,113 +11337,166 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
         </div>
       )}
       {/* Intro */}
-      {collection.image && (
-        <div className="w-full aspect-[896/500] max-h-[85vh] relative mb-16 shadow-lg overflow-hidden">
-          <img 
-            src={collection.image} 
-            className="w-full h-full object-cover" 
-            style={{ objectPosition: `${collection?.coverPositionX ?? 50}% ${collection?.coverPositionY ?? 50}%` }}
-            referrerPolicy="no-referrer"
-          />
+      {collection.image && (() => {
+        const pubDefaults = getDefaultCoverFontSizes(collection?.coverLayout);
+        const pubBaseFont = collection?.coverFontFamily || 'Poppins';
+        const pubTitleFont = resolveCoverFontStack(collection?.coverTitleFont || pubBaseFont);
+        const pubDateFont = resolveCoverFontStack(collection?.coverDateFont || pubBaseFont);
+        const pubTitleDesk = typeof collection?.coverTitleSizeDesktop === 'number' ? collection.coverTitleSizeDesktop : pubDefaults.titleDesktop;
+        const pubTitleMob = typeof collection?.coverTitleSizeMobile === 'number' ? collection.coverTitleSizeMobile : pubDefaults.titleMobile;
+        const pubDateDesk = typeof collection?.coverDateSizeDesktop === 'number' ? collection.coverDateSizeDesktop : pubDefaults.dateDesktop;
+        const pubDateMob = typeof collection?.coverDateSizeMobile === 'number' ? collection.coverDateSizeMobile : pubDefaults.dateMobile;
+        const pubExtraTexts: CoverExtraTextItem[] = Array.isArray(collection?.coverExtraTexts) ? collection.coverExtraTexts : [];
 
+        return (
+        <CoverHeroMedia
+          imageUrl={collection.image}
+          alt={collection.title || 'Capa da galeria'}
+          posX={collection?.coverPositionX ?? 50}
+          posY={collection?.coverPositionY ?? 50}
+          effect={(collection?.coverEffect as CoverHeroEffectId) || 'none'}
+          intensity={collection?.coverEffectIntensity || 'medio'}
+          overlayOpacity={collection?.coverOverlayOpacity ?? 30}
+          className="aspect-[4/5] min-h-[360px] sm:min-h-0 sm:aspect-[896/500] max-h-[85vh] mb-10 sm:mb-16 shadow-lg"
+        >
           {/* Cover Action Buttons */}
-          <div className="absolute top-6 right-6 flex flex-wrap items-center gap-2.5 z-40">
+          <div className="absolute top-3 right-3 sm:top-6 sm:right-6 flex flex-wrap justify-end items-center gap-1.5 sm:gap-2.5 z-40">
             {/* Fotolivro */}
             {!collection.storeEnabled && Boolean(collection.albumEnabled) && (
-              <button 
+              <button
                 onClick={handleFotolivroClick}
-                className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider backdrop-blur-md border border-white/20 transition-all cursor-pointer relative ${
-                  activeGalleryTab === 'album' 
-                    ? 'bg-white text-gray-950 shadow-lg' 
+                className={`flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 sm:px-4 sm:py-2 rounded-full text-[10px] sm:text-xs font-semibold uppercase tracking-wider backdrop-blur-md border border-white/20 transition-all cursor-pointer relative ${
+                  activeGalleryTab === 'album'
+                    ? 'bg-white text-gray-950 shadow-lg'
                     : 'bg-black/35 hover:bg-black/50 text-white'
                 }`}
               >
-                <BookOpen className="w-4 h-4" />
+                <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                 <span>Fotolivro {photobookSelection.length > 0 && `(${photobookSelection.length})`}</span>
               </button>
             )}
 
             {/* Baixar todas as fotos */}
             {collection.allowDownload !== false && !collection.storeEnabled && (
-              <button 
+              <button
                 onClick={handleDownloadAllClick}
-                className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider bg-black/35 hover:bg-black/50 text-white backdrop-blur-md border border-white/20 transition-all cursor-pointer"
+                className="flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 sm:px-4 sm:py-2 rounded-full text-[10px] sm:text-xs font-semibold uppercase tracking-wider bg-black/35 hover:bg-black/50 text-white backdrop-blur-md border border-white/20 transition-all cursor-pointer"
               >
-                <Download className="w-4 h-4" />
-                <span>Baixar todas as fotos</span>
+                <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <span className="hidden sm:inline">Baixar todas as fotos</span>
+                <span className="sm:hidden">Baixar</span>
               </button>
             )}
 
             {/* Compartilhar */}
-            <button 
+            <button
               onClick={handleShareClick}
-              className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider bg-black/35 hover:bg-black/50 text-white backdrop-blur-md border border-white/20 transition-all cursor-pointer"
+              className="flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 sm:px-4 sm:py-2 rounded-full text-[10px] sm:text-xs font-semibold uppercase tracking-wider bg-black/35 hover:bg-black/50 text-white backdrop-blur-md border border-white/20 transition-all cursor-pointer"
             >
-              <Share2 className="w-4 h-4" />
+              <Share2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               <span>{copied ? 'Copiado!' : 'Compartilhar'}</span>
             </button>
           </div>
-          <div className={`absolute inset-0 bg-black/30 flex flex-col ${
-            collection.coverLayout === 'left-aligned' ? 'items-start justify-center px-16 lg:px-32' :
-            collection.coverLayout === 'novela' ? 'items-center justify-end pb-24' :
-            collection.coverLayout === 'diario' ? 'items-start justify-end p-12' :
-            collection.coverLayout === 'selo' ? 'items-end justify-start p-12' :
-            'items-center justify-center px-4'
+          <div className={`absolute inset-0 flex flex-col ${
+            collection.coverLayout === 'left-aligned' ? 'items-start justify-center px-6 sm:px-16 lg:px-32' :
+            collection.coverLayout === 'novela' ? 'items-center justify-end pb-10 sm:pb-24 px-5' :
+            collection.coverLayout === 'diario' ? 'items-start justify-end p-6 sm:p-12' :
+            collection.coverLayout === 'selo' ? 'items-end justify-start pt-16 p-6 sm:p-12' :
+            'items-center justify-center px-5 sm:px-8'
           }`}>
-            <div className={`flex flex-col ${
-              collection.coverLayout === 'left-aligned' ? 'items-start' :
-              collection.coverLayout === 'novela' ? 'items-center space-y-2' :
-              collection.coverLayout === 'moldura' ? 'border-2 border-white/40 p-8 md:p-12 backdrop-blur-sm items-center' :
-              collection.coverLayout === 'faixa' ? 'w-full bg-black/30 py-12 backdrop-blur-md items-center' :
-              collection.coverLayout === 'divisor' ? 'items-center' :
-              collection.coverLayout === 'selo' ? 'bg-white/10 backdrop-blur-md p-6 border border-white/20 items-end' :
-              'items-center'
+            <div className={`flex flex-col max-w-full ${
+              collection.coverLayout === 'left-aligned' ? 'items-start text-left' :
+              collection.coverLayout === 'novela' ? 'items-center text-center space-y-1.5 sm:space-y-2' :
+              collection.coverLayout === 'moldura' ? 'border-2 border-white/40 px-5 py-6 sm:p-8 md:p-12 backdrop-blur-sm items-center text-center' :
+              collection.coverLayout === 'faixa' ? 'w-full bg-black/35 py-6 px-4 sm:py-12 sm:px-6 backdrop-blur-md items-center text-center' :
+              collection.coverLayout === 'divisor' ? 'items-center text-center' :
+              collection.coverLayout === 'selo' ? 'bg-white/10 backdrop-blur-md p-4 sm:p-6 border border-white/20 items-end text-right' :
+              collection.coverLayout === 'diario' ? 'items-start text-left' :
+              'items-center text-center'
             }`}>
-              {collection.coverLayout === 'divisor' && <div className="w-12 h-0.5 bg-white mb-6 opacity-60"></div>}
-              
+              {collection.coverLayout === 'divisor' && <div className="w-10 sm:w-12 h-0.5 bg-white mb-4 sm:mb-6 opacity-60"></div>}
+
               {collection.showTitleOnCover !== false && (
-                <h1 className={`font-bold text-white tracking-tight leading-tight ${
-                  collection.coverLayout === 'left-aligned' ? 'text-4xl md:text-6xl text-left max-w-2xl' :
-                  collection.coverLayout === 'novela' ? 'text-5xl md:text-7xl uppercase text-center' :
-                  collection.coverLayout === 'diario' ? 'text-3xl md:text-5xl font-light text-left' :
-                  collection.coverLayout === 'contorno' ? 'text-5xl md:text-8xl text-transparent [-webkit-text-stroke:1px_white] text-center' :
-                  'text-4xl md:text-6xl text-center max-w-4xl'
-                }`}>
+                <h1
+                  style={{
+                    fontFamily: pubTitleFont,
+                    ['--fs-mob' as any]: `${pubTitleMob}px`,
+                    ['--fs-desk' as any]: `${pubTitleDesk}px`,
+                  }}
+                  className={`font-bold text-white tracking-tight leading-[1.12] break-words [text-wrap:balance] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                    collection.coverLayout === 'left-aligned' ? 'text-left max-w-2xl' :
+                    collection.coverLayout === 'novela' ? 'uppercase text-center' :
+                    collection.coverLayout === 'diario' ? 'font-light text-left' :
+                    collection.coverLayout === 'contorno' ? 'text-transparent [-webkit-text-stroke:1px_white] text-center' :
+                    'text-center max-w-4xl'
+                  }`}
+                >
                   {(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
                 </h1>
               )}
-              
+
               {collection.showDateOnCover !== false && ((collection.coverDateText && collection.coverDateText.trim()) || collection.date) && (
-                <p className={`text-white/90 font-medium ${
-                  collection.coverLayout === 'novela' ? 'text-xl tracking-[0.2em] uppercase mt-4' :
-                  collection.coverLayout === 'vintage' ? 'mt-4 border-t border-b border-white/30 py-2 px-6 italic' :
-                  collection.coverLayout === 'diario' ? 'text-sm mt-2 opacity-60 font-mono' :
-                  'text-lg mt-4'
-                }`}>
+                <p
+                  style={{
+                    fontFamily: pubDateFont,
+                    ['--fs-mob' as any]: `${pubDateMob}px`,
+                    ['--fs-desk' as any]: `${pubDateDesk}px`,
+                  }}
+                  className={`text-white/90 font-medium leading-snug break-words text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                    collection.coverLayout === 'novela' ? 'tracking-[0.2em] uppercase mt-2.5 sm:mt-4' :
+                    collection.coverLayout === 'vintage' ? 'mt-2.5 sm:mt-4 border-t border-b border-white/30 py-1.5 sm:py-2 px-4 sm:px-6 italic' :
+                    collection.coverLayout === 'diario' ? 'mt-1.5 sm:mt-2 opacity-75 font-mono' :
+                    'mt-2.5 sm:mt-4'
+                  }`}
+                >
                   {(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
                 </p>
               )}
 
-              {collection.coverLayout === 'divisor' && <div className="w-12 h-0.5 bg-white mt-6 opacity-60"></div>}
+              {pubExtraTexts.map((extra) =>
+                extra.text?.trim() ? (
+                  <p
+                    key={extra.id}
+                    style={{
+                      fontFamily: resolveCoverFontStack(extra.fontFamily || pubBaseFont),
+                      ['--fs-mob' as any]: `${extra.sizeMobile}px`,
+                      ['--fs-desk' as any]: `${extra.sizeDesktop}px`,
+                    }}
+                    className={`text-white/95 leading-snug break-words mt-2 sm:mt-3 text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                      extra.weight === 'bold'
+                        ? 'font-bold'
+                        : extra.weight === 'semibold'
+                        ? 'font-semibold'
+                        : extra.weight === 'light'
+                        ? 'font-light'
+                        : 'font-normal'
+                    } ${extra.uppercase ? 'uppercase tracking-wider' : ''} ${extra.italic ? 'italic' : ''}`}
+                  >
+                    {extra.text}
+                  </p>
+                ) : null
+              )}
+
+              {collection.coverLayout === 'divisor' && <div className="w-10 sm:w-12 h-0.5 bg-white mt-4 sm:mt-6 opacity-60"></div>}
 
               {/* Overlaid Association Seals on Public Gallery Cover */}
               {collection?.associationSeals && collection.associationSeals.length > 0 && (
-                <div className="flex flex-wrap items-center justify-center gap-2 mt-6 z-20">
+                <div className="flex flex-wrap items-center justify-center gap-2 mt-4 sm:mt-6 z-20">
                   {collection.associationSeals.map((seal: any, idx: number) => {
                     const resolvedLogo = getAssociationSealLogoUrl(seal.id || seal.name, seal.iconUrl);
                     return (
-                      <div 
+                      <div
                         key={seal.id || idx}
-                        className="px-4 py-1.5 rounded-full bg-black/45 backdrop-blur-md border border-white/25 text-white flex items-center gap-2 shadow-xl"
+                        className="px-3 py-1 sm:px-4 sm:py-1.5 rounded-full bg-black/45 backdrop-blur-md border border-white/25 text-white flex items-center gap-2 shadow-xl"
                       >
                         {resolvedLogo ? (
-                          <img src={resolvedLogo} alt={seal.name} className="w-5 h-5 rounded object-contain shrink-0" />
+                          <img src={resolvedLogo} alt={seal.name} className="w-4 h-4 sm:w-5 sm:h-5 rounded object-contain shrink-0" />
                         ) : (
-                          <Award className="w-4 h-4 text-amber-400 shrink-0" />
+                          <Award className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400 shrink-0" />
                         )}
-                        <span className="text-xs font-bold tracking-tight">{seal.name}</span>
+                        <span className="text-[11px] sm:text-xs font-bold tracking-tight">{seal.name}</span>
                         {seal.badgeText && (
-                          <span className="text-[10px] uppercase tracking-wider text-[#FF9E80] font-extrabold ml-0.5">· {seal.badgeText}</span>
+                          <span className="text-[9px] sm:text-[10px] uppercase tracking-wider text-[#FF9E80] font-extrabold ml-0.5">· {seal.badgeText}</span>
                         )}
                       </div>
                     );
@@ -10583,8 +11505,9 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
               )}
             </div>
           </div>
-        </div>
-      )}
+        </CoverHeroMedia>
+        );
+      })()}
 
       <div className={`${collection.gridWidth === 'full' ? 'w-full max-w-none px-1.5 sm:px-2 md:px-3' : 'max-w-7xl mx-auto px-4 sm:px-8'} ${collection.image ? 'py-0 pb-16' : 'py-16'}`}>
         {!collection.image && (
