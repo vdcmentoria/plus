@@ -3953,6 +3953,9 @@ function EditorView({
       if (sortMenuRef.current && !sortMenuRef.current.contains(event.target as Node)) {
         setIsSortMenuOpen(false);
       }
+      if (floatingSelectionMenuRef.current && !floatingSelectionMenuRef.current.contains(event.target as Node)) {
+        setIsFloatingSelectionMenuOpen(false);
+      }
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
@@ -3991,6 +3994,57 @@ function EditorView({
   const [editorLightboxIndex, setEditorLightboxIndex] = useState<number | null>(null);
   const [showPhotobook, setShowPhotobook] = useState(false);
   const [photobookImages, setPhotobookImages] = useState<string[]>([]);
+  const mediaToolbarRef = useRef<HTMLDivElement | null>(null);
+  const floatingSelectionMenuRef = useRef<HTMLDivElement | null>(null);
+  const [isToolbarOutOfView, setIsToolbarOutOfView] = useState(false);
+  const [isFloatingSelectionMenuOpen, setIsFloatingSelectionMenuOpen] = useState(false);
+  const prevSelectionCountRef = useRef(0);
+
+  useEffect(() => {
+    if (editorTab !== 'midia') {
+      setIsToolbarOutOfView(false);
+      setIsFloatingSelectionMenuOpen(false);
+      return;
+    }
+
+    const checkToolbarVisibility = () => {
+      const el = mediaToolbarRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      setIsToolbarOutOfView(rect.bottom < 74);
+    };
+
+    checkToolbarVisibility();
+
+    let observer: IntersectionObserver | null = null;
+    if (mediaToolbarRef.current && typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[0];
+          if (entry) {
+            setIsToolbarOutOfView(!entry.isIntersecting && entry.boundingClientRect.bottom < 80);
+          }
+        },
+        { threshold: 0, rootMargin: '-74px 0px 0px 0px' }
+      );
+      observer.observe(mediaToolbarRef.current);
+    }
+
+    window.addEventListener('scroll', checkToolbarVisibility, { passive: true });
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('scroll', checkToolbarVisibility);
+    };
+  }, [editorTab, media.length, isDriveGallery]);
+
+  useEffect(() => {
+    if (selectedMediaIndices.length === 0) {
+      setIsFloatingSelectionMenuOpen(false);
+    } else if (prevSelectionCountRef.current === 0 && isToolbarOutOfView) {
+      setIsFloatingSelectionMenuOpen(true);
+    }
+    prevSelectionCountRef.current = selectedMediaIndices.length;
+  }, [selectedMediaIndices.length, isToolbarOutOfView]);
 
   useEffect(() => {
     if (collection && !isUploading) {
@@ -4006,6 +4060,119 @@ function EditorView({
     setSelectedMediaIndices(prev => 
       prev.includes(index) ? prev.filter(i => i !== index) : [...prev, index]
     );
+  };
+
+  const handleUseSelectedAsCover = () => {
+    if (selectedMediaIndices.length !== 1) return;
+    const chosenUrl = media[selectedMediaIndices[0]];
+    if (!chosenUrl) return;
+    const coverCandidate = isVideoUrl(chosenUrl, collection?.mediaMetadata)
+      ? getMediaThumbnailUrl(chosenUrl, collection) || chosenUrl
+      : chosenUrl;
+    onUpdateCollection(collection.id, { image: coverCandidate });
+    setSelectedMediaIndices([]);
+    setIsFloatingSelectionMenuOpen(false);
+    setEditorTab('design');
+  };
+
+  const handleDeleteSelectedMedia = () => {
+    const deletedUrls = selectedMediaIndices.map(i => media[i]).filter(Boolean);
+    if (deletedUrls.length === 0) return;
+
+    const applyGalleryRemoval = async (alsoTrashInDrive: boolean) => {
+      const newMedia = media.filter((_, i) => !selectedMediaIndices.includes(i));
+      const newMediaSizes = { ...(collection?.mediaSizes || {}) };
+      const newMediaThumbnails = { ...(collection?.mediaThumbnails || {}) };
+      const deletedThumbUrls: string[] = [];
+      deletedUrls.forEach(u => {
+        delete newMediaSizes[u];
+        if (newMediaThumbnails[u]) {
+          deletedThumbUrls.push(newMediaThumbnails[u]);
+          delete newMediaThumbnails[u];
+        }
+      });
+
+      const currentMetaArr = Array.isArray(collection?.mediaMetadata) ? collection.mediaMetadata : [];
+      const driveIdsToTrash: string[] = [];
+      if (alsoTrashInDrive) {
+        for (const u of deletedUrls) {
+          const meta = currentMetaArr.find((m: any) => m?.url === u);
+          const fid = meta?.driveFileId || extractDriveFileIdFromUrl(u);
+          if (fid) driveIdsToTrash.push(String(fid));
+        }
+        if (driveIdsToTrash.length > 0) {
+          await ensureDriveAccessToken();
+          await trashDriveFiles(driveIdsToTrash);
+        }
+      }
+
+      const newMediaMetadata = currentMetaArr.filter((m: any) => !deletedUrls.includes(m?.url));
+      const newTotalBytes = isDriveGallery
+        ? 0
+        : newMedia.reduce((sum, u) => sum + (newMediaSizes[u] || 3.5 * 1024 * 1024), 0);
+
+      lastUpdateRef.current = JSON.stringify(newMedia);
+      setMedia(newMedia);
+      setSelectedMediaIndices([]);
+      setIsFloatingSelectionMenuOpen(false);
+
+      const urlsToWipe = [...deletedUrls, ...deletedThumbUrls];
+      const nextUpdates: any = {
+        media: newMedia,
+        mediaSizes: newMediaSizes,
+        mediaThumbnails: newMediaThumbnails,
+        mediaMetadata: newMediaMetadata,
+        totalStorageBytes: newTotalBytes,
+        __mediaUpdate: true
+      };
+
+      if (collection?.image && urlsToWipe.includes(collection.image)) {
+        const fallbackPhoto = newMedia.find((u) => !isVideoUrl(u, newMediaMetadata));
+        const fallbackThumb = newMedia.map((u) => newMediaThumbnails[u]).find(Boolean);
+        nextUpdates.image = fallbackPhoto || fallbackThumb || '';
+      }
+
+      onUpdateCollection(collection.id, nextUpdates);
+
+      const r2OnlyUrls = urlsToWipe.filter((u) => !isGoogleDriveUrl(u));
+      if (r2OnlyUrls.length > 0) {
+        fetch('/api/delete-files', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            urls: r2OnlyUrls,
+            ignoreCollectionId: collection.id
+          })
+        }).catch(e => console.warn('R2 delete error:', e));
+      }
+    };
+
+    const hasDriveMedia = deletedUrls.some((u) => isGoogleDriveUrl(u));
+    if (isDriveGallery || hasDriveMedia) {
+      const selectedNames = deletedUrls.map((u, idx) => {
+        const meta = Array.isArray(collection?.mediaMetadata)
+          ? collection.mediaMetadata.find((m: any) => m?.url === u)
+          : null;
+        return meta?.name || `Arquivo ${idx + 1}`;
+      });
+      setEditorDriveConfirm({
+        title: `Excluir ${deletedUrls.length} ${deletedUrls.length === 1 ? 'arquivo' : 'arquivos'}?`,
+        description: 'Escolha se deseja apenas remover os itens desta galeria ou também movê-los para a lixeira do seu Google Drive.',
+        details: selectedNames,
+        danger: true,
+        confirmLabel: 'Remover da galeria e mover para a lixeira do Drive',
+        secondaryLabel: 'Remover apenas desta galeria (manter no Drive)',
+        onConfirm: async () => {
+          await applyGalleryRemoval(true);
+        },
+        onSecondary: async () => {
+          await applyGalleryRemoval(false);
+        }
+      });
+      return;
+    }
+
+    void applyGalleryRemoval(false);
   };
   const handleMediaDragStart = (e: React.DragEvent, index: number) => {
     e.dataTransfer.effectAllowed = 'move';
@@ -4811,7 +4978,7 @@ function EditorView({
             )}
 
             {/* Toolbar */}
-            <div className="flex items-center justify-between mb-8 pb-4 border-b border-gray-200 shrink-0">
+            <div ref={mediaToolbarRef} className="flex items-center justify-between mb-8 pb-4 border-b border-gray-200 dark:border-zinc-800 shrink-0">
               {selectedMediaIndices.length > 0 ? (
                 <div className="flex items-center gap-4">
                   <label className="flex items-center gap-2 cursor-pointer group" onClick={() => setSelectedMediaIndices([])}>
@@ -4823,16 +4990,8 @@ function EditorView({
                   
                   {selectedMediaIndices.length === 1 && (
                     <button 
-                      onClick={() => {
-                        const chosenUrl = media[selectedMediaIndices[0]];
-                        const coverCandidate = isVideoUrl(chosenUrl, collection?.mediaMetadata)
-                          ? getMediaThumbnailUrl(chosenUrl, collection) || chosenUrl
-                          : chosenUrl;
-                        onUpdateCollection(collection.id, { image: coverCandidate });
-                        setSelectedMediaIndices([]);
-                        setEditorTab('design');
-                      }}
-                      className="flex items-center gap-2 bg-[#D05634] text-white px-4 py-1.5 rounded-lg text-sm font-medium hover:bg-[#b84a2b] transition-colors"
+                      onClick={handleUseSelectedAsCover}
+                      className="flex items-center gap-2 bg-[#D05634] text-white px-4 py-1.5 rounded-lg text-sm font-medium hover:bg-[#b84a2b] transition-colors cursor-pointer"
                     >
                       <ImageIcon className="w-4 h-4" />
                       Usar como Capa
@@ -4840,103 +4999,8 @@ function EditorView({
                   )}
                   
                   <button 
-                    onClick={() => {
-                      const deletedUrls = selectedMediaIndices.map(i => media[i]).filter(Boolean);
-                      const applyGalleryRemoval = async (alsoTrashInDrive: boolean) => {
-                        const newMedia = media.filter((_, i) => !selectedMediaIndices.includes(i));
-                        const newMediaSizes = { ...(collection?.mediaSizes || {}) };
-                        const newMediaThumbnails = { ...(collection?.mediaThumbnails || {}) };
-                        const deletedThumbUrls: string[] = [];
-                        deletedUrls.forEach(u => {
-                          delete newMediaSizes[u];
-                          if (newMediaThumbnails[u]) {
-                            deletedThumbUrls.push(newMediaThumbnails[u]);
-                            delete newMediaThumbnails[u];
-                          }
-                        });
-
-                        const currentMetaArr = Array.isArray(collection?.mediaMetadata) ? collection.mediaMetadata : [];
-                        const driveIdsToTrash: string[] = [];
-                        if (alsoTrashInDrive) {
-                          for (const u of deletedUrls) {
-                            const meta = currentMetaArr.find((m: any) => m?.url === u);
-                            const fid = meta?.driveFileId || extractDriveFileIdFromUrl(u);
-                            if (fid) driveIdsToTrash.push(String(fid));
-                          }
-                          if (driveIdsToTrash.length > 0) {
-                            await ensureDriveAccessToken();
-                            await trashDriveFiles(driveIdsToTrash);
-                          }
-                        }
-
-                        const newMediaMetadata = currentMetaArr.filter((m: any) => !deletedUrls.includes(m?.url));
-                        const newTotalBytes = isDriveGallery
-                          ? 0
-                          : newMedia.reduce((sum, u) => sum + (newMediaSizes[u] || 3.5 * 1024 * 1024), 0);
-
-                        lastUpdateRef.current = JSON.stringify(newMedia);
-                        setMedia(newMedia);
-                        setSelectedMediaIndices([]);
-
-                        const urlsToWipe = [...deletedUrls, ...deletedThumbUrls];
-                        const nextUpdates: any = {
-                          media: newMedia,
-                          mediaSizes: newMediaSizes,
-                          mediaThumbnails: newMediaThumbnails,
-                          mediaMetadata: newMediaMetadata,
-                          totalStorageBytes: newTotalBytes,
-                          __mediaUpdate: true
-                        };
-
-                        if (collection?.image && urlsToWipe.includes(collection.image)) {
-                          const fallbackPhoto = newMedia.find((u) => !isVideoUrl(u, newMediaMetadata));
-                          const fallbackThumb = newMedia.map((u) => newMediaThumbnails[u]).find(Boolean);
-                          nextUpdates.image = fallbackPhoto || fallbackThumb || '';
-                        }
-
-                        onUpdateCollection(collection.id, nextUpdates);
-
-                        const r2OnlyUrls = urlsToWipe.filter((u) => !isGoogleDriveUrl(u));
-                        if (r2OnlyUrls.length > 0) {
-                          fetch('/api/delete-files', {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({
-                              urls: r2OnlyUrls,
-                              ignoreCollectionId: collection.id
-                            })
-                          }).catch(e => console.warn('R2 delete error:', e));
-                        }
-                      };
-
-                      const hasDriveMedia = deletedUrls.some((u) => isGoogleDriveUrl(u));
-                      if (isDriveGallery || hasDriveMedia) {
-                        const selectedNames = deletedUrls.map((u, idx) => {
-                          const meta = Array.isArray(collection?.mediaMetadata)
-                            ? collection.mediaMetadata.find((m: any) => m?.url === u)
-                            : null;
-                          return meta?.name || `Arquivo ${idx + 1}`;
-                        });
-                        setEditorDriveConfirm({
-                          title: `Excluir ${deletedUrls.length} ${deletedUrls.length === 1 ? 'arquivo' : 'arquivos'}?`,
-                          description: 'Escolha se deseja apenas remover os itens desta galeria ou também movê-los para a lixeira do seu Google Drive.',
-                          details: selectedNames,
-                          danger: true,
-                          confirmLabel: 'Remover da galeria e mover para a lixeira do Drive',
-                          secondaryLabel: 'Remover apenas desta galeria (manter no Drive)',
-                          onConfirm: async () => {
-                            await applyGalleryRemoval(true);
-                          },
-                          onSecondary: async () => {
-                            await applyGalleryRemoval(false);
-                          }
-                        });
-                        return;
-                      }
-
-                      void applyGalleryRemoval(false);
-                    }}
-                    className="flex items-center gap-2 bg-[#D05634] text-white px-4 py-1.5 rounded-lg text-sm font-medium hover:bg-[#b84a2b] transition-colors"
+                    onClick={handleDeleteSelectedMedia}
+                    className="flex items-center gap-2 bg-[#D05634] text-white px-4 py-1.5 rounded-lg text-sm font-medium hover:bg-[#b84a2b] transition-colors cursor-pointer"
                   >
                     <Trash className="w-4 h-4" />
                     Excluir
@@ -5123,6 +5187,105 @@ function EditorView({
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {/* Floating Dropdown Action Menu when top toolbar is scrolled out of view */}
+            {selectedMediaIndices.length > 0 && isToolbarOutOfView && (
+              <div
+                ref={floatingSelectionMenuRef}
+                className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[120] flex flex-col items-center animate-in fade-in slide-in-from-bottom-4 duration-200"
+              >
+                {isFloatingSelectionMenuOpen && (
+                  <div className="mb-2.5 w-64 bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-zinc-700 py-2 overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-150">
+                    <div className="px-4 py-2 border-b border-gray-100 dark:border-zinc-800 text-[11px] font-bold uppercase tracking-wider text-gray-400 dark:text-zinc-500">
+                      Ações da Seleção ({selectedMediaIndices.length})
+                    </div>
+
+                    {selectedMediaIndices.length === 1 && (
+                      <button
+                        type="button"
+                        onClick={handleUseSelectedAsCover}
+                        className="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-gray-800 dark:text-zinc-100 hover:bg-[#FFF0EB] dark:hover:bg-zinc-800 hover:text-[#D05634] transition-colors cursor-pointer text-left"
+                      >
+                        <ImageIcon className="w-4 h-4 text-[#D05634] shrink-0" />
+                        <span>Usar como Capa</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleDeleteSelectedMedia}
+                      className="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer text-left"
+                    >
+                      <Trash className="w-4 h-4 shrink-0" />
+                      <span>
+                        {selectedMediaIndices.length === 1
+                          ? 'Excluir foto selecionada'
+                          : `Excluir ${selectedMediaIndices.length} selecionadas`}
+                      </span>
+                    </button>
+
+                    {selectedMediaIndices.length < media.length && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedMediaIndices(media.map((_, i) => i));
+                          setIsFloatingSelectionMenuOpen(false);
+                        }}
+                        className="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-gray-700 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer text-left border-t border-gray-100 dark:border-zinc-800"
+                      >
+                        <Check className="w-4 h-4 text-gray-400 shrink-0" />
+                        <span>Selecionar tudo ({media.length})</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedMediaIndices([]);
+                        setIsFloatingSelectionMenuOpen(false);
+                      }}
+                      className="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-medium text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer text-left border-t border-gray-100 dark:border-zinc-800"
+                    >
+                      <X className="w-4 h-4 shrink-0" />
+                      <span>Limpar seleção</span>
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md border border-gray-200 dark:border-zinc-700 shadow-2xl rounded-full px-3.5 py-2">
+                  <span className="inline-flex items-center gap-2 text-xs sm:text-sm font-semibold text-gray-900 dark:text-white pl-1 pr-1">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#D05634]" />
+                    {selectedMediaIndices.length}{' '}
+                    {selectedMediaIndices.length === 1 ? 'selecionada' : 'selecionadas'}
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsFloatingSelectionMenuOpen((prev) => !prev)}
+                    className="inline-flex items-center gap-1.5 bg-[#D05634] hover:bg-[#b84a2b] text-white px-4 py-1.5 rounded-full text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    <span>Ações</span>
+                    <ChevronDown
+                      className={`w-4 h-4 transition-transform duration-150 ${
+                        isFloatingSelectionMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedMediaIndices([]);
+                      setIsFloatingSelectionMenuOpen(false);
+                    }}
+                    className="p-1.5 rounded-full text-gray-400 hover:text-gray-700 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                    title="Limpar seleção"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -9940,6 +10103,32 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
                 <Store className={`w-6 h-6 ${photobookSelection.includes(collection.media[lightboxIndex]) ? 'fill-white' : ''}`} />
                 <span className="text-xs font-bold uppercase tracking-wider pr-1">
                   {photobookSelection.includes(collection.media[lightboxIndex]) ? 'Selecionada' : 'Selecionar'}
+                </span>
+              </button>
+            )}
+            {!collection.storeEnabled && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  togglePhotobookSelection(collection.media[lightboxIndex]);
+                }}
+                className={`p-3 rounded-full transition-all backdrop-blur-md flex items-center gap-2 cursor-pointer ${
+                  photobookSelection.includes(collection.media[lightboxIndex])
+                    ? 'bg-[#D05634] text-white shadow-lg scale-105'
+                    : 'bg-white/10 hover:bg-white/20 text-white'
+                }`}
+                title={
+                  photobookSelection.includes(collection.media[lightboxIndex])
+                    ? 'Remover do Álbum'
+                    : 'Adicionar ao Álbum'
+                }
+              >
+                <BookOpen className="w-5 h-5" />
+                <span className="text-xs font-bold uppercase tracking-wider pr-1">
+                  {photobookSelection.includes(collection.media[lightboxIndex])
+                    ? 'No Álbum'
+                    : 'Adicionar ao Álbum'}
                 </span>
               </button>
             )}
