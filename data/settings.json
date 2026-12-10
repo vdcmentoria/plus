@@ -1,0 +1,7 @@
+{
+  "defaultTrialDays": 0,
+  "defaultInitialPlan": "Basic (3 GB)",
+  "hiddenNavMenus": [
+    "ai-studio"
+  ]
+}

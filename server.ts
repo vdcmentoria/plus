@@ -119,7 +119,7 @@ async function startServer() {
   ensureInitFile(collectionsFile, initialCollections);
   ensureInitFile(plansFile, []);
   ensureInitFile(settingsFile, {
-    defaultTrialDays: 7,
+    defaultTrialDays: 0,
     defaultInitialPlan: "Basic (3 GB)",
     hiddenNavMenus: ["ai-studio"]
   });
@@ -652,7 +652,7 @@ async function startServer() {
     if (!settingsCache) {
       const parsed = safeReadJson<any>(settingsFile, {});
       settingsCache = {
-        defaultTrialDays: 7,
+        defaultTrialDays: 0,
         defaultInitialPlan: "Basic (3 GB)",
         hiddenNavMenus: Array.isArray(parsed?.hiddenNavMenus) ? parsed.hiddenNavMenus : ["ai-studio"],
         ...(parsed && typeof parsed === 'object' ? parsed : {}),
@@ -1366,6 +1366,22 @@ async function startServer() {
         return res.status(400).json({ error: 'Nenhum arquivo enviado.' });
       }
 
+      // Enforce active usage plan for authenticated non-admin uploads
+      const reqUserId = typeof req.headers['x-user-id'] === 'string' ? req.headers['x-user-id'].trim() : '';
+      const reqUserEmail = typeof req.headers['x-user-email'] === 'string' ? req.headers['x-user-email'].trim().toLowerCase() : '';
+      if ((reqUserId || reqUserEmail) && !isMasterAdminEmail(reqUserEmail)) {
+        const usersMap = readUsers();
+        const foundUploader = findExistingUser(usersMap, reqUserId || undefined, reqUserEmail || undefined);
+        if (foundUploader && !validateUserActiveAccess(foundUploader.record).allowed) {
+          if (file.path && fs.existsSync(file.path)) {
+            try { fs.unlinkSync(file.path); } catch {}
+          }
+          return res.status(403).json({
+            error: 'Seu plano de uso não está ativo. Ative seu acesso no FramePro ou contrate o Frame+ para enviar arquivos.'
+          });
+        }
+      }
+
       try {
         const result = await finalizeUploadedFile({
           tempPath: file.path,
@@ -1962,6 +1978,26 @@ async function startServer() {
         } catch {}
       }
 
+      // Enforce active usage plan for photographer gallery mutations (allow public client selection saves & recovery)
+      const isPublicClientSelectionOnly =
+        Boolean(collectionData.id) &&
+        !req.headers['x-user-id'] &&
+        !req.headers['x-user-email'] &&
+        Boolean(collectionData.clientSelections);
+      if (!isFromRecovery && !isPublicClientSelectionOnly) {
+        const actorUid = String(req.headers['x-user-id'] || collectionData.ownerId || '').trim();
+        const actorEmail = String(req.headers['x-user-email'] || collectionData.ownerEmail || '').trim().toLowerCase();
+        if ((actorUid || actorEmail) && !isMasterAdminEmail(actorEmail)) {
+          const usersMap = readUsers();
+          const foundActor = findExistingUser(usersMap, actorUid || undefined, actorEmail || undefined);
+          if (foundActor && !validateUserActiveAccess(foundActor.record).allowed) {
+            return res.status(403).json({
+              error: 'Seu plano de uso não está ativo. Ative ou renove seu acesso no FramePro ou contrate o Frame+.'
+            });
+          }
+        }
+      }
+
       let collections = [...readCollections()];
       let prevUrls = new Set<string>();
       const existingIndex = collectionData.id
@@ -2175,30 +2211,95 @@ async function startServer() {
   // API to delete folders/galleries recursively and wipe ALL associated media (photos, videos, thumbnails, covers, seals) from R2
   app.post('/api/collections/delete', async (req, res) => {
     try {
-      const { id } = req.body;
-      if (!id) {
+      const rawId = req.body?.id;
+      const idStr = rawId !== undefined && rawId !== null ? String(rawId).trim() : '';
+      if (!idStr) {
         return res.status(400).json({ error: 'ID é obrigatório.' });
       }
 
-      const idStr = id.toString();
-      let collections = [...readCollections()];
-      const targetItem = collections.find((c: any) => c.id.toString() === idStr);
+      const callerUid = typeof req.headers['x-user-id'] === 'string' ? req.headers['x-user-id'].trim() : '';
+      const callerEmail = typeof req.headers['x-user-email'] === 'string' ? req.headers['x-user-email'].trim().toLowerCase() : '';
+      const usersMap = readUsers();
+      const callerIsAdmin = isRequestFromAdmin(req, usersMap);
 
-      if (!targetItem) {
-        return res.status(404).json({ error: 'Item não encontrado.' });
+      const collections = [...readCollections()].filter((c: any) => c && typeof c === 'object' && c.id !== undefined && c.id !== null);
+      const targetItem = collections.find((c: any) => String(c.id) === idStr);
+
+      // Verify ownership when caller identity headers are provided and targetItem has an owner
+      if (targetItem && (callerUid || callerEmail) && !callerIsAdmin) {
+        const hasOwner = Boolean((targetItem.ownerId && targetItem.ownerId !== 'default') || targetItem.ownerEmail);
+        if (hasOwner) {
+          const { ids, normalizedEmails } = resolveLinkedOwnerIds(callerUid || callerEmail, callerEmail);
+          if (!recordMatchesOwner(targetItem, ids, normalizedEmails)) {
+            return res.status(403).json({ error: 'Sem permissão para excluir esta galeria.' });
+          }
+        }
       }
 
-      // Helper to gather all nested items recursively
-      const getDescendants = (parentId: string, state: any[]): any[] => {
-        const children = state.filter((c: any) => c.parentId?.toString() === parentId);
+      // Cycle-safe helper to gather all nested items recursively
+      const getDescendants = (parentId: string, state: any[], visited = new Set<string>()): any[] => {
+        if (!parentId || visited.has(parentId)) return [];
+        visited.add(parentId);
+        const children = state.filter((c: any) => c?.parentId !== undefined && c?.parentId !== null && String(c.parentId) === parentId);
         let nested = [...children];
-        children.forEach(child => {
-          if (child.type === 'folder') {
-            nested = [...nested, ...getDescendants(child.id.toString(), state)];
+        for (const child of children) {
+          const childId = String(child.id);
+          if (child.type === 'folder' && !visited.has(childId)) {
+            nested = [...nested, ...getDescendants(childId, state, visited)];
           }
-        });
+        }
         return nested;
       };
+
+      // Idempotent handling when item was already deleted or only existed in client cache
+      if (!targetItem) {
+        const orphanDescendants = getDescendants(idStr, collections);
+        const rawClientDescendants = Array.isArray(req.body?.descendantIds)
+          ? req.body.descendantIds.map((d: any) => String(d ?? '').trim()).filter(Boolean)
+          : [];
+        const existingIdSet = new Set(collections.map((c: any) => String(c.id)));
+        const safeExtraTombstones = rawClientDescendants.filter((d: string) => !existingIdSet.has(d));
+        const orphanIds = orphanDescendants.map((item: any) => String(item.id));
+        const allIdsToTombstone = Array.from(new Set([idStr, ...orphanIds, ...safeExtraTombstones]));
+
+        recordTombstones('collections', allIdsToTombstone);
+        const releasedLinks = releaseGalleryLinksForCollectionIds(allIdsToTombstone);
+
+        let deletedUrlsCount = 0;
+        if (orphanDescendants.length > 0) {
+          const orphanUrls = Array.from(collectMediaUrlsDeep(orphanDescendants));
+          const updatedCollections = collections.filter((c: any) => !orphanIds.includes(String(c.id)));
+          writeCollections(updatedCollections);
+          if (orphanUrls.length > 0) {
+            try {
+              const r2Res = await deleteUrlsFromR2AndLocal(orphanUrls, {
+                checkReferences: true,
+                reason: `collections/delete-orphans:${idStr}`
+              });
+              deletedUrlsCount = r2Res.deletedCount;
+            } catch (r2Err: any) {
+              console.warn('[R2 Wipe] Falha ao excluir objetos R2 de órfãos:', r2Err.message);
+            }
+          }
+        }
+
+        try {
+          await Promise.all([
+            ...(orphanDescendants.length > 0 ? [flushDbSyncNow('collections', () => collectionsCache)] : []),
+            flushDbSyncNow('tombstones', () => tombstonesCache),
+            ...(releasedLinks ? [flushDbSyncNow('gallery_links', () => galleryLinksCache)] : []),
+          ]);
+        } catch (flushErr: any) {
+          console.warn('[Collections Delete] Aviso ao sincronizar R2:', flushErr?.message || flushErr);
+        }
+
+        return res.json({
+          success: true,
+          alreadyDeleted: true,
+          deletedCount: orphanIds.length,
+          deletedUrlsCount
+        });
+      }
 
       const itemsToDelete = [targetItem];
       if (targetItem.type === 'folder') {
@@ -2209,16 +2310,21 @@ async function startServer() {
       const urlsToDelete = Array.from(collectMediaUrlsDeep(itemsToDelete));
 
       // Remove items from collections file FIRST so reference checks reflect deletion
-      const idsToDelete = itemsToDelete.map(item => item.id.toString());
+      const idsToDelete = Array.from(new Set(itemsToDelete.map(item => String(item.id))));
       recordTombstones('collections', idsToDelete);
       const releasedLinks = releaseGalleryLinksForCollectionIds(idsToDelete);
-      const updatedCollections = collections.filter((c: any) => !idsToDelete.includes(c.id.toString()));
+      const updatedCollections = collections.filter((c: any) => !idsToDelete.includes(String(c.id)));
       writeCollections(updatedCollections);
-      await Promise.all([
-        flushDbSyncNow('collections', () => collectionsCache),
-        flushDbSyncNow('tombstones', () => tombstonesCache),
-        ...(releasedLinks ? [flushDbSyncNow('gallery_links', () => galleryLinksCache)] : []),
-      ]);
+
+      try {
+        await Promise.all([
+          flushDbSyncNow('collections', () => collectionsCache),
+          flushDbSyncNow('tombstones', () => tombstonesCache),
+          ...(releasedLinks ? [flushDbSyncNow('gallery_links', () => galleryLinksCache)] : []),
+        ]);
+      } catch (flushErr: any) {
+        console.warn('[Collections Delete] Aviso ao sincronizar R2:', flushErr?.message || flushErr);
+      }
 
       let deletedUrlsCount = 0;
       if (urlsToDelete.length > 0) {
@@ -2236,7 +2342,7 @@ async function startServer() {
       return res.json({ success: true, deletedCount: idsToDelete.length, deletedUrlsCount });
     } catch (err: any) {
       console.error('Error during recursive collection/folder delete:', err);
-      return res.status(500).json({ error: err.message });
+      return res.status(500).json({ error: err?.message || 'Erro interno ao excluir galeria.' });
     }
   });
 
@@ -2597,19 +2703,7 @@ async function startServer() {
   app.get('/api/users', (req, res) => {
     try {
       const usersMap = readUsers();
-      const userList = Object.values(usersMap).map((u: any) => {
-        const isAdmin = u.role === 'admin' || u.isAdmin === true || isMasterAdminEmail(u.email);
-        return {
-          ...u,
-          role: isAdmin ? 'admin' : (u.role || 'user'),
-          isAdmin,
-          trialDays: u.trialDays !== undefined ? Number(u.trialDays) : 7,
-          expiresAt: u.expiresAt || null,
-          storageLimitGB: u.storageLimitGB || u.storageGB || 30,
-          planName: u.planName || 'Luz (30 GB)',
-          status: u.status || 'Ativo'
-        };
-      });
+      const userList = Object.values(usersMap).map((u: any) => normalizeUserProfileResponse(u));
       return res.json(userList);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -2618,15 +2712,264 @@ async function startServer() {
 
   function getPlanStorageLimitGB(planName?: string): number {
     const nameUpper = (planName || '').toUpperCase();
-    if (nameUpper.includes('3 GB') || nameUpper.includes('BASIC')) return 3;
-    if (nameUpper.includes('15 GB') || nameUpper.includes('CROP')) return 15;
-    if (nameUpper.includes('30 GB') || nameUpper.includes('LUZ')) return 30;
-    if (nameUpper.includes('50 GB') || nameUpper.includes('SHOOT')) return 50;
-    if (nameUpper.includes('100 GB') || nameUpper.includes('CLICK')) return 100;
-    if (nameUpper.includes('500 GB') || nameUpper.includes('PLUS')) return 500;
-    if (nameUpper.includes('2 TB') || nameUpper.includes('PRO')) return 2048;
     if (nameUpper.includes('4 TB') || nameUpper.includes('FOUNDER')) return 4096;
+    if (nameUpper.includes('2 TB') || nameUpper.includes('PRO')) return 2048;
+    if (nameUpper.includes('500 GB') || nameUpper.includes('PLUS')) return 500;
+    if (nameUpper.includes('100 GB') || nameUpper.includes('CLICK')) return 100;
+    if (nameUpper.includes('50 GB') || nameUpper.includes('SHOOT')) return 50;
+    if (nameUpper.includes('30 GB') || nameUpper.includes('LUZ')) return 30;
+    if (nameUpper.includes('15 GB') || nameUpper.includes('CROP')) return 15;
+    if (nameUpper.includes('3 GB') || nameUpper.includes('BASIC')) return 3;
     return 3;
+  }
+
+  function parseIsoDateOrNull(val: any): string | null {
+    if (!val) return null;
+    if (val instanceof Date) return isNaN(val.getTime()) ? null : val.toISOString();
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      const ms = val < 1e12 ? val * 1000 : val;
+      const d = new Date(ms);
+      return isNaN(d.getTime()) ? null : d.toISOString();
+    }
+    if (typeof val === 'string' && val.trim()) {
+      const d = new Date(val.trim());
+      return isNaN(d.getTime()) ? null : d.toISOString();
+    }
+    return null;
+  }
+
+  function computeEffectiveAccess(user: any): {
+    expiresAt: string | null;
+    daysRemaining: number;
+    accessSource: 'admin' | 'framepro' | 'frameplus' | 'none';
+    hasActiveAccess: boolean;
+  } {
+    if (!user) {
+      return { expiresAt: null, daysRemaining: 0, accessSource: 'none', hasActiveAccess: false };
+    }
+    const isAdmin = Boolean(
+      user.role === 'admin' || user.isAdmin === true || isMasterAdminEmail(user.email)
+    );
+    const status = String(user.status || 'Ativo').toLowerCase();
+    const isBlockedStatus = status === 'inativo' || status === 'blocked' || status === 'banned';
+
+    const fpIso = parseIsoDateOrNull(user.frameProExpiresAt);
+    const standaloneIso = parseIsoDateOrNull(user.standaloneExpiresAt);
+    const directIso = parseIsoDateOrNull(user.expiresAt);
+
+    const fpMs = fpIso ? Date.parse(fpIso) : 0;
+    const standaloneMs = standaloneIso ? Date.parse(standaloneIso) : 0;
+    const directMs = directIso ? Date.parse(directIso) : 0;
+
+    let bestMs = Math.max(fpMs, standaloneMs, directMs);
+    if (bestMs <= 0) {
+      const legacyTrialDays = user.trialDays !== undefined ? Number(user.trialDays) : 0;
+      const createdMs = user.createdAt ? Date.parse(user.createdAt) : 0;
+      if (Number.isFinite(legacyTrialDays) && legacyTrialDays > 0 && createdMs > 0) {
+        bestMs = createdMs + legacyTrialDays * 24 * 60 * 60 * 1000;
+      }
+    }
+
+    const now = Date.now();
+    const effectiveIso = bestMs > 0 ? new Date(bestMs).toISOString() : null;
+    const daysRemaining = bestMs > now ? Math.ceil((bestMs - now) / (24 * 60 * 60 * 1000)) : 0;
+
+    if (isAdmin) {
+      return {
+        expiresAt: effectiveIso,
+        daysRemaining: daysRemaining > 0 ? daysRemaining : 999,
+        accessSource: 'admin',
+        hasActiveAccess: true,
+      };
+    }
+
+    let accessSource: 'framepro' | 'frameplus' | 'none' = 'none';
+    if (!isBlockedStatus && daysRemaining > 0) {
+      if (fpMs > now && fpMs >= standaloneMs) {
+        accessSource = 'framepro';
+      } else if (standaloneMs > now) {
+        accessSource = 'frameplus';
+      } else if (user.accessSource === 'framepro' || user.accessSource === 'frameplus') {
+        accessSource = user.accessSource;
+      } else {
+        accessSource = user.crmId || user.authSource === 'framepro_sso' ? 'framepro' : 'frameplus';
+      }
+    }
+
+    return {
+      expiresAt: effectiveIso,
+      daysRemaining: isBlockedStatus ? 0 : daysRemaining,
+      accessSource,
+      hasActiveAccess: !isBlockedStatus && daysRemaining > 0,
+    };
+  }
+
+  function resolveUserStorageFields(user: any) {
+    const baseStorageGB =
+      typeof user?.baseStorageGB === 'number' && user.baseStorageGB > 0
+        ? Number(user.baseStorageGB)
+        : 3;
+    const extraStorageGB =
+      typeof user?.extraStorageGB === 'number' && user.extraStorageGB > 0
+        ? Number(user.extraStorageGB)
+        : 0;
+    const explicitLimit = Number(user?.storageLimitGB || user?.storageGB || 0);
+    const stacked = baseStorageGB + extraStorageGB;
+    const storageLimitGB = Math.max(3, explicitLimit > 0 ? Math.max(explicitLimit, stacked) : stacked);
+    const resolvedExtra = Math.max(extraStorageGB, Math.max(0, storageLimitGB - baseStorageGB));
+    const storagePlanName =
+      user?.storagePlanName ||
+      user?.planName ||
+      (resolvedExtra > 0 ? `Basic (3 GB) + ${resolvedExtra} GB` : 'Basic (3 GB)');
+
+    return {
+      baseStorageGB,
+      extraStorageGB: resolvedExtra,
+      storageLimitGB,
+      storagePlanName,
+      planName: storagePlanName,
+    };
+  }
+
+  function normalizeUserProfileResponse(u: any) {
+    const isAdmin = u?.role === 'admin' || u?.isAdmin === true || isMasterAdminEmail(u?.email);
+    const access = computeEffectiveAccess({ ...u, role: isAdmin ? 'admin' : (u?.role || 'user'), isAdmin });
+    const storage = resolveUserStorageFields(u);
+    return {
+      ...u,
+      photoURL: sanitizeAvatarUrl(u?.photoURL),
+      role: isAdmin ? 'admin' : (u?.role || 'user'),
+      isAdmin,
+      baseStorageGB: storage.baseStorageGB,
+      extraStorageGB: storage.extraStorageGB,
+      storageLimitGB: storage.storageLimitGB,
+      storagePlanName: storage.storagePlanName,
+      planName: storage.planName,
+      accessSource: access.accessSource,
+      expiresAt: access.expiresAt,
+      frameProExpiresAt: parseIsoDateOrNull(u?.frameProExpiresAt),
+      standaloneExpiresAt: parseIsoDateOrNull(u?.standaloneExpiresAt),
+      daysRemaining: access.daysRemaining,
+      trialDays: u?.trialDays !== undefined ? Number(u.trialDays) : 0,
+      hasActiveAccess: access.hasActiveAccess,
+      status: isAdmin ? 'Ativo' : (u?.status || (access.hasActiveAccess ? 'Ativo' : 'Inativo')),
+    };
+  }
+
+  function extractCrmAccessInfo(source: any): {
+    expiresAt: string | null;
+    daysRemaining: number | null;
+    status: string | null;
+    plan: string | null;
+    hasExplicitAccessSignal: boolean;
+  } {
+    if (!source || typeof source !== 'object') {
+      return { expiresAt: null, daysRemaining: null, status: null, plan: null, hasExplicitAccessSignal: false };
+    }
+
+    const containers = [
+      source,
+      source.subscription,
+      source.activeSubscription,
+      source.access,
+      source.profile,
+      source.user,
+      source.user_metadata,
+      source.account,
+      source.data,
+    ].filter((c) => c && typeof c === 'object');
+
+    const dateKeys = [
+      'frameProExpiresAt',
+      'framepro_expires_at',
+      'expires_at',
+      'expiresAt',
+      'access_expires_at',
+      'accessExpiresAt',
+      'subscription_end',
+      'subscriptionEnd',
+      'subscription_expires_at',
+      'subscriptionExpiresAt',
+      'current_period_end',
+      'currentPeriodEnd',
+      'plan_expires_at',
+      'planExpiresAt',
+      'valid_until',
+      'validUntil',
+      'trial_ends_at',
+      'trialEndsAt',
+      'due_date',
+      'dueDate',
+    ];
+
+    const dayKeys = [
+      'days_remaining',
+      'daysRemaining',
+      'remaining_days',
+      'remainingDays',
+      'access_days',
+      'accessDays',
+      'plan_days',
+      'planDays',
+      'trial_days',
+      'trialDays',
+      'days',
+    ];
+
+    let expiresAt: string | null = null;
+    let daysRemaining: number | null = null;
+    let status: string | null = null;
+    let plan: string | null = null;
+    let hasExplicitAccessSignal = false;
+
+    for (const c of containers) {
+      if (!expiresAt) {
+        for (const k of dateKeys) {
+          const parsed = parseIsoDateOrNull(c[k]);
+          if (parsed) {
+            expiresAt = parsed;
+            hasExplicitAccessSignal = true;
+            break;
+          }
+        }
+      }
+      if (daysRemaining === null) {
+        for (const k of dayKeys) {
+          if (c[k] !== undefined && c[k] !== null && c[k] !== '') {
+            const num = Number(c[k]);
+            if (Number.isFinite(num) && num >= 0) {
+              daysRemaining = Math.floor(num);
+              hasExplicitAccessSignal = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!status) {
+        const rawStatus = c.subscription_status || c.subscriptionStatus || c.access_status || c.status;
+        if (typeof rawStatus === 'string' && rawStatus.trim()) {
+          status = rawStatus.trim();
+        }
+      }
+      if (!plan) {
+        const rawPlan = c.plan || c.plan_name || c.planName || c.crmPlan;
+        if (typeof rawPlan === 'string' && rawPlan.trim()) {
+          plan = rawPlan.trim();
+        }
+      }
+    }
+
+    if (expiresAt) {
+      const diffMs = Date.parse(expiresAt) - Date.now();
+      daysRemaining = diffMs > 0 ? Math.ceil(diffMs / (24 * 60 * 60 * 1000)) : 0;
+    } else if (daysRemaining !== null) {
+      expiresAt =
+        daysRemaining > 0
+          ? new Date(Date.now() + daysRemaining * 24 * 60 * 60 * 1000).toISOString()
+          : new Date(Date.now() - 1000).toISOString();
+    }
+
+    return { expiresAt, daysRemaining, status, plan, hasExplicitAccessSignal };
   }
 
   function findExistingUser(users: Record<string, any>, idOrUid?: string, email?: string): { key: string; record: any } | null {
@@ -2647,27 +2990,53 @@ async function startServer() {
     return null;
   }
 
+  function isRequestFromAdmin(req: any, users: Record<string, any>): boolean {
+    const headerEmail = typeof req.headers['x-user-email'] === 'string' ? req.headers['x-user-email'].trim().toLowerCase() : '';
+    const headerUid = typeof req.headers['x-user-id'] === 'string' ? req.headers['x-user-id'].trim() : '';
+    if (headerEmail && isMasterAdminEmail(headerEmail)) return true;
+    if (headerUid || headerEmail) {
+      const actor = findExistingUser(users, headerUid || undefined, headerEmail || undefined);
+      if (actor && (actor.record?.role === 'admin' || actor.record?.isAdmin === true || isMasterAdminEmail(actor.record?.email))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function verifyCrmSharedSecret(req: any): boolean {
+    const expected = process.env.CRM_SSO_SECRET || 'framepro-ecosystem-bridge-2026';
+    const headerSecret = typeof req.headers['x-crm-shared-secret'] === 'string' ? req.headers['x-crm-shared-secret'].trim() : '';
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+    const bearerSecret = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const candidate = headerSecret || bearerSecret;
+    if (!candidate || !expected) return false;
+    try {
+      const bufA = Buffer.from(candidate);
+      const bufB = Buffer.from(expected);
+      if (bufA.length !== bufB.length) return false;
+      return crypto.timingSafeEqual(bufA, bufB);
+    } catch {
+      return false;
+    }
+  }
+
   function validateUserActiveAccess(user: any): { allowed: boolean; error?: string } {
-    if (isMasterAdminEmail(user?.email)) return { allowed: true };
+    if (isMasterAdminEmail(user?.email) || user?.role === 'admin' || user?.isAdmin === true) {
+      return { allowed: true };
+    }
     if (!user) return { allowed: false, error: 'Usuário não encontrado.' };
 
-    const status = (user.status || 'Ativo').toLowerCase();
+    const status = String(user.status || 'Ativo').toLowerCase();
     if (status === 'inativo' || status === 'blocked' || status === 'banned') {
-      return { allowed: false, error: 'Sua conta no FramePro está inativa ou bloqueada.' };
+      return { allowed: false, error: 'Sua conta está inativa ou bloqueada.' };
     }
 
-    const createdAt = user.createdAt ? new Date(user.createdAt).getTime() : Date.now();
-    const trialDays = user.trialDays !== undefined ? Number(user.trialDays) : 0;
-    const expDate = user.expiresAt ? new Date(user.expiresAt) : new Date(createdAt + (trialDays * 24 * 60 * 60 * 1000));
-    const daysRemaining = Math.ceil((expDate.getTime() - Date.now()) / (24 * 60 * 60 * 1000));
-    
-    const hasPaidPlan = Boolean(
-      (user.crmPlan && user.crmPlan.trim() !== '' && user.crmPlan.toLowerCase() !== 'none' && !user.crmPlan.toLowerCase().includes('basic') && !user.crmPlan.toLowerCase().includes('inativo')) ||
-      (user.planName && user.planName.trim() !== '' && !user.planName.toLowerCase().includes('basic') && !user.planName.toLowerCase().includes('inativo'))
-    );
-
-    if (daysRemaining <= 0 && !hasPaidPlan) {
-      return { allowed: false, error: 'Sua conta no FramePro possui 0 dias restantes ou não possui um plano ativo. Ative seu plano no Hub FramePro (https://crm.framepro.click/hub).' };
+    const access = computeEffectiveAccess(user);
+    if (!access.hasActiveAccess) {
+      return {
+        allowed: false,
+        error: 'Para usar o Frame+, você precisa ter dias ativos no FramePro ou contratar um plano de acesso do Frame+.'
+      };
     }
 
     return { allowed: true };
@@ -2683,42 +3052,83 @@ async function startServer() {
     passwordHash?: string;
     trial_days?: number;
     days?: number;
+    daysRemaining?: number | null;
+    expiresAt?: string | null;
+    expires_at?: string | null;
     status?: string;
+    crmSynced?: boolean;
   }) {
     const users = readUsers();
-    const settings = readSettings();
     const found = findExistingUser(users, crmUser.id, crmUser.email);
     const existing = found ? found.record : {};
     const uid = found ? found.key : (crmUser.id || `fp_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`);
-    const isNewUser = !existing.createdAt;
 
     const mergedEmail = (crmUser.email || existing.email || '').trim();
     const isMasterAdmin = isMasterAdminEmail(mergedEmail);
     const role = isMasterAdmin || crmUser.role === 'admin' || existing.role === 'admin' || existing.isAdmin === true ? 'admin' : 'user';
     const isAdmin = role === 'admin' || existing.isAdmin === true || isMasterAdmin;
-
-    let planName = existing.planName || crmUser.plan || '';
-    let storageLimitGB = existing.storageLimitGB;
-    let trialDays = crmUser.trial_days !== undefined ? Number(crmUser.trial_days) : (crmUser.days !== undefined ? Number(crmUser.days) : existing.trialDays);
     const createdAt = existing.createdAt || new Date().toISOString();
 
-    if (isNewUser) {
-      // If user has no active plan or explicit trial days from CRM, check if they paid; otherwise 0 trial days until active plan
-      const hasCrmPlan = Boolean(crmUser.plan && crmUser.plan.trim() !== '' && crmUser.plan.toLowerCase() !== 'none');
-      if (hasCrmPlan || isMasterAdmin) {
-        planName = crmUser.plan || settings.defaultInitialPlan || "Basic (3 GB)";
-        trialDays = crmUser.trial_days !== undefined ? Number(crmUser.trial_days) : 30;
-      } else {
-        // Unpaid new user on FramePro gets 0 days until activating a plan on Hub FramePro
-        planName = crmUser.plan || 'Nenhum Plano';
-        trialDays = 0;
+    // 1. Resolve Usage / Access Days synced EXACTLY from FramePro (never grants default free trial!)
+    const incomingAccess = extractCrmAccessInfo(crmUser);
+    let frameProExpiresAt = parseIsoDateOrNull(existing.frameProExpiresAt);
+    let frameProDaysRemaining: number | null =
+      typeof existing.frameProDaysRemaining === 'number' ? existing.frameProDaysRemaining : null;
+    let frameProSyncedAt = existing.frameProSyncedAt || null;
+
+    if (incomingAccess.hasExplicitAccessSignal) {
+      frameProExpiresAt = incomingAccess.expiresAt;
+      frameProDaysRemaining = incomingAccess.daysRemaining;
+      frameProSyncedAt = new Date().toISOString();
+    } else if (crmUser.crmSynced) {
+      frameProSyncedAt = new Date().toISOString();
+      // If CRM explicitly reported inactive/canceled/expired status without a future date, expire FramePro access
+      const normalizedCrmStatus = (incomingAccess.status || '').toLowerCase();
+      if (['inativo', 'inactive', 'canceled', 'cancelled', 'expired', 'blocked', 'banned'].includes(normalizedCrmStatus)) {
+        frameProExpiresAt = new Date(Date.now() - 1000).toISOString();
+        frameProDaysRemaining = 0;
       }
-      storageLimitGB = getPlanStorageLimitGB(planName);
     }
+
+    const standaloneExpiresAt = parseIsoDateOrNull(existing.standaloneExpiresAt);
+
+    // Effective usage expiration = max(FramePro expiration, Standalone Frame+ expiration)
+    const fpMs = frameProExpiresAt ? Date.parse(frameProExpiresAt) : 0;
+    const standaloneMs = standaloneExpiresAt ? Date.parse(standaloneExpiresAt) : 0;
+    const effectiveMs = Math.max(fpMs, standaloneMs);
+    const effectiveExpiresAt = effectiveMs > 0 ? new Date(effectiveMs).toISOString() : null;
+    const effectiveDaysRemaining =
+      effectiveMs > Date.now() ? Math.ceil((effectiveMs - Date.now()) / (24 * 60 * 60 * 1000)) : 0;
+
+    // 2. Separate Storage Plan: FramePro access always includes Base 3 GB (Basic) + preserves any separate extra storage plan!
+    const existingStorage = resolveUserStorageFields(existing);
+    const baseStorageGB = Math.max(3, existingStorage.baseStorageGB);
+    const extraStorageGB = existingStorage.extraStorageGB;
+    const storageLimitGB = Math.max(baseStorageGB + extraStorageGB, existingStorage.storageLimitGB);
+    const storagePlanName =
+      existing.storagePlanName ||
+      (existing.planName && existing.planName !== 'Nenhum Plano' ? existing.planName : 'Basic (3 GB)');
 
     const cleanCrmAvatar = sanitizeAvatarUrl(crmUser.avatar_url);
     const cleanExistingAvatar = sanitizeAvatarUrl(existing.photoURL);
-    const userStatus = crmUser.status || existing.status || (trialDays > 0 || planName !== 'Nenhum Plano' ? 'Ativo' : 'Inativo');
+
+    const normalizedIncomingStatus = (incomingAccess.status || crmUser.status || '').toLowerCase();
+    const isExplicitlyBlocked = ['blocked', 'banned'].includes(normalizedIncomingStatus);
+    const userStatus = isMasterAdmin || isAdmin
+      ? 'Ativo'
+      : isExplicitlyBlocked
+        ? 'Inativo'
+        : effectiveDaysRemaining > 0
+          ? 'Ativo'
+          : 'Inativo';
+
+    const accessSource: 'admin' | 'framepro' | 'frameplus' | 'none' = isAdmin
+      ? 'admin'
+      : effectiveDaysRemaining <= 0 || isExplicitlyBlocked
+        ? 'none'
+        : fpMs >= standaloneMs && fpMs > Date.now()
+          ? 'framepro'
+          : 'frameplus';
 
     const linkedUids = Array.from(
       new Set([
@@ -2738,22 +3148,35 @@ async function startServer() {
       email: mergedEmail,
       displayName: crmUser.name || existing.displayName || mergedEmail.split('@')[0] || 'Fotógrafo',
       photoURL: cleanCrmAvatar || cleanExistingAvatar || '',
-      crmPlan: crmUser.plan || existing.crmPlan || '',
+      crmPlan: incomingAccess.plan || crmUser.plan || existing.crmPlan || '',
       role,
       isAdmin,
-      planName,
-      trialDays: trialDays !== undefined ? Number(trialDays) : 0,
-      storageLimitGB: Number(storageLimitGB || 3),
+      // Usage / Access Plan (synced from FramePro or standalone Frame+ purchase)
+      accessSource,
+      frameProExpiresAt,
+      frameProDaysRemaining,
+      frameProSyncedAt,
+      standaloneExpiresAt,
+      expiresAt: effectiveExpiresAt,
+      daysRemaining: isAdmin ? (effectiveDaysRemaining > 0 ? effectiveDaysRemaining : 999) : effectiveDaysRemaining,
+      hasActiveAccess: isAdmin || (userStatus === 'Ativo' && effectiveDaysRemaining > 0),
+      trialDays: effectiveDaysRemaining,
+      // Storage Plan (separate from usage access — 3 GB included + any extra storage contracted separately)
+      baseStorageGB,
+      extraStorageGB,
+      storageLimitGB,
+      storagePlanName,
+      planName: storagePlanName,
       createdAt,
       updatedAt: new Date().toISOString(),
-      status: isMasterAdmin ? 'Ativo' : userStatus,
+      status: userStatus,
       authSource: 'framepro_sso',
       ...(crmUser.passwordHash ? { passwordHash: crmUser.passwordHash } : {})
     };
 
     users[uid] = updatedUser;
     writeUsers(users);
-    return updatedUser;
+    return normalizeUserProfileResponse(updatedUser);
   }
 
   // ==========================================================
@@ -2810,6 +3233,18 @@ async function startServer() {
     return '';
   }
 
+  function isAllowedCrmOrigin(origin: string): boolean {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+      const defaultHost = new URL(CRM_DEFAULT_ORIGIN).hostname.toLowerCase();
+      const host = parsed.hostname.toLowerCase();
+      return host === defaultHost || host === 'crm.framepro.click' || host.endsWith('.framepro.click');
+    } catch {
+      return false;
+    }
+  }
+
   async function enrichCrmUserProfile(
     baseUser: any,
     accessToken?: string,
@@ -2817,43 +3252,104 @@ async function startServer() {
   ): Promise<any> {
     if (!baseUser) return baseUser;
     const userId = baseUser.id || baseUser.uid || baseUser.crmId || '';
-    const userEmail = baseUser.email || '';
-    let resolvedAvatar = extractCrmAvatarFromObject(baseUser, origins[0] || CRM_DEFAULT_ORIGIN);
-    let resolvedName = baseUser.name || baseUser.full_name || baseUser.displayName || '';
-    let resolvedPlan = baseUser.plan || baseUser.crmPlan || '';
-    let resolvedRole = isMasterAdminEmail(userEmail) ? 'admin' : (baseUser.role || '');
+    const userEmail = (baseUser.email || '').trim().toLowerCase();
+    const safeOrigins = origins.filter(isAllowedCrmOrigin);
+    if (safeOrigins.length === 0) safeOrigins.push(CRM_DEFAULT_ORIGIN);
 
-    for (const origin of origins) {
-      // 1. Try /api/auth/profile/:id on CRM
+    const baseAccess = extractCrmAccessInfo(baseUser);
+    let resolvedAvatar = extractCrmAvatarFromObject(baseUser, safeOrigins[0]);
+    let resolvedName = baseUser.name || baseUser.full_name || baseUser.displayName || '';
+    let resolvedPlan = baseAccess.plan || baseUser.plan || baseUser.crmPlan || '';
+    let resolvedRole = isMasterAdminEmail(userEmail) ? 'admin' : (baseUser.role || '');
+    let resolvedStatus = baseAccess.status || baseUser.status || '';
+    let resolvedExpiresAt = baseAccess.expiresAt;
+    let resolvedDaysRemaining = baseAccess.daysRemaining;
+    let crmSynced = baseAccess.hasExplicitAccessSignal;
+
+    const sharedSecret = process.env.CRM_SSO_SECRET || 'framepro-ecosystem-bridge-2026';
+
+    const mergeAccessFromPayload = (payload: any, origin: string) => {
+      if (!payload || typeof payload !== 'object') return;
+      const info = extractCrmAccessInfo(payload);
+      const avatar = extractCrmAvatarFromObject(payload, origin);
+      if (avatar && !resolvedAvatar) resolvedAvatar = avatar;
+      const nameCandidate = payload.name || payload.full_name || payload.studio_name || payload.displayName;
+      if (!resolvedName && typeof nameCandidate === 'string' && nameCandidate.trim()) {
+        resolvedName = nameCandidate.trim();
+      }
+      if (info.plan && !resolvedPlan) resolvedPlan = info.plan;
+      if (info.status && !resolvedStatus) resolvedStatus = info.status;
+      if ((!resolvedRole || resolvedRole === 'user') && payload.role) resolvedRole = payload.role;
+
+      if (info.hasExplicitAccessSignal) {
+        crmSynced = true;
+        if (info.expiresAt) {
+          const nextMs = Date.parse(info.expiresAt);
+          const curMs = resolvedExpiresAt ? Date.parse(resolvedExpiresAt) : 0;
+          if (!resolvedExpiresAt || nextMs > curMs) {
+            resolvedExpiresAt = info.expiresAt;
+            resolvedDaysRemaining = info.daysRemaining;
+          }
+        } else if (info.daysRemaining !== null && resolvedDaysRemaining === null) {
+          resolvedDaysRemaining = info.daysRemaining;
+        }
+      }
+    };
+
+    for (const origin of safeOrigins) {
+      const commonHeaders: Record<string, string> = {
+        'Accept': 'application/json',
+        'X-CRM-Shared-Secret': sharedSecret,
+        'x-framepro-integration': 'frameplus-access-sync',
+        ...(accessToken ? { 'Authorization': `Bearer ${accessToken}` } : {}),
+        ...(userId ? { 'x-user-id': String(userId) } : {}),
+        'x-user-email': userEmail || 'felipemachadophotography@gmail.com',
+      };
+
+      // 1. Dedicated FramePlus access/subscription endpoint on CRM (if available)
+      if (userId || userEmail) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 3000);
+          const q = `userId=${encodeURIComponent(userId)}&email=${encodeURIComponent(userEmail)}`;
+          const accRes = await fetch(`${origin}/api/integrations/frameplus/user-access?${q}`, {
+            headers: commonHeaders,
+            signal: controller.signal,
+          });
+          clearTimeout(timer);
+          if (accRes.ok) {
+            const accJson: any = await accRes.json().catch(() => null);
+            if (accJson) {
+              crmSynced = true;
+              mergeAccessFromPayload(accJson.user || accJson.profile || accJson, origin);
+            }
+          }
+        } catch {}
+      }
+
+      // 2. Try /api/auth/profile/:id on CRM
       if (userId) {
         try {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 3000);
           const profRes = await fetch(`${origin}/api/auth/profile/${encodeURIComponent(userId)}`, {
-            headers: {
-              ...(accessToken ? { 'Authorization': `Bearer ${accessToken}` } : {}),
-              'x-user-id': String(userId),
-              'x-user-email': 'felipemachadophotography@gmail.com'
-            },
+            headers: commonHeaders,
             signal: controller.signal
           });
           clearTimeout(timer);
           if (profRes.ok) {
-            const pJson: any = await profRes.json();
-            const prof = pJson?.profile || pJson?.user || pJson || {};
-            const profAvatar = extractCrmAvatarFromObject(prof, origin);
-            if (profAvatar) resolvedAvatar = profAvatar;
-            if (!resolvedName && (prof.name || prof.full_name || prof.studio_name)) {
-              resolvedName = prof.name || prof.full_name || prof.studio_name;
+            const pJson: any = await profRes.json().catch(() => null);
+            if (pJson) {
+              crmSynced = true;
+              mergeAccessFromPayload(pJson?.profile || pJson?.user || pJson, origin);
+              mergeAccessFromPayload(pJson, origin);
             }
-            if (!resolvedPlan && prof.plan) resolvedPlan = prof.plan;
-            if ((!resolvedRole || resolvedRole === 'user') && prof.role) resolvedRole = prof.role;
           }
         } catch {}
       }
 
-      // 2. If still no avatar, try Supabase REST /rest/v1/profiles on CRM
-      if (!resolvedAvatar && (userId || userEmail)) {
+      // 3. Query Supabase REST /rest/v1/profiles on CRM (avatar + plan + expiration/days)
+      if (userId || userEmail) {
         try {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 2500);
@@ -2864,26 +3360,51 @@ async function startServer() {
             headers: {
               'apikey': CRM_SUPABASE_ANON_KEY,
               'Authorization': `Bearer ${accessToken || CRM_SUPABASE_ANON_KEY}`,
-              'x-user-email': 'felipemachadophotography@gmail.com'
+              'X-CRM-Shared-Secret': sharedSecret,
+              'x-user-email': userEmail || 'felipemachadophotography@gmail.com'
             },
             signal: controller.signal
           });
           clearTimeout(timer);
           if (restRes.ok) {
-            const rows: any = await restRes.json();
+            const rows: any = await restRes.json().catch(() => []);
             if (Array.isArray(rows) && rows.length > 0) {
-              const row = rows[0];
-              const rowAvatar = extractCrmAvatarFromObject(row, origin);
-              if (rowAvatar) resolvedAvatar = rowAvatar;
-              if (!resolvedName && (row.name || row.full_name)) {
-                resolvedName = row.name || row.full_name;
-              }
+              crmSynced = true;
+              mergeAccessFromPayload(rows[0], origin);
             }
           }
         } catch {}
       }
 
-      if (resolvedAvatar) break;
+      // 4. Query Supabase REST /rest/v1/subscriptions if expiration wasn't found yet
+      if (!resolvedExpiresAt && (userId || userEmail)) {
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 2500);
+          const queryFilter = userId
+            ? `user_id=eq.${encodeURIComponent(userId)}`
+            : `email=eq.${encodeURIComponent(userEmail)}`;
+          const subRes = await fetch(`${origin}/rest/v1/subscriptions?${queryFilter}&select=*&order=created_at.desc&limit=1`, {
+            headers: {
+              'apikey': CRM_SUPABASE_ANON_KEY,
+              'Authorization': `Bearer ${accessToken || CRM_SUPABASE_ANON_KEY}`,
+              'X-CRM-Shared-Secret': sharedSecret,
+              'x-user-email': userEmail || 'felipemachadophotography@gmail.com'
+            },
+            signal: controller.signal
+          });
+          clearTimeout(timer);
+          if (subRes.ok) {
+            const rows: any = await subRes.json().catch(() => []);
+            if (Array.isArray(rows) && rows.length > 0) {
+              crmSynced = true;
+              mergeAccessFromPayload(rows[0], origin);
+            }
+          }
+        } catch {}
+      }
+
+      if (resolvedExpiresAt && resolvedAvatar) break;
     }
 
     if (isMasterAdminEmail(userEmail)) {
@@ -2896,41 +3417,166 @@ async function startServer() {
       email: userEmail,
       name: resolvedName || baseUser.name || '',
       plan: resolvedPlan || baseUser.plan || '',
+      status: resolvedStatus || baseUser.status || '',
       role: resolvedRole || baseUser.role || 'user',
-      avatar_url: resolvedAvatar || sanitizeAvatarUrl(baseUser.avatar_url)
+      avatar_url: resolvedAvatar || sanitizeAvatarUrl(baseUser.avatar_url),
+      expiresAt: resolvedExpiresAt,
+      daysRemaining: resolvedDaysRemaining,
+      crmSynced,
     };
   }
+
+  // Server-to-server push webhook: FramePro CRM notifies Frame+ immediately when a user gets/renews/loses FramePro access
+  app.post('/api/integrations/framepro/sync-access', async (req, res) => {
+    try {
+      if (!verifyCrmSharedSecret(req)) {
+        return res.status(401).json({ error: 'Assinatura de integração inválida.' });
+      }
+
+      const body = req.body || {};
+      const incomingEmail = String(body.email || body.user?.email || '').trim().toLowerCase();
+      const incomingId = String(body.crmId || body.id || body.uid || body.userId || body.user?.id || '').trim();
+      if (!incomingEmail && !incomingId) {
+        return res.status(400).json({ error: 'Informe o e-mail ou ID do usuário para sincronizar.' });
+      }
+
+      const accessInfo = extractCrmAccessInfo(body);
+      const updatedUser = syncOrEnsureFrameProUser({
+        id: incomingId || undefined,
+        email: incomingEmail || undefined,
+        name: body.name || body.fullName || body.displayName || body.user?.name || '',
+        plan: accessInfo.plan || body.plan || '',
+        status: accessInfo.status || body.status || '',
+        role: body.role || undefined,
+        avatar_url: body.avatar_url || body.avatarUrl || body.photoURL || '',
+        expiresAt: accessInfo.expiresAt,
+        daysRemaining: accessInfo.daysRemaining,
+        crmSynced: true,
+      });
+
+      await flushDbSyncNow('users', () => usersCache);
+
+      return res.json({
+        success: true,
+        user: updatedUser,
+        access: {
+          accessSource: updatedUser.accessSource,
+          hasActiveAccess: updatedUser.hasActiveAccess,
+          daysRemaining: updatedUser.daysRemaining,
+          expiresAt: updatedUser.expiresAt,
+          frameProExpiresAt: updatedUser.frameProExpiresAt,
+        },
+        storage: {
+          baseStorageGB: updatedUser.baseStorageGB,
+          extraStorageGB: updatedUser.extraStorageGB,
+          storageLimitGB: updatedUser.storageLimitGB,
+          storagePlanName: updatedUser.storagePlanName,
+        },
+      });
+    } catch (err: any) {
+      console.error('[FramePro Access Webhook] Erro:', err);
+      return res.status(500).json({ error: err.message || 'Erro interno ao sincronizar acesso FramePro.' });
+    }
+  });
+
+  // On-demand live sync of a user's FramePro access days (callable by the user or an Admin)
+  app.post('/api/users/:uid/sync-framepro', async (req, res) => {
+    try {
+      const targetUid = req.params.uid;
+      const users = readUsers();
+      const bodyEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      const headerEmail = typeof req.headers['x-user-email'] === 'string' ? req.headers['x-user-email'].trim().toLowerCase() : '';
+      const headerUid = typeof req.headers['x-user-id'] === 'string' ? req.headers['x-user-id'].trim() : '';
+
+      const found = findExistingUser(users, targetUid, bodyEmail || headerEmail);
+      const isAdminCaller = isRequestFromAdmin(req, users);
+
+      if (!found) {
+        return res.status(404).json({ error: 'Usuário não encontrado.' });
+      }
+
+      const existing = found.record;
+      const isSelf =
+        (headerUid && (headerUid === found.key || headerUid === existing.uid || headerUid === existing.crmId)) ||
+        (headerEmail && existing.email && headerEmail === existing.email.toLowerCase().trim());
+
+      if (!isAdminCaller && !isSelf) {
+        return res.status(403).json({ error: 'Sem permissão para sincronizar este usuário.' });
+      }
+
+      const accessToken =
+        typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ')
+          ? req.headers.authorization.slice(7).trim()
+          : undefined;
+
+      const enriched = await enrichCrmUserProfile(
+        {
+          id: existing.crmId || existing.uid,
+          email: existing.email,
+          name: existing.displayName,
+          plan: existing.crmPlan,
+        },
+        accessToken,
+        [CRM_DEFAULT_ORIGIN]
+      );
+
+      let finalUser = normalizeUserProfileResponse(existing);
+      if (enriched?.crmSynced || enriched?.expiresAt || enriched?.daysRemaining !== null) {
+        finalUser = syncOrEnsureFrameProUser(enriched);
+        await flushDbSyncNow('users', () => usersCache);
+      }
+
+      return res.json({
+        synced: Boolean(enriched?.crmSynced),
+        user: finalUser,
+      });
+    } catch (err: any) {
+      console.error('[Sync FramePro User] Erro:', err);
+      return res.status(500).json({ error: err.message || 'Erro ao sincronizar com o FramePro.' });
+    }
+  });
 
   app.get('/api/users/:uid', async (req, res) => {
     try {
       const uid = req.params.uid;
       const queryEmail = typeof req.query.email === 'string' ? req.query.email : '';
+      const forceSync = req.query.sync === '1' || req.query.sync === 'true';
       const users = readUsers();
       const found = findExistingUser(users, uid, queryEmail || uid);
       let existing = found ? found.record : null;
 
       if (existing) {
-        // Clean legacy random placeholder if it was stored previously
         const cleanedPhoto = sanitizeAvatarUrl(existing.photoURL);
         let changed = cleanedPhoto !== (existing.photoURL || '');
         existing.photoURL = cleanedPhoto;
 
-        // If user has no photo yet and is linked to FramePro CRM, try pulling their CRM photo
-        if (!existing.photoURL && (existing.crmId || existing.email)) {
+        const isAdminExisting = existing.role === 'admin' || existing.isAdmin === true || isMasterAdminEmail(existing.email);
+        const lastSyncMs = existing.frameProSyncedAt ? Date.parse(existing.frameProSyncedAt) : 0;
+        const isSyncStale = !lastSyncMs || Date.now() - lastSyncMs > 5 * 60 * 1000;
+
+        // Refresh FramePro days & avatar automatically when stale or requested (preserves separate storage plan)
+        if ((forceSync || isSyncStale || !existing.photoURL) && (existing.crmId || existing.email)) {
           try {
             const enriched = await enrichCrmUserProfile({
               id: existing.crmId || existing.uid,
               email: existing.email,
-              name: existing.displayName
+              name: existing.displayName,
+              plan: existing.crmPlan,
             });
-            if (enriched.avatar_url) {
+            if (enriched?.crmSynced || enriched?.expiresAt || enriched?.daysRemaining !== null) {
+              existing = syncOrEnsureFrameProUser(enriched);
+              changed = false; // syncOrEnsureFrameProUser already persisted
+            } else if (enriched?.avatar_url && !existing.photoURL) {
               existing.photoURL = enriched.avatar_url;
               changed = true;
             }
           } catch {}
         }
 
-        if (changed && found) {
+        if (changed && found && !isAdminExisting) {
+          users[found.key] = existing;
+          writeUsers(users);
+        } else if (changed && found) {
           users[found.key] = existing;
           writeUsers(users);
         }
@@ -2939,27 +3585,27 @@ async function startServer() {
       const email = existing?.email || queryEmail || '';
       const isAdmin = existing?.role === 'admin' || existing?.isAdmin === true || isMasterAdminEmail(email);
 
-      const profile = existing ? {
-        ...existing,
-        photoURL: sanitizeAvatarUrl(existing.photoURL),
-        role: isAdmin ? 'admin' : (existing.role || 'user'),
-        isAdmin,
-        storageLimitGB: existing.storageLimitGB || existing.storageGB || 3,
-        planName: existing.planName || 'Basic (3 GB)',
-        status: existing.status || 'Ativo'
-      } : {
-        uid,
-        email,
-        displayName: email ? email.split('@')[0] : '',
-        photoURL: '',
-        role: isAdmin ? 'admin' : 'user',
-        isAdmin,
-        storageLimitGB: isAdmin ? 30 : 3,
-        planName: isAdmin ? 'Luz (30 GB)' : 'Basic (3 GB)',
-        status: 'Ativo',
-        pixEnabled: true,
-        cardEnabled: false
-      };
+      const profile = existing
+        ? normalizeUserProfileResponse(existing)
+        : normalizeUserProfileResponse({
+            uid,
+            email,
+            displayName: email ? email.split('@')[0] : '',
+            photoURL: '',
+            role: isAdmin ? 'admin' : 'user',
+            isAdmin,
+            baseStorageGB: 3,
+            extraStorageGB: 0,
+            storageLimitGB: 3,
+            storagePlanName: 'Basic (3 GB)',
+            planName: 'Basic (3 GB)',
+            accessSource: isAdmin ? 'admin' : 'none',
+            trialDays: 0,
+            expiresAt: null,
+            status: isAdmin ? 'Ativo' : 'Inativo',
+            pixEnabled: true,
+            cardEnabled: false,
+          });
       return res.json(profile);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
@@ -2990,39 +3636,127 @@ async function startServer() {
       const existing = found ? found.record : {};
       const prevPhotoUrl = existing.photoURL || '';
       const isNewUser = !existing.createdAt;
-      const settings = readSettings();
+      const callerIsAdmin = isRequestFromAdmin(req, users);
 
       const mergedEmail = data.email || existing.email || '';
       const isMasterAdmin = isMasterAdminEmail(mergedEmail);
 
-      // Preserve existing admin role unless explicitly toggled by an admin in AdminView (__explicitAdminToggle)
+      // Preserve existing admin role unless explicitly changed by an authenticated Admin
       const wasAlreadyAdmin = existing.role === 'admin' || existing.isAdmin === true;
       let role = 'user';
       if (isMasterAdmin) {
         role = 'admin';
-      } else if (data.__explicitAdminToggle) {
-        role = data.role === 'admin' ? 'admin' : 'user';
-      } else if (wasAlreadyAdmin || data.role === 'admin' || data.isAdmin === true) {
+      } else if (callerIsAdmin && (data.__explicitAdminToggle || data.role !== undefined || data.isAdmin !== undefined)) {
+        role = data.role === 'admin' || data.isAdmin === true ? 'admin' : 'user';
+      } else if (wasAlreadyAdmin) {
         role = 'admin';
       }
       const isAdmin = role === 'admin' || isMasterAdmin;
 
-      let planName = data.planName || existing.planName;
-      let storageLimitGB = data.storageLimitGB || existing.storageLimitGB;
-      let trialDays = typeof data.trialDays === 'number' ? data.trialDays : existing.trialDays;
       const createdAt = existing.createdAt || new Date().toISOString();
 
-      if (isNewUser && !planName) {
-        planName = settings.defaultInitialPlan || "Basic (3 GB)";
-        trialDays = settings.defaultTrialDays !== undefined ? Number(settings.defaultTrialDays) : 7;
-        storageLimitGB = getPlanStorageLimitGB(planName);
+      // Strip privileged fields when caller is NOT an admin so users cannot forge days, roles, or storage limits
+      const safeData: any = { ...data };
+      delete safeData.__explicitAdminToggle;
+      delete safeData.addExtraStorageGB;
+      if (!callerIsAdmin) {
+        delete safeData.role;
+        delete safeData.isAdmin;
+        delete safeData.planName;
+        delete safeData.storagePlanName;
+        delete safeData.storageLimitGB;
+        delete safeData.storageGB;
+        delete safeData.baseStorageGB;
+        delete safeData.extraStorageGB;
+        delete safeData.trialDays;
+        delete safeData.expiresAt;
+        delete safeData.frameProExpiresAt;
+        delete safeData.standaloneExpiresAt;
+        delete safeData.accessSource;
+        delete safeData.status;
+        delete safeData.hasActiveAccess;
+        delete safeData.daysRemaining;
+      }
+
+      // 1. Storage Plan (independent of usage days — default 3 GB base + optional extra/upgraded storage)
+      const existingStorage = resolveUserStorageFields(existing);
+      let baseStorageGB = existingStorage.baseStorageGB;
+      let extraStorageGB = existingStorage.extraStorageGB;
+      let storageLimitGB = existingStorage.storageLimitGB;
+      let storagePlanName = existingStorage.storagePlanName;
+
+      if (callerIsAdmin) {
+        if (typeof data.baseStorageGB === 'number' && data.baseStorageGB >= 3) {
+          baseStorageGB = Number(data.baseStorageGB);
+        }
+        if (typeof data.addExtraStorageGB === 'number' && data.addExtraStorageGB > 0) {
+          extraStorageGB = Math.max(0, extraStorageGB + Number(data.addExtraStorageGB));
+          storageLimitGB = baseStorageGB + extraStorageGB;
+          storagePlanName = data.storagePlanName || `Basic (3 GB) + ${extraStorageGB} GB`;
+        } else {
+          if (typeof data.extraStorageGB === 'number' && data.extraStorageGB >= 0) {
+            extraStorageGB = Number(data.extraStorageGB);
+          }
+          if (typeof data.storageLimitGB === 'number' && data.storageLimitGB >= 3) {
+            storageLimitGB = Number(data.storageLimitGB);
+            extraStorageGB = Math.max(0, storageLimitGB - baseStorageGB);
+          } else if (typeof data.extraStorageGB === 'number') {
+            storageLimitGB = baseStorageGB + extraStorageGB;
+          }
+          if (typeof data.storagePlanName === 'string' && data.storagePlanName.trim()) {
+            storagePlanName = data.storagePlanName.trim();
+          } else if (typeof data.planName === 'string' && data.planName.trim()) {
+            storagePlanName = data.planName.trim();
+          }
+        }
+      } else if (isNewUser) {
+        baseStorageGB = 3;
+        extraStorageGB = 0;
+        storageLimitGB = 3;
+        storagePlanName = 'Basic (3 GB)';
+      }
+
+      // 2. Usage / Access Expiration (FramePro synced vs Standalone Frame+ purchase — NO automatic free trial)
+      let frameProExpiresAt = parseIsoDateOrNull(existing.frameProExpiresAt);
+      let standaloneExpiresAt = parseIsoDateOrNull(existing.standaloneExpiresAt);
+      let expiresAt = parseIsoDateOrNull(existing.expiresAt);
+      let trialDays = existing.trialDays !== undefined ? Number(existing.trialDays) : 0;
+
+      if (callerIsAdmin) {
+        if (data.frameProExpiresAt !== undefined) {
+          frameProExpiresAt = parseIsoDateOrNull(data.frameProExpiresAt);
+        }
+        if (data.standaloneExpiresAt !== undefined) {
+          standaloneExpiresAt = parseIsoDateOrNull(data.standaloneExpiresAt);
+        }
+        if (data.expiresAt !== undefined) {
+          expiresAt = parseIsoDateOrNull(data.expiresAt);
+          // Admin granting days directly sets standaloneExpiresAt unless frameProExpiresAt was explicitly edited
+          if (data.standaloneExpiresAt === undefined && data.frameProExpiresAt === undefined) {
+            standaloneExpiresAt = expiresAt;
+          }
+        }
+        if (typeof data.trialDays === 'number' && Number.isFinite(data.trialDays)) {
+          trialDays = Math.max(0, Number(data.trialDays));
+        }
+      } else if (isNewUser) {
+        trialDays = 0;
+        expiresAt = null;
+      }
+
+      // If this is a new non-admin user signing in directly (e.g. Google/Firebase), immediately check FramePro CRM by email!
+      if (isNewUser && !callerIsAdmin && !isAdmin && mergedEmail) {
+        try {
+          const enriched = await enrichCrmUserProfile({ id: data.crmId || uid, email: mergedEmail, name: data.displayName || '' });
+          if (enriched?.expiresAt) {
+            frameProExpiresAt = enriched.expiresAt;
+            expiresAt = enriched.expiresAt;
+            trialDays = enriched.daysRemaining || 0;
+          }
+        } catch {}
       }
 
       const incomingPhoto = data.photoURL !== undefined ? sanitizeAvatarUrl(data.photoURL) : sanitizeAvatarUrl(existing.photoURL);
-      const expiresAt = data.expiresAt !== undefined ? data.expiresAt : (existing.expiresAt || null);
-
-      const cleanData = { ...data };
-      delete cleanData.__explicitAdminToggle;
 
       const linkedUids = Array.from(
         new Set([
@@ -3036,22 +3770,36 @@ async function startServer() {
         ].filter(Boolean))
       );
 
-      users[uid] = {
+      const candidateRecord: any = {
         ...existing,
-        ...cleanData,
+        ...safeData,
         photoURL: incomingPhoto,
         uid,
         linkedUids,
         role,
         isAdmin,
-        planName: planName || 'Basic (3 GB)',
-        trialDays: trialDays !== undefined ? Number(trialDays) : 7,
-        expiresAt,
-        storageLimitGB: Number(storageLimitGB || 3),
+        baseStorageGB,
+        extraStorageGB,
+        storageLimitGB,
+        storagePlanName,
+        planName: storagePlanName,
+        frameProExpiresAt,
+        standaloneExpiresAt,
+        expiresAt: parseIsoDateOrNull(
+          Math.max(
+            frameProExpiresAt ? Date.parse(frameProExpiresAt) : 0,
+            standaloneExpiresAt ? Date.parse(standaloneExpiresAt) : 0,
+            expiresAt ? Date.parse(expiresAt) : 0
+          ) || null
+        ),
+        trialDays,
         createdAt,
         updatedAt: new Date().toISOString(),
-        status: data.status || existing.status || "Ativo"
+        status: callerIsAdmin && data.status ? data.status : (existing.status || (isAdmin ? 'Ativo' : undefined)),
       };
+
+      const normalized = normalizeUserProfileResponse(candidateRecord);
+      users[uid] = normalized;
       writeUsers(users);
       await flushDbSyncNow('users', () => usersCache);
 
@@ -3062,7 +3810,7 @@ async function startServer() {
         }).catch((e) => console.warn('[R2 Cleanup] Erro ao remover avatar antigo:', e?.message));
       }
 
-      return res.json(users[uid]);
+      return res.json(normalized);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
     }
@@ -3162,10 +3910,10 @@ async function startServer() {
         return res.status(400).json({ valid: false, error: 'Nenhum ticket ou token SSO fornecido.' });
       }
 
-      // Build candidate CRM origins to verify against
+      // Build candidate CRM origins strictly from allowlisted FramePro hosts
       const candidateOrigins: string[] = [];
       const customOrigin = (sso_origin || ssoOrigin || '').trim().replace(/\/+$/, '');
-      if (customOrigin && customOrigin.startsWith('http')) {
+      if (customOrigin && isAllowedCrmOrigin(customOrigin)) {
         candidateOrigins.push(customOrigin);
       }
       if (!candidateOrigins.includes(CRM_DEFAULT_ORIGIN)) {
@@ -3313,25 +4061,12 @@ async function startServer() {
         });
       }
 
-      // Always enrich verifiedCrmUser with full CRM profile (pulls exact avatar_url from CRM)
+      // Always enrich verifiedCrmUser with full CRM profile (pulls exact FramePro expiration/days + avatar_url)
       verifiedCrmUser = await enrichCrmUserProfile(verifiedCrmUser, finalAccessToken, candidateOrigins);
 
-      // Ensure or update the photographer account in FramePlus database
+      // Ensure or update the photographer account in FramePlus database (syncs FramePro days + 3GB base, preserves extra storage)
       const framePlusUser = syncOrEnsureFrameProUser(verifiedCrmUser);
-
-      if (!isMasterAdminEmail(framePlusUser.email)) {
-        const isActiveStatus = framePlusUser.status !== 'Inativo';
-        const expDate = framePlusUser.expiresAt ? new Date(framePlusUser.expiresAt) : new Date(new Date(framePlusUser.createdAt || Date.now()).getTime() + ((framePlusUser.trialDays || 7) * 24 * 60 * 60 * 1000));
-        const daysRemaining = Math.ceil((expDate.getTime() - Date.now()) / (24 * 60 * 60 * 1000));
-        const hasPaidPlan = Boolean(framePlusUser.crmPlan || (framePlusUser.planName && !framePlusUser.planName.toLowerCase().includes('basic')));
-
-        if (!isActiveStatus || (daysRemaining <= 0 && !hasPaidPlan)) {
-          return res.status(403).json({
-            valid: false,
-            error: 'Para acessar o Frame+, você precisa ter um plano ativo com dias disponíveis no FramePro CRM. Ative ou renove seu plano no Hub FramePro (https://crm.framepro.click/hub).'
-          });
-        }
-      }
+      await flushDbSyncNow('users', () => usersCache);
 
       // Clear consumed bridge cookie
       res.setHeader('Set-Cookie', [
@@ -3344,6 +4079,7 @@ async function startServer() {
         source: verifySource,
         user: framePlusUser,
         crmUser: verifiedCrmUser,
+        hasActiveAccess: framePlusUser.hasActiveAccess,
         session: {
           access_token: finalAccessToken,
           refresh_token: finalRefreshToken
@@ -3498,11 +4234,15 @@ async function startServer() {
         tryClearCrmIpBansForAdmin(accessToken, clientIp);
       }
 
+      const rawAccessInfo = extractCrmAccessInfo({ ...data, profile: rawProfile, user: rawUser });
       let crmUser: any = {
         id: rawProfile.id || rawUser.id,
         email: rawProfile.email || rawUser.email || cleanEmail,
         name: rawProfile.name || rawProfile.full_name || rawUser.user_metadata?.full_name || rawUser.user_metadata?.name || '',
-        plan: rawProfile.plan || rawUser.user_metadata?.plan || '',
+        plan: rawAccessInfo.plan || rawProfile.plan || rawUser.user_metadata?.plan || '',
+        status: rawAccessInfo.status || rawProfile.status || '',
+        expiresAt: rawAccessInfo.expiresAt,
+        daysRemaining: rawAccessInfo.daysRemaining,
         role: isMaster ? 'admin' : (rawProfile.role || rawUser.user_metadata?.role || 'user'),
         avatar_url: extractCrmAvatarFromObject(rawProfile) || extractCrmAvatarFromObject(rawUser) || extractCrmAvatarFromObject(data),
         passwordHash: hashPassword(password)
@@ -3513,24 +4253,13 @@ async function startServer() {
       if (isMaster) crmUser.role = 'admin';
 
       const framePlusUser = syncOrEnsureFrameProUser(crmUser);
-
-      if (!isMaster) {
-        const isActiveStatus = framePlusUser.status !== 'Inativo';
-        const expDate = framePlusUser.expiresAt ? new Date(framePlusUser.expiresAt) : new Date(new Date(framePlusUser.createdAt || Date.now()).getTime() + ((framePlusUser.trialDays || 7) * 24 * 60 * 60 * 1000));
-        const daysRemaining = Math.ceil((expDate.getTime() - Date.now()) / (24 * 60 * 60 * 1000));
-        const hasPaidPlan = Boolean(framePlusUser.crmPlan || (framePlusUser.planName && !framePlusUser.planName.toLowerCase().includes('basic')));
-
-        if (!isActiveStatus || (daysRemaining <= 0 && !hasPaidPlan)) {
-          return res.status(403).json({
-            error: 'Para acessar o Frame+, você precisa ter um plano ativo com dias disponíveis no FramePro CRM. Ative ou renove seu plano no Hub FramePro (https://crm.framepro.click/hub).'
-          });
-        }
-      }
+      await flushDbSyncNow('users', () => usersCache);
 
       return res.json({
         success: true,
         user: framePlusUser,
         crmUser,
+        hasActiveAccess: framePlusUser.hasActiveAccess,
         session: data.session
       });
     } catch (err: any) {
@@ -3658,17 +4387,22 @@ async function startServer() {
         } catch {}
       }
 
+      const regAccess = extractCrmAccessInfo(data);
       const crmUser = {
         id: rawUser?.id || `fp_${Date.now()}`,
         email: cleanEmail,
         name: fullName,
-        plan: 'Basic',
+        plan: regAccess.plan || '',
+        status: regAccess.status || '',
+        expiresAt: regAccess.expiresAt,
+        daysRemaining: regAccess.daysRemaining,
         role: isMaster ? 'admin' : 'user',
         avatar_url: '',
         passwordHash: hashPassword(password)
       };
 
       const framePlusUser = syncOrEnsureFrameProUser(crmUser);
+      await flushDbSyncNow('users', () => usersCache);
 
       return res.json({
         success: true,

@@ -131,7 +131,10 @@ import {
   isTrialExpired,
   getTrialDaysRemaining,
   getUserExpirationDate,
-  getUserDaysRemaining
+  getUserDaysRemaining,
+  hasActiveAppAccess,
+  getAccessSourceLabel,
+  getEffectiveAccessExpiration
 } from './lib/storageUtils';
 import {
   isDisposableEmail,
@@ -738,24 +741,51 @@ function Navbar({
                       )}
                     </div>
                     <p className="text-gray-500 text-xs truncate mt-0.5">{user.email}</p>
-                    <div className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-md">
+                    <div className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300 px-2 py-0.5 rounded-md">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                      Conectado com FramePRO
+                      {getAccessSourceLabel(userProfile, user)}
                     </div>
                   </div>
+
+                  {!isAdmin && userProfile && (() => {
+                    const daysLeft = getUserDaysRemaining(userProfile);
+                    const expDate = getEffectiveAccessExpiration(userProfile);
+                    const active = hasActiveAppAccess(userProfile, user);
+                    return (
+                      <div className={`mb-3 rounded-xl px-3 py-2 border text-xs ${
+                        active
+                          ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200/70 dark:border-emerald-800/50 text-emerald-800 dark:text-emerald-300'
+                          : 'bg-red-50/80 dark:bg-red-950/30 border-red-200 dark:border-red-800/50 text-red-700 dark:text-red-300'
+                      }`}>
+                        <div className="flex items-center justify-between font-semibold">
+                          <span className="flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5" />
+                            Plano de Uso
+                          </span>
+                          <span>{active ? `${daysLeft} ${daysLeft === 1 ? 'dia' : 'dias'}` : 'Expirado'}</span>
+                        </div>
+                        <div className="text-[10px] opacity-80 mt-0.5">
+                          {active && expDate
+                            ? `Válido até ${expDate.toLocaleDateString('pt-BR')}`
+                            : 'Ative no FramePro ou contrate o Frame+'}
+                        </div>
+                      </div>
+                    );
+                  })()}
                   
                   <div className="mb-4">
-                    <div className="flex items-center justify-between text-gray-700 mb-1.5 text-xs">
+                    <div className="flex items-center justify-between text-gray-700 dark:text-zinc-200 mb-1 text-xs">
                       <div className="flex items-center gap-1.5 font-medium">
                         <Database className="w-3.5 h-3.5 text-[#D05634]" />
                         <span>Armazenamento</span>
                       </div>
                       <span className="font-bold text-[#D05634]">{storageInfo?.formattedPercent || '0.0%'}</span>
                     </div>
-                    <div className="text-[11px] text-gray-500 mb-2">
-                      {storageInfo?.formattedUsed || '0 MB'} de {storageInfo?.formattedLimit || '3 GB'} usado
+                    <div className="text-[11px] text-gray-500 dark:text-zinc-400 mb-2 flex items-center justify-between gap-2">
+                      <span>{storageInfo?.formattedUsed || '0 MB'} de {storageInfo?.formattedLimit || '3 GB'} usado</span>
+                      <span className="font-semibold text-[#D05634] truncate">{storageInfo?.storagePlanName || 'Basic (3 GB)'}</span>
                     </div>
-                    <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
+                    <div className="w-full bg-gray-100 dark:bg-zinc-800 h-2 rounded-full overflow-hidden">
                       <div 
                         className={`h-full transition-all duration-500 ${storageInfo?.isOverLimit ? 'bg-red-500' : 'bg-[#D05634]'}`} 
                         style={{ width: `${Math.min(100, storageInfo?.percent || 0)}%` }} 
@@ -1989,12 +2019,110 @@ export function PricingCard({ plan, isTopRow = false, onEdit, isAdmin, onDelete,
   );
 }
 
-function PricingView({ plans, isAdmin, onEditPlan, onAddPlan, onDeletePlan }: { 
+function AccessLockedView({
+  userProfile,
+  setActiveTab,
+  onSyncFramePro,
+  isSyncingFramePro,
+  syncFeedback,
+}: {
+  userProfile: any;
+  setActiveTab: (t: string) => void;
+  onSyncFramePro: () => void;
+  isSyncingFramePro: boolean;
+  syncFeedback: string | null;
+}) {
+  const expDate = getEffectiveAccessExpiration(userProfile);
+
+  return (
+    <div className="max-w-2xl mx-auto px-4 sm:px-6 py-12 sm:py-20">
+      <div className="bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-3xl p-6 sm:p-10 shadow-xl text-center space-y-6">
+        <div className="w-16 h-16 rounded-2xl bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634] flex items-center justify-center mx-auto">
+          <Lock className="w-8 h-8" />
+        </div>
+
+        <div className="space-y-2">
+          <h2 className="text-2xl font-bold text-gray-900 dark:text-zinc-100">
+            Plano de Uso Necessário
+          </h2>
+          <p className="text-sm text-gray-600 dark:text-zinc-400 leading-relaxed max-w-lg mx-auto">
+            Para utilizar o Frame+ (galerias, Google Drive, site e Link na Bio), você precisa ter dias ativos no <strong className="text-gray-900 dark:text-zinc-200">FramePro</strong> ou contratar o acesso diretamente no <strong className="text-gray-900 dark:text-zinc-200">Frame+</strong>.
+          </p>
+          {expDate && (
+            <p className="text-xs text-red-600 dark:text-red-400 font-semibold pt-1">
+              Última validade registrada: {expDate.toLocaleDateString('pt-BR')} (0 dias restantes)
+            </p>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
+          <div className="rounded-2xl border border-emerald-200/80 dark:border-emerald-800/50 bg-emerald-50/50 dark:bg-emerald-950/20 p-4">
+            <div className="text-xs font-bold text-emerald-800 dark:text-emerald-300 uppercase tracking-wider mb-1">
+              Acesso via FramePro
+            </div>
+            <p className="text-xs text-gray-600 dark:text-zinc-400 leading-relaxed">
+              Ao ativar o FramePro, seu acesso aqui é liberado automaticamente pelo <strong className="text-gray-800 dark:text-zinc-200">mesmo tempo</strong>, com <strong className="text-gray-800 dark:text-zinc-200">3 GB inclusos</strong> e <strong className="text-gray-800 dark:text-zinc-200">Google Drive</strong> liberado.
+            </p>
+          </div>
+          <div className="rounded-2xl border border-gray-200 dark:border-zinc-800 bg-gray-50/70 dark:bg-zinc-950/50 p-4">
+            <div className="text-xs font-bold text-gray-800 dark:text-zinc-200 uppercase tracking-wider mb-1">
+              Armazenamento Extra
+            </div>
+            <p className="text-xs text-gray-600 dark:text-zinc-400 leading-relaxed">
+              Os planos de armazenamento (15 GB até 4 TB) são contratados à parte e somados ao seu plano de uso sem alterar seus dias do FramePro.
+            </p>
+          </div>
+        </div>
+
+        {syncFeedback && (
+          <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 px-4 py-2.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
+            {syncFeedback}
+          </div>
+        )}
+
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 pt-2">
+          <button
+            type="button"
+            disabled={isSyncingFramePro}
+            onClick={onSyncFramePro}
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 text-sm font-bold transition-colors disabled:opacity-60 cursor-pointer"
+          >
+            <RefreshCw className={`w-4 h-4 ${isSyncingFramePro ? 'animate-spin' : ''}`} />
+            {isSyncingFramePro ? 'Sincronizando...' : 'Sincronizar com FramePro'}
+          </button>
+          <a
+            href="https://crm.framepro.click/hub"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-sm font-bold transition-colors shadow-sm"
+          >
+            Ativar no FramePro
+            <ExternalLink className="w-4 h-4" />
+          </a>
+          <button
+            type="button"
+            onClick={() => setActiveTab('planos')}
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-700 text-gray-800 dark:text-zinc-100 text-sm font-bold transition-colors cursor-pointer"
+          >
+            Ver Planos
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PricingView({ plans, isAdmin, onEditPlan, onAddPlan, onDeletePlan, userProfile, storageInfo, onSyncFramePro, isSyncingFramePro, syncFeedback }: { 
   plans: Plan[], 
   isAdmin: boolean, 
   onEditPlan: (p: Plan) => void,
   onAddPlan: (category: 'top' | 'bottom') => void,
-  onDeletePlan: (id: string) => void
+  onDeletePlan: (id: string) => void,
+  userProfile?: any,
+  storageInfo?: StorageInfo,
+  onSyncFramePro?: () => void,
+  isSyncingFramePro?: boolean,
+  syncFeedback?: string | null
 }) {
   const [isAnnualPlan, setIsAnnualPlan] = useState(true);
   const topPlans = plans.filter(p => p.category === 'top').sort((a, b) => a.displayOrder - b.displayOrder);
@@ -2004,10 +2132,96 @@ function PricingView({ plans, isAdmin, onEditPlan, onAddPlan, onDeletePlan }: {
   const displayTop = topPlans.length > 0 ? topPlans : pricingPlansTop.map((p, i) => ({ ...p, category: 'top', displayOrder: i }));
   const displayBottom = bottomPlans.length > 0 ? bottomPlans : pricingPlansBottom.map((p, i) => ({ ...p, category: 'bottom', displayOrder: i }));
 
+  const usageDaysLeft = userProfile ? getUserDaysRemaining(userProfile) : 0;
+  const usageExpDate = userProfile ? getEffectiveAccessExpiration(userProfile) : null;
+  const usageActive = isAdmin || (userProfile ? hasActiveAppAccess(userProfile) : false);
+
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-8 sm:py-16 space-y-8 sm:space-y-12">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-8 sm:py-14 space-y-8 sm:space-y-10">
+      {/* Separação clara: Plano de Uso (Acesso) vs Plano de Armazenamento (Contratado à parte) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="rounded-2xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 flex flex-col justify-between gap-4">
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-[#D05634]">
+                1. Plano de Uso (Acesso ao App)
+              </span>
+              {userProfile && (
+                <span className={`text-xs font-bold px-2.5 py-0.5 rounded-md ${
+                  usageActive
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
+                }`}>
+                  {isAdmin
+                    ? 'Admin (Vitalício)'
+                    : usageActive
+                      ? `${usageDaysLeft} ${usageDaysLeft === 1 ? 'dia restante' : 'dias restantes'}`
+                      : 'Sem acesso ativo'}
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-gray-600 dark:text-zinc-400 leading-relaxed">
+              Os dias de uso são <strong className="text-gray-900 dark:text-zinc-100">sincronizados exatamente com o seu FramePro</strong>. Quem tem acesso ao FramePro recebe automaticamente o app completo + <strong className="text-gray-900 dark:text-zinc-100">Google Drive</strong> + <strong className="text-gray-900 dark:text-zinc-100">3 GB inclusos</strong> pelo mesmo período.
+            </p>
+            {userProfile && !isAdmin && usageExpDate && usageActive && (
+              <p className="text-xs text-gray-500 dark:text-zinc-400 mt-2">
+                Origem: <strong className="text-gray-800 dark:text-zinc-200">{getAccessSourceLabel(userProfile)}</strong> · Válido até <strong className="text-gray-800 dark:text-zinc-200">{usageExpDate.toLocaleDateString('pt-BR')}</strong>
+              </p>
+            )}
+            {syncFeedback && (
+              <p className="text-xs font-semibold text-[#D05634] mt-2">{syncFeedback}</p>
+            )}
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            {userProfile && onSyncFramePro && (
+              <button
+                type="button"
+                disabled={isSyncingFramePro}
+                onClick={onSyncFramePro}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 text-xs font-bold transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingFramePro ? 'animate-spin' : ''}`} />
+                {isSyncingFramePro ? 'Sincronizando...' : 'Sincronizar com FramePro'}
+              </button>
+            )}
+            <a
+              href="https://crm.framepro.click/hub"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-gray-200 dark:border-zinc-700 text-gray-700 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-800 text-xs font-bold transition-colors"
+            >
+              Abrir Hub FramePro
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          </div>
+        </div>
+
+        <div className="rounded-2xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 flex flex-col justify-between gap-4">
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-zinc-300">
+                2. Plano de Armazenamento (Contratado à Parte)
+              </span>
+              {storageInfo && (
+                <span className="text-xs font-bold text-[#D05634]">
+                  Atual: {storageInfo.formattedLimit}
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-gray-600 dark:text-zinc-400 leading-relaxed">
+              O armazenamento em nuvem do Frame+ é independente dos dias de uso. Você começa com <strong className="text-gray-900 dark:text-zinc-100">3 GB (Basic)</strong> inclusos no FramePro e pode aumentar contratando qualquer plano abaixo — somando ao seu plano sem afetar seu acesso do FramePro.
+            </p>
+            {storageInfo && (
+              <p className="text-xs text-gray-500 dark:text-zinc-400 mt-2">
+                Cota atual: <strong className="text-gray-800 dark:text-zinc-200">{storageInfo.storagePlanName}</strong> ({storageInfo.formattedUsed} de {storageInfo.formattedLimit} usados) · Google Drive não consome esta cota.
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">
-        <h2 className="text-xl sm:text-2xl font-bold text-gray-900 tracking-tight flex items-center gap-2">
+        <h2 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-zinc-100 tracking-tight flex items-center gap-2">
           Planos de Armazenamento
           {isAdmin && <span className="text-[10px] bg-[#FFF0EB] text-[#D05634] px-2 py-0.5 rounded uppercase">Admin</span>}
         </h2>
@@ -2120,7 +2334,9 @@ function CollectionsView({
   onUpdateCollection,
   user,
   userProfile,
-  storageInfo
+  storageInfo,
+  onSyncFramePro,
+  isSyncingFramePro
 }: { 
   setActiveTab: (t: string) => void,
   collections: any[],
@@ -2129,7 +2345,9 @@ function CollectionsView({
   onUpdateCollection?: (id: any, updates: any) => void,
   user: User | null,
   userProfile?: any,
-  storageInfo?: StorageInfo
+  storageInfo?: StorageInfo,
+  onSyncFramePro?: () => void,
+  isSyncingFramePro?: boolean
 }) {
   const [openMenuId, setOpenMenuId] = useState<number | null>(null);
   const [folderCoverModalOpen, setFolderCoverModalOpen] = useState(false);
@@ -2279,28 +2497,33 @@ function CollectionsView({
   const [draggedReorderId, setDraggedReorderId] = useState<string | null>(null);
   const [dragOverReorderId, setDragOverReorderId] = useState<string | null>(null);
   const [itemToDelete, setItemToDelete] = useState<any>(null);
+  const [deleteErrorMessage, setDeleteErrorMessage] = useState<string | null>(null);
 
   const executeDelete = async (id: string | number) => {
-    const idStr = id.toString();
+    const idStr = String(id ?? '').trim();
+    if (!idStr) return;
+    setDeleteErrorMessage(null);
     console.log("[Wipe] Iniciando exclusão de:", idStr);
-    
+
     // Encontrar o item no estado atual mais recente
-    const item = collections.find(c => c.id.toString() === idStr);
+    const item = collections.find(c => String(c?.id ?? '') === idStr);
     if (!item) {
       console.warn("[Wipe] Item não encontrado no estado local:", idStr);
       return;
     }
-    
+
     const previousCollections = [...collections];
 
-    // Função recursiva robusta para pegar todos os descendentes
-    const getDescendants = (targetParentId: string, state: any[]): string[] => {
-      if (!targetParentId) return [];
-      const children = state.filter(c => c.parentId?.toString() === targetParentId);
-      let ids = children.map(c => c.id.toString());
+    // Função recursiva segura contra ciclos para pegar todos os descendentes
+    const getDescendants = (targetParentId: string, state: any[], visited = new Set<string>()): string[] => {
+      if (!targetParentId || visited.has(targetParentId)) return [];
+      visited.add(targetParentId);
+      const children = state.filter(c => c?.parentId !== undefined && c?.parentId !== null && String(c.parentId) === targetParentId);
+      let ids = children.map(c => String(c.id));
       children.forEach(child => {
-        if (child.type === 'folder') {
-          ids = [...ids, ...getDescendants(child.id.toString(), state)];
+        const childId = String(child.id);
+        if (child.type === 'folder' && !visited.has(childId)) {
+          ids = [...ids, ...getDescendants(childId, state, visited)];
         }
       });
       return ids;
@@ -2322,28 +2545,16 @@ function CollectionsView({
     // 2. Atualização Otimista da Interface
     setCollections((prev: any[] | null) => {
       if (!prev) return prev;
-      
-      const getDescendantsInternal = (targetParentId: string, state: any[]): string[] => {
-        if (!targetParentId) return [];
-        const children = state.filter(c => c.parentId?.toString() === targetParentId);
-        let nestedIds = children.map(c => c.id.toString());
-        children.forEach(child => {
-          if (child.type === 'folder') {
-            nestedIds = [...nestedIds, ...getDescendantsInternal(child.id.toString(), state)];
-          }
-        });
-        return nestedIds;
-      };
 
       const finalIdsToDelete = [idStr];
       if (item.type === 'folder') {
-        finalIdsToDelete.push(...getDescendantsInternal(idStr, prev));
+        finalIdsToDelete.push(...getDescendants(idStr, prev));
       }
 
       console.log("[Wipe] Removendo", finalIdsToDelete.length, "itens do estado local.");
       (window as any)._lastWipeIds = finalIdsToDelete;
 
-      const remaining = prev.filter((c: any) => !finalIdsToDelete.includes(c.id.toString()));
+      const remaining = prev.filter((c: any) => !finalIdsToDelete.includes(String(c?.id ?? '')));
       if (user && remaining.length === 0) {
         try {
           localStorage.setItem(`frame_collections_user_cleared_${user.uid}`, '1');
@@ -2352,21 +2563,34 @@ function CollectionsView({
       return remaining;
     });
 
-    if (user) {
+    // Skip server call for purely local guest items
+    if (user && !idStr.startsWith('guest_')) {
       try {
+        const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
         const res = await fetch('/api/collections/delete', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: idStr })
+          headers: {
+            'Content-Type': 'application/json',
+            ...(ownerEmail ? { 'x-user-email': ownerEmail } : {}),
+            ...(user?.uid ? { 'x-user-id': user.uid } : {}),
+          },
+          body: JSON.stringify({ id: idStr, descendantIds: idsToDelete })
         });
+        if (res.status === 404) {
+          // Item já não existe no servidor — manter a exclusão local sem reverter
+          console.log("[Wipe] Item já não existia no servidor; removido do cache local.");
+          return;
+        }
         if (!res.ok) {
-          throw new Error("HTTP error deleting from server");
+          const errPayload = await res.json().catch(() => ({}));
+          throw new Error(errPayload?.error || `HTTP ${res.status} ao excluir no servidor`);
         }
         console.log("[Wipe] Servidor sincronizado e fotos excluídas do Cloudflare R2.");
       } catch (err: any) {
-        console.error("[Wipe] Erro crítico ao deletar galeria:", err);
+        console.error("[Wipe] Erro ao deletar galeria:", err);
         setCollections(previousCollections);
-        alert("Erro ao excluir do servidor. Revertendo alterações.");
+        setDeleteErrorMessage(err?.message || "Erro ao excluir do servidor. Alterações revertidas.");
+        setTimeout(() => setDeleteErrorMessage(null), 5000);
       }
     }
   };
@@ -2878,52 +3102,89 @@ function CollectionsView({
   const computedStorage = storageInfo || calculateUserStorage(collections, userProfile);
   const isExpired = isTrialExpired(userProfile);
   const trialDaysRemaining = getTrialDaysRemaining(userProfile);
+  const accessExpDate = getEffectiveAccessExpiration(userProfile);
+  const accessLabel = getAccessSourceLabel(userProfile, user);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 pt-3 sm:pt-4 pb-8 sm:pb-12">
       {userProfile && !isUserAdmin(user, userProfile) && (
-        <div className="mb-6">
+        <div className="mb-5">
           {isExpired ? (
-            <div className="bg-red-50 border border-red-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center gap-4 text-red-800 animate-in fade-in duration-300">
-              <div className="w-10 h-10 rounded-xl bg-red-100 flex items-center justify-center text-red-600 shrink-0">
+            <div className="bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/60 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center gap-4 text-red-800 dark:text-red-200 animate-in fade-in duration-300">
+              <div className="w-10 h-10 rounded-xl bg-red-100 dark:bg-red-900/50 flex items-center justify-center text-red-600 dark:text-red-300 shrink-0">
                 <AlertTriangle className="w-5 h-5 animate-pulse" />
               </div>
               <div className="flex-1 text-sm text-left">
-                <p className="font-bold text-base mb-0.5 text-red-800">Seu período de teste gratuito expirou!</p>
-                <p className="text-red-700">Seu plano foi travado e novos uploads de fotos não são permitidos. Ative um plano de assinatura para continuar entregando galerias impecáveis para seus clientes.</p>
+                <p className="font-bold text-base mb-0.5">Seu plano de uso expirou!</p>
+                <p className="opacity-90">Renove seu acesso no FramePro ou contrate um plano do Frame+ para continuar usando o app e o Google Drive.</p>
               </div>
-              <button 
-                onClick={() => setActiveTab('planos')}
-                className="bg-red-600 hover:bg-red-700 text-white px-5 sm:px-6 py-2.5 rounded-xl text-xs font-bold transition-all shadow-md active:scale-95 whitespace-nowrap self-stretch sm:self-auto text-center"
-              >
-                Ver Planos
-              </button>
+              <div className="flex items-center gap-2 self-stretch sm:self-auto">
+                {onSyncFramePro && (
+                  <button
+                    type="button"
+                    disabled={isSyncingFramePro}
+                    onClick={onSyncFramePro}
+                    className="border border-red-300 dark:border-red-700 px-4 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer"
+                  >
+                    {isSyncingFramePro ? 'Sincronizando...' : 'Sincronizar FramePro'}
+                  </button>
+                )}
+                <button 
+                  onClick={() => setActiveTab('planos')}
+                  className="bg-red-600 hover:bg-red-700 text-white px-5 py-2.5 rounded-xl text-xs font-bold transition-all shadow-md whitespace-nowrap text-center cursor-pointer"
+                >
+                  Ver Planos
+                </button>
+              </div>
             </div>
-          ) : trialDaysRemaining <= 3 ? (
-            <div className="bg-yellow-50 border border-yellow-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center gap-4 text-yellow-800 animate-in fade-in duration-300">
-              <div className="w-10 h-10 rounded-xl bg-yellow-100 flex items-center justify-center text-yellow-600 shrink-0">
-                <Clock className="w-5 h-5 animate-bounce" />
+          ) : trialDaysRemaining <= 5 ? (
+            <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center gap-3 text-amber-900 dark:text-amber-200 animate-in fade-in duration-300">
+              <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-900/50 flex items-center justify-center text-amber-700 dark:text-amber-300 shrink-0">
+                <Clock className="w-4 h-4" />
               </div>
-              <div className="flex-1 text-sm text-left">
-                <p className="font-bold text-base mb-0.5 text-yellow-800">Período de teste quase expirando!</p>
-                <p className="text-yellow-700">Restam apenas {trialDaysRemaining} {trialDaysRemaining === 1 ? 'dia útil' : 'dias úteis'} de teste gratuito. Para evitar o travamento dos uploads e de suas coleções, ative um plano antes do vencimento.</p>
+              <div className="flex-1 text-xs sm:text-sm text-left">
+                <p className="font-bold">
+                  Plano de Uso ({accessLabel}): restam {trialDaysRemaining} {trialDaysRemaining === 1 ? 'dia' : 'dias'}
+                  {accessExpDate ? ` (até ${accessExpDate.toLocaleDateString('pt-BR')})` : ''}
+                </p>
+                <p className="opacity-85">Renove no FramePro para manter seu acesso, Google Drive e galerias liberados sem interrupções.</p>
               </div>
-              <button 
-                onClick={() => setActiveTab('planos')}
-                className="bg-[#D05634] hover:bg-[#b84a2b] text-white px-5 sm:px-6 py-2.5 rounded-xl text-xs font-bold transition-all shadow-md active:scale-95 whitespace-nowrap self-stretch sm:self-auto text-center"
+              <a
+                href="https://crm.framepro.click/hub"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="bg-[#D05634] hover:bg-[#b84a2b] text-white px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap"
               >
-                Ativar Plano
-              </button>
+                Renovar no FramePro
+              </a>
             </div>
           ) : (
-            <div className="bg-[#FFF0EB] border border-[#D05634]/10 rounded-2xl p-4 sm:p-5 flex items-center gap-4 text-[#D05634] animate-in fade-in duration-300">
-              <div className="w-10 h-10 rounded-xl bg-[#FFF0EB] flex items-center justify-center text-[#D05634] shrink-0 border border-[#D05634]/10">
-                <Clock className="w-5 h-5" />
+            <div className="rounded-xl border border-gray-200/80 dark:border-zinc-800 bg-white dark:bg-zinc-900/80 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 text-gray-700 dark:text-zinc-200 flex-wrap">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                <span className="font-semibold">Plano de Uso: {accessLabel}</span>
+                <span className="text-gray-400 dark:text-zinc-500">·</span>
+                <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                  {trialDaysRemaining} {trialDaysRemaining === 1 ? 'dia restante' : 'dias restantes'}
+                </span>
+                {accessExpDate && (
+                  <span className="text-gray-500 dark:text-zinc-400">
+                    (válido até {accessExpDate.toLocaleDateString('pt-BR')})
+                  </span>
+                )}
               </div>
-              <div className="flex-1 text-sm text-left">
-                <p className="font-bold text-base mb-0.5 text-[#D05634]">Você está no período de teste gratuito!</p>
-                <p className="text-[#D05634]/80">Seu plano inicial é o {userProfile.planName || 'Basic (3 GB)'} com {userProfile.trialDays || 7} dias grátis. Aproveite e explore todas as funcionalidades. Restam {trialDaysRemaining} dias.</p>
-              </div>
+              {onSyncFramePro && (
+                <button
+                  type="button"
+                  disabled={isSyncingFramePro}
+                  onClick={onSyncFramePro}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-gray-600 dark:text-zinc-300 hover:text-[#D05634] transition-colors cursor-pointer disabled:opacity-60"
+                  title="Sincronizar dias de uso com o FramePro"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isSyncingFramePro ? 'animate-spin' : ''}`} />
+                  <span>{isSyncingFramePro ? 'Sincronizando...' : 'Sincronizar FramePro'}</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -2940,11 +3201,16 @@ function CollectionsView({
             <div className="flex items-center gap-1.5 min-w-0">
               <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${computedStorage.isOverLimit ? 'bg-red-500' : 'bg-[#D05634]'}`} />
               <span className="font-semibold text-gray-700 dark:text-zinc-200 truncate">Armazenamento</span>
-              {userProfile?.planName && (
-                <span className="text-[11px] text-[#D05634] font-semibold uppercase tracking-wide shrink-0">
-                  · {userProfile.planName}
-                </span>
-              )}
+              <span className="text-[11px] text-[#D05634] font-semibold uppercase tracking-wide shrink-0">
+                · {computedStorage.storagePlanName}
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('planos')}
+                className="text-[11px] font-semibold text-gray-500 dark:text-zinc-400 hover:text-[#D05634] underline underline-offset-2 ml-1 shrink-0 cursor-pointer"
+              >
+                Aumentar
+              </button>
             </div>
             <span className={`font-semibold text-[11px] shrink-0 tabular-nums ${computedStorage.isOverLimit ? 'text-red-500' : 'text-gray-500 dark:text-zinc-400'}`}>
               {computedStorage.formattedUsed} / {computedStorage.formattedLimit} ({computedStorage.formattedPercent})
@@ -3855,6 +4121,20 @@ function CollectionsView({
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {deleteErrorMessage && (
+        <div className="fixed bottom-6 right-6 z-[110] max-w-sm rounded-2xl bg-red-600 text-white px-5 py-3.5 shadow-2xl flex items-center gap-3 text-sm font-semibold">
+          <AlertTriangle className="w-5 h-5 shrink-0" />
+          <span>{deleteErrorMessage}</span>
+          <button
+            type="button"
+            onClick={() => setDeleteErrorMessage(null)}
+            className="ml-auto text-white/80 hover:text-white"
+            aria-label="Fechar aviso"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
     </div>
@@ -10841,9 +11121,10 @@ function AdminView({
   const [editingUser, setEditingUser] = useState<any | null>(null);
   const [addDaysInput, setAddDaysInput] = useState<string>('30');
   const [daysAddedFeedback, setDaysAddedFeedback] = useState<string | null>(null);
+  const [isSyncingEditingUser, setIsSyncingEditingUser] = useState(false);
   const [r2Status, setR2Status] = useState<any>(null);
   const [settings, setSettings] = useState<any>({
-    defaultTrialDays: 7,
+    defaultTrialDays: 0,
     defaultInitialPlan: "Basic (3 GB)",
     hiddenNavMenus: ["ai-studio"]
   });
@@ -11069,30 +11350,82 @@ function AdminView({
     const currentExp = getUserExpirationDate(editingUser).getTime();
     const baseTime = currentExp > Date.now() ? currentExp : Date.now();
     const newExpDate = new Date(baseTime + days * 24 * 60 * 60 * 1000);
-    const createdTime = editingUser.createdAt ? new Date(editingUser.createdAt).getTime() : Date.now();
-    const totalTrialDays = Math.max(1, Math.ceil((newExpDate.getTime() - createdTime) / (24 * 60 * 60 * 1000)));
+    const remaining = Math.max(1, Math.ceil((newExpDate.getTime() - Date.now()) / (24 * 60 * 60 * 1000)));
 
     setEditingUser((prev: any) => ({
       ...prev,
+      standaloneExpiresAt: newExpDate.toISOString(),
       expiresAt: newExpDate.toISOString(),
-      trialDays: totalTrialDays,
+      trialDays: remaining,
       status: 'Ativo'
     }));
 
-    setDaysAddedFeedback(`+${days} ${days === 1 ? 'dia adicionado' : 'dias adicionados'}! Válido até ${newExpDate.toLocaleDateString('pt-BR')}`);
+    setDaysAddedFeedback(`+${days} ${days === 1 ? 'dia adicionado' : 'dias adicionados'} (acesso direto)! Válido até ${newExpDate.toLocaleDateString('pt-BR')}`);
     setTimeout(() => setDaysAddedFeedback(null), 3500);
+  };
+
+  const handleAddExtraStorage = (extraGB: number) => {
+    if (!editingUser || isNaN(extraGB) || extraGB <= 0) return;
+    const currentLimit = Math.max(3, Number(editingUser.storageLimitGB || 3));
+    const nextLimit = currentLimit + extraGB;
+    const baseGB = Math.max(3, Number(editingUser.baseStorageGB || 3));
+    const nextExtra = Math.max(0, nextLimit - baseGB);
+    setEditingUser((prev: any) => ({
+      ...prev,
+      baseStorageGB: baseGB,
+      extraStorageGB: nextExtra,
+      storageLimitGB: nextLimit,
+      storagePlanName: `Basic (${baseGB} GB) + ${nextExtra} GB`,
+      planName: `Basic (${baseGB} GB) + ${nextExtra} GB`,
+    }));
+  };
+
+  const handleSyncEditingUserFramePro = async () => {
+    if (!editingUser) return;
+    setIsSyncingEditingUser(true);
+    try {
+      const adminEmail = (user?.email || '').toLowerCase().trim();
+      const res = await fetch(`/api/users/${encodeURIComponent(editingUser.uid)}/sync-framepro`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(adminEmail ? { 'x-user-email': adminEmail } : {}),
+          ...(user?.uid ? { 'x-user-id': user.uid } : {}),
+        },
+        body: JSON.stringify({ email: editingUser.email }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (res.ok && payload?.user) {
+        setEditingUser((prev: any) => (prev ? { ...prev, ...payload.user } : payload.user));
+        setUsersList(prev => prev.map(u => u.uid === payload.user.uid ? { ...u, ...payload.user } : u));
+        setDaysAddedFeedback(
+          payload.synced
+            ? `Sincronizado com FramePro! Restam ${getUserDaysRemaining(payload.user)} dias.`
+            : 'FramePro consultado, mas sem nova data retornada no momento.'
+        );
+      } else {
+        setDaysAddedFeedback(payload?.error || 'Não foi possível consultar o FramePro agora.');
+      }
+      setTimeout(() => setDaysAddedFeedback(null), 4000);
+    } catch {
+      setDaysAddedFeedback('Erro de conexão ao consultar o FramePro.');
+      setTimeout(() => setDaysAddedFeedback(null), 4000);
+    } finally {
+      setIsSyncingEditingUser(false);
+    }
   };
 
   const handleSetExactExpirationDate = (dateString: string) => {
     if (!editingUser || !dateString) return;
     const chosen = new Date(dateString + 'T23:59:59');
     if (!isNaN(chosen.getTime())) {
-      const createdTime = editingUser.createdAt ? new Date(editingUser.createdAt).getTime() : Date.now();
-      const totalTrialDays = Math.max(1, Math.ceil((chosen.getTime() - createdTime) / (24 * 60 * 60 * 1000)));
+      const remaining = Math.max(0, Math.ceil((chosen.getTime() - Date.now()) / (24 * 60 * 60 * 1000)));
       setEditingUser((prev: any) => ({
         ...prev,
+        standaloneExpiresAt: chosen.toISOString(),
         expiresAt: chosen.toISOString(),
-        trialDays: totalTrialDays
+        trialDays: remaining,
+        status: remaining > 0 ? 'Ativo' : 'Inativo'
       }));
     }
   };
@@ -11102,14 +11435,31 @@ function AdminView({
     if (!editingUser) return;
 
     try {
+      const adminEmail = (user?.email || '').toLowerCase().trim();
+      const baseGB = Math.max(3, Number(editingUser.baseStorageGB || 3));
+      const limitGB = Math.max(3, Number(editingUser.storageLimitGB || 3));
+      const extraGB = Math.max(0, limitGB - baseGB);
+      const storagePlanName = editingUser.storagePlanName || editingUser.planName || 'Basic (3 GB)';
+
       const response = await fetch(`/api/users/${editingUser.uid}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(adminEmail ? { 'x-user-email': adminEmail } : {}),
+          ...(user?.uid ? { 'x-user-id': user.uid } : {}),
+        },
         body: JSON.stringify({
           ...editingUser,
-          storageLimitGB: Number(editingUser.storageLimitGB || 30),
-          trialDays: Number(editingUser.trialDays || 7),
-          expiresAt: editingUser.expiresAt || null
+          baseStorageGB: baseGB,
+          extraStorageGB: extraGB,
+          storageLimitGB: limitGB,
+          storagePlanName,
+          planName: storagePlanName,
+          trialDays: Number(editingUser.trialDays || 0),
+          expiresAt: editingUser.expiresAt || null,
+          standaloneExpiresAt: editingUser.standaloneExpiresAt || editingUser.expiresAt || null,
+          frameProExpiresAt: editingUser.frameProExpiresAt || null,
+          __explicitAdminToggle: true,
         })
       });
 
@@ -11133,13 +11483,19 @@ function AdminView({
     if (!window.confirm(confirmMsg)) return;
 
     try {
+      const adminEmail = (user?.email || '').toLowerCase().trim();
       const response = await fetch(`/api/users/${targetUser.uid}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(adminEmail ? { 'x-user-email': adminEmail } : {}),
+          ...(user?.uid ? { 'x-user-id': user.uid } : {}),
+        },
         body: JSON.stringify({
           ...targetUser,
           role: newRole,
-          isAdmin: newRole === 'admin'
+          isAdmin: newRole === 'admin',
+          __explicitAdminToggle: true,
         })
       });
 
@@ -11696,12 +12052,12 @@ function AdminView({
                       type="number"
                       min="0"
                       max="365"
-                      value={settings.defaultTrialDays ?? 7}
+                      value={settings.defaultTrialDays ?? 0}
                       onChange={e => setSettings({ ...settings, defaultTrialDays: Number(e.target.value) })}
                       className="w-full px-5 py-4 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium"
                       required
                     />
-                    <p className="text-[11px] text-gray-400 mt-1.5 ml-1">Após estes dias, novos uploads serão bloqueados até a ativação de um plano.</p>
+                    <p className="text-[11px] text-gray-400 mt-1.5 ml-1">Padrão 0 (sem teste grátis). O usuário precisa ter dias ativos no FramePro ou contratar o Frame+.</p>
                   </div>
 
                   <div>
@@ -11942,58 +12298,105 @@ function AdminView({
                     </select>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1.5">Limite de Armazenamento (GB)</label>
-                    <input 
-                      type="number"
-                      min="1"
-                      max="10000"
-                      value={editingUser.storageLimitGB || 30}
-                      onChange={e => setEditingUser({ ...editingUser, storageLimitGB: Number(e.target.value) })}
-                      className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-sm outline-none focus:border-[#D05634]"
-                    />
-                  </div>
+                  {/* BLOCO DE ARMAZENAMENTO (SEPARADO DO PLANO DE USO) */}
+                  <div className="bg-gray-50 border border-gray-200/80 rounded-2xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <label className="block text-xs font-bold text-gray-900 leading-tight">Plano de Armazenamento (À parte)</label>
+                        <span className="text-[10px] text-gray-500">Base inclusa: 3 GB · Extra somado ao plano</span>
+                      </div>
+                      <span className="text-xs font-bold text-[#D05634]">
+                        Total: {editingUser.storageLimitGB || 3} GB
+                      </span>
+                    </div>
 
-                  <div>
-                    <label className="block text-xs font-bold text-gray-700 mb-1.5">Nome do Plano</label>
-                    <select
-                      value={editingUser.planName || 'Luz (30 GB)'}
-                      onChange={e => {
-                        const name = e.target.value;
-                        let limit = 30;
-                        if (name.includes('3 GB')) limit = 3;
-                        else if (name.includes('15 GB')) limit = 15;
-                        else if (name.includes('30 GB')) limit = 30;
-                        else if (name.includes('50 GB')) limit = 50;
-                        else if (name.includes('100 GB')) limit = 100;
-                        else if (name.includes('500 GB')) limit = 500;
-                        else if (name.includes('2 TB')) limit = 2048;
-                        else if (name.includes('4 TB')) limit = 4096;
-                        setEditingUser({ ...editingUser, planName: name, storageLimitGB: limit });
-                      }}
-                      className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-sm outline-none focus:border-[#D05634]"
-                    >
-                      <option value="Basic (3 GB)">Basic (3 GB)</option>
-                      <option value="Crop (15 GB)">Crop (15 GB)</option>
-                      <option value="Luz (30 GB)">Luz (30 GB)</option>
-                      <option value="Shoot (50 GB)">Shoot (50 GB)</option>
-                      <option value="Click (100 GB)">Click (100 GB)</option>
-                      <option value="Plus (500 GB)">Plus (500 GB)</option>
-                      <option value="PRO (2 TB)">PRO (2 TB)</option>
-                      <option value="Founder (4 TB)">Founder (4 TB)</option>
-                    </select>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-gray-700 mb-1">Plano Base / Pacote</label>
+                        <select
+                          value={editingUser.storagePlanName || editingUser.planName || 'Basic (3 GB)'}
+                          onChange={e => {
+                            const name = e.target.value;
+                            let limit = 3;
+                            if (name.includes('3 GB')) limit = 3;
+                            else if (name.includes('15 GB')) limit = 15;
+                            else if (name.includes('30 GB')) limit = 30;
+                            else if (name.includes('50 GB')) limit = 50;
+                            else if (name.includes('100 GB')) limit = 100;
+                            else if (name.includes('500 GB')) limit = 500;
+                            else if (name.includes('2 TB')) limit = 2048;
+                            else if (name.includes('4 TB')) limit = 4096;
+                            setEditingUser({
+                              ...editingUser,
+                              baseStorageGB: 3,
+                              extraStorageGB: Math.max(0, limit - 3),
+                              storagePlanName: name,
+                              planName: name,
+                              storageLimitGB: limit
+                            });
+                          }}
+                          className="w-full px-3 py-2.5 bg-white border border-gray-200 rounded-xl text-xs outline-none focus:border-[#D05634]"
+                        >
+                          <option value="Basic (3 GB)">Basic (3 GB - Incluso FramePro)</option>
+                          <option value="Crop (15 GB)">Crop (15 GB)</option>
+                          <option value="Luz (30 GB)">Luz (30 GB)</option>
+                          <option value="Shoot (50 GB)">Shoot (50 GB)</option>
+                          <option value="Click (100 GB)">Click (100 GB)</option>
+                          <option value="Plus (500 GB)">Plus (500 GB)</option>
+                          <option value="PRO (2 TB)">PRO (2 TB)</option>
+                          <option value="Founder (4 TB)">Founder (4 TB)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-gray-700 mb-1">Limite Total (GB)</label>
+                        <input 
+                          type="number"
+                          min="3"
+                          max="10000"
+                          value={editingUser.storageLimitGB || 3}
+                          onChange={e => {
+                            const limit = Math.max(3, Number(e.target.value) || 3);
+                            setEditingUser({
+                              ...editingUser,
+                              baseStorageGB: 3,
+                              extraStorageGB: Math.max(0, limit - 3),
+                              storageLimitGB: limit
+                            });
+                          }}
+                          className="w-full px-3 py-2.5 bg-white border border-gray-200 rounded-xl text-xs outline-none focus:border-[#D05634]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <span className="block text-[11px] font-bold text-gray-700 mb-1.5">
+                        Somar armazenamento extra ao plano atual:
+                      </span>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {[15, 30, 100, 500].map((gb) => (
+                          <button
+                            key={gb}
+                            type="button"
+                            onClick={() => handleAddExtraStorage(gb)}
+                            className="py-1.5 px-2 bg-white hover:bg-[#FFF0EB] hover:text-[#D05634] border border-gray-200 text-gray-700 rounded-xl text-xs font-bold transition-all cursor-pointer"
+                          >
+                            +{gb} GB
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   </div>
 
                   {/* BLOCO DE DIAS DE USO E VALIDADE */}
                   <div className="bg-[#FAF9F8] border border-gray-200/90 rounded-2xl p-4 space-y-3.5">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-2">
                         <div className="w-8 h-8 rounded-xl bg-[#FFF0EB] text-[#D05634] flex items-center justify-center shrink-0">
                           <Calendar className="w-4 h-4" />
                         </div>
                         <div>
-                          <label className="block text-xs font-bold text-gray-900 leading-tight">Dias de Uso & Validade</label>
-                          <span className="text-[10px] text-gray-500">Controle de acesso à ferramenta</span>
+                          <label className="block text-xs font-bold text-gray-900 leading-tight">Plano de Uso (Dias de Acesso)</label>
+                          <span className="text-[10px] text-gray-500">Origem: {getAccessSourceLabel(editingUser)}</span>
                         </div>
                       </div>
 
@@ -12013,24 +12416,36 @@ function AdminView({
                             ? `Admin (${currentDaysRemaining > 0 ? `${currentDaysRemaining}d config.` : 'Vitalício'})`
                             : !isExp 
                               ? `Restam ${currentDaysRemaining} ${currentDaysRemaining === 1 ? 'dia' : 'dias'}` 
-                              : `Acesso Expirado (${Math.abs(currentDaysRemaining)}d)`}
+                              : `Sem acesso ativo (0d)`}
                         </span>
                       </div>
                     </div>
+
+                    <button
+                      type="button"
+                      disabled={isSyncingEditingUser}
+                      onClick={handleSyncEditingUserFramePro}
+                      className="w-full inline-flex items-center justify-center gap-2 py-2 px-3 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition-colors disabled:opacity-60 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${isSyncingEditingUser ? 'animate-spin' : ''}`} />
+                      {isSyncingEditingUser ? 'Sincronizando com FramePro...' : 'Sincronizar dias exatos do FramePro'}
+                    </button>
 
                     {/* Resumo com Data de Vencimento e Seletor */}
                     <div className="bg-white rounded-xl p-3 border border-gray-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                       <div>
                         <span className="text-gray-400 block text-[10px] uppercase font-bold tracking-wider">Válido até</span>
                         <span className="font-bold text-gray-900">
-                          {currentExpDate.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' })}
+                          {currentExpDate.getTime() > 0
+                            ? currentExpDate.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' })
+                            : 'Sem validade ativa'}
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="text-gray-500 text-[11px] font-medium">Definir data:</span>
                         <input 
                           type="date"
-                          value={!isNaN(currentExpDate.getTime()) ? currentExpDate.toISOString().split('T')[0] : ''}
+                          value={currentExpDate.getTime() > 0 && !isNaN(currentExpDate.getTime()) ? currentExpDate.toISOString().split('T')[0] : ''}
                           onChange={e => handleSetExactExpirationDate(e.target.value)}
                           className="px-2.5 py-1.5 text-xs bg-gray-50 border border-gray-200 rounded-lg outline-none focus:border-[#D05634] font-medium"
                         />
@@ -12902,8 +13317,51 @@ export default function App() {
   });
 
   const [userProfile, setUserProfile] = useState<any>(null);
+  const [isSyncingFramePro, setIsSyncingFramePro] = useState(false);
+  const [frameProSyncFeedback, setFrameProSyncFeedback] = useState<string | null>(null);
   const isAdmin = isUserAdmin(user, userProfile);
   const currentStorageInfo = calculateUserStorage(collectionsState, userProfile);
+  const hasAppAccess = !user || isAdmin || !userProfile || hasActiveAppAccess(userProfile, user);
+
+  const handleSyncFramePro = useCallback(async () => {
+    if (!user?.uid) return;
+    setIsSyncingFramePro(true);
+    setFrameProSyncFeedback(null);
+    try {
+      const userEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
+      const res = await fetch(`/api/users/${encodeURIComponent(user.uid)}/sync-framepro`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(userEmail ? { 'x-user-email': userEmail } : {}),
+          'x-user-id': user.uid,
+        },
+        body: JSON.stringify({ email: userEmail }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (res.ok && payload?.user) {
+        setUserProfile(payload.user);
+        try {
+          const saved = localStorage.getItem('frameplus_sso_session');
+          if (saved) {
+            localStorage.setItem('frameplus_sso_session', JSON.stringify({ ...JSON.parse(saved), ...payload.user }));
+          }
+        } catch {}
+        const days = getUserDaysRemaining(payload.user);
+        if (hasActiveAppAccess(payload.user, user)) {
+          setFrameProSyncFeedback(`Acesso sincronizado com o FramePro: ${days} ${days === 1 ? 'dia restante' : 'dias restantes'}.`);
+        } else {
+          setFrameProSyncFeedback('Nenhum plano ativo encontrado no FramePro para este e-mail.');
+        }
+      } else {
+        setFrameProSyncFeedback(payload?.error || 'Não foi possível sincronizar com o FramePro agora.');
+      }
+    } catch {
+      setFrameProSyncFeedback('Não foi possível conectar ao FramePro no momento.');
+    } finally {
+      setIsSyncingFramePro(false);
+    }
+  }, [user, userProfile?.email]);
 
   const handleAuthSuccess = (authenticatedUser: any) => {
     if (!authenticatedUser) return;
@@ -12930,8 +13388,8 @@ export default function App() {
     setCollectionsReloadTick((t) => t + 1);
     const requestedTab = queryParams.get('tab');
     if (requestedTab) {
-      const normalized = requestedTab.toLowerCase();
-      setActiveTab(APP_PATH_TO_TAB[normalized] || requestedTab);
+      const normalizedTab = requestedTab.toLowerCase();
+      setActiveTab(APP_PATH_TO_TAB[normalizedTab] || requestedTab);
     } else {
       setActiveTab((prev) => {
         if (prev && !['inicio', 'login', 'cadastro'].includes(prev)) {
@@ -12966,7 +13424,8 @@ export default function App() {
     }
     const loadProfile = async () => {
       try {
-        const response = await fetch(`/api/users/${user.uid}`);
+        const emailParam = user.email ? `?email=${encodeURIComponent(user.email)}` : '';
+        const response = await fetch(`/api/users/${encodeURIComponent(user.uid)}${emailParam}`);
         if (response.ok) {
           const data = await response.json();
           if (data && typeof data.photoURL === 'string' && data.photoURL.includes('1472099645785-5658abf4ff4e')) {
@@ -14375,6 +14834,11 @@ export default function App() {
         <PricingView 
           plans={plans} 
           isAdmin={isAdmin} 
+          userProfile={userProfile}
+          storageInfo={currentStorageInfo}
+          onSyncFramePro={user ? handleSyncFramePro : undefined}
+          isSyncingFramePro={isSyncingFramePro}
+          syncFeedback={frameProSyncFeedback}
           onEditPlan={(p) => {
             setSelectedPlan(p);
             setIsPlanModalOpen(true);
@@ -14388,30 +14852,52 @@ export default function App() {
       )}
         {activeTab === 'colecoes' && (
           user ? (
-            <CollectionsView 
-              setActiveTab={setActiveTab}
-              collections={collectionsState || []}
-              setCollections={setCollectionsState}
-              setCurrentCollectionId={setCurrentCollectionId}
-              onUpdateCollection={updateCollection}
-              user={user}
-              userProfile={userProfile}
-              storageInfo={currentStorageInfo}
-            />
+            hasAppAccess ? (
+              <CollectionsView 
+                setActiveTab={setActiveTab}
+                collections={collectionsState || []}
+                setCollections={setCollectionsState}
+                setCurrentCollectionId={setCurrentCollectionId}
+                onUpdateCollection={updateCollection}
+                user={user}
+                userProfile={userProfile}
+                storageInfo={currentStorageInfo}
+                onSyncFramePro={handleSyncFramePro}
+                isSyncingFramePro={isSyncingFramePro}
+              />
+            ) : (
+              <AccessLockedView
+                userProfile={userProfile}
+                setActiveTab={setActiveTab}
+                onSyncFramePro={handleSyncFramePro}
+                isSyncingFramePro={isSyncingFramePro}
+                syncFeedback={frameProSyncFeedback}
+              />
+            )
           ) : (
             <AuthForm mode="login" onToggleMode={() => setActiveTab('cadastro')} onToggleRecovery={setAuthRecoveryMode} onAuthSuccess={handleAuthSuccess} />
           )
         )}
         {activeTab === 'editor' && (
           user ? (
-            <EditorView 
-              key={currentCollectionId}
-              setActiveTab={setActiveTab}
-              collection={(collectionsState || []).find((c: any) => String(c.id) === String(currentCollectionId))}
-              onUpdateCollection={updateCollection}
-              userProfile={userProfile}
-              storageInfo={currentStorageInfo}
-            />
+            hasAppAccess ? (
+              <EditorView 
+                key={currentCollectionId}
+                setActiveTab={setActiveTab}
+                collection={(collectionsState || []).find((c: any) => String(c.id) === String(currentCollectionId))}
+                onUpdateCollection={updateCollection}
+                userProfile={userProfile}
+                storageInfo={currentStorageInfo}
+              />
+            ) : (
+              <AccessLockedView
+                userProfile={userProfile}
+                setActiveTab={setActiveTab}
+                onSyncFramePro={handleSyncFramePro}
+                isSyncingFramePro={isSyncingFramePro}
+                syncFeedback={frameProSyncFeedback}
+              />
+            )
           ) : (
             <AuthForm mode="login" onToggleMode={() => setActiveTab('cadastro')} onToggleRecovery={setAuthRecoveryMode} onAuthSuccess={handleAuthSuccess} />
           )
@@ -14444,37 +14930,67 @@ export default function App() {
         )}
         {activeTab === 'ai-studio' && (
           user ? (
-            <AIStudioView
-              user={user}
-              collections={collectionsState || []}
-              setCollections={setCollectionsState}
-              setCurrentCollectionId={setCurrentCollectionId}
-              setActiveTab={setActiveTab}
-            />
+            hasAppAccess ? (
+              <AIStudioView
+                user={user}
+                collections={collectionsState || []}
+                setCollections={setCollectionsState}
+                setCurrentCollectionId={setCurrentCollectionId}
+                setActiveTab={setActiveTab}
+              />
+            ) : (
+              <AccessLockedView
+                userProfile={userProfile}
+                setActiveTab={setActiveTab}
+                onSyncFramePro={handleSyncFramePro}
+                isSyncingFramePro={isSyncingFramePro}
+                syncFeedback={frameProSyncFeedback}
+              />
+            )
           ) : (
             <AuthForm mode="login" onToggleMode={() => setActiveTab('cadastro')} onToggleRecovery={setAuthRecoveryMode} onAuthSuccess={handleAuthSuccess} />
           )
         )}
         {activeTab === 'site' && (
           user ? (
-            <SiteBuilderView 
-              user={user} 
-              userProfile={userProfile} 
-              collections={collectionsState || []} 
-              setActiveTab={setActiveTab} 
-              globalTheme={globalTheme}
-              onToggleGlobalTheme={toggleGlobalTheme}
-            />
+            hasAppAccess ? (
+              <SiteBuilderView 
+                user={user} 
+                userProfile={userProfile} 
+                collections={collectionsState || []} 
+                setActiveTab={setActiveTab} 
+                globalTheme={globalTheme}
+                onToggleGlobalTheme={toggleGlobalTheme}
+              />
+            ) : (
+              <AccessLockedView
+                userProfile={userProfile}
+                setActiveTab={setActiveTab}
+                onSyncFramePro={handleSyncFramePro}
+                isSyncingFramePro={isSyncingFramePro}
+                syncFeedback={frameProSyncFeedback}
+              />
+            )
           ) : (
             <AuthForm mode="login" onToggleMode={() => setActiveTab('cadastro')} onToggleRecovery={setAuthRecoveryMode} onAuthSuccess={handleAuthSuccess} />
           )
         )}
         {activeTab === 'link-bio' && (
           user ? (
-            <LinkBioBuilderView
-              user={user}
-              userProfile={userProfile}
-            />
+            hasAppAccess ? (
+              <LinkBioBuilderView
+                user={user}
+                userProfile={userProfile}
+              />
+            ) : (
+              <AccessLockedView
+                userProfile={userProfile}
+                setActiveTab={setActiveTab}
+                onSyncFramePro={handleSyncFramePro}
+                isSyncingFramePro={isSyncingFramePro}
+                syncFeedback={frameProSyncFeedback}
+              />
+            )
           ) : (
             <AuthForm mode="login" onToggleMode={() => setActiveTab('cadastro')} onToggleRecovery={setAuthRecoveryMode} onAuthSuccess={handleAuthSuccess} />
           )
