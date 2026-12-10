@@ -245,6 +245,91 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
 
 const primaryColor = '#D05634';
 
+const APP_TAB_TO_PATH: Record<string, string> = {
+  inicio: '/inicio',
+  planos: '/planos',
+  colecoes: '/galerias',
+  site: '/site',
+  'link-bio': '/link',
+  'ai-studio': '/estudio-ia',
+  admin: '/admin',
+  configuracoes: '/configuracoes',
+  login: '/login',
+  cadastro: '/cadastro',
+};
+
+const APP_PATH_TO_TAB: Record<string, string> = {
+  '': 'inicio',
+  inicio: 'inicio',
+  planos: 'planos',
+  galerias: 'colecoes',
+  colecoes: 'colecoes',
+  site: 'site',
+  link: 'link-bio',
+  'link-bio': 'link-bio',
+  'estudio-ia': 'ai-studio',
+  'ai-studio': 'ai-studio',
+  admin: 'admin',
+  configuracoes: 'configuracoes',
+  login: 'login',
+  cadastro: 'cadastro',
+  editor: 'editor',
+};
+
+const APP_RESERVED_PATHS = [
+  'admin',
+  'hub',
+  'dashboard',
+  'planos',
+  'colecoes',
+  'galerias',
+  'inicio',
+  'editor',
+  'login',
+  'cadastro',
+  'configuracoes',
+  'api',
+  'site',
+  'bio',
+  'link-bio',
+  'link',
+  'ai-studio',
+  'estudio-ia',
+];
+
+function parseAppRouteFromLocation(): { tab: string; collectionId: string | null } {
+  if (typeof window === 'undefined') return { tab: 'inicio', collectionId: null };
+  try {
+    const segments = window.location.pathname.replace(/^\/+/, '').split('/').filter(Boolean);
+    const seg0 = (segments[0] || '').toLowerCase();
+    const seg1 = segments[1] ? decodeURIComponent(segments[1]) : null;
+
+    if ((seg0 === 'galerias' || seg0 === 'colecoes' || seg0 === 'editor') && seg1) {
+      return { tab: 'editor', collectionId: seg1 };
+    }
+    if (seg0 && APP_PATH_TO_TAB[seg0]) {
+      return { tab: APP_PATH_TO_TAB[seg0], collectionId: null };
+    }
+
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    if (requested) {
+      const normalized = requested.toLowerCase();
+      return { tab: APP_PATH_TO_TAB[normalized] || requested, collectionId: null };
+    }
+  } catch {}
+  return { tab: 'inicio', collectionId: null };
+}
+
+function getAppPathForRoute(tab: string, collectionId?: any): string {
+  if (tab === 'editor') {
+    if (collectionId !== null && collectionId !== undefined && String(collectionId).trim() !== '') {
+      return `/galerias/${encodeURIComponent(String(collectionId))}`;
+    }
+    return '/galerias';
+  }
+  return APP_TAB_TO_PATH[tab] || '/inicio';
+}
+
 function Navbar({ 
   activeTab, 
   setActiveTab, 
@@ -340,9 +425,15 @@ function Navbar({
 
       <div className="flex space-x-1 sm:space-x-2 overflow-x-auto no-scrollbar py-0.5 mx-2">
         {visibleTabs.map(tab => (
-          <button
+          <a
             key={tab.id}
-            onClick={() => setActiveTab(tab.id)}
+            href={getAppPathForRoute(tab.id)}
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                e.preventDefault();
+                setActiveTab(tab.id);
+              }
+            }}
             className={`px-3 sm:px-5 py-1.5 sm:py-2 rounded-full text-xs sm:text-sm font-medium transition-colors shrink-0 whitespace-nowrap ${
               activeTab === tab.id 
                 ? 'bg-[#FFF0EB] text-[#D05634] dark:bg-[#D05634]/20 dark:text-[#ff7854]' 
@@ -350,7 +441,7 @@ function Navbar({
             }`}
           >
             {tab.label}
-          </button>
+          </a>
         ))}
       </div>
 
@@ -1873,11 +1964,43 @@ function PricingView({ plans, isAdmin, onEditPlan, onAddPlan, onDeletePlan }: {
 
 const initialCollections: any[] = [];
 
+function normalizeGalleryLinkSegment(raw: string): string {
+  return (raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+}
+
+function splitGalleryLinkParts(col: any): { prefix: string; name: string } {
+  const directPrefix = normalizeGalleryLinkSegment(col?.linkPrefix || '');
+  const directName = normalizeGalleryLinkSegment(col?.linkName || '');
+  if (directPrefix || directName) {
+    return { prefix: directPrefix, name: directName };
+  }
+  const rawSlug = typeof col?.slug === 'string' ? col.slug.trim() : '';
+  if (rawSlug.includes('/')) {
+    const [p, ...rest] = rawSlug.split('/');
+    return {
+      prefix: normalizeGalleryLinkSegment(p),
+      name: normalizeGalleryLinkSegment(rest.join('-')),
+    };
+  }
+  return {
+    prefix: '',
+    name: normalizeGalleryLinkSegment(rawSlug || col?.title || ''),
+  };
+}
+
 function CollectionsView({ 
   setActiveTab, 
   collections, 
   setCollections, 
   setCurrentCollectionId,
+  onUpdateCollection,
   user,
   userProfile,
   storageInfo
@@ -1886,6 +2009,7 @@ function CollectionsView({
   collections: any[],
   setCollections: any,
   setCurrentCollectionId: any,
+  onUpdateCollection?: (id: any, updates: any) => void,
   user: User | null,
   userProfile?: any,
   storageInfo?: StorageInfo
@@ -1898,8 +2022,29 @@ function CollectionsView({
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
   }, []);
+
+  const getSavedGalleryPrefix = useCallback(() => {
+    try {
+      const uidKey = user?.uid ? `frame_gallery_prefix_${user.uid}` : 'frame_gallery_prefix_guest';
+      const saved = localStorage.getItem(uidKey);
+      if (saved && saved.trim()) return normalizeGalleryLinkSegment(saved);
+    } catch {}
+    const fromCollections = (collections || []).find((c: any) => c?.linkPrefix)?.linkPrefix;
+    if (fromCollections) return normalizeGalleryLinkSegment(fromCollections);
+    if (userProfile?.defaultGalleryPrefix) return normalizeGalleryLinkSegment(userProfile.defaultGalleryPrefix);
+    return '';
+  }, [user?.uid, collections, userProfile?.defaultGalleryPrefix]);
+
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [newGalleryName, setNewGalleryName] = useState('');
+  const [newGalleryPrefix, setNewGalleryPrefix] = useState('');
+  const [newGalleryLinkName, setNewGalleryLinkName] = useState('');
+  const [linkNameManuallyEdited, setLinkNameManuallyEdited] = useState(false);
+  const [linkCheckState, setLinkCheckState] = useState<{
+    status: 'idle' | 'checking' | 'available' | 'taken' | 'invalid';
+    normalizedLink: string;
+    reason: string | null;
+  }>({ status: 'idle', normalizedLink: '', reason: null });
   const [newGalleryDesc, setNewGalleryDesc] = useState('');
   const [newGalleryDate, setNewGalleryDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [newGallerySource, setNewGallerySource] = useState<'frame' | 'google_drive'>('google_drive');
@@ -1914,9 +2059,99 @@ function CollectionsView({
     account: DriveAccountInfo | null;
   }>({ connected: false, account: null });
 
+  // Inline card title edit state (Image 2)
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [editingCardTitle, setEditingCardTitle] = useState('');
+
+  const commitCardTitleEdit = (item: any) => {
+    const trimmed = editingCardTitle.trim();
+    setEditingCardId(null);
+    if (!trimmed || trimmed === item.title) return;
+    if (onUpdateCollection) {
+      onUpdateCollection(item.id, { title: trimmed });
+    } else {
+      setCollections((prev: any[]) =>
+        (prev || []).map((c) => (String(c.id) === String(item.id) ? { ...c, title: trimmed } : c))
+      );
+      if (user) {
+        fetch('/api/collections', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...item, id: String(item.id), title: trimmed }),
+        }).catch(() => {});
+      }
+    }
+  };
+
   useEffect(() => {
     return subscribeDriveAuth(setDriveAuthState);
   }, []);
+
+  // Auto-sync link name from gallery name unless user manually edited it
+  useEffect(() => {
+    if (!linkNameManuallyEdited) {
+      const sourceText = newGalleryName.trim() || selectedDriveFolder?.name || '';
+      setNewGalleryLinkName(sourceText ? normalizeGalleryLinkSegment(sourceText) : '');
+    }
+  }, [newGalleryName, selectedDriveFolder?.name, linkNameManuallyEdited]);
+
+  // Live availability check against global server link bank
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const normPrefix = normalizeGalleryLinkSegment(newGalleryPrefix);
+    const normName = normalizeGalleryLinkSegment(newGalleryLinkName);
+    if (!normPrefix || !normName) {
+      setLinkCheckState({
+        status: 'idle',
+        normalizedLink: normPrefix && normName ? `${normPrefix}/${normName}` : '',
+        reason: null,
+      });
+      return;
+    }
+
+    let cancelled = false;
+    setLinkCheckState({
+      status: 'checking',
+      normalizedLink: `${normPrefix}/${normName}`,
+      reason: null,
+    });
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/gallery-links/check?prefix=${encodeURIComponent(normPrefix)}&name=${encodeURIComponent(normName)}`
+        );
+        const data = await res.json();
+        if (cancelled) return;
+        if (data?.available) {
+          setLinkCheckState({
+            status: 'available',
+            normalizedLink: data.normalizedLink || `${normPrefix}/${normName}`,
+            reason: null,
+          });
+        } else {
+          setLinkCheckState({
+            status: 'taken',
+            normalizedLink: data?.normalizedLink || `${normPrefix}/${normName}`,
+            reason: data?.reason || 'Este link já está em uso por outra galeria.',
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setLinkCheckState({
+            status: 'invalid',
+            normalizedLink: `${normPrefix}/${normName}`,
+            reason: 'Não foi possível verificar o link agora. Tente novamente.',
+          });
+        }
+      }
+    }, 280);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isModalOpen, newGalleryPrefix, newGalleryLinkName]);
 
   const [isFolderModalOpen, setIsFolderModalOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'loose' | 'dense'>('loose');
@@ -2019,6 +2254,9 @@ function CollectionsView({
   const resetNewGalleryModal = () => {
     setIsModalOpen(false);
     setNewGalleryName('');
+    setNewGalleryLinkName('');
+    setLinkNameManuallyEdited(false);
+    setLinkCheckState({ status: 'idle', normalizedLink: '', reason: null });
     setNewGalleryDesc('');
     setNewGallerySource('google_drive');
     setDriveFolderMode('auto');
@@ -2031,7 +2269,14 @@ function CollectionsView({
   const finalizeCreateCollection = async (extraFields: Record<string, any> = {}) => {
     const finalTitle = newGalleryName.trim() || selectedDriveFolder?.name || '';
     if (!finalTitle) return;
-    const slug = finalTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const normPrefix = normalizeGalleryLinkSegment(newGalleryPrefix);
+    const normLinkName = normalizeGalleryLinkSegment(newGalleryLinkName || finalTitle);
+    if (!normPrefix || !normLinkName) {
+      setDriveModalError('Informe o prefixo e o nome do link da galeria (ex: felipefotos / nicole-e-rafael).');
+      setIsImportingDrive(false);
+      return;
+    }
+    const fullLinkSlug = `${normPrefix}/${normLinkName}`;
     const nowIso = new Date().toISOString();
     const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
     const newCollection = {
@@ -2042,7 +2287,9 @@ function CollectionsView({
       image: null,
       media: [],
       type: 'collection',
-      slug,
+      slug: fullLinkSlug,
+      linkPrefix: normPrefix,
+      linkName: normLinkName,
       parentId: currentFolderId,
       ownerId: user?.uid,
       ...(ownerEmail ? { ownerEmail } : {}),
@@ -2067,20 +2314,33 @@ function CollectionsView({
           const savedDoc = await response.json();
           try {
             localStorage.removeItem(`frame_collections_user_cleared_${user.uid}`);
+            localStorage.setItem(`frame_gallery_prefix_${user.uid}`, normPrefix);
           } catch {}
           setCollections((prev: any) => [savedDoc, ...(Array.isArray(prev) ? prev : [])]);
           setCurrentCollectionId(savedDoc.id);
           setActiveTab('editor');
           resetNewGalleryModal();
         } else {
-          throw new Error("HTTP error creating collection");
+          const errPayload = await response.json().catch(() => ({}));
+          if (response.status === 409 || response.status === 400) {
+            const msg = errPayload?.error || 'Este link já está em uso por outra galeria. Escolha outro prefixo ou nome.';
+            setDriveModalError(msg);
+            setLinkCheckState({ status: 'taken', normalizedLink: fullLinkSlug, reason: msg });
+            setIsImportingDrive(false);
+            return;
+          }
+          throw new Error(errPayload?.error || "HTTP error creating collection");
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error("Error creating collection:", err);
-        setDriveModalError("Erro ao salvar nova coleção no servidor. Tente novamente.");
+        setDriveModalError(err?.message || "Erro ao salvar nova coleção no servidor. Tente novamente.");
+        setIsImportingDrive(false);
       }
     } else {
       const collWithId = { ...newCollection, id: `guest_${Date.now()}` };
+      try {
+        localStorage.setItem('frame_gallery_prefix_guest', normPrefix);
+      } catch {}
       setCollections((prev: any) => [collWithId, ...(Array.isArray(prev) ? prev : [])]);
       setCurrentCollectionId(collWithId.id);
       setActiveTab('editor');
@@ -2173,6 +2433,21 @@ function CollectionsView({
 
   const handleCreate = async () => {
     setDriveModalError(null);
+    const normPrefix = normalizeGalleryLinkSegment(newGalleryPrefix);
+    const normLinkName = normalizeGalleryLinkSegment(newGalleryLinkName);
+    if (!normPrefix || !normLinkName) {
+      setDriveModalError('Escolha um prefixo e um nome para o link da galeria (ex: felipefotos / nicole-e-rafael).');
+      return;
+    }
+    if (linkCheckState.status === 'checking') {
+      setDriveModalError('Aguarde a verificação de disponibilidade do link.');
+      return;
+    }
+    if (linkCheckState.status === 'taken' || linkCheckState.status === 'invalid') {
+      setDriveModalError(linkCheckState.reason || 'Este link já está em uso. Escolha outro prefixo ou nome.');
+      return;
+    }
+
     if (newGallerySource === 'google_drive') {
       if (!driveAuthState.connected) {
         setDriveModalError('Conecte sua conta do Google Drive antes de continuar.');
@@ -2202,6 +2477,7 @@ function CollectionsView({
             : `Uma galeria conectada ao seu Google Drive será criada. A pasta de destino receberá permissão de visualização por link para que as fotos enviadas pelo editor sejam exibidas na galeria.`,
         details: [
           folderLine,
+          `Link exclusivo: ${normPrefix}/${normLinkName}`,
           `Conta: ${driveAuthState.account?.email || 'Google Drive conectado'}`,
           ...(pickedCount > 0
             ? [`Mídias selecionadas: ${pickedCount} ${pickedCount === 1 ? 'arquivo' : 'arquivos'}`]
@@ -2548,6 +2824,9 @@ function CollectionsView({
           <button 
             onClick={() => {
               setNewGallerySource('google_drive');
+              setNewGalleryPrefix((prev) => prev || getSavedGalleryPrefix());
+              setLinkNameManuallyEdited(false);
+              setDriveModalError(null);
               setIsModalOpen(true);
             }}
             className="flex-1 sm:flex-none flex items-center justify-center gap-2 bg-[#D05634] text-white px-4 sm:px-5 py-2 rounded-full font-medium hover:bg-[#b84a2b] text-xs sm:text-sm shadow-sm"
@@ -2773,7 +3052,7 @@ function CollectionsView({
                     })()}
                     <div className={`absolute ${viewMode === 'dense' ? 'bottom-2 left-2 right-2' : 'bottom-4 left-4 right-4'} z-20 translate-y-4 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-300`}>
                       <a 
-                        href={`${window.location.origin}${window.location.pathname}?gallery=${item.slug || item.id || item.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
+                        href={`${window.location.origin}/?gallery=${item.slug || item.id || item.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className={`bg-white/90 backdrop-blur-md ${viewMode === 'dense' ? 'px-2 py-1' : 'px-4 py-2'} rounded-xl flex items-center justify-between shadow-lg hover:bg-white transition-colors cursor-pointer`}
@@ -2785,7 +3064,60 @@ function CollectionsView({
                     </div>
                   </div>
                   <div className="px-1">
-                    <h3 className={`font-bold text-gray-900 mb-1 leading-tight group-hover:text-[#D05634] transition-colors ${viewMode === 'dense' ? 'text-sm' : 'text-lg'}`}>{item.title}</h3>
+                    {editingCardId === String(item.id) ? (
+                      <div
+                        className="flex items-center gap-1 mb-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="text"
+                          autoFocus
+                          value={editingCardTitle}
+                          onChange={(e) => setEditingCardTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              commitCardTitleEdit(item);
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setEditingCardId(null);
+                            }
+                          }}
+                          onBlur={() => commitCardTitleEdit(item)}
+                          className={`w-full font-bold text-gray-900 bg-white border border-[#D05634] rounded-md px-2 py-0.5 focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 ${viewMode === 'dense' ? 'text-xs' : 'text-sm'}`}
+                        />
+                        <button
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            commitCardTitleEdit(item);
+                          }}
+                          className="p-1 text-emerald-600 hover:bg-emerald-50 rounded shrink-0"
+                          title="Salvar título"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1.5 mb-1 group/title">
+                        <h3 className={`font-bold text-gray-900 leading-tight group-hover:text-[#D05634] transition-colors truncate ${viewMode === 'dense' ? 'text-sm' : 'text-lg'}`}>
+                          {item.title}
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingCardId(String(item.id));
+                            setEditingCardTitle(item.title || '');
+                          }}
+                          className="p-1 text-gray-400 hover:text-[#D05634] hover:bg-gray-100 rounded opacity-60 sm:opacity-0 sm:group-hover:opacity-100 group-hover/title:opacity-100 transition-opacity shrink-0 cursor-pointer"
+                          title="Alterar título da galeria"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between">
                       <div className="flex flex-col">
                         <span className="text-gray-400 font-medium text-[10px]">Publicado:</span>
@@ -2930,9 +3262,83 @@ function CollectionsView({
                     type="text" 
                     value={newGalleryName}
                     onChange={(e) => setNewGalleryName(e.target.value)}
-                    placeholder={newGallerySource === 'google_drive' ? 'Ex: Nome da pasta ou do evento' : 'Ex: Casamento da Maria e João'} 
+                    placeholder={newGallerySource === 'google_drive' ? 'Ex: Nicole e Rafael' : 'Ex: Casamento da Maria e João'} 
                     className="w-full border border-gray-300 rounded-lg px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]" 
                   />
+                </div>
+
+                {/* Mandatory Exclusive Gallery Link (Prefix / Link Name) */}
+                <div className="p-3.5 rounded-xl border border-gray-200 bg-gray-50/70 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-sm font-semibold text-gray-800 flex items-center gap-1.5">
+                      <Link className="w-3.5 h-3.5 text-[#D05634]" />
+                      Link Exclusivo da Galeria <span className="text-red-500">*</span>
+                    </label>
+                    <span className="text-[11px] text-gray-400">Obrigatório e único</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1.2fr] items-center gap-2">
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-500 mb-1">Prefixo (seu estúdio)</span>
+                      <input
+                        type="text"
+                        value={newGalleryPrefix}
+                        onChange={(e) => {
+                          setNewGalleryPrefix(e.target.value);
+                          setDriveModalError(null);
+                        }}
+                        placeholder="ex: felipefotos"
+                        className="w-full bg-white border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]"
+                      />
+                    </div>
+                    <span className="hidden sm:block text-gray-400 font-bold text-base pt-5">/</span>
+                    <div>
+                      <span className="block text-[11px] font-medium text-gray-500 mb-1">Nome do link</span>
+                      <input
+                        type="text"
+                        value={newGalleryLinkName}
+                        onChange={(e) => {
+                          setLinkNameManuallyEdited(true);
+                          setNewGalleryLinkName(e.target.value);
+                          setDriveModalError(null);
+                        }}
+                        placeholder="ex: nicole-e-rafael"
+                        className="w-full bg-white border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]"
+                      />
+                    </div>
+                  </div>
+
+                  {(() => {
+                    const p = normalizeGalleryLinkSegment(newGalleryPrefix);
+                    const n = normalizeGalleryLinkSegment(newGalleryLinkName);
+                    const previewPath = p && n ? `${p}/${n}` : `${p || 'prefixo'}/${n || 'nome-da-galeria'}`;
+                    return (
+                      <div className="space-y-1.5 pt-0.5">
+                        <div className="text-[11px] font-mono text-gray-600 bg-white border border-gray-200 rounded-lg px-2.5 py-1.5 truncate">
+                          {typeof window !== 'undefined' ? window.location.host : 'site.framepro.click'}/?gallery=
+                          <span className={p && n ? 'text-[#D05634] font-semibold' : 'text-gray-400'}>{previewPath}</span>
+                        </div>
+                        {linkCheckState.status === 'checking' && (
+                          <div className="flex items-center gap-1.5 text-[11px] text-gray-500">
+                            <RefreshCw className="w-3 h-3 animate-spin" />
+                            <span>Verificando disponibilidade no banco de links...</span>
+                          </div>
+                        )}
+                        {linkCheckState.status === 'available' && (
+                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-600">
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Link disponível!</span>
+                          </div>
+                        )}
+                        {(linkCheckState.status === 'taken' || linkCheckState.status === 'invalid') && (
+                          <div className="flex items-center gap-1.5 text-[11px] font-medium text-red-600">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>{linkCheckState.reason || 'Este link já está em uso. Escolha outro.'}</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
                 
                 <div>
@@ -2978,6 +3384,9 @@ function CollectionsView({
                 onClick={handleCreate}
                 disabled={
                   isImportingDrive ||
+                  !normalizeGalleryLinkSegment(newGalleryPrefix) ||
+                  !normalizeGalleryLinkSegment(newGalleryLinkName) ||
+                  linkCheckState.status !== 'available' ||
                   (newGallerySource === 'google_drive'
                     ? !driveAuthState.connected ||
                       (driveFolderMode === 'existing' && !selectedDriveFolder) ||
@@ -3222,6 +3631,137 @@ function EditorView({
   const [isImportingMoreDrive, setIsImportingMoreDrive] = useState(false);
   const [editorDriveConfirm, setEditorDriveConfirm] = useState<DriveConfirmDialogState | null>(null);
 
+  // Inline gallery title editing state (Image 1)
+  const [isEditingHeaderTitle, setIsEditingHeaderTitle] = useState(false);
+  const [headerTitleDraft, setHeaderTitleDraft] = useState(collection?.title || '');
+
+  useEffect(() => {
+    setHeaderTitleDraft(collection?.title || '');
+    setIsEditingHeaderTitle(false);
+  }, [collection?.id, collection?.title]);
+
+  const commitHeaderTitleEdit = () => {
+    const trimmed = headerTitleDraft.trim();
+    setIsEditingHeaderTitle(false);
+    if (!trimmed || trimmed === collection?.title || !collection?.id) {
+      setHeaderTitleDraft(collection?.title || '');
+      return;
+    }
+    onUpdateCollection(collection.id, { title: trimmed });
+  };
+
+  // Editable gallery link state (Privacy tab -> frees old link when renamed)
+  const initialLinkParts = useMemo(() => splitGalleryLinkParts(collection), [collection?.id, collection?.slug, collection?.linkPrefix, collection?.linkName]);
+  const [editLinkPrefix, setEditLinkPrefix] = useState(initialLinkParts.prefix);
+  const [editLinkName, setEditLinkName] = useState(initialLinkParts.name);
+  const [editLinkCheck, setEditLinkCheck] = useState<{
+    status: 'idle' | 'checking' | 'available' | 'taken' | 'unchanged';
+    normalizedLink: string;
+    reason: string | null;
+  }>({ status: 'unchanged', normalizedLink: collection?.slug || '', reason: null });
+  const [isSavingLink, setIsSavingLink] = useState(false);
+  const [copiedGalleryLink, setCopiedGalleryLink] = useState(false);
+
+  useEffect(() => {
+    setEditLinkPrefix(initialLinkParts.prefix);
+    setEditLinkName(initialLinkParts.name);
+  }, [initialLinkParts.prefix, initialLinkParts.name]);
+
+  const [editorTab, setEditorTab] = useState<'midia' | 'design' | 'layout' | 'loja' | 'aparencia' | 'privacidade' | 'download' | 'album'>('midia');
+
+  useEffect(() => {
+    if (editorTab !== 'privacidade' || !collection?.id) return;
+    const p = normalizeGalleryLinkSegment(editLinkPrefix);
+    const n = normalizeGalleryLinkSegment(editLinkName);
+    const candidate = p && n ? `${p}/${n}` : '';
+    const currentSlug = (collection?.slug || '').toLowerCase();
+    if (!p || !n) {
+      setEditLinkCheck({
+        status: 'idle',
+        normalizedLink: candidate,
+        reason: 'Informe o prefixo e o nome do link.',
+      });
+      return;
+    }
+    if (candidate === currentSlug) {
+      setEditLinkCheck({ status: 'unchanged', normalizedLink: candidate, reason: null });
+      return;
+    }
+
+    let cancelled = false;
+    setEditLinkCheck({ status: 'checking', normalizedLink: candidate, reason: null });
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/gallery-links/check?prefix=${encodeURIComponent(p)}&name=${encodeURIComponent(n)}&excludeCollectionId=${encodeURIComponent(String(collection.id))}`
+        );
+        const data = await res.json();
+        if (cancelled) return;
+        if (data?.available) {
+          setEditLinkCheck({ status: 'available', normalizedLink: data.normalizedLink || candidate, reason: null });
+        } else {
+          setEditLinkCheck({
+            status: 'taken',
+            normalizedLink: data?.normalizedLink || candidate,
+            reason: data?.reason || 'Este link já está em uso por outra galeria.',
+          });
+        }
+      } catch {
+        if (!cancelled) {
+          setEditLinkCheck({ status: 'taken', normalizedLink: candidate, reason: 'Erro ao verificar disponibilidade.' });
+        }
+      }
+    }, 260);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [editorTab, editLinkPrefix, editLinkName, collection?.id, collection?.slug]);
+
+  const handleSaveGalleryLink = async () => {
+    if (!collection?.id) return;
+    const p = normalizeGalleryLinkSegment(editLinkPrefix);
+    const n = normalizeGalleryLinkSegment(editLinkName);
+    if (!p || !n) return;
+    const nextSlug = `${p}/${n}`;
+    setIsSavingLink(true);
+    try {
+      const res = await fetch('/api/collections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...collection,
+          id: String(collection.id),
+          slug: nextSlug,
+          linkPrefix: p,
+          linkName: n,
+        }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setEditLinkCheck({
+          status: 'taken',
+          normalizedLink: nextSlug,
+          reason: payload?.error || 'Este link já está em uso por outra galeria.',
+        });
+        return;
+      }
+      onUpdateCollection(collection.id, { slug: nextSlug, linkPrefix: p, linkName: n });
+      setEditLinkCheck({ status: 'unchanged', normalizedLink: nextSlug, reason: null });
+      setToastMessage('Link da galeria atualizado! O link anterior foi liberado.');
+      setShowToast(true);
+      setTimeout(() => setShowToast(false), 3000);
+    } catch {
+      setEditLinkCheck({
+        status: 'taken',
+        normalizedLink: nextSlug,
+        reason: 'Não foi possível atualizar o link. Tente novamente.',
+      });
+    } finally {
+      setIsSavingLink(false);
+    }
+  };
+
   useEffect(() => {
     return subscribeDriveAuth(setDriveAuthState);
   }, []);
@@ -3283,7 +3823,6 @@ function EditorView({
   }, [collection?.media, isUploading]);
 
   const [selectedMediaIndices, setSelectedMediaIndices] = useState<number[]>([]);
-  const [editorTab, setEditorTab] = useState<'midia' | 'design' | 'layout' | 'loja' | 'aparencia' | 'privacidade' | 'download' | 'album'>('midia');
   const [editorZoom, setEditorZoom] = useState(100);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [editorLightboxIndex, setEditorLightboxIndex] = useState<number | null>(null);
@@ -3859,13 +4398,58 @@ function EditorView({
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <span className="font-semibold text-gray-800">{collection?.title || 'Galeria'}</span>
-          <div className={`flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium border ${collection?.status === 'Público' || collection?.status === 'Publicado' ? 'text-green-600 bg-green-50 border-green-100' : 'text-gray-500 bg-gray-50 border-gray-200'}`}>
-            <Check className="w-3 h-3" />
-            {collection?.status || 'Salvo'}
+          {isEditingHeaderTitle ? (
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                autoFocus
+                value={headerTitleDraft}
+                onChange={(e) => setHeaderTitleDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitHeaderTitleEdit();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setHeaderTitleDraft(collection?.title || '');
+                    setIsEditingHeaderTitle(false);
+                  }
+                }}
+                onBlur={commitHeaderTitleEdit}
+                className="font-semibold text-gray-800 bg-white border border-[#D05634] rounded-md px-2.5 py-0.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 min-w-[160px]"
+              />
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  commitHeaderTitleEdit();
+                }}
+                className="p-1 text-emerald-600 hover:bg-gray-100 rounded cursor-pointer"
+                title="Salvar título"
+              >
+                <Check className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setHeaderTitleDraft(collection?.title || '');
+                setIsEditingHeaderTitle(true);
+              }}
+              className="group inline-flex items-center gap-1.5 font-semibold text-gray-800 hover:text-[#D05634] transition-colors cursor-pointer"
+              title="Clique para alterar o título da galeria"
+            >
+              <span>{collection?.title || 'Galeria'}</span>
+              <Pencil className="w-3.5 h-3.5 text-gray-400 group-hover:text-[#D05634] transition-colors" />
+            </button>
+          )}
+          <div className={`flex items-center gap-1 text-xs font-medium ${collection?.status === 'Público' || collection?.status === 'Publicado' ? 'text-emerald-600' : 'text-gray-500'}`}>
+            <Check className="w-3.5 h-3.5" />
+            <span>{collection?.status || 'Salvo'}</span>
           </div>
           {isDriveGallery && (
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-gray-600">
               <GoogleDriveLogo className="w-3.5 h-3.5 shrink-0" />
               <span>Google Drive</span>
             </div>
@@ -3880,7 +4464,7 @@ function EditorView({
             {isDriveGallery ? 'Enviar para o Drive' : 'Adicionar Mídia'}
           </button>
           <a 
-            href={`${window.location.origin}${window.location.pathname}?gallery=${collection?.slug || collection?.id || (collection?.title || 'galeria').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')}`}
+            href={`${window.location.origin}/?gallery=${collection?.slug || collection?.id || (collection?.title || 'galeria').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')}`}
             target="_blank"
             rel="noopener noreferrer"
             onClick={() => {
@@ -4455,31 +5039,63 @@ function EditorView({
                   Exibição na Capa
                 </h4>
                 
-                <div className="space-y-6">
-                  <div className="flex items-center justify-between">
-                    <div className="pr-4">
-                      <div className="text-sm font-medium text-gray-900">Mostrar Título na Capa</div>
-                      <div className="text-xs text-gray-500 mt-0.5">Exibe o título da galeria sobre a imagem de capa</div>
+                <div className="space-y-5">
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <div className="pr-4">
+                        <div className="text-sm font-medium text-gray-900">Mostrar Título na Capa</div>
+                        <div className="text-xs text-gray-500 mt-0.5">Exibe o texto principal sobre a imagem de capa</div>
+                      </div>
+                      <div 
+                        onClick={() => onUpdateCollection(collection.id, { showTitleOnCover: !(collection?.showTitleOnCover ?? true) })}
+                        className={`w-10 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection?.showTitleOnCover !== false ? 'bg-[#D05634]' : 'bg-gray-200'}`}
+                      >
+                        <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection?.showTitleOnCover !== false ? 'translate-x-4' : 'translate-x-0'}`}></div>
+                      </div>
                     </div>
-                    <div 
-                      onClick={() => onUpdateCollection(collection.id, { showTitleOnCover: !(collection?.showTitleOnCover ?? true) })}
-                      className={`w-10 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection?.showTitleOnCover !== false ? 'bg-[#D05634]' : 'bg-gray-200'}`}
-                    >
-                      <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection?.showTitleOnCover !== false ? 'translate-x-4' : 'translate-x-0'}`}></div>
-                    </div>
+                    {collection?.showTitleOnCover !== false && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-gray-500 mb-1">
+                          Texto do título na capa (não altera o nome da galeria)
+                        </label>
+                        <input
+                          type="text"
+                          value={collection?.coverTitle ?? ''}
+                          onChange={(e) => onUpdateCollection(collection.id, { coverTitle: e.target.value })}
+                          placeholder={collection?.title || 'Título exibido na capa'}
+                          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]"
+                        />
+                      </div>
+                    )}
                   </div>
                   
-                  <div className="flex items-center justify-between">
-                    <div className="pr-4">
-                      <div className="text-sm font-medium text-gray-900">Mostrar Data do Evento na Capa</div>
-                      <div className="text-xs text-gray-500 mt-0.5">Exibe a data do evento sobre a imagem de capa</div>
+                  <div className="space-y-2.5 pt-1 border-t border-gray-100">
+                    <div className="flex items-center justify-between pt-2">
+                      <div className="pr-4">
+                        <div className="text-sm font-medium text-gray-900">Mostrar Data / Subtítulo na Capa</div>
+                        <div className="text-xs text-gray-500 mt-0.5">Exibe a data ou texto secundário sobre a capa</div>
+                      </div>
+                      <div 
+                        onClick={() => onUpdateCollection(collection.id, { showDateOnCover: !(collection?.showDateOnCover ?? true) })}
+                        className={`w-10 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection?.showDateOnCover !== false ? 'bg-[#D05634]' : 'bg-gray-200'}`}
+                      >
+                        <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection?.showDateOnCover !== false ? 'translate-x-4' : 'translate-x-0'}`}></div>
+                      </div>
                     </div>
-                    <div 
-                      onClick={() => onUpdateCollection(collection.id, { showDateOnCover: !(collection?.showDateOnCover ?? true) })}
-                      className={`w-10 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection?.showDateOnCover !== false ? 'bg-[#D05634]' : 'bg-gray-200'}`}
-                    >
-                      <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection?.showDateOnCover !== false ? 'translate-x-4' : 'translate-x-0'}`}></div>
-                    </div>
+                    {collection?.showDateOnCover !== false && (
+                      <div>
+                        <label className="block text-[11px] font-medium text-gray-500 mb-1">
+                          Texto abaixo do título (data, local ou frase)
+                        </label>
+                        <input
+                          type="text"
+                          value={collection?.coverDateText ?? ''}
+                          onChange={(e) => onUpdateCollection(collection.id, { coverDateText: e.target.value })}
+                          placeholder={collection?.date || 'Ex: 09/12/2026 ou Florianópolis, SC'}
+                          className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]"
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -4915,6 +5531,89 @@ function EditorView({
                 <p className="text-sm text-gray-500">Controle quem pode ver e acessar sua galeria.</p>
               </div>
 
+              {/* Exclusive Gallery Link Editor */}
+              <div className="border border-gray-200 rounded-xl p-4 shadow-sm bg-white space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-gray-900">
+                    <Link className="w-4 h-4 text-[#D05634]" />
+                    <span>Link Exclusivo da Galeria</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const currentSlug = collection?.slug || collection?.id || '';
+                      const fullUrl = `${window.location.origin}/?gallery=${currentSlug}`;
+                      navigator.clipboard?.writeText(fullUrl).catch(() => {});
+                      setCopiedGalleryLink(true);
+                      setTimeout(() => setCopiedGalleryLink(false), 2000);
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#D05634] hover:underline cursor-pointer"
+                  >
+                    {copiedGalleryLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedGalleryLink ? 'Copiado!' : 'Copiar link'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-medium text-gray-500 mb-1">Prefixo</label>
+                    <input
+                      type="text"
+                      value={editLinkPrefix}
+                      onChange={(e) => setEditLinkPrefix(e.target.value)}
+                      placeholder="felipefotos"
+                      className="w-full border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-gray-500 mb-1">Nome do link</label>
+                    <input
+                      type="text"
+                      value={editLinkName}
+                      onChange={(e) => setEditLinkName(e.target.value)}
+                      placeholder="nicole-e-rafael"
+                      className="w-full border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]"
+                    />
+                  </div>
+                </div>
+
+                <div className="text-[11px] font-mono text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 truncate">
+                  {typeof window !== 'undefined' ? window.location.host : 'site.framepro.click'}/?gallery=
+                  <span className="text-[#D05634] font-semibold">
+                    {normalizeGalleryLinkSegment(editLinkPrefix) && normalizeGalleryLinkSegment(editLinkName)
+                      ? `${normalizeGalleryLinkSegment(editLinkPrefix)}/${normalizeGalleryLinkSegment(editLinkName)}`
+                      : collection?.slug || ''}
+                  </span>
+                </div>
+
+                {editLinkCheck.status === 'checking' && (
+                  <p className="text-[11px] text-gray-500 flex items-center gap-1.5">
+                    <RefreshCw className="w-3 h-3 animate-spin" /> Verificando disponibilidade...
+                  </p>
+                )}
+                {editLinkCheck.status === 'available' && (
+                  <p className="text-[11px] font-medium text-emerald-600 flex items-center gap-1.5">
+                    <Check className="w-3.5 h-3.5" /> Novo link disponível! Ao salvar, o link anterior será liberado.
+                  </p>
+                )}
+                {editLinkCheck.status === 'taken' && (
+                  <p className="text-[11px] font-medium text-red-600 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> {editLinkCheck.reason}
+                  </p>
+                )}
+
+                {editLinkCheck.status === 'available' && (
+                  <button
+                    type="button"
+                    disabled={isSavingLink}
+                    onClick={handleSaveGalleryLink}
+                    className="w-full py-2 bg-[#D05634] text-white rounded-lg text-xs font-semibold hover:bg-[#b84a2b] transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    {isSavingLink ? 'Salvando link...' : 'Salvar Novo Link'}
+                  </button>
+                )}
+              </div>
+
               <div className="border border-gray-200 rounded-xl p-4 shadow-sm bg-white">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-4">
@@ -5260,18 +5959,18 @@ function EditorView({
                             collection.coverLayout === 'contorno' ? 'text-4xl md:text-7xl text-transparent [-webkit-text-stroke:1px_white] text-center' :
                             'text-3xl md:text-5xl text-center max-w-xl'
                           }`}>
-                            {collection.title}
+                            {(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
                           </h1>
                         )}
                         
-                        {collection.showDateOnCover !== false && collection.date && (
+                        {collection.showDateOnCover !== false && ((collection.coverDateText && collection.coverDateText.trim()) || collection.date) && (
                           <p className={`text-white/90 font-medium ${
                             collection.coverLayout === 'novela' ? 'text-lg tracking-[0.15em] uppercase mt-3' :
                             collection.coverLayout === 'vintage' ? 'mt-3 border-t border-b border-white/30 py-1 px-4 italic text-sm' :
                             collection.coverLayout === 'diario' ? 'text-xs mt-1 opacity-60 font-mono' :
                             'text-sm mt-3'
                           }`}>
-                            {collection.date}
+                            {(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
                           </p>
                         )}
 
@@ -8896,18 +9595,18 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
                   collection.coverLayout === 'contorno' ? 'text-5xl md:text-8xl text-transparent [-webkit-text-stroke:1px_white] text-center' :
                   'text-4xl md:text-6xl text-center max-w-4xl'
                 }`}>
-                  {collection.title}
+                  {(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
                 </h1>
               )}
               
-              {collection.showDateOnCover !== false && collection.date && (
+              {collection.showDateOnCover !== false && ((collection.coverDateText && collection.coverDateText.trim()) || collection.date) && (
                 <p className={`text-white/90 font-medium ${
                   collection.coverLayout === 'novela' ? 'text-xl tracking-[0.2em] uppercase mt-4' :
                   collection.coverLayout === 'vintage' ? 'mt-4 border-t border-b border-white/30 py-2 px-6 italic' :
                   collection.coverLayout === 'diario' ? 'text-sm mt-2 opacity-60 font-mono' :
                   'text-lg mt-4'
                 }`}>
-                  {collection.date}
+                  {(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
                 </p>
               )}
 
@@ -11389,13 +12088,8 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState(() => {
-    try {
-      const requested = new URLSearchParams(window.location.search).get('tab');
-      if (requested) return requested;
-    } catch {}
-    return 'inicio';
-  });
+  const initialRoute = useMemo(() => parseAppRouteFromLocation(), []);
+  const [activeTab, setActiveTab] = useState<string>(initialRoute.tab);
   const [collectionsState, setCollectionsState] = useState<any[] | null>(null);
   const [collectionsReloadTick, setCollectionsReloadTick] = useState(0);
   const [isInitialized, setIsInitialized] = useState(false);
@@ -11474,7 +12168,9 @@ export default function App() {
   const [isPlanModalOpen, setIsPlanModalOpen] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState<Partial<Plan> | null>(null);
   const [authRecoveryMode, setAuthRecoveryMode] = useState(false);
-  const [currentCollectionId, setCurrentCollectionId] = useState<any>(null);
+  const [currentCollectionId, setCurrentCollectionId] = useState<any>(initialRoute.collectionId);
+  const isPopStateNavRef = useRef(false);
+  const hasSyncedInitialRouteRef = useRef(false);
 
   const [quotaExceeded, setQuotaExceeded] = useState(() => {
     try {
@@ -11512,7 +12208,17 @@ export default function App() {
     setIsAuthInited(true);
     setCollectionsReloadTick((t) => t + 1);
     const requestedTab = queryParams.get('tab');
-    setActiveTab(requestedTab || 'colecoes');
+    if (requestedTab) {
+      const normalized = requestedTab.toLowerCase();
+      setActiveTab(APP_PATH_TO_TAB[normalized] || requestedTab);
+    } else {
+      setActiveTab((prev) => {
+        if (prev && !['inicio', 'login', 'cadastro'].includes(prev)) {
+          return prev;
+        }
+        return 'colecoes';
+      });
+    }
   };
 
   const handleLogout = async () => {
@@ -11661,7 +12367,7 @@ export default function App() {
   const queryBioSlug = urlParams.get('bio') || '';
   const pathBioSlug = (!forceMainApp && pathSegment.toLowerCase() === 'bio' && pathSegments[1]) ? pathSegments[1] : '';
   const bioSlug = forceMainApp ? '' : (queryBioSlug || pathBioSlug);
-  const reservedPaths = ['admin', 'hub', 'dashboard', 'planos', 'colecoes', 'inicio', 'editor', 'login', 'cadastro', 'configuracoes', 'api', 'site', 'bio', 'link-bio'];
+  const reservedPaths = APP_RESERVED_PATHS;
   const pathSiteSlug = (!forceMainApp && !reservedPaths.includes(pathSegment.toLowerCase()) && pathSegment && !pathSegment.includes('.')) ? pathSegment : '';
   const currentHost = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
   const customPlatformHost = ((import.meta as any).env?.VITE_PLATFORM_HOST || '').toLowerCase();
@@ -11705,6 +12411,63 @@ export default function App() {
     currentHost.endsWith('.pages.dev');
   const isCustomDomainHost = !isPlatformHost && !gallerySlug && !bioSlug && (!pathSegment || !reservedPaths.includes(pathSegment.toLowerCase()));
   const isPublicView = !forceMainApp && (!!gallerySlug || !!bioSlug || !!siteSlug || isCustomDomainHost);
+
+  // Sync internal app tabs & gallery editor with clean URL paths (/inicio, /planos, /galerias, /galerias/:id, /site, /link)
+  useEffect(() => {
+    if (isPublicView) return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      // Do not touch URL while SSO ticket params are still being consumed by initUnifiedAuth
+      if (params.has('sso_ticket') || params.has('sso_origin')) return;
+      params.delete('tab');
+      const remainingQuery = params.toString();
+      const targetPath = getAppPathForRoute(activeTab, currentCollectionId);
+      const nextUrl = `${targetPath}${remainingQuery ? `?${remainingQuery}` : ''}`;
+      const currentUrl = `${window.location.pathname}${window.location.search}`;
+
+      if (isPopStateNavRef.current) {
+        isPopStateNavRef.current = false;
+        hasSyncedInitialRouteRef.current = true;
+        return;
+      }
+
+      if (!hasSyncedInitialRouteRef.current) {
+        hasSyncedInitialRouteRef.current = true;
+        if (currentUrl !== nextUrl) {
+          window.history.replaceState({ activeTab, currentCollectionId }, '', nextUrl);
+        }
+        return;
+      }
+
+      if (currentUrl !== nextUrl) {
+        window.history.pushState({ activeTab, currentCollectionId }, '', nextUrl);
+      }
+    } catch {}
+  }, [activeTab, currentCollectionId, isPublicView]);
+
+  // Support browser Back / Forward navigation across app routes
+  useEffect(() => {
+    if (isPublicView) return;
+    const handlePopState = () => {
+      const route = parseAppRouteFromLocation();
+      isPopStateNavRef.current = true;
+      setCurrentCollectionId(route.collectionId);
+      setActiveTab(route.tab);
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [isPublicView]);
+
+  // If user reloads /galerias/:id for a gallery that no longer exists, return cleanly to /galerias
+  useEffect(() => {
+    if (isPublicView || activeTab !== 'editor') return;
+    if (!user || !isAuthInited || !isInitialized || collectionsState === null) return;
+    const found = collectionsState.some((c: any) => String(c.id) === String(currentCollectionId));
+    if (!found) {
+      setCurrentCollectionId(null);
+      setActiveTab('colecoes');
+    }
+  }, [activeTab, currentCollectionId, collectionsState, isInitialized, isAuthInited, user, isPublicView]);
 
   // 0. Connection check (Non-blocking warning)
   useEffect(() => {
@@ -12896,6 +13659,7 @@ export default function App() {
               collections={collectionsState || []}
               setCollections={setCollectionsState}
               setCurrentCollectionId={setCurrentCollectionId}
+              onUpdateCollection={updateCollection}
               user={user}
               userProfile={userProfile}
               storageInfo={currentStorageInfo}
@@ -12909,7 +13673,7 @@ export default function App() {
             <EditorView 
               key={currentCollectionId}
               setActiveTab={setActiveTab}
-              collection={(collectionsState || []).find((c: any) => c.id === currentCollectionId)}
+              collection={(collectionsState || []).find((c: any) => String(c.id) === String(currentCollectionId))}
               onUpdateCollection={updateCollection}
               userProfile={userProfile}
               storageInfo={currentStorageInfo}

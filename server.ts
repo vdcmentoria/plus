@@ -59,6 +59,7 @@ async function startServer() {
   const usersFile = path.join(dataDir, 'users.json');
   const crmPipelinesFile = path.join(dataDir, 'crm_pipelines.json');
   const tombstonesFile = path.join(dataDir, 'tombstones.json');
+  const galleryLinksFile = path.join(dataDir, 'gallery_links.json');
 
   // Seeds (new accounts start with 0 galleries)
   const initialCollections: any[] = [];
@@ -136,6 +137,7 @@ async function startServer() {
     plans: {},
     styleProfiles: {}
   });
+  ensureInitFile(galleryLinksFile, {});
 
   // In-memory authoritative store caches + Cloudflare R2 DB mirror queue
   let collectionsCache: any[] | null = null;
@@ -150,6 +152,148 @@ async function startServer() {
   let usersCache: Record<string, any> | null = null;
   let bannedIpsCache: Record<string, any> | null = null;
   let tombstonesCache: Record<string, Record<string, string>> | null = null;
+  let galleryLinksCache: Record<string, { collectionId: string; ownerId?: string; prefix: string; name: string; fullLink: string; createdAt: string; updatedAt: string }> | null = null;
+
+  const RESERVED_GALLERY_PREFIXES = new Set([
+    'folder',
+    'api',
+    'admin',
+    'bio',
+    'inicio',
+    'planos',
+    'galerias',
+    'colecoes',
+    'site',
+    'link',
+    'link-bio',
+    'login',
+    'cadastro',
+    'configuracoes',
+    'editor',
+    'hub',
+    'dashboard',
+    'estudio-ia',
+    'ai-studio',
+  ]);
+
+  function normalizeGalleryLinkSegment(raw: unknown): string {
+    if (typeof raw !== 'string') return '';
+    return raw
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60);
+  }
+
+  function normalizeGalleryLinkParts(input: { prefix?: unknown; name?: unknown; slug?: unknown }): {
+    prefix: string;
+    name: string;
+    fullLink: string;
+  } {
+    const rawPrefix = normalizeGalleryLinkSegment(input.prefix);
+    const rawName = normalizeGalleryLinkSegment(input.name);
+    if (rawPrefix || rawName) {
+      const fullLink = rawPrefix && rawName ? `${rawPrefix}/${rawName}` : rawPrefix || rawName;
+      return { prefix: rawPrefix, name: rawName, fullLink };
+    }
+    if (typeof input.slug === 'string' && input.slug.trim()) {
+      const parts = input.slug
+        .trim()
+        .split('/')
+        .map((part) => normalizeGalleryLinkSegment(part))
+        .filter(Boolean);
+      if (parts.length >= 2) {
+        return { prefix: parts[0], name: parts.slice(1).join('-'), fullLink: `${parts[0]}/${parts.slice(1).join('-')}` };
+      }
+      if (parts.length === 1) {
+        return { prefix: '', name: parts[0], fullLink: parts[0] };
+      }
+    }
+    return { prefix: '', name: '', fullLink: '' };
+  }
+
+  function readGalleryLinks() {
+    if (!galleryLinksCache) {
+      const raw = safeReadJson<Record<string, any>>(galleryLinksFile, {});
+      galleryLinksCache = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    }
+    return galleryLinksCache;
+  }
+
+  function writeGalleryLinks(data: Record<string, any>) {
+    galleryLinksCache = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+    atomicWriteJson(galleryLinksFile, galleryLinksCache);
+    scheduleR2DbSync('gallery_links', () => galleryLinksCache);
+  }
+
+  function reconcileGalleryLinksWithCollections(collectionsList: any[]) {
+    const existingLinks = { ...readGalleryLinks() };
+    const validIds = new Set(
+      (Array.isArray(collectionsList) ? collectionsList : [])
+        .filter((c: any) => c && c.id && c.type !== 'folder')
+        .map((c: any) => String(c.id))
+    );
+    let changed = false;
+
+    // Remove orphaned entries for deleted collections
+    for (const [key, entry] of Object.entries(existingLinks)) {
+      if (!entry || !entry.collectionId || !validIds.has(String(entry.collectionId))) {
+        delete existingLinks[key];
+        changed = true;
+      }
+    }
+
+    // Backfill live collections' slugs into registry
+    const nowIso = new Date().toISOString();
+    for (const col of Array.isArray(collectionsList) ? collectionsList : []) {
+      if (!col || !col.id || col.type === 'folder') continue;
+      const parts = normalizeGalleryLinkParts({
+        prefix: col.linkPrefix,
+        name: col.linkName,
+        slug: col.slug,
+      });
+      if (!parts.fullLink) continue;
+      const colIdStr = String(col.id);
+      const currentOwner = existingLinks[parts.fullLink];
+      if (!currentOwner) {
+        existingLinks[parts.fullLink] = {
+          collectionId: colIdStr,
+          ownerId: col.ownerId ? String(col.ownerId) : '',
+          prefix: parts.prefix,
+          name: parts.name,
+          fullLink: parts.fullLink,
+          createdAt: col.createdAt || nowIso,
+          updatedAt: col.updatedAt || nowIso,
+        };
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      writeGalleryLinks(existingLinks);
+    }
+    return existingLinks;
+  }
+
+  function releaseGalleryLinksForCollectionIds(ids: string[]) {
+    if (!ids.length) return false;
+    const idSet = new Set(ids.map((id) => String(id)));
+    const links = { ...readGalleryLinks() };
+    let changed = false;
+    for (const [key, entry] of Object.entries(links)) {
+      if (entry && idSet.has(String(entry.collectionId))) {
+        delete links[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      writeGalleryLinks(links);
+    }
+    return changed;
+  }
 
   function checkR2CredsAvailable(): boolean {
     const accountId = (process.env.R2_ACCOUNT_ID || '').trim();
@@ -603,7 +747,8 @@ async function startServer() {
         rSettings,
         rStyleProfiles,
         rCrmPipelines,
-        rBannedIps
+        rBannedIps,
+        rGalleryLinks
       ] = await Promise.all([
         pullDbSnapshotFromR2<any[]>('collections'),
         pullDbSnapshotFromR2<Record<string, any>>('users'),
@@ -615,7 +760,8 @@ async function startServer() {
         pullDbSnapshotFromR2<any>('settings'),
         pullDbSnapshotFromR2<any[]>('style_profiles'),
         pullDbSnapshotFromR2<Record<string, any[]>>('crm_pipelines'),
-        pullDbSnapshotFromR2<Record<string, any>>('banned_ips')
+        pullDbSnapshotFromR2<Record<string, any>>('banned_ips'),
+        pullDbSnapshotFromR2<Record<string, any>>('gallery_links')
       ]);
 
       // Merge users
@@ -673,6 +819,14 @@ async function startServer() {
       } else if (localCollections.length > 0) {
         scheduleR2DbSync('collections', () => collectionsCache);
       }
+
+      // Hydrate & reconcile global gallery link registry with active collections
+      const localLinks = readGalleryLinks();
+      if (rGalleryLinks && typeof rGalleryLinks === 'object' && !Array.isArray(rGalleryLinks)) {
+        galleryLinksCache = { ...rGalleryLinks, ...localLinks };
+        atomicWriteJson(galleryLinksFile, galleryLinksCache);
+      }
+      reconcileGalleryLinksWithCollections(readCollections());
 
       // Merge sites
       const localSites = readSites();
@@ -1536,6 +1690,58 @@ async function startServer() {
     return false;
   }
 
+  // Global Gallery Link Registry Check API (no PII exposed)
+  app.get('/api/gallery-links/check', (req, res) => {
+    try {
+      const prefixParam = typeof req.query.prefix === 'string' ? req.query.prefix : '';
+      const nameParam = typeof req.query.name === 'string' ? req.query.name : '';
+      const linkParam = typeof req.query.link === 'string' ? req.query.link : '';
+      const excludeId = typeof req.query.excludeCollectionId === 'string' ? req.query.excludeCollectionId.trim() : '';
+
+      const parts = normalizeGalleryLinkParts({
+        prefix: prefixParam,
+        name: nameParam,
+        slug: linkParam,
+      });
+
+      if (!parts.prefix || !parts.name) {
+        return res.json({
+          available: false,
+          prefix: parts.prefix,
+          name: parts.name,
+          normalizedLink: parts.fullLink,
+          reason: 'Informe o prefixo e o nome do link (ex: felipefotos/nicole-e-rafael).',
+        });
+      }
+
+      if (RESERVED_GALLERY_PREFIXES.has(parts.prefix)) {
+        return res.json({
+          available: false,
+          prefix: parts.prefix,
+          name: parts.name,
+          normalizedLink: parts.fullLink,
+          reason: `O prefixo "${parts.prefix}" é reservado pelo sistema. Escolha outro prefixo.`,
+        });
+      }
+
+      const links = reconcileGalleryLinksWithCollections(readCollections());
+      const existing = links[parts.fullLink];
+      const takenByOther = Boolean(existing && (!excludeId || String(existing.collectionId) !== excludeId));
+
+      return res.json({
+        available: !takenByOther,
+        prefix: parts.prefix,
+        name: parts.name,
+        normalizedLink: parts.fullLink,
+        reason: takenByOther
+          ? 'Este link já está em uso por outra galeria. Escolha outro prefixo ou nome.'
+          : null,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message });
+    }
+  });
+
   // Collections JSON API
   app.get('/api/collections', (req, res) => {
     try {
@@ -1598,6 +1804,49 @@ async function startServer() {
 
       let collections = [...readCollections()];
       let prevUrls = new Set<string>();
+      const existingIndex = collectionData.id
+        ? collections.findIndex((c: any) => c.id.toString() === collectionData.id.toString())
+        : -1;
+      const existingBeforeSave = existingIndex !== -1 ? collections[existingIndex] : null;
+      const targetType = collectionData.type || existingBeforeSave?.type || 'collection';
+
+      // Global Gallery Link Bank validation (enforces unique prefix/name links across all users)
+      let validatedLinkParts: { prefix: string; name: string; fullLink: string } | null = null;
+      if (targetType !== 'folder' && !isFromRecovery) {
+        const hasLinkFields =
+          collectionData.linkPrefix !== undefined ||
+          collectionData.linkName !== undefined ||
+          collectionData.slug !== undefined;
+        if (hasLinkFields) {
+          const parsedLink = normalizeGalleryLinkParts({
+            prefix: collectionData.linkPrefix,
+            name: collectionData.linkName,
+            slug: collectionData.slug,
+          });
+          if (parsedLink.prefix && RESERVED_GALLERY_PREFIXES.has(parsedLink.prefix)) {
+            return res.status(400).json({
+              error: `O prefixo "${parsedLink.prefix}" é reservado pelo sistema. Escolha outro prefixo.`,
+              code: 'RESERVED_LINK_PREFIX',
+            });
+          }
+          if (parsedLink.fullLink) {
+            const linksRegistry = reconcileGalleryLinksWithCollections(collections);
+            const currentHolder = linksRegistry[parsedLink.fullLink];
+            const currentIdStr = collectionData.id ? String(collectionData.id) : '';
+            if (currentHolder && (!currentIdStr || String(currentHolder.collectionId) !== currentIdStr)) {
+              return res.status(409).json({
+                error: 'Este link já está em uso por outra galeria. Escolha outro prefixo ou nome.',
+                code: 'LINK_ALREADY_EXISTS',
+                normalizedLink: parsedLink.fullLink,
+              });
+            }
+            validatedLinkParts = parsedLink;
+            collectionData.slug = parsedLink.fullLink;
+            if (parsedLink.prefix) collectionData.linkPrefix = parsedLink.prefix;
+            if (parsedLink.name) collectionData.linkName = parsedLink.name;
+          }
+        }
+      }
 
       if (!collectionData.id) {
         // Create new collection
@@ -1609,7 +1858,7 @@ async function startServer() {
         collections.push(collectionData);
       } else {
         // Update existing collection
-        const index = collections.findIndex((c: any) => c.id.toString() === collectionData.id.toString());
+        const index = existingIndex;
         if (index !== -1) {
           const existingCol = collections[index];
           prevUrls = collectMediaUrlsDeep(existingCol);
@@ -1666,8 +1915,53 @@ async function startServer() {
         scheduleR2DbSync('tombstones', () => tombstonesCache);
       }
 
+      // Update global gallery link registry: release previous link if renamed and reserve current link
+      let linksRegistryUpdated = false;
+      if (targetType !== 'folder' && collectionData.id) {
+        const finalLinkParts =
+          validatedLinkParts ||
+          normalizeGalleryLinkParts({
+            prefix: collectionData.linkPrefix,
+            name: collectionData.linkName,
+            slug: collectionData.slug,
+          });
+        const colIdStr = String(collectionData.id);
+        const linksRegistry = { ...readGalleryLinks() };
+
+        // Release any previous link owned by this collection if it differs from finalLinkParts.fullLink
+        for (const [k, entry] of Object.entries(linksRegistry)) {
+          if (entry && String(entry.collectionId) === colIdStr && k !== finalLinkParts.fullLink) {
+            delete linksRegistry[k];
+            linksRegistryUpdated = true;
+          }
+        }
+
+        if (finalLinkParts.fullLink) {
+          const existingEntry = linksRegistry[finalLinkParts.fullLink];
+          if (!existingEntry || String(existingEntry.collectionId) === colIdStr) {
+            linksRegistry[finalLinkParts.fullLink] = {
+              collectionId: colIdStr,
+              ownerId: collectionData.ownerId ? String(collectionData.ownerId) : '',
+              prefix: finalLinkParts.prefix,
+              name: finalLinkParts.name,
+              fullLink: finalLinkParts.fullLink,
+              createdAt: existingEntry?.createdAt || collectionData.createdAt || new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            };
+            linksRegistryUpdated = true;
+          }
+        }
+
+        if (linksRegistryUpdated) {
+          writeGalleryLinks(linksRegistry);
+        }
+      }
+
       writeCollections(collections);
-      await flushDbSyncNow('collections', () => collectionsCache);
+      await Promise.all([
+        flushDbSyncNow('collections', () => collectionsCache),
+        ...(linksRegistryUpdated ? [flushDbSyncNow('gallery_links', () => galleryLinksCache)] : []),
+      ]);
 
       // Diff removed URLs (deleted media, cover, video thumbnails, association seals) and delete from R2
       if (prevUrls.size > 0) {
@@ -1757,11 +2051,13 @@ async function startServer() {
       // Remove items from collections file FIRST so reference checks reflect deletion
       const idsToDelete = itemsToDelete.map(item => item.id.toString());
       recordTombstones('collections', idsToDelete);
+      const releasedLinks = releaseGalleryLinksForCollectionIds(idsToDelete);
       const updatedCollections = collections.filter((c: any) => !idsToDelete.includes(c.id.toString()));
       writeCollections(updatedCollections);
       await Promise.all([
         flushDbSyncNow('collections', () => collectionsCache),
-        flushDbSyncNow('tombstones', () => tombstonesCache)
+        flushDbSyncNow('tombstones', () => tombstonesCache),
+        ...(releasedLinks ? [flushDbSyncNow('gallery_links', () => galleryLinksCache)] : []),
       ]);
 
       let deletedUrlsCount = 0;
