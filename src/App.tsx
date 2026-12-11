@@ -4619,7 +4619,11 @@ function EditorView({
     const parsed = normalized === '' ? 0 : Math.max(0, Number(normalized));
     const finalPrice = Number.isFinite(parsed) ? parsed : 20;
     setAlbumPriceDraft(String(finalPrice));
-    onUpdateCollection(collection.id, { albumPhotoPrice: finalPrice });
+    onUpdateCollection(collection.id, {
+      albumPhotoPrice: finalPrice,
+      priceUpdatedAt: new Date().toISOString(),
+      __explicitPriceUpdate: true,
+    });
     setAlbumPriceSaved(true);
     setToastMessage('Preço por foto no álbum salvo!');
     setShowToast(true);
@@ -7308,6 +7312,8 @@ function EditorView({
                       const updates: any = { albumEnabled: nextEnabled };
                       if (nextEnabled && (collection?.albumPhotoPrice === undefined || collection?.albumPhotoPrice === null)) {
                         updates.albumPhotoPrice = 20;
+                        updates.priceUpdatedAt = new Date().toISOString();
+                        updates.__explicitPriceUpdate = true;
                       }
                       onUpdateCollection(collection.id, updates);
                     }}
@@ -9128,19 +9134,23 @@ function StoreCartModal({
                     </div>
                   </div>
                 ) : pixStage === 'manual_review' ? (
-                  <div className="p-6 sm:p-8 bg-amber-50/60 border border-amber-200 rounded-[2rem] flex flex-col items-center text-center space-y-5">
-                    <div className="w-16 h-16 bg-amber-100 text-amber-600 rounded-2xl flex items-center justify-center">
-                      <Clock className="w-8 h-8" />
+                  <div className={`p-6 sm:p-8 rounded-[2rem] flex flex-col items-center text-center space-y-5 border ${validationResult?.fraudSuspected ? 'bg-red-50/60 border-red-200' : 'bg-amber-50/60 border-amber-200'}`}>
+                    <div className={`w-16 h-16 rounded-2xl flex items-center justify-center ${validationResult?.fraudSuspected ? 'bg-red-100 text-red-600' : 'bg-amber-100 text-amber-600'}`}>
+                      {validationResult?.fraudSuspected ? <AlertTriangle className="w-8 h-8" /> : <Clock className="w-8 h-8" />}
                     </div>
                     <div>
-                      <h3 className="text-xl font-black text-gray-900">Comprovante enviado para análise rápida!</h3>
+                      <h3 className="text-xl font-black text-gray-900">
+                        {validationResult?.fraudSuspected
+                          ? 'Comprovante retido pela verificação antifraude'
+                          : 'Comprovante enviado para análise rápida!'}
+                      </h3>
                       <p className="text-xs text-gray-600 mt-2 max-w-md mx-auto leading-relaxed">
                         {validationResult?.message ||
                           'Recebemos o seu comprovante! Como o layout do seu banco ocultou parte das informações automáticas, o fotógrafo recebeu seu comprovante para liberar em instantes.'}
                       </p>
                     </div>
 
-                    <div className="w-full bg-white border border-amber-200/80 rounded-2xl p-4 text-left text-xs space-y-1.5">
+                    <div className={`w-full bg-white rounded-2xl p-4 text-left text-xs space-y-1.5 border ${validationResult?.fraudSuspected ? 'border-red-200/80' : 'border-amber-200/80'}`}>
                       <div className="flex justify-between">
                         <span className="text-gray-500">Pedido:</span>
                         <span className="font-mono font-black text-gray-900">{pixOrder?.orderCode}</span>
@@ -9151,7 +9161,9 @@ function StoreCartModal({
                       </div>
                       <div className="flex justify-between">
                         <span className="text-gray-500">Status:</span>
-                        <span className="font-bold text-amber-700">Em Análise pelo Fotógrafo</span>
+                        <span className={`font-bold ${validationResult?.fraudSuspected ? 'text-red-700' : 'text-amber-700'}`}>
+                          {validationResult?.fraudSuspected ? 'Retido para Conferência Manual' : 'Em Análise pelo Fotógrafo'}
+                        </span>
                       </div>
                     </div>
 
@@ -11190,7 +11202,11 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
   const [isClientAuthenticated, setIsClientAuthenticated] = useState(false);
   const [clientEmail, setClientEmail] = useState('');
   const [clientPassword, setClientPassword] = useState('');
+  const [rememberStoreAccess, setRememberStoreAccess] = useState(true);
+  const [showStorePass, setShowStorePass] = useState(false);
   const [passwordInput, setPasswordInput] = useState('');
+  const [rememberGalleryAccess, setRememberGalleryAccess] = useState(true);
+  const [showGalleryPass, setShowGalleryPass] = useState(false);
   const [errorInput, setErrorInput] = useState(false);
   const [clientError, setClientError] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
@@ -11328,16 +11344,43 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
     return () => window.removeEventListener('firestore-quota-exceeded', handleQuota);
   }, []);
 
-  // Try to load cached identification on mount
+  // Try to load cached identification & remembered store/gallery access on mount
   useEffect(() => {
     try {
-      const cachedEmail = localStorage.getItem(`client_email_${collection.id}`);
-      if (cachedEmail) {
-        setClientEmail(cachedEmail);
-        setIsClientAuthenticated(true);
+      if (collection.storeEnabled) {
+        const savedStoreRaw = localStorage.getItem(`store_access_${collection.id}`);
+        if (savedStoreRaw) {
+          const parsed = JSON.parse(savedStoreRaw);
+          const expectedLogin = String(collection.storeLogin || '').trim();
+          const expectedPass = String(collection.storePassword || '');
+          if (
+            parsed &&
+            String(parsed.login || '').trim() === expectedLogin &&
+            String(parsed.pass || '') === expectedPass
+          ) {
+            setClientEmail(String(parsed.login || '').trim());
+            setIsClientAuthenticated(true);
+          }
+        }
+      } else {
+        const cachedEmail = localStorage.getItem(`client_email_${collection.id}`);
+        if (cachedEmail) {
+          setClientEmail(cachedEmail);
+          setIsClientAuthenticated(true);
+        }
+      }
+
+      if (collection.passwordEnabled) {
+        const savedGalleryRaw = localStorage.getItem(`gallery_pass_access_${collection.id}`);
+        if (savedGalleryRaw) {
+          const parsedPass = JSON.parse(savedGalleryRaw);
+          if (parsedPass && String(parsedPass.pass || '') === String(collection.password || '')) {
+            setIsAuthenticated(true);
+          }
+        }
       }
     } catch (_) {}
-  }, [collection.id]);
+  }, [collection.id, collection.storeEnabled, collection.storeLogin, collection.storePassword, collection.passwordEnabled, collection.password]);
 
   const hydratedSelectionKeyRef = useRef<string | null>(null);
   const skipNextSelectionSyncRef = useRef<boolean>(false);
@@ -11708,53 +11751,123 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
             <div className="w-20 h-20 rounded-3xl bg-[#FFF0EB] flex items-center justify-center mx-auto mb-6 text-[#D05634]">
               <Store className="w-10 h-10" />
             </div>
-            <h2 className="text-3xl font-bold mb-2 tracking-tight">Loja VIP</h2>
+            <h2 className="text-3xl font-bold mb-2 tracking-tight">Escolha de Fotos</h2>
             <p className="text-gray-500 mb-8 max-w-[280px] mx-auto text-sm leading-relaxed">
               Identifique-se para acessar a galeria e salvar suas escolhas de compra.
             </p>
             
-            <form onSubmit={(e) => {
-              e.preventDefault();
-              if (clientEmail.trim() === (collection.storeLogin || '') && clientPassword === (collection.storePassword || '')) {
-                setIsClientAuthenticated(true);
-                setClientError(false);
-              } else {
-                setClientError(true);
-              }
-            }} className="space-y-4">
-              <div className="text-left">
-                <label className="block text-[10px] font-black uppercase tracking-widest text-[#D05634] mb-1.5 ml-1">Login / Identificação</label>
-                <input 
-                  type="text"
-                  placeholder="Seu login de acesso"
-                  value={clientEmail}
-                  onChange={e => setClientEmail(e.target.value)}
-                  className={`w-full px-5 py-4 rounded-xl border focus:outline-none transition-all ${clientError ? 'border-red-500 bg-red-50' : 'border-gray-200 focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]'}`}
-                />
-              </div>
-              <div className="text-left">
-                <label className="block text-[10px] font-black uppercase tracking-widest text-[#D05634] mb-1.5 ml-1">Senha</label>
-                <div className="relative">
-                  <input 
-                    type="password"
-                    placeholder="Sua senha secreta"
-                    value={clientPassword}
-                    onChange={e => setClientPassword(e.target.value)}
-                    className={`w-full px-5 py-4 rounded-xl border focus:outline-none transition-all ${clientError ? 'border-red-500 bg-red-50' : 'border-gray-200 focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]'}`}
-                  />
+            {(() => {
+              const handleStoreLoginSubmit = () => {
+                const expectedLogin = String(collection.storeLogin || '').trim();
+                const expectedPass = String(collection.storePassword || '');
+                if (clientEmail.trim() === expectedLogin && clientPassword === expectedPass) {
+                  try {
+                    if (rememberStoreAccess) {
+                      localStorage.setItem(
+                        `store_access_${collection.id}`,
+                        JSON.stringify({ login: clientEmail.trim(), pass: clientPassword, ts: Date.now() })
+                      );
+                      localStorage.setItem(`client_email_${collection.id}`, clientEmail.trim());
+                    } else {
+                      localStorage.removeItem(`store_access_${collection.id}`);
+                    }
+                  } catch {}
+                  setIsClientAuthenticated(true);
+                  setClientError(false);
+                } else {
+                  setClientError(true);
+                }
+              };
+
+              return (
+                <div className="space-y-4">
+                  <div className="text-left">
+                    <label className="block text-[10px] font-black uppercase tracking-widest text-[#D05634] mb-1.5 ml-1">Login / Identificação</label>
+                    <input
+                      type="text"
+                      name="vip_gallery_client_id"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-form-type="other"
+                      placeholder="Seu login de acesso"
+                      value={clientEmail}
+                      onChange={e => setClientEmail(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleStoreLoginSubmit();
+                        }
+                      }}
+                      className={`w-full px-5 py-4 rounded-xl border focus:outline-none transition-all ${clientError ? 'border-red-500 bg-red-50' : 'border-gray-200 focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]'}`}
+                    />
+                  </div>
+                  <div className="text-left">
+                    <label className="block text-[10px] font-black uppercase tracking-widest text-[#D05634] mb-1.5 ml-1">Código / Senha de Acesso</label>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        name="vip_gallery_access_pin"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        data-bwignore="true"
+                        data-form-type="other"
+                        placeholder="Seu código secreto"
+                        value={clientPassword}
+                        onChange={e => setClientPassword(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleStoreLoginSubmit();
+                          }
+                        }}
+                        className={`w-full pl-5 pr-12 py-4 rounded-xl border focus:outline-none transition-all ${!showStorePass ? 'masked-access-input' : ''} ${clientError ? 'border-red-500 bg-red-50' : 'border-gray-200 focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]'}`}
+                      />
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onClick={() => setShowStorePass(v => !v)}
+                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1 cursor-pointer"
+                        title={showStorePass ? 'Ocultar' : 'Mostrar'}
+                      >
+                        {showStorePass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                    {clientError && <p className="text-red-500 text-[10px] font-bold mt-2 ml-1">Login ou senha inválidos. Verifique com o fotógrafo.</p>}
+                  </div>
+
+                  <label className="flex items-center gap-2.5 text-left cursor-pointer select-none py-1 px-1">
+                    <input
+                      type="checkbox"
+                      checked={rememberStoreAccess}
+                      onChange={e => setRememberStoreAccess(e.target.checked)}
+                      className="w-4 h-4 rounded border-gray-300 accent-[#D05634] cursor-pointer"
+                    />
+                    <span className="text-xs font-medium text-gray-600">
+                      Lembrar do meu acesso neste dispositivo
+                    </span>
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={handleStoreLoginSubmit}
+                    className="w-full py-4 rounded-xl font-bold text-white transition-all hover:scale-[1.02] active:scale-95 shadow-lg shadow-[#D05634]/20 cursor-pointer"
+                    style={{ backgroundColor: themeVars.primary }}
+                  >
+                    Entrar na Loja
+                  </button>
                 </div>
-                {clientError && <p className="text-red-500 text-[10px] font-bold mt-2 ml-1">Login ou senha inválidos. Verifique com o fotógrafo.</p>}
-              </div>
-              <button 
-                type="submit"
-                className="w-full py-4 rounded-xl font-bold text-white transition-all hover:scale-[1.02] active:scale-95 shadow-lg shadow-[#D05634]/20"
-                style={{ backgroundColor: themeVars.primary }}
-              >
-                Entrar na Loja
-              </button>
-            </form>
+              );
+            })()}
             
-            <p className="mt-8 text-[10px] text-gray-400 font-medium">Protegido por criptografia de ponta a ponta.</p>
+            <p className="mt-8 text-[10px] text-gray-400 font-medium">Acesso exclusivo para visualização e escolha das suas fotos.</p>
           </div>
         </div>
       </div>
@@ -11763,6 +11876,25 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
 
     // 2. Secondary Password Lock (Optional for Store)
     if (collection.passwordEnabled && !isAuthenticated) {
+      const handleGalleryPassSubmit = () => {
+        if (passwordInput === collection.password) {
+          try {
+            if (rememberGalleryAccess) {
+              localStorage.setItem(
+                `gallery_pass_access_${collection.id}`,
+                JSON.stringify({ pass: passwordInput, ts: Date.now() })
+              );
+            } else {
+              localStorage.removeItem(`gallery_pass_access_${collection.id}`);
+            }
+          } catch {}
+          setIsAuthenticated(true);
+          setErrorInput(false);
+        } else {
+          setErrorInput(true);
+        }
+      };
+
       return (
         <div className="min-h-screen flex items-center justify-center p-6" style={{ backgroundColor: themeVars.bg, color: themeVars.text }}>
           <div className="max-w-md w-full bg-white/50 backdrop-blur-md p-8 rounded-2xl shadow-xl border border-gray-200/50 text-center">
@@ -11772,32 +11904,59 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
             <h2 className="text-2xl font-bold mb-2">{collection.title}</h2>
             <p className="opacity-70 mb-8 max-w-[280px] mx-auto text-sm">Esta galeria é protegida por senha. Insira a senha para visualizar.</p>
             
-            <form onSubmit={(e) => {
-              e.preventDefault();
-              if (passwordInput === collection.password) {
-                setIsAuthenticated(true);
-                setErrorInput(false);
-              } else {
-                setErrorInput(true);
-              }
-            }}>
-              <input 
-                type="password"
-                placeholder="Senha de acesso"
-                value={passwordInput}
-                onChange={e => setPasswordInput(e.target.value)}
-                className={`w-full px-4 py-3 rounded-lg border focus:outline-none mb-4 ${errorInput ? 'border-red-500 bg-red-50' : 'border-gray-300'}`}
-                style={{ focus: { borderColor: themeVars.primary } }}
-              />
-              {errorInput && <p className="text-red-500 text-xs mb-4">Senha incorreta</p>}
+            <div>
+              <div className="relative mb-3">
+                <input 
+                  type="text"
+                  name="gallery_unlock_pin"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  data-bwignore="true"
+                  data-form-type="other"
+                  placeholder="Senha de acesso"
+                  value={passwordInput}
+                  onChange={e => setPasswordInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleGalleryPassSubmit();
+                    }
+                  }}
+                  className={`w-full pl-4 pr-11 py-3 rounded-lg border focus:outline-none ${!showGalleryPass ? 'masked-access-input' : ''} ${errorInput ? 'border-red-500 bg-red-50' : 'border-gray-300'}`}
+                />
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => setShowGalleryPass(v => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1 cursor-pointer"
+                  title={showGalleryPass ? 'Ocultar' : 'Mostrar'}
+                >
+                  {showGalleryPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              {errorInput && <p className="text-red-500 text-xs mb-3">Senha incorreta</p>}
+              <label className="flex items-center gap-2 text-left cursor-pointer select-none mb-4">
+                <input
+                  type="checkbox"
+                  checked={rememberGalleryAccess}
+                  onChange={e => setRememberGalleryAccess(e.target.checked)}
+                  className="w-4 h-4 rounded border-gray-300 accent-[#D05634] cursor-pointer"
+                />
+                <span className="text-xs opacity-80">Lembrar do meu acesso neste dispositivo</span>
+              </label>
               <button 
-                type="submit"
-                className="w-full py-3 rounded-lg font-bold text-white transition-opacity hover:opacity-90 shadow-md"
+                type="button"
+                onClick={handleGalleryPassSubmit}
+                className="w-full py-3 rounded-lg font-bold text-white transition-opacity hover:opacity-90 shadow-md cursor-pointer"
                 style={{ backgroundColor: themeVars.primary }}
               >
                 Acessar Galeria
               </button>
-            </form>
+            </div>
           </div>
         </div>
       );
@@ -16146,8 +16305,10 @@ export default function App() {
   const updateCollection = async (id: any, updates: any) => {
     const idStr = id.toString();
     const isMediaUpdate = 'media' in updates || Boolean(updates?.__mediaUpdate);
+    const isExplicitPriceUpdate = Boolean(updates?.__explicitPriceUpdate);
     const cleanUpdates = { ...(updates || {}) };
     delete cleanUpdates.__mediaUpdate;
+    delete cleanUpdates.__explicitPriceUpdate;
     const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
     let updatedFullObj: any = null;
     
@@ -16207,7 +16368,8 @@ export default function App() {
 
     const payloadToSave = {
       ...updatedFullObj,
-      ...(isMediaUpdate ? { __mediaUpdate: true } : {})
+      ...(isMediaUpdate ? { __mediaUpdate: true } : {}),
+      ...(isExplicitPriceUpdate ? { __explicitPriceUpdate: true } : {}),
     };
     pendingSavesRef.current[idStr] = payloadToSave;
 
@@ -16215,7 +16377,12 @@ export default function App() {
       delete saveCollectionTimersRef.current[idStr];
       const latestFromRef = (collectionsLatestRef.current || []).find((c: any) => c.id.toString() === idStr);
       const finalBody = latestFromRef
-        ? { ...latestFromRef, id: idStr, ...(isMediaUpdate ? { __mediaUpdate: true } : {}) }
+        ? {
+            ...latestFromRef,
+            id: idStr,
+            ...(isMediaUpdate ? { __mediaUpdate: true } : {}),
+            ...(isExplicitPriceUpdate ? { __explicitPriceUpdate: true } : {}),
+          }
         : payloadToSave;
       pendingSavesRef.current[idStr] = finalBody;
 
@@ -16246,7 +16413,7 @@ export default function App() {
           await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
         }
       }
-    }, 150);
+    }, isExplicitPriceUpdate ? 0 : 150);
   };
 
   if (!isFirestoreAvailable && (collectionsState === null || (isInitialized && collectionsState.length === 0))) {

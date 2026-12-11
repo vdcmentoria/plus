@@ -490,25 +490,46 @@ async function startServer() {
       }
       const existingMs = getItemTimestampMs(existing);
       const candidateMs = getItemTimestampMs(rawItem);
+
+      const pickWinningPricing = (winner: any, loser: any) => {
+        if (!options?.isCollections) return winner;
+        const wPriceMs = new Date(winner?.priceUpdatedAt || 0).getTime() || 0;
+        const lPriceMs = new Date(loser?.priceUpdatedAt || 0).getTime() || 0;
+        if (lPriceMs > wPriceMs) {
+          return {
+            ...winner,
+            ...(loser.photoPrice !== undefined ? { photoPrice: loser.photoPrice } : {}),
+            ...(loser.freePhotos !== undefined ? { freePhotos: loser.freePhotos } : {}),
+            ...(loser.albumPhotoPrice !== undefined ? { albumPhotoPrice: loser.albumPhotoPrice } : {}),
+            priceUpdatedAt: loser.priceUpdatedAt,
+          };
+        }
+        return winner;
+      };
+
       if (candidateMs > existingMs) {
         // Preserve non-empty media if newer lacks it unintentionally
-        if (
+        let mergedWinner =
           options?.isCollections &&
           Array.isArray(existing.media) &&
           existing.media.length > 0 &&
           (!Array.isArray(rawItem.media) || rawItem.media.length === 0)
-        ) {
-          byId.set(idStr, { ...rawItem, media: existing.media, image: rawItem.image || existing.image });
-        } else {
-          byId.set(idStr, rawItem);
-        }
+            ? { ...rawItem, media: existing.media, image: rawItem.image || existing.image }
+            : rawItem;
+        mergedWinner = pickWinningPricing(mergedWinner, existing);
+        byId.set(idStr, mergedWinner);
       } else if (
         candidateMs === existingMs &&
         options?.isCollections &&
         Array.isArray(rawItem.media) &&
         rawItem.media.length > (Array.isArray(existing.media) ? existing.media.length : 0)
       ) {
-        byId.set(idStr, rawItem);
+        byId.set(idStr, pickWinningPricing(rawItem, existing));
+      } else {
+        const refreshedExisting = pickWinningPricing(existing, rawItem);
+        if (refreshedExisting !== existing) {
+          byId.set(idStr, refreshedExisting);
+        }
       }
     };
 
@@ -1982,10 +2003,12 @@ async function startServer() {
       let collectionData = { ...(req.body || {}) };
       const isFromRecovery = Boolean(collectionData.__fromFirestoreRecovery || collectionData.__fromLocalRecovery);
       const isExplicitMediaUpdate = Boolean(collectionData.__mediaUpdate || collectionData.__allowEmptyMedia);
+      const isExplicitPriceUpdate = Boolean(collectionData.__explicitPriceUpdate);
       delete collectionData.__fromFirestoreRecovery;
       delete collectionData.__fromLocalRecovery;
       delete collectionData.__mediaUpdate;
       delete collectionData.__allowEmptyMedia;
+      delete collectionData.__explicitPriceUpdate;
 
       if (isFromRecovery && collectionData.id) {
         const tombstones = readTombstones();
@@ -2120,16 +2143,36 @@ async function startServer() {
                 ? collectionData.image
                 : (existingCol.image || incomingMedia[0] || '');
 
-          collections[index] = {
-            ...existingCol,
-            ...collectionData,
-            ownerId: collectionData.ownerId || existingCol.ownerId,
-            ownerEmail: collectionData.ownerEmail || existingCol.ownerEmail || '',
-            media: incomingMedia,
-            image: incomingImage,
-            createdAt: existingCol.createdAt || collectionData.createdAt || new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          };
+          if (isPublicClientSelectionOnly) {
+            // Public visitor selection saves MUST NEVER overwrite gallery settings, pricing, cover, or media
+            collections[index] = {
+              ...existingCol,
+              clientSelections: collectionData.clientSelections,
+              updatedAt: new Date().toISOString(),
+            };
+          } else {
+            const preservedPricing: Record<string, any> = {};
+            if (isExplicitPriceUpdate) {
+              preservedPricing.priceUpdatedAt = collectionData.priceUpdatedAt || new Date().toISOString();
+            } else {
+              if (existingCol.photoPrice !== undefined) preservedPricing.photoPrice = existingCol.photoPrice;
+              if (existingCol.freePhotos !== undefined) preservedPricing.freePhotos = existingCol.freePhotos;
+              if (existingCol.albumPhotoPrice !== undefined) preservedPricing.albumPhotoPrice = existingCol.albumPhotoPrice;
+              if (existingCol.priceUpdatedAt !== undefined) preservedPricing.priceUpdatedAt = existingCol.priceUpdatedAt;
+            }
+
+            collections[index] = {
+              ...existingCol,
+              ...collectionData,
+              ...preservedPricing,
+              ownerId: collectionData.ownerId || existingCol.ownerId,
+              ownerEmail: collectionData.ownerEmail || existingCol.ownerEmail || '',
+              media: incomingMedia,
+              image: incomingImage,
+              createdAt: existingCol.createdAt || collectionData.createdAt || new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            };
+          }
           collectionData = collections[index];
         } else {
           // Fallback - add if ID provided but mismatch
@@ -7394,6 +7437,9 @@ Retorne EXCLUSIVAMENTE um JSON estrito no formato:
           receiptMimeType: o.receiptMimeType,
           extractedData: o.extractedData,
           validationNotes: o.validationNotes,
+          fraudFlag: o.fraudFlag || 'clean',
+          fraudScore: typeof o.fraudScore === 'number' ? o.fraudScore : 0,
+          fraudSignals: Array.isArray(o.fraudSignals) ? o.fraudSignals : [],
           createdAt: o.createdAt,
           paidAt: o.paidAt,
         }))
@@ -7488,6 +7534,105 @@ Retorne EXCLUSIVAMENTE um JSON estrito no formato:
 
       const RECEIPT_STOP_WORDS = new Set(['ltda', 'me', 'epp', 'eireli', 'mei', 'sa', 'de', 'da', 'do', 'das', 'dos']);
 
+      const SUSPICIOUS_SOFTWARE_SIGNATURES: Array<{ pattern: RegExp; label: string; severe: boolean }> = [
+        { pattern: /adobe\s*photoshop/i, label: 'Metadado de edição detectado: Adobe Photoshop', severe: true },
+        { pattern: /\bphotopea\b/i, label: 'Metadado de edição detectado: Photopea', severe: true },
+        { pattern: /\bcanva\b/i, label: 'Metadado de criação/edição detectado: Canva', severe: true },
+        { pattern: /\bgimp\b/i, label: 'Metadado de edição detectado: GIMP', severe: true },
+        { pattern: /coreldraw/i, label: 'Metadado de edição detectado: CorelDRAW', severe: true },
+        { pattern: /adobe\s*illustrator/i, label: 'Metadado de edição detectado: Adobe Illustrator', severe: true },
+        { pattern: /\bpicsart\b/i, label: 'Metadado de edição detectado: PicsArt', severe: true },
+        { pattern: /pixelmator/i, label: 'Metadado de edição detectado: Pixelmator', severe: true },
+        { pattern: /\bpaint\.net\b/i, label: 'Metadado de edição detectado: Paint.NET', severe: true },
+        { pattern: /\bmidjourney\b/i, label: 'Assinatura de imagem gerada por IA: Midjourney', severe: true },
+        { pattern: /stable\s*diffusion|automatic1111|comfyui/i, label: 'Assinatura de imagem gerada por IA: Stable Diffusion/ComfyUI', severe: true },
+        { pattern: /\bdall-?e\b/i, label: 'Assinatura de imagem gerada por IA: DALL-E', severe: true },
+        { pattern: /adobe\s*firefly/i, label: 'Assinatura de imagem gerada por IA: Adobe Firefly', severe: true },
+        { pattern: /made\s*with\s*google\s*ai|trainedalgorithmicmedia|digitalSourceType.*trainedAlgorithmic/i, label: 'Metadado C2PA/IPTC indica mídia sintética gerada por IA', severe: true },
+        { pattern: /\bsejda\b|\bilovepdf\b|\bpdf24\b/i, label: 'PDF processado/editado por ferramenta externa de modificação de PDF', severe: false },
+        { pattern: /\bfigma\b/i, label: 'Metadado de ferramenta de design detectado: Figma', severe: true },
+      ];
+
+      function inspectReceiptFileForensics(fileBuffer: Buffer, normalizedMime: string): {
+        signals: string[];
+        hasSevereMetadata: boolean;
+      } {
+        const signals: string[] = [];
+        let hasSevereMetadata = false;
+        try {
+          // Scan header (EXIF/XMP/PNG chunks/PDF catalog) and tail safely without allocating huge strings
+          const headChunk = fileBuffer.subarray(0, Math.min(fileBuffer.length, 96 * 1024)).toString('latin1');
+          const tailStart = Math.max(0, fileBuffer.length - 32 * 1024);
+          const tailChunk = tailStart > 0 ? fileBuffer.subarray(tailStart).toString('latin1') : '';
+          const combined = `${headChunk}\n${tailChunk}`;
+
+          for (const sig of SUSPICIOUS_SOFTWARE_SIGNATURES) {
+            // Avoid scanning PDFs for Figma/Canva only if not in Producer/Creator/XMP? Still strong signal for fake PDFs!
+            if (sig.pattern.test(combined)) {
+              if (!signals.includes(sig.label)) {
+                signals.push(sig.label);
+              }
+              if (sig.severe) {
+                hasSevereMetadata = true;
+              }
+            }
+          }
+
+          // Check tiny/corrupted image dimensions threshold (< 6KB PNG/JPG receipt is highly suspicious)
+          if (normalizedMime !== 'application/pdf' && fileBuffer.length < 6000) {
+            signals.push('Arquivo de imagem extremamente pequeno/degradado para um comprovante bancário legítimo.');
+          }
+        } catch {}
+        return { signals, hasSevereMetadata };
+      }
+
+      function validatePixEndToEndStructure(e2eRaw: string | null, paymentDateStr: string | null): {
+        signals: string[];
+        hasSevereFormatIssue: boolean;
+      } {
+        const signals: string[] = [];
+        let hasSevereFormatIssue = false;
+        if (!e2eRaw) return { signals, hasSevereFormatIssue };
+
+        const clean = normalizeAlphanumeric(e2eRaw);
+        if (clean.length !== 32) {
+          signals.push(`ID End-to-End com tamanho atípico (${clean.length} caracteres; o padrão Banco Central possui 32).`);
+          if (clean.length < 24 || clean.length > 36) {
+            hasSevereFormatIssue = true;
+          }
+        }
+
+        if (!/^E\d{8}/.test(clean)) {
+          signals.push('ID End-to-End não inicia com "E" seguido de ISPB numérico de 8 dígitos.');
+          hasSevereFormatIssue = true;
+        }
+
+        // Check repetitive/sequential dummy E2E sequences commonly hallucinated by AI
+        if (/0{7,}|1234567|9999999|AAAAAAA|XXXXXXX/i.test(clean)) {
+          signals.push('ID End-to-End contém sequência numérica artificial/fictícia.');
+          hasSevereFormatIssue = true;
+        }
+
+        // Extract YYYYMMDD inside E2E (positions 9..17) if present
+        const dateMatch = clean.match(/^E\d{8}(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])/);
+        if (clean.length >= 17 && !dateMatch) {
+          signals.push('Data embutida no ID End-to-End está inválida ou incompatível com o padrão PIX.');
+          hasSevereFormatIssue = true;
+        } else if (dateMatch && paymentDateStr && /^\d{4}-\d{2}-\d{2}/.test(paymentDateStr)) {
+          const e2eDateMs = new Date(`${dateMatch[1]}-${dateMatch[2]}-${dateMatch[3]}T12:00:00Z`).getTime();
+          const receiptDateMs = new Date(`${paymentDateStr.slice(0, 10)}T12:00:00Z`).getTime();
+          const diffDays = Math.abs(e2eDateMs - receiptDateMs) / (1000 * 60 * 60 * 24);
+          if (Number.isFinite(diffDays) && diffDays > 2) {
+            signals.push(
+              `Data dentro do ID End-to-End (${dateMatch[1]}-${dateMatch[2]}-${dateMatch[3]}) diverge da data impressa no comprovante (${paymentDateStr.slice(0, 10)}).`
+            );
+            hasSevereFormatIssue = true;
+          }
+        }
+
+        return { signals, hasSevereFormatIssue };
+      }
+
       function docDigitsMatch(expectedDocRaw: string, extractedDocRaw: string): boolean {
         const expDigits = String(expectedDocRaw || '').replace(/\D/g, '');
         const extDigits = String(extractedDocRaw || '').replace(/\D/g, '');
@@ -7527,6 +7672,8 @@ Retorne EXCLUSIVAMENTE um JSON estrito no formato:
           };
         }
 
+        const fileForensics = inspectReceiptFileForensics(fileBuffer, normalizedMime);
+
         const ai = getGeminiClient();
         if (!ai) {
           const receiptFile =
@@ -7537,6 +7684,9 @@ Retorne EXCLUSIVAMENTE um JSON estrito no formato:
             receiptFile,
             receiptMimeType: normalizedMime,
             receiptHash,
+            fraudFlag: fileForensics.hasSevereMetadata ? 'high_risk' : 'clean',
+            fraudScore: fileForensics.hasSevereMetadata ? 85 : 0,
+            fraudSignals: fileForensics.signals,
             validationNotes:
               'Leitura automática indisponível: configure GEMINI_API_KEY nas variáveis de ambiente do servidor (Easypanel) para aprovação instantânea. Enquanto isso, aprove manualmente abaixo.',
             updatedAt: new Date().toISOString(),
@@ -7553,21 +7703,49 @@ Retorne EXCLUSIVAMENTE um JSON estrito no formato:
           };
         }
 
-        const prompt = `Você é um auditor antifraude especializado em comprovantes de transferência PIX de bancos brasileiros (Nubank, Itaú, Inter, Neon, C6, Bradesco, Santander, Banco do Brasil, Caixa, Sicredi, Mercado Pago, PicPay, PagBank, etc.).
+        const prompt = `Você é um auditor perito em antifraude financeira e forense digital especializado em comprovantes de transferência PIX de bancos brasileiros (Nubank, Itaú, Inter, Neon, C6, Bradesco, Santander, Banco do Brasil, Caixa, Sicredi, Mercado Pago, PicPay, PagBank, InfinitePay, Stone, Cora, etc.).
 
-Analise cuidadosamente o comprovante anexado (print de tela ou PDF) e extraia os dados reais visíveis no documento.
-Procure atentamente pelo código identificador do pedido "${order.orderCode}" em campos como Identificador, TXID, ID da Transação, Descrição, Mensagem, Informações Adicionais ou Observações.
-Também procure o ID End-to-End oficial do PIX (código longo que começa com a letra "E" seguida de cerca de 31 caracteres alfanuméricos, ex: E18236120202612101530s0123456789).
+Sua missão dupla é:
+1) EXTRAIR os dados reais visíveis no comprovante (print de tela ou PDF).
+2) AUDITAR A AUTENTICIDADE VISUAL E FORENSE para detectar comprovantes gerados por Inteligência Artificial (IA) ou adulterados/montados em editores de imagem (Photoshop, Canva, Paint, PicsArt, editores de PDF).
 
-Regras importantes:
-- Só marque is_pix_receipt como true se o documento for claramente um comprovante de pagamento/transferência PIX concluída (não agendamento pendente, não QR Code em aberto, não foto aleatória).
+=== PARTE 1: EXTRAÇÃO DE DADOS ===
+- Procure atentamente pelo código identificador do pedido "${order.orderCode}" em campos como Identificador, TXID, ID da Transação, Descrição, Mensagem, Informações Adicionais ou Observações.
+- Procure o ID End-to-End oficial do PIX (código de 32 caracteres que começa com "E" + 8 dígitos ISPB + data YYYYMMDDHHmm + 11 alfanuméricos, ex: E18236120202612101530s0123456789).
+- Só marque is_pix_receipt como true se o documento parecer um comprovante de pagamento/transferência PIX concluída (não agendamento pendente, não QR Code em aberto, não foto aleatória).
 - Extraia amount como número decimal em reais (ex: 60.14 para R$ 60,14).
 - Extraia payment_date no formato YYYY-MM-DD se visível (ex: 2026-12-10).
 - Extraia receiver_name (nome completo ou razão social de quem recebeu o PIX, na seção "Quem recebeu" / "Favorecido" / "Para" / "Destino").
 - Extraia receiver_key_or_doc (chave PIX, CPF ou CNPJ de quem recebeu, mesmo se parcial/mascarado como ***.386.170-** ou 54.419.388/0001-99).
 - Extraia payer_name (quem pagou, se visível).
 - Extraia found_order_code caso encontre o código "${order.orderCode}" ou qualquer identificador/TXID curto impresso.
-- Extraia description_text com qualquer texto de descrição/mensagem impresso no comprovante.`;
+- Extraia description_text com qualquer texto de descrição/mensagem impresso no comprovante.
+
+=== PARTE 2: AUDITORIA ANTI-FRAUDE (IA E MANIPULAÇÃO DE IMAGEM) ===
+Inspecione pixel a pixel o arquivo em busca de adulterações:
+A) SINAIS DE COMPROVANTE GERADO POR IA (Midjourney, DALL-E, Nano Banana, Flux, ChatGPT, etc.):
+- Letras, acentos ou números com traços deformados, "derretidos", borrados ou espaçamento irregular em textos secundários.
+- Erros de ortografia estranhos em palavras padrão de banco ("Conprovante", "Institução", "Tranferência", símbolos inventados).
+- Logotipos bancários redesenhados/imprecisos ou mistura impossível de elementos de bancos diferentes.
+- Textura sintética, suavização artificial uniforme ou código End-to-End inventado/incoerente.
+
+B) SINAIS DE EDIÇÃO / MONTAGEM DE IMAGEM (Photoshop, Canva, Paint, edição de texto por cima de print real):
+- Valor (R$), data/hora, nome do recebedor ou CPF/CNPJ usando família de fonte, peso (negrito/fino), cor ou tamanho diferente das linhas vizinhas.
+- Diferença de nitidez/resolução: campo do valor ou nome super nítido colado sobre imagem comprimida (ou vice-versa), ou halo/ruído de compressão JPEG concentrado exatamente ao redor de um único campo editado.
+- Fundo com "remendo" retangular, variação sutil de tonalidade/cinza/branco atrás de um número ou nome (borracha/caixa tampando o dado original).
+- Desalinhamento de linha de base (texto levemente mais alto, baixo ou deslocado horizontalmente em relação ao alinhamento do layout oficial do banco).
+- Inconsistência matemática/estrutural (ex.: data na barra de status do celular ou no ID End-to-End conflitando com a data da transação).
+
+ATENÇÃO PARA NÃO GERAR FALSOS POSITIVOS:
+- Prints reais enviados pelo WhatsApp sofrem compressão JPEG uniforme na imagem inteira e recorte nas bordas — isso é NORMAL em clientes reais. Só marque como "suspicious" ou "forged_or_ai" quando houver indício localizado de edição, divergência tipográfica/alinhamento, remendo de fundo ou distorção clara típica de geração por IA.
+
+Defina nos campos forenses:
+- authenticity_verdict: "authentic" (íntegro e natural), "suspicious" (indício moderado/inconsistência que exige conferência) ou "forged_or_ai" (clara adulteração de imagem ou geração por IA).
+- fraud_risk_score: número inteiro de 0 a 100 (0-25 = autêntico, 26-64 = suspeito, 65-100 = alta probabilidade de fraude/IA/edição).
+- is_ai_generated: true se houver sinais de imagem gerada por IA.
+- is_digitally_manipulated: true se houver sinais de montagem, recorte/colagem de texto, fonte trocada ou edição sobre print.
+- fraud_indicators: lista objetiva em português dos sinais suspeitos encontrados (retorne lista vazia [] se estiver íntegro).
+- forensic_summary: breve resumo técnico da análise de autenticidade.`;
 
         const geminiMime = normalizedMime === 'image/jpg' ? 'image/jpeg' : normalizedMime;
         const requestPayload = {
@@ -7598,8 +7776,23 @@ Regras importantes:
                 description_text: { type: Type.STRING, nullable: true },
                 payment_date: { type: Type.STRING, nullable: true },
                 confidence_notes: { type: Type.STRING, nullable: true },
+                authenticity_verdict: { type: Type.STRING },
+                fraud_risk_score: { type: Type.INTEGER },
+                is_ai_generated: { type: Type.BOOLEAN },
+                is_digitally_manipulated: { type: Type.BOOLEAN },
+                fraud_indicators: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+                forensic_summary: { type: Type.STRING, nullable: true },
               },
-              required: ['is_pix_receipt'],
+              required: [
+                'is_pix_receipt',
+                'authenticity_verdict',
+                'fraud_risk_score',
+                'is_ai_generated',
+                'is_digitally_manipulated',
+              ],
             },
           },
         };
@@ -7681,6 +7874,58 @@ Regras importantes:
         const receiptFile =
           existingReceiptFile || (await savePrivateReceiptFile(order.orderCode, normalizedMime, fileBuffer));
 
+        // Forensic Fraud Score & Signal Aggregation
+        const e2eForensics = validatePixEndToEndStructure(validE2E, extracted.payment_date || null);
+        const aiVerdict = String(extracted.authenticity_verdict || 'authentic').toLowerCase();
+        const aiFraudScore = Math.max(0, Math.min(100, Number(extracted.fraud_risk_score || 0) || 0));
+        const aiIndicators: string[] = Array.isArray(extracted.fraud_indicators)
+          ? extracted.fraud_indicators.map((s: any) => String(s || '').trim()).filter(Boolean)
+          : [];
+        if (extracted.is_ai_generated && aiIndicators.length === 0) {
+          aiIndicators.push('A perícia visual identificou padrões compatíveis com imagem gerada por Inteligência Artificial.');
+        }
+        if (extracted.is_digitally_manipulated && aiIndicators.length === 0) {
+          aiIndicators.push('A perícia visual identificou indícios de manipulação ou montagem de texto na imagem.');
+        }
+
+        const combinedFraudSignals = Array.from(
+          new Set([...fileForensics.signals, ...e2eForensics.signals, ...aiIndicators])
+        );
+
+        let effectiveFraudScore = aiFraudScore;
+        if (fileForensics.hasSevereMetadata) {
+          effectiveFraudScore = Math.max(effectiveFraudScore, 90);
+        }
+        if (e2eForensics.hasSevereFormatIssue) {
+          effectiveFraudScore = Math.max(effectiveFraudScore, 75);
+        }
+        if (extracted.is_ai_generated || extracted.is_digitally_manipulated || aiVerdict === 'forged_or_ai') {
+          effectiveFraudScore = Math.max(effectiveFraudScore, 80);
+        }
+
+        const isHighRiskFraud =
+          extracted.is_ai_generated === true ||
+          extracted.is_digitally_manipulated === true ||
+          aiVerdict === 'forged_or_ai' ||
+          fileForensics.hasSevereMetadata ||
+          e2eForensics.hasSevereFormatIssue ||
+          effectiveFraudScore >= 65;
+
+        const isSuspiciousFraud =
+          !isHighRiskFraud &&
+          (aiVerdict === 'suspicious' ||
+            effectiveFraudScore >= 35 ||
+            fileForensics.signals.length > 0 ||
+            e2eForensics.signals.length > 0);
+
+        const fraudFlag: 'clean' | 'suspicious' | 'high_risk' = isHighRiskFraud
+          ? 'high_risk'
+          : isSuspiciousFraud
+          ? 'suspicious'
+          : 'clean';
+
+        const fraudClear = fraudFlag === 'clean';
+
         // Layer 1: Exact Amount
         const amountTolerance = order.useUniqueCents ? 0.01 : 0.05;
         const extractedAmount =
@@ -7740,14 +7985,14 @@ Regras importantes:
         const receiverVerifiedOrUnset =
           receiverMatches || (!hasConfiguredReceiverName && !hasExtractedReceiverInfo);
 
-        const approvedByTxid = amountMatches && codeMatches && dateValid && receiverVerifiedOrUnset;
-        const approvedByFallback = amountMatches && receiverMatches && dateValid;
+        const approvedByTxid = fraudClear && amountMatches && codeMatches && dateValid && receiverVerifiedOrUnset;
+        const approvedByFallback = fraudClear && amountMatches && receiverMatches && dateValid;
 
         if (approvedByTxid || approvedByFallback) {
           const now = new Date().toISOString();
           const reason = approvedByTxid
-            ? `Aprovado automaticamente via TXID (${order.orderCode}), valor R$ ${extractedAmount?.toFixed(2)} e recebedor confirmado`
-            : `Aprovado automaticamente via Valor (R$ ${extractedAmount?.toFixed(2)}) + Recebedor (${extracted.receiver_name || extracted.receiver_key_or_doc})`;
+            ? `Aprovado automaticamente via TXID (${order.orderCode}), valor R$ ${extractedAmount?.toFixed(2)}, autenticidade íntegra e recebedor confirmado`
+            : `Aprovado automaticamente via Valor (R$ ${extractedAmount?.toFixed(2)}), Recebedor (${extracted.receiver_name || extracted.receiver_key_or_doc}) e autenticidade íntegra`;
 
           const updatedOrder = {
             ...order,
@@ -7757,6 +8002,9 @@ Regras importantes:
             receiptHash,
             receiptFile,
             receiptMimeType: normalizedMime,
+            fraudFlag: 'clean',
+            fraudScore: effectiveFraudScore,
+            fraudSignals: [],
             extractedData: {
               amount: extractedAmount,
               receiverName: extracted.receiver_name || null,
@@ -7764,6 +8012,7 @@ Regras importantes:
               foundOrderCode: extracted.found_order_code || null,
               paymentDate: extracted.payment_date || null,
               endToEndId: validE2E,
+              forensicSummary: extracted.forensic_summary || null,
             },
             validationNotes: reason,
             paidAt: now,
@@ -7786,6 +8035,13 @@ Regras importantes:
         }
 
         const mismatchReasons: string[] = [];
+        if (!fraudClear) {
+          mismatchReasons.push(
+            `ALERTA ANTIFRAUDE (risco ${effectiveFraudScore}/100): ${
+              combinedFraudSignals.join(' | ') || extracted.forensic_summary || 'possível manipulação de imagem ou geração por IA detectada'
+            }`
+          );
+        }
         if (!amountMatches) {
           mismatchReasons.push(
             `valor extraído (${extractedAmount !== null ? `R$ ${extractedAmount.toFixed(2)}` : 'não identificado'}) difere do esperado (R$ ${Number(order.expectedAmount).toFixed(2)})`
@@ -7804,7 +8060,9 @@ Regras importantes:
           mismatchReasons.push(`data do comprovante (${extracted.payment_date}) anterior à criação do pedido`);
         }
 
-        const reviewNote = `Em análise manual: ${mismatchReasons.join('; ') || 'leitura parcial do banco'}.`;
+        const reviewNote = !fraudClear
+          ? `Bloqueado pela auditoria antifraude: ${mismatchReasons.join('; ')}.`
+          : `Em análise manual: ${mismatchReasons.join('; ') || 'leitura parcial do banco'}.`;
         const updatedOrder = {
           ...order,
           status: 'manual_review',
@@ -7812,6 +8070,9 @@ Regras importantes:
           receiptMimeType: normalizedMime,
           receiptHash,
           endToEndId: validE2E,
+          fraudFlag,
+          fraudScore: effectiveFraudScore,
+          fraudSignals: combinedFraudSignals,
           extractedData: {
             amount: extractedAmount,
             receiverName: extracted.receiver_name || null,
@@ -7819,6 +8080,7 @@ Regras importantes:
             foundOrderCode: extracted.found_order_code || null,
             paymentDate: extracted.payment_date || null,
             endToEndId: validE2E,
+            forensicSummary: extracted.forensic_summary || null,
           },
           validationNotes: reviewNote,
           updatedAt: new Date().toISOString(),
@@ -7830,10 +8092,13 @@ Regras importantes:
           payload: {
             approved: false,
             manualReview: true,
+            fraudSuspected: !fraudClear,
+            fraudFlag,
             orderCode: order.orderCode,
             validationNotes: reviewNote,
-            message:
-              'Comprovante recebido e enviado para análise rápida do fotógrafo! Assim que ele aprovar no painel, suas fotos serão liberadas.',
+            message: !fraudClear
+              ? 'Comprovante retido pela verificação antifraude (indício de edição, geração por IA ou inconsistência no código PIX). Envie o comprovante original do aplicativo do banco ou aguarde a conferência do fotógrafo.'
+              : 'Comprovante recebido e enviado para análise rápida do fotógrafo! Assim que ele aprovar no painel, suas fotos serão liberadas.',
           },
         };
       }

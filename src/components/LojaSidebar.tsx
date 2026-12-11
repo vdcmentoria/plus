@@ -45,8 +45,12 @@ interface StoreOrderItem {
     foundOrderCode?: string | null;
     paymentDate?: string | null;
     endToEndId?: string | null;
+    forensicSummary?: string | null;
   } | null;
   validationNotes?: string | null;
+  fraudFlag?: 'clean' | 'suspicious' | 'high_risk' | null;
+  fraudScore?: number | null;
+  fraudSignals?: string[];
   createdAt: string;
   paidAt?: string | null;
 }
@@ -114,7 +118,15 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
         ? Boolean(collection.pixUseUniqueCents)
         : Boolean(userProfile?.pixUseUniqueCents)
     );
-  }, [collection?.id, userProfile?.pixKey, userProfile?.pixMerchantName, userProfile?.pixMerchantCity, userProfile?.pixRecipientDoc]);
+  }, [
+    collection?.id,
+    collection?.photoPrice,
+    collection?.freePhotos,
+    userProfile?.pixKey,
+    userProfile?.pixMerchantName,
+    userProfile?.pixMerchantCity,
+    userProfile?.pixRecipientDoc,
+  ]);
 
   const buildOwnerHeaders = useCallback((): Record<string, string> => {
     const headers: Record<string, string> = {};
@@ -313,6 +325,8 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
     onUpdateCollection(collection.id, {
       freePhotos: Math.max(0, Number(freePhotosInput) || 0),
       photoPrice: Math.max(0, Number(photoPriceInput) || 0),
+      priceUpdatedAt: new Date().toISOString(),
+      __explicitPriceUpdate: true,
     });
     setSavedPricesMsg(true);
     setTimeout(() => setSavedPricesMsg(false), 2500);
@@ -714,13 +728,16 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
                 const isReview = order.status === 'manual_review';
                 const isPaid = order.status === 'paid';
                 const isRejected = order.status === 'rejected';
+                const isFraudAlert = !isPaid && (order.fraudFlag === 'high_risk' || order.fraudFlag === 'suspicious');
                 const isBusy = actionOrderCode === order.orderCode;
 
                 return (
                   <div
                     key={order.id}
                     className={`p-3 rounded-xl border transition-all space-y-2 ${
-                      isReview
+                      isFraudAlert
+                        ? 'border-red-400 bg-red-50/60'
+                        : isReview
                         ? 'border-amber-300 bg-amber-50/40'
                         : isPaid
                         ? 'border-emerald-200 bg-emerald-50/20'
@@ -739,6 +756,8 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
                             className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
                               isPaid
                                 ? 'bg-emerald-100 text-emerald-700'
+                                : isFraudAlert
+                                ? 'bg-red-100 text-red-700'
                                 : isReview
                                 ? 'bg-amber-100 text-amber-800'
                                 : isRejected
@@ -750,6 +769,11 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
                               <>
                                 <CheckCircle2 className="w-2.5 h-2.5" />
                                 {order.approvalMode === 'manual' ? 'Aprovado Manual' : 'Aprovado Auto'}
+                              </>
+                            ) : isFraudAlert ? (
+                              <>
+                                <AlertTriangle className="w-2.5 h-2.5" />
+                                {order.fraudFlag === 'high_risk' ? 'Alerta Antifraude' : 'Suspeita / Revisar'}
                               </>
                             ) : isReview ? (
                               <>
@@ -787,6 +811,28 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
                     {order.endToEndId && (
                       <div className="text-[9px] font-mono text-gray-500 bg-white/80 border border-gray-100 rounded px-2 py-1 truncate" title={order.endToEndId}>
                         E2E: {order.endToEndId}
+                      </div>
+                    )}
+
+                    {isFraudAlert && (
+                      <div className="p-2 rounded-lg bg-red-100/80 border border-red-200 text-[10px] text-red-900 space-y-1">
+                        <div className="font-black uppercase tracking-wider flex items-center justify-between gap-1">
+                          <span className="inline-flex items-center gap-1">
+                            <AlertTriangle className="w-3 h-3 text-red-600" /> Auditoria Antifraude (IA / Edição)
+                          </span>
+                          {typeof order.fraudScore === 'number' && order.fraudScore > 0 && (
+                            <span className="font-mono text-[9px] bg-red-200/80 px-1.5 py-0.5 rounded">
+                              Risco {order.fraudScore}/100
+                            </span>
+                          )}
+                        </div>
+                        {Array.isArray(order.fraudSignals) && order.fraudSignals.length > 0 && (
+                          <ul className="list-disc pl-4 space-y-0.5 text-[9px] text-red-800 leading-tight">
+                            {order.fraudSignals.map((sig, i) => (
+                              <li key={i}>{sig}</li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
                     )}
 
@@ -971,7 +1017,7 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
                 <div className="p-2.5 rounded-lg bg-gray-50 border border-gray-100 flex items-start gap-2 text-[10px] text-gray-500 leading-snug">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
                   <span>
-                    Proteção anti-fraude ativa: trava contra reuso de comprovante (End-to-End ID + hash) e conferência de TXID, valor, recebedor e data.
+                    Proteção anti-fraude ativa: trava contra reuso de comprovante (End-to-End ID + hash), perícia contra edição ou comprovantes gerados por IA, validação do padrão Banco Central e conferência de TXID, valor, recebedor e data.
                   </span>
                 </div>
               </div>
