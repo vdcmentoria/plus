@@ -69,6 +69,9 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
   const [pixMerchantCity, setPixMerchantCity] = useState<string>(
     collection?.pixMerchantCity || userProfile?.pixMerchantCity || ''
   );
+  const [pixRecipientDoc, setPixRecipientDoc] = useState<string>(
+    collection?.pixRecipientDoc || userProfile?.pixRecipientDoc || ''
+  );
   const [pixWhatsapp, setPixWhatsapp] = useState<string>(
     collection?.pixWhatsapp || userProfile?.studioPhone || ''
   );
@@ -104,13 +107,14 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
       collection?.pixMerchantName || userProfile?.pixMerchantName || userProfile?.displayName || userProfile?.studioName || ''
     );
     setPixMerchantCity(collection?.pixMerchantCity || userProfile?.pixMerchantCity || '');
+    setPixRecipientDoc(collection?.pixRecipientDoc || userProfile?.pixRecipientDoc || '');
     setPixWhatsapp(collection?.pixWhatsapp || userProfile?.studioPhone || '');
     setPixUseUniqueCents(
       collection?.pixUseUniqueCents !== undefined
         ? Boolean(collection.pixUseUniqueCents)
         : Boolean(userProfile?.pixUseUniqueCents)
     );
-  }, [collection?.id, userProfile?.pixKey, userProfile?.pixMerchantName, userProfile?.pixMerchantCity]);
+  }, [collection?.id, userProfile?.pixKey, userProfile?.pixMerchantName, userProfile?.pixMerchantCity, userProfile?.pixRecipientDoc]);
 
   const buildOwnerHeaders = useCallback((): Record<string, string> => {
     const headers: Record<string, string> = {};
@@ -269,6 +273,42 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
     }
   };
 
+  const handleReanalyzeOrder = async (order: StoreOrderItem) => {
+    setActionOrderCode(order.orderCode);
+    setOrdersError(null);
+    try {
+      const res = await fetch(`/api/store/orders/${encodeURIComponent(order.orderCode)}/reanalyze`, {
+        method: 'POST',
+        headers: buildOwnerHeaders(),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok && !data?.manualReview) {
+        throw new Error(data.error || data.message || 'Falha ao reanalisar comprovante.');
+      }
+      await fetchOrders();
+      if (data?.approved && Array.isArray(data?.unlockedIndices) && order.clientEmail) {
+        const sanitizedKey = order.clientEmail.replace(/\./g, '_');
+        const prevSelections = collection.clientSelections || {};
+        const prevClient = prevSelections[sanitizedKey] || {};
+        onUpdateCollection(collection.id, {
+          clientSelections: {
+            ...prevSelections,
+            [sanitizedKey]: {
+              ...prevClient,
+              downloadedIndices: data.unlockedIndices,
+              email: order.clientEmail,
+              updatedAt: new Date().toISOString(),
+            },
+          },
+        });
+      }
+    } catch (err: any) {
+      setOrdersError(err?.message || 'Erro ao reanalisar pedido.');
+    } finally {
+      setActionOrderCode(null);
+    }
+  };
+
   const handleSavePrices = () => {
     onUpdateCollection(collection.id, {
       freePhotos: Math.max(0, Number(freePhotosInput) || 0),
@@ -286,6 +326,7 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
         pixKey: pixKey.trim(),
         pixMerchantName: pixMerchantName.trim(),
         pixMerchantCity: pixMerchantCity.trim(),
+        pixRecipientDoc: pixRecipientDoc.trim(),
         pixWhatsapp: pixWhatsapp.trim(),
         pixUseUniqueCents,
       };
@@ -305,6 +346,7 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
             pixKey: pixKey.trim(),
             pixMerchantName: pixMerchantName.trim(),
             pixMerchantCity: pixMerchantCity.trim(),
+            pixRecipientDoc: pixRecipientDoc.trim(),
             pixUseUniqueCents,
             ...(pixWhatsapp.trim() ? { studioPhone: pixWhatsapp.trim() } : {}),
           }),
@@ -764,6 +806,16 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
                           <Eye className="w-3 h-3" /> Ver Comprovante
                         </button>
                       )}
+                      {order.hasReceipt && !isPaid && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleReanalyzeOrder(order)}
+                          className="px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${isBusy ? 'animate-spin' : ''}`} /> Reanalisar IA
+                        </button>
+                      )}
                       {!isPaid && (
                         <button
                           type="button"
@@ -840,10 +892,24 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
                     type="text"
                     value={pixMerchantName}
                     onChange={(e) => setPixMerchantName(e.target.value)}
-                    placeholder="Ex: FELIPE MACHADO (como aparece no banco)"
+                    placeholder="Ex: VIVER DE CASAMENTO LTDA (como aparece no banco)"
                     className="w-full text-xs px-3 py-2 border border-gray-200 rounded-lg bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
                   />
-                  <p className="text-[9px] text-gray-400 mt-1">Usado no QR Code e na conferência automática do comprovante.</p>
+                  <p className="text-[9px] text-gray-400 mt-1">Coloque exatamente o nome/razão social que aparece no banco ao receber um PIX.</p>
+                </div>
+
+                <div>
+                  <label className="text-[10px] font-bold text-gray-600 uppercase tracking-wider block mb-1">
+                    CPF / CNPJ do Recebedor (Recomendado p/ Chave E-mail/Celular)
+                  </label>
+                  <input
+                    type="text"
+                    value={pixRecipientDoc}
+                    onChange={(e) => setPixRecipientDoc(e.target.value)}
+                    placeholder="Ex: 54.419.388/0001-99 ou seu CPF"
+                    className="w-full text-xs px-3 py-2 border border-gray-200 rounded-lg bg-gray-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
+                  />
+                  <p className="text-[9px] text-gray-400 mt-1">Bancos como Neon e Nubank exibem o CPF/CNPJ no comprovante no lugar da chave PIX.</p>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">

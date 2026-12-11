@@ -14082,6 +14082,7 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
   const [pixKey, setPixKey] = useState(userProfile?.pixKey || '');
   const [pixMerchantName, setPixMerchantName] = useState(userProfile?.pixMerchantName || userProfile?.displayName || userProfile?.studioName || '');
   const [pixMerchantCity, setPixMerchantCity] = useState(userProfile?.pixMerchantCity || '');
+  const [pixRecipientDoc, setPixRecipientDoc] = useState(userProfile?.pixRecipientDoc || '');
   const [pixUseUniqueCents, setPixUseUniqueCents] = useState(Boolean(userProfile?.pixUseUniqueCents));
 
   const [cardEnabled, setCardEnabled] = useState(userProfile?.cardEnabled ?? false);
@@ -14119,6 +14120,7 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
       if (userProfile.pixKey !== undefined) setPixKey(userProfile.pixKey || '');
       if (userProfile.pixMerchantName !== undefined) setPixMerchantName(userProfile.pixMerchantName || '');
       if (userProfile.pixMerchantCity !== undefined) setPixMerchantCity(userProfile.pixMerchantCity || '');
+      if (userProfile.pixRecipientDoc !== undefined) setPixRecipientDoc(userProfile.pixRecipientDoc || '');
       if (userProfile.pixUseUniqueCents !== undefined) setPixUseUniqueCents(Boolean(userProfile.pixUseUniqueCents));
       if (userProfile.cardEnabled !== undefined) setCardEnabled(userProfile.cardEnabled ?? false);
       if (userProfile.cardProvider !== undefined) setCardProvider(userProfile.cardProvider || 'Stripe');
@@ -14182,6 +14184,7 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
         pixKey,
         pixMerchantName,
         pixMerchantCity,
+        pixRecipientDoc,
         pixUseUniqueCents,
         cardEnabled,
         cardProvider,
@@ -14451,19 +14454,30 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
                           className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] focus:bg-white rounded-xl text-xs font-semibold outline-none"
                         />
                       </div>
-                      <label className="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-50/60 border border-emerald-100 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={pixUseUniqueCents}
-                          onChange={(e) => setPixUseUniqueCents(e.target.checked)}
-                          className="mt-0.5 accent-emerald-600"
+                      <div>
+                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block">CPF / CNPJ do Recebedor (Opcional)</label>
+                        <input 
+                          type="text" 
+                          value={pixRecipientDoc}
+                          onChange={(e) => setPixRecipientDoc(e.target.value)}
+                          placeholder="Ex: 54.419.388/0001-99"
+                          className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] focus:bg-white rounded-xl text-xs font-semibold outline-none"
                         />
-                        <div>
-                          <span className="text-xs font-bold text-emerald-900 block">Centavos Únicos (R$ 0,01–0,99)</span>
-                          <span className="text-[10px] text-emerald-800/80">Garante identificação exata de cada pedido mesmo quando o banco oculta o TXID.</span>
-                        </div>
-                      </label>
+                      </div>
                     </div>
+
+                    <label className="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-50/60 border border-emerald-100 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={pixUseUniqueCents}
+                        onChange={(e) => setPixUseUniqueCents(e.target.checked)}
+                        className="mt-0.5 accent-emerald-600"
+                      />
+                      <div>
+                        <span className="text-xs font-bold text-emerald-900 block">Centavos Únicos (R$ 0,01–0,99)</span>
+                        <span className="text-[10px] text-emerald-800/80">Garante identificação exata de cada pedido mesmo quando o banco oculta o TXID.</span>
+                      </div>
+                    </label>
                   </div>
                 )}
               </div>
