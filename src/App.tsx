@@ -130,6 +130,7 @@ import {
   generateSignedToken, 
   generateLocalSessionSecret 
 } from './components/SecurePhotoProtection';
+import { StockWatermarkOverlay, isWatermarkEnabledForCollection } from './components/StockWatermarkOverlay';
 import { 
   isUserAdmin, 
   calculateUserStorage, 
@@ -7940,6 +7941,11 @@ const ImageWrap = React.memo(function ImageWrap({
       }`}
       style={aspectRatio ? { aspectRatio: `${aspectRatio}` } : undefined}
       onClick={onClick}
+      onContextMenu={(e) => {
+        if (!isPurchased && isWatermarkEnabledForCollection(collection)) {
+          e.preventDefault();
+        }
+      }}
     >
       {itemIsVideo ? (
         <GalleryVideoThumbnail
@@ -7965,6 +7971,8 @@ const ImageWrap = React.memo(function ImageWrap({
           antiPrintEnabled={isAntiPrint}
           collectionId={collection?.id}
           isPurchased={isPurchased}
+          collection={collection}
+          watermarkVariant="grid"
           imageRounding={roundingClass}
           fillMode={aspectRatio || !imgClassName?.includes('h-auto') ? 'cover' : 'auto'}
           aspectRatioClass={
@@ -8017,22 +8025,8 @@ const ImageWrap = React.memo(function ImageWrap({
         </div>
       )}
       
-      {!isPurchased && collection?.watermarkType && collection?.storeEnabled && typeof collection.watermarkOpacity === 'number' && (
-        <div 
-          className="absolute inset-0 pointer-events-none flex"
-          style={{ 
-            opacity: collection.watermarkOpacity / 100,
-            alignItems: (collection.watermarkPosition || 'center').includes('center') ? 'center' : (collection.watermarkPosition || '').includes('bottom') ? 'flex-end' : 'flex-start',
-            justifyContent: (collection.watermarkPosition || 'center').includes('center') ? 'center' : (collection.watermarkPosition || '').includes('right') ? 'flex-end' : 'flex-start',
-            padding: '5%'
-          }}
-        >
-          {collection.watermarkType === 'image' && collection.watermarkImage ? (
-            <img src={collection.watermarkImage} className="max-w-[50%] max-h-[50%] object-contain" />
-          ) : (
-             <div className="font-bold text-center drop-shadow-md text-3xl sm:text-4xl" style={{ color: collection.watermarkColor || '#FFFFFF' }}>{collection.watermarkText || 'Cópia não autorizada'}</div>
-          )}
-        </div>
+      {!(isAntiPrint && signedToken) && (
+        <StockWatermarkOverlay collection={collection} isPurchased={isPurchased} variant="grid" />
       )}
 
       {isPurchased && collection?.storeEnabled && (
@@ -12587,22 +12581,38 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
                   antiPrintEnabled={true}
                   collectionId={collection.id}
                   isPurchased={downloadedIndices.includes(lightboxIndex)}
+                  collection={collection}
+                  watermarkVariant="lightbox"
                   fillMode="contain"
                   aspectRatioClass="w-full h-full"
                 />
               </div>
             ) : (
-              <motion.img 
-                key={lightboxIndex}
-                initial={{ opacity: 0, scale: 0.9, x: 20 }}
-                animate={{ opacity: 1, scale: 1, x: 0 }}
-                src={collection.media[lightboxIndex]} 
-                className="max-w-full max-h-[90vh] object-contain shadow-2xl rounded-sm pointer-events-auto"
-                draggable={false}
-                style={{ userSelect: 'none', WebkitUserSelect: 'none' }}
+              <div
                 onClick={(e) => e.stopPropagation()}
-                referrerPolicy="no-referrer"
-              />
+                onContextMenu={(e) => {
+                  if (!downloadedIndices.includes(lightboxIndex) && isWatermarkEnabledForCollection(collection)) {
+                    e.preventDefault();
+                  }
+                }}
+                className="relative inline-flex items-center justify-center max-w-full max-h-[90vh] overflow-hidden shadow-2xl rounded-sm"
+              >
+                <motion.img 
+                  key={lightboxIndex}
+                  initial={{ opacity: 0, scale: 0.9, x: 20 }}
+                  animate={{ opacity: 1, scale: 1, x: 0 }}
+                  src={collection.media[lightboxIndex]} 
+                  className="max-w-full max-h-[90vh] object-contain pointer-events-auto block"
+                  draggable={false}
+                  style={{ userSelect: 'none', WebkitUserSelect: 'none' }}
+                  referrerPolicy="no-referrer"
+                />
+                <StockWatermarkOverlay
+                  collection={collection}
+                  isPurchased={downloadedIndices.includes(lightboxIndex)}
+                  variant="lightbox"
+                />
+              </div>
             )}
           </div>
 

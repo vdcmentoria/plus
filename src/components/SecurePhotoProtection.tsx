@@ -10,6 +10,7 @@ import {
   limit 
 } from 'firebase/firestore';
 import { Shield, ShieldAlert, Eye, Lock, RefreshCw, AlertTriangle, UserCheck } from 'lucide-react';
+import { StockWatermarkOverlay, drawStockWatermarkOnCanvas } from './StockWatermarkOverlay';
 
 // ==========================================
 // 1. SIGNED TOKEN SYSTEM (Obfuscated Lifetime URLs)
@@ -256,6 +257,8 @@ export interface SecureCanvasViewerProps {
   imageRounding?: string;
   aspectRatioClass?: string;
   fillMode?: 'cover' | 'auto' | 'contain';
+  collection?: any;
+  watermarkVariant?: 'grid' | 'lightbox';
   onDirectClick?: () => void;
   onAuditLogged?: () => void;
   onLoadSuccess?: () => void;
@@ -277,6 +280,8 @@ export function SecureCanvasViewer({
   imageRounding = 'rounded-none',
   aspectRatioClass = 'aspect-auto w-full',
   fillMode = 'cover',
+  collection,
+  watermarkVariant = 'grid',
   onDirectClick,
   onAuditLogged,
   onLoadSuccess
@@ -384,6 +389,10 @@ export function SecureCanvasViewer({
         ctx.clearRect(0, 0, targetW, targetH);
         ctx.drawImage(img, 0, 0, targetW, targetH);
 
+        if (!isPurchased && collection) {
+          drawStockWatermarkOnCanvas(ctx, targetW, targetH, collection);
+        }
+
         if (!triggerLogOnce.current && collectionId) {
           addAuditLog(collectionId, {
             clientEmail,
@@ -431,7 +440,28 @@ export function SecureCanvasViewer({
     return () => {
       cancelled = true;
     };
-  }, [imageIndex, url, fallbackUrl, clientEmail, clientName, sessionId, sessionSecret, expires, signature, isPurchased, antiPrintEnabled, collectionId]);
+  }, [
+    imageIndex,
+    url,
+    fallbackUrl,
+    clientEmail,
+    clientName,
+    sessionId,
+    sessionSecret,
+    expires,
+    signature,
+    isPurchased,
+    antiPrintEnabled,
+    collectionId,
+    collection?.storeEnabled,
+    collection?.watermarkEnabled,
+    collection?.watermarkPattern,
+    collection?.watermarkType,
+    collection?.watermarkText,
+    collection?.watermarkOpacity,
+    collection?.watermarkPosition,
+    collection?.watermarkColor,
+  ]);
 
   const handleDoubleTap = () => {
     setCanvasZoom(prev => prev === 1 ? 1.4 : 1);
@@ -501,6 +531,10 @@ export function SecureCanvasViewer({
             transform: canvasZoom !== 1 ? `scale(${canvasZoom})` : undefined
           }}
         />
+      )}
+
+      {useFallbackElement && collection && (
+        <StockWatermarkOverlay collection={collection} isPurchased={isPurchased} variant={watermarkVariant} />
       )}
 
       {tabIsBlurred && (

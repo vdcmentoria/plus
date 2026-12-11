@@ -589,90 +589,198 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
       )}
 
       {/* TAB: MARCA D'ÁGUA */}
-      {activeTab === 'marca' && (
-        <div className="border border-gray-200 rounded-xl p-4 bg-white shadow-sm space-y-4">
-          <h4 className="text-sm font-semibold text-gray-900 mb-1">Marca D&apos;água</h4>
-          <p className="text-[10px] text-gray-500 mb-4 leading-tight">Proteja suas fotos antes da compra. Após a aprovação do PIX, a marca d&apos;água é removida automaticamente das fotos pagas.</p>
+      {activeTab === 'marca' && (() => {
+        const isWmOn =
+          collection?.watermarkEnabled !== undefined
+            ? Boolean(collection.watermarkEnabled)
+            : Boolean(collection?.watermarkType);
+        const wmPattern =
+          collection?.watermarkPattern === 'single' ||
+          collection?.watermarkPattern === 'cross_mosaic' ||
+          collection?.watermarkPattern === 'diagonal_stock'
+            ? collection.watermarkPattern
+            : 'diagonal_stock';
 
-          <div className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-2">Tipo de Marca D&apos;água</label>
-              <div className="flex rounded-lg overflow-hidden border border-gray-200 p-1">
-                <button
-                  type="button"
-                  className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${(!collection.watermarkType || collection.watermarkType === 'text') ? 'bg-[#FFF0EB] text-[#D05634]' : 'text-gray-500 hover:bg-gray-50'}`}
-                  onClick={() => onUpdateCollection(collection.id, { watermarkType: 'text' })}
-                >
-                  Texto
-                </button>
-                <button
-                  type="button"
-                  className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${collection.watermarkType === 'image' ? 'bg-[#FFF0EB] text-[#D05634]' : 'text-gray-500 hover:bg-gray-50'}`}
-                  onClick={() => onUpdateCollection(collection.id, { watermarkType: 'image' })}
-                >
-                  Imagem/Logo
-                </button>
+        const handleToggleWatermark = () => {
+          const nextState = !isWmOn;
+          onUpdateCollection(collection.id, {
+            watermarkEnabled: nextState,
+            ...(nextState
+              ? {
+                  watermarkType: collection?.watermarkType || 'text',
+                  watermarkPattern: collection?.watermarkPattern || 'diagonal_stock',
+                  watermarkText: collection?.watermarkText || 'CÓPIA NÃO AUTORIZADA',
+                  watermarkOpacity: typeof collection?.watermarkOpacity === 'number' ? collection.watermarkOpacity : 50,
+                }
+              : {}),
+          });
+        };
+
+        return (
+          <div className="border border-gray-200 rounded-xl p-4 bg-white shadow-sm space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-semibold text-gray-900">Marca D&apos;água</h4>
+                <p className="text-[10px] text-gray-500 mt-0.5 leading-tight">
+                  Proteja suas fotos contra prints antes da compra. Após a aprovação do PIX, ela é removida automaticamente.
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={handleToggleWatermark}
+                className="flex flex-col items-end shrink-0 cursor-pointer"
+                title={isWmOn ? 'Desativar marca d’água' : 'Ativar marca d’água'}
+              >
+                <div className={`w-10 h-5 flex items-center rounded-full p-0.5 transition-colors ${isWmOn ? 'bg-[#D05634]' : 'bg-gray-300'}`}>
+                  <div className={`bg-white w-4 h-4 rounded-full shadow-md transform transition-transform ${isWmOn ? 'translate-x-5' : ''}`} />
+                </div>
+                <span className={`text-[9px] font-bold mt-1 ${isWmOn ? 'text-[#D05634]' : 'text-gray-400'}`}>
+                  {isWmOn ? 'ATIVA' : 'INATIVA'}
+                </span>
+              </button>
             </div>
 
-            {(!collection.watermarkType || collection.watermarkType === 'text') ? (
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">Texto da Marca</label>
-                <input
-                  type="text"
-                  value={collection.watermarkText || 'Cópia não autorizada'}
-                  onChange={(e) => onUpdateCollection(collection.id, { watermarkText: e.target.value })}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#D05634]/50 focus:border-[#D05634]"
-                />
-              </div>
-            ) : (
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">URL da Imagem</label>
-                <input
-                  type="text"
-                  value={collection.watermarkImage || ''}
-                  onChange={(e) => onUpdateCollection(collection.id, { watermarkImage: e.target.value })}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#D05634]/50 focus:border-[#D05634]"
-                  placeholder="https://..."
-                />
+            {!collection?.storeEnabled && isWmOn && (
+              <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[10px] text-amber-800 leading-snug">
+                Ative também <strong>Venda de Fotos</strong> acima para aplicar a proteção comercial na galeria pública.
               </div>
             )}
 
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">Opacidade ({collection.watermarkOpacity ?? 50}%)</label>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                value={collection.watermarkOpacity ?? 50}
-                onChange={(e) => onUpdateCollection(collection.id, { watermarkOpacity: Number(e.target.value) })}
-                className="w-full accent-[#D05634] h-1.5 bg-gray-200 rounded-lg appearance-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-2">Posição</label>
-              <div className="grid grid-cols-3 gap-2 w-32 mx-auto">
-                {['top-left', 'top-center', 'top-right', 'center-left', 'center', 'center-right', 'bottom-left', 'bottom-center', 'bottom-right'].map((pos) => (
-                  <div
-                    key={pos}
-                    onClick={() => onUpdateCollection(collection.id, { watermarkPosition: pos })}
-                    className={`w-10 h-8 border rounded flex flex-col justify-center items-center cursor-pointer transition-colors ${
-                      (collection.watermarkPosition || 'center') === pos ? 'bg-[#FFF0EB] border-[#D05634]' : 'bg-white border-gray-200 hover:border-gray-300'
+            <div className={`space-y-4 transition-opacity ${isWmOn ? 'opacity-100' : 'opacity-45 pointer-events-none select-none'}`}>
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1.5">Padrão Anti-Print</label>
+                <div className="grid grid-cols-1 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateCollection(collection.id, { watermarkEnabled: true, watermarkPattern: 'diagonal_stock' })}
+                    className={`w-full text-left px-3 py-2 rounded-lg border text-xs transition-colors cursor-pointer ${
+                      wmPattern === 'diagonal_stock'
+                        ? 'bg-[#FFF0EB] border-[#D05634] text-[#D05634]'
+                        : 'bg-white border-gray-200 text-gray-700 hover:border-gray-300'
                     }`}
                   >
-                    <div className={`w-2 h-2 rounded-full ${(collection.watermarkPosition || 'center') === pos ? 'bg-[#D05634]' : 'bg-gray-300'}`} />
+                    <div className="font-bold flex items-center justify-between">
+                      <span>Diagonal Repetida (Banco de Imagens)</span>
+                      <span className="text-[9px] uppercase font-black tracking-wider opacity-80">Padrão</span>
+                    </div>
+                    <div className="text-[10px] opacity-80 mt-0.5">
+                      Grade diagonal contínua com contorno duplo e linhas de segurança.
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onUpdateCollection(collection.id, { watermarkEnabled: true, watermarkPattern: 'cross_mosaic' })}
+                    className={`w-full text-left px-3 py-2 rounded-lg border text-xs transition-colors cursor-pointer ${
+                      wmPattern === 'cross_mosaic'
+                        ? 'bg-[#FFF0EB] border-[#D05634] text-[#D05634]'
+                        : 'bg-white border-gray-200 text-gray-700 hover:border-gray-300'
+                    }`}
+                  >
+                    <div className="font-bold">Mosaico Cruzado (Máxima Proteção)</div>
+                    <div className="text-[10px] opacity-80 mt-0.5">
+                      Trama dupla em duas diagonais para dificultar remoção por IA ou edição.
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => onUpdateCollection(collection.id, { watermarkEnabled: true, watermarkPattern: 'single' })}
+                    className={`w-full text-left px-3 py-2 rounded-lg border text-xs transition-colors cursor-pointer ${
+                      wmPattern === 'single'
+                        ? 'bg-[#FFF0EB] border-[#D05634] text-[#D05634]'
+                        : 'bg-white border-gray-200 text-gray-700 hover:border-gray-300'
+                    }`}
+                  >
+                    <div className="font-bold">Marca Única (Posição 3×3)</div>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-2">Tipo de Marca D&apos;água</label>
+                <div className="flex rounded-lg overflow-hidden border border-gray-200 p-1">
+                  <button
+                    type="button"
+                    className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${(!collection.watermarkType || collection.watermarkType === 'text') ? 'bg-[#FFF0EB] text-[#D05634]' : 'text-gray-500 hover:bg-gray-50'}`}
+                    onClick={() => onUpdateCollection(collection.id, { watermarkEnabled: true, watermarkType: 'text' })}
+                  >
+                    Texto
+                  </button>
+                  <button
+                    type="button"
+                    className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${collection.watermarkType === 'image' ? 'bg-[#FFF0EB] text-[#D05634]' : 'text-gray-500 hover:bg-gray-50'}`}
+                    onClick={() => onUpdateCollection(collection.id, { watermarkEnabled: true, watermarkType: 'image' })}
+                  >
+                    Imagem/Logo
+                  </button>
+                </div>
+              </div>
+
+              {(!collection.watermarkType || collection.watermarkType === 'text') ? (
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">Texto da Marca</label>
+                  <input
+                    type="text"
+                    value={collection.watermarkText ?? 'CÓPIA NÃO AUTORIZADA'}
+                    onChange={(e) => onUpdateCollection(collection.id, { watermarkText: e.target.value })}
+                    placeholder="CÓPIA NÃO AUTORIZADA"
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#D05634]/50 focus:border-[#D05634]"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">URL da Imagem</label>
+                  <input
+                    type="text"
+                    value={collection.watermarkImage ?? ''}
+                    onChange={(e) => onUpdateCollection(collection.id, { watermarkImage: e.target.value })}
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#D05634]/50 focus:border-[#D05634]"
+                    placeholder="https://..."
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 mb-1">Opacidade ({collection.watermarkOpacity ?? 50}%)</label>
+                <input
+                  type="range"
+                  min="10"
+                  max="100"
+                  value={collection.watermarkOpacity ?? 50}
+                  onChange={(e) => onUpdateCollection(collection.id, { watermarkOpacity: Number(e.target.value) })}
+                  className="w-full accent-[#D05634] h-1.5 bg-gray-200 rounded-lg appearance-none"
+                />
+              </div>
+
+              {wmPattern === 'single' && (
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-2">Posição</label>
+                  <div className="grid grid-cols-3 gap-2 w-32 mx-auto">
+                    {['top-left', 'top-center', 'top-right', 'center-left', 'center', 'center-right', 'bottom-left', 'bottom-center', 'bottom-right'].map((pos) => (
+                      <div
+                        key={pos}
+                        onClick={() => onUpdateCollection(collection.id, { watermarkPosition: pos })}
+                        className={`w-10 h-8 border rounded flex flex-col justify-center items-center cursor-pointer transition-colors ${
+                          (collection.watermarkPosition || 'center') === pos ? 'bg-[#FFF0EB] border-[#D05634]' : 'bg-white border-gray-200 hover:border-gray-300'
+                        }`}
+                      >
+                        <div className={`w-2 h-2 rounded-full ${(collection.watermarkPosition || 'center') === pos ? 'bg-[#D05634]' : 'bg-gray-300'}`} />
+                      </div>
+                    ))}
                   </div>
-                ))}
+                </div>
+              )}
+
+              <div className="bg-gray-50 border border-gray-100 rounded-lg p-3 text-center">
+                <span className="text-[10px] text-gray-500">
+                  Aplicada na galeria e na visualização ampliada. As fotos pagas pelo cliente ficam automaticamente sem marca d&apos;água e em alta resolução.
+                </span>
               </div>
             </div>
-
-            <div className="bg-gray-50 border border-gray-100 rounded-lg p-3 text-center">
-              <span className="text-[10px] text-gray-500">As fotos pagas pelo cliente ficam automaticamente sem marca d&apos;água e liberadas em alta resolução.</span>
-            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* TAB: HISTÓRICO DE PEDIDOS PIX (REAL) */}
       {activeTab === 'historico' && (
