@@ -1943,42 +1943,79 @@ async function startServer() {
         } catch {}
       }
 
-      // Google Drive direct upstream inside server
+      // Support relative /api/drive-media/:fileId and external Google Drive URLs inside the server
+      const relativeDriveMatch = realUrl.match(/^\/api\/drive-media\/([a-zA-Z0-9_-]{10,120})(?:\?|$)/);
       const driveMatch =
+        relativeDriveMatch ||
         realUrl.match(/drive\.google\.com\/.*?[?&]id=([a-zA-Z0-9_-]{10,})/) ||
         realUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,})/) ||
         realUrl.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{10,})/);
-      const targetFetchUrl = driveMatch
-        ? `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveMatch[1])}&export=download&confirm=t`
-        : realUrl;
 
-      let parsedTarget: URL;
-      try {
-        parsedTarget = new URL(targetFetchUrl);
-      } catch {
-        return res.status(400).json({ error: 'Destino de mídia inválido.' });
-      }
-      if (parsedTarget.protocol !== 'http:' && parsedTarget.protocol !== 'https:') {
-        return res.status(400).json({ error: 'Protocolo não permitido.' });
-      }
-      const hostLower = parsedTarget.hostname.toLowerCase();
-      if (
-        hostLower === 'localhost' ||
-        hostLower.endsWith('.local') ||
-        hostLower.endsWith('.internal') ||
-        isPrivateOrLoopbackIp(hostLower)
-      ) {
-        return res.status(403).json({ error: 'Host não permitido.' });
-      }
-      const resolvedIps = await dns.lookup(hostLower, { all: true });
-      if (resolvedIps.some((entry) => isPrivateOrLoopbackIp(entry.address))) {
-        return res.status(403).json({ error: 'Destino não permitido.' });
+      const fetchHeaders: Record<string, string> = {
+        'User-Agent': 'Mozilla/5.0 (compatible; FramePlusVault/1.0)',
+        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+      };
+
+      let upstream: globalThis.Response | null = null;
+      if (driveMatch) {
+        const fid = encodeURIComponent(driveMatch[1]);
+        const candidates = wantDownload
+          ? [
+              `https://drive.usercontent.google.com/download?id=${fid}&export=download&confirm=t`,
+              `https://drive.google.com/uc?export=download&confirm=t&id=${fid}`,
+            ]
+          : [
+              `https://drive.google.com/thumbnail?id=${fid}&sz=w1800`,
+              `https://drive.usercontent.google.com/download?id=${fid}&export=download&confirm=t`,
+              `https://drive.google.com/uc?export=download&confirm=t&id=${fid}`,
+            ];
+
+        for (const candidateUrl of candidates) {
+          try {
+            const resp = await fetch(candidateUrl, {
+              headers: fetchHeaders,
+              redirect: 'follow',
+            });
+            const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+            if (resp.ok && resp.body && !ctype.includes('text/html')) {
+              upstream = resp;
+              break;
+            }
+          } catch {}
+        }
+        if (!upstream) {
+          return res.status(502).json({ error: 'Mídia do Google Drive indisponível.' });
+        }
+      } else {
+        let parsedTarget: URL;
+        try {
+          parsedTarget = new URL(realUrl);
+        } catch {
+          return res.status(400).json({ error: 'Destino de mídia inválido.' });
+        }
+        if (parsedTarget.protocol !== 'http:' && parsedTarget.protocol !== 'https:') {
+          return res.status(400).json({ error: 'Protocolo não permitido.' });
+        }
+        const hostLower = parsedTarget.hostname.toLowerCase();
+        if (
+          hostLower === 'localhost' ||
+          hostLower.endsWith('.local') ||
+          hostLower.endsWith('.internal') ||
+          isPrivateOrLoopbackIp(hostLower)
+        ) {
+          return res.status(403).json({ error: 'Host não permitido.' });
+        }
+        const resolvedIps = await dns.lookup(hostLower, { all: true });
+        if (resolvedIps.some((entry) => isPrivateOrLoopbackIp(entry.address))) {
+          return res.status(403).json({ error: 'Destino não permitido.' });
+        }
+
+        upstream = await fetch(parsedTarget.toString(), {
+          headers: fetchHeaders,
+          redirect: 'follow',
+        });
       }
 
-      const upstream = await fetch(parsedTarget.toString(), {
-        headers: { 'User-Agent': 'FramePlusVault/1.0' },
-        redirect: 'follow',
-      });
       if (!upstream.ok || !upstream.body) {
         return res.status(upstream.status === 404 ? 404 : 502).json({ error: 'Mídia indisponível.' });
       }
@@ -2015,9 +2052,21 @@ async function startServer() {
 
   // Safe same-origin download proxy for external CDN/S3/R2 media URLs so browsers download directly instead of navigating
   const isPrivateOrLoopbackIp = (ip: string): boolean => {
-    const clean = ip.replace(/^::ffff:/i, '').toLowerCase();
-    if (clean === '::1' || clean === '::' || clean.startsWith('fc') || clean.startsWith('fd') || clean.startsWith('fe80:')) {
-      return true;
+    const clean = String(ip || '').replace(/^::ffff:/i, '').toLowerCase().trim();
+    if (!clean) return true;
+    if (net.isIPv6(clean)) {
+      const hexPrefix = clean.split(':')[0] || '';
+      if (
+        clean === '::1' ||
+        clean === '::' ||
+        clean.startsWith('fc') ||
+        clean.startsWith('fd') ||
+        clean.startsWith('ff') ||
+        /^fe[89ab]/.test(hexPrefix)
+      ) {
+        return true;
+      }
+      return false;
     }
     const parts = clean.split('.').map((n) => parseInt(n, 10));
     if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
