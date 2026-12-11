@@ -589,9 +589,9 @@ export function SecureCanvasViewer({
         e.preventDefault();
         e.stopPropagation();
       }}
-      className={`relative select-none overflow-hidden ${aspectRatioClass} ${imageRounding} ${
+      className={`protected-photo-surface relative select-none overflow-hidden ${aspectRatioClass} ${imageRounding} ${
         fillMode === 'contain' ? 'flex items-center justify-center' : 'block w-full'
-      } transition-all ${tabIsBlurred ? 'bg-black brightness-0' : ''}`}
+      } transition-colors ${tabIsBlurred ? 'bg-black' : ''}`}
       style={{
         touchAction: fillMode === 'contain' ? 'none' : 'pan-y',
         WebkitUserSelect: 'none',
@@ -619,7 +619,7 @@ export function SecureCanvasViewer({
       {!useFallbackElement ? (
         <canvas 
           ref={canvasRef}
-          className={canvasMediaClass}
+          className={`${canvasMediaClass} ${tabIsBlurred ? 'opacity-0 invisible' : ''}`}
           style={{ 
             pointerEvents: 'none',
             transform: canvasZoom !== 1 ? `scale(${canvasZoom})` : undefined
@@ -629,7 +629,7 @@ export function SecureCanvasViewer({
         /* Dynamic Hybrid Fallback for general non-CORS images */
         <img 
           src={getLowResUrl(activeSrc)} 
-          className={`${canvasMediaClass} select-none pointer-events-none`}
+          className={`${canvasMediaClass} select-none pointer-events-none ${tabIsBlurred ? 'opacity-0 invisible' : ''}`}
           alt="Protected preview"
           draggable={false}
           referrerPolicy="no-referrer"
@@ -642,16 +642,8 @@ export function SecureCanvasViewer({
         />
       )}
 
-      {useFallbackElement && collection && (
+      {useFallbackElement && collection && !tabIsBlurred && (
         <StockWatermarkOverlay collection={collection} isPurchased={isPurchased} variant={watermarkVariant} />
-      )}
-
-      {tabIsBlurred && (
-        <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/75 backdrop-blur-md text-center p-4">
-          <Lock className="w-7 h-7 text-amber-500 mb-2 animate-pulse" />
-          <span className="text-[10px] font-black uppercase text-amber-500 tracking-widest">Proteção Omitida no Desfocado</span>
-          <p className="text-[9px] text-gray-400 mt-1">Toque de volta para reativar visualização.</p>
-        </div>
       )}
     </div>
   );

@@ -4475,7 +4475,7 @@ function CoverHeroMedia({
       ref={heroRef}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      className={`relative w-full overflow-hidden ${className}`}
+      className={`protected-photo-cover relative w-full overflow-hidden ${className}`}
       style={wrapperStyle}
     >
       {imageUrl ? (
@@ -4483,7 +4483,7 @@ function CoverHeroMedia({
           <img
             src={imageUrl}
             alt={alt}
-            className={`w-full h-full object-cover ${imgExtraClass}`}
+            className={`protected-photo-surface w-full h-full object-cover ${imgExtraClass}`}
             style={imgStyle}
             referrerPolicy="no-referrer"
           />
@@ -8048,7 +8048,7 @@ const ImageWrap = React.memo(function ImageWrap({
 
   return (
     <div
-      className={`relative group w-full h-full cursor-pointer ${roundingClass} overflow-hidden ${
+      className={`protected-photo-surface relative group w-full h-full cursor-pointer ${roundingClass} overflow-hidden ${
         !isLoaded && !itemIsVideo ? `${placeholderBg} ${aspectRatio ? '' : 'min-h-[220px]'}` : ''
       }`}
       style={aspectRatio ? { aspectRatio: `${aspectRatio}` } : undefined}
@@ -9814,7 +9814,7 @@ function StoreCartModal({
                     </h3>
                     <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-2">
                       {newIndices.map((idx) => (
-                        <div key={idx} className="aspect-square rounded-lg overflow-hidden border border-gray-100 relative group">
+                        <div key={idx} className="protected-photo-surface aspect-square rounded-lg overflow-hidden border border-gray-100 relative group">
                           <VaultSafeThumb
                             url={galleryCollection.media[idx]}
                             collection={galleryCollection}
@@ -9837,7 +9837,7 @@ function StoreCartModal({
                     </h3>
                     <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-2">
                       {alreadyDownloadedIndices.map((idx) => (
-                        <div key={idx} className="aspect-square rounded-lg overflow-hidden ring-2 ring-emerald-500 ring-offset-1 relative group">
+                        <div key={idx} className="protected-photo-surface aspect-square rounded-lg overflow-hidden ring-2 ring-emerald-500 ring-offset-1 relative group">
                           <VaultSafeThumb
                             url={galleryCollection.media[idx]}
                             collection={galleryCollection}
@@ -11435,6 +11435,9 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
       ) {
         triggerBlackout();
         try { navigator.clipboard.writeText('Captura de tela protegida.'); } catch {}
+        if (e.key === 'PrintScreen' || e.code === 'PrintScreen' || ((e.ctrlKey || e.metaKey) && (e.key === 'p' || e.code === 'KeyP'))) {
+          recoverTimer = window.setTimeout(removeBlackout, 1500);
+        }
       }
     };
 
@@ -11442,6 +11445,10 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
       if (e.key === 'Shift') modifierKeys.current.shift = false;
       if (e.key === 'Meta') modifierKeys.current.meta = false;
       if (e.key === 'Control') modifierKeys.current.ctrl = false;
+      if (!modifierKeys.current.meta && !modifierKeys.current.ctrl && !modifierKeys.current.shift) {
+        clearRecoverTimer();
+        recoverTimer = window.setTimeout(removeBlackout, 1200);
+      }
     };
 
     const handleMouseMove = (e: MouseEvent) => {
@@ -12250,27 +12257,21 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
   }
 
   return (
-    <div className="min-h-screen pb-24 relative" style={{ backgroundColor: themeVars.bg, color: themeVars.text }}>
-      {(isBlackout || devtoolsBlockActive) && (
-        <div 
-          className="fixed inset-0 bg-black z-[999999] flex flex-col items-center justify-center text-white p-6"
-          onClick={() => {
-            if (!devtoolsBlockActive) {
-              setIsBlackout(false);
-            }
-          }}
-        >
+    <div
+      className={`min-h-screen pb-24 relative ${isBlackout ? 'anti-print-photos-blackout' : ''}`}
+      style={{ backgroundColor: themeVars.bg, color: themeVars.text }}
+    >
+      {devtoolsBlockActive && (
+        <div className="fixed inset-0 bg-black z-[999999] flex flex-col items-center justify-center text-white p-6">
           <div className="bg-neutral-900 border border-neutral-800 p-8 rounded-3xl max-w-md w-full text-center shadow-2xl flex flex-col items-center">
             <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mb-6 animate-pulse">
               <ShieldAlert className="w-8 h-8" />
             </div>
             <h2 className="text-xl font-black uppercase tracking-wider text-amber-500 mb-3">
-              {devtoolsBlockActive ? 'Inspeção Detectada' : 'Captura Impedida'}
+              Inspeção Detectada
             </h2>
             <p className="text-neutral-300 text-xs mb-6 leading-relaxed">
-              {devtoolsBlockActive 
-                ? 'Por motivos de direitos autorais e segurança industrial, esta galeria desfecha proteção total contra o uso de ferramentas de desenvolvedor.'
-                : 'Gravação de tela, print-screen, capturas de recortes ou cópias não autorizadas são bloqueadas nesta plataforma.'}
+              Por motivos de direitos autorais e segurança industrial, esta galeria desfecha proteção total contra o uso de ferramentas de desenvolvedor.
             </p>
             <div className="w-full flex flex-col gap-1 text-[10px] text-zinc-500 bg-neutral-950 px-4 py-3 rounded-xl border border-white/5 font-mono text-left">
               <div>SESSÃO: {sessionId}</div>
@@ -12278,11 +12279,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
               <div>EMAIL: {clientEmail || 'anon@anon.com'}</div>
               <div>DATA: {new Date().toLocaleString()}</div>
             </div>
-            {devtoolsBlockActive ? (
-              <p className="text-zinc-500 text-[10px] mt-6 animate-pulse font-semibold">Feche as Ferramentas de Desenvolvedor (F12) de seu navegador para continuar.</p>
-            ) : (
-              <p className="text-zinc-500 text-[10px] mt-6 font-semibold">Tire o print-screen, solte as teclas ou feche o comando e clique na tela para retornar.</p>
-            )}
+            <p className="text-zinc-500 text-[10px] mt-6 animate-pulse font-semibold">Feche as Ferramentas de Desenvolvedor (F12) de seu navegador para continuar.</p>
           </div>
         </div>
       )}
@@ -12797,7 +12794,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
                   if (effectiveAntiPrint) e.preventDefault();
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className="max-w-full max-h-[85vh] w-auto rounded-lg shadow-2xl bg-black outline-none"
+                className="protected-photo-surface max-w-full max-h-[85vh] w-auto rounded-lg shadow-2xl bg-black outline-none"
               />
             ) : effectiveAntiPrint || collection?.storeEnabled || String(collection.media[lightboxIndex] || '').startsWith('/api/media-vault/') ? (
               <div
@@ -12806,7 +12803,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
                   e.preventDefault();
                   e.stopPropagation();
                 }}
-                className="w-full max-w-5xl h-[82vh] flex items-center justify-center p-2"
+                className="protected-photo-surface w-full max-w-5xl h-[82vh] flex items-center justify-center p-2"
               >
                 <SecureCanvasViewer
                   imageIndex={lightboxIndex}
@@ -12834,7 +12831,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
                     e.preventDefault();
                   }
                 }}
-                className="relative inline-flex items-center justify-center max-w-full max-h-[90vh] overflow-hidden shadow-2xl rounded-sm"
+                className="protected-photo-surface relative inline-flex items-center justify-center max-w-full max-h-[90vh] overflow-hidden shadow-2xl rounded-sm"
               >
                 <motion.img 
                   key={lightboxIndex}

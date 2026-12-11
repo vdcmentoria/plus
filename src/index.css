@@ -180,3 +180,19 @@ html.dark,
     overflow: hidden !important;
   }
 }
+
+/* Instant image-only blackout on mouse-leave / screenshot attempt (no modal message) */
+.anti-print-photos-blackout .protected-photo-surface,
+.anti-print-photos-blackout .protected-photo-cover {
+  background-color: #000000 !important;
+}
+
+.anti-print-photos-blackout .protected-photo-surface canvas,
+.anti-print-photos-blackout .protected-photo-surface img,
+.anti-print-photos-blackout .protected-photo-surface video,
+.anti-print-photos-blackout .protected-photo-surface svg,
+.anti-print-photos-blackout img.protected-photo-surface,
+.anti-print-photos-blackout video.protected-photo-surface {
+  opacity: 0 !important;
+  visibility: hidden !important;
+}
