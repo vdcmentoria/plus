@@ -1686,6 +1686,333 @@ async function startServer() {
     }
   });
 
+  // ============================================================================
+  // ENCRYPTED MEDIA VAULT (Hides real CDN/Drive URLs from DevTools & DOM)
+  // ============================================================================
+  let cachedMediaVaultKey: Buffer | null = null;
+  function getMediaVaultKey(): Buffer {
+    if (cachedMediaVaultKey) return cachedMediaVaultKey;
+    const envSecret =
+      process.env.MEDIA_ENCRYPTION_SECRET ||
+      process.env.CRM_SSO_SECRET ||
+      process.env.R2_SECRET_ACCESS_KEY;
+    if (envSecret && envSecret.trim().length >= 8) {
+      cachedMediaVaultKey = crypto.createHash('sha256').update(`frame_vault_v1:${envSecret.trim()}`).digest();
+      return cachedMediaVaultKey;
+    }
+    const keyFile = path.join(dataDir, '.vault_key');
+    try {
+      if (fs.existsSync(keyFile)) {
+        const raw = fs.readFileSync(keyFile, 'utf8').trim();
+        if (raw.length >= 32) {
+          cachedMediaVaultKey = Buffer.from(raw.slice(0, 64), 'hex');
+          if (cachedMediaVaultKey.length === 32) return cachedMediaVaultKey;
+        }
+      }
+    } catch {}
+    const generated = crypto.randomBytes(32);
+    try {
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.writeFileSync(keyFile, generated.toString('hex'), { mode: 0o600 });
+    } catch {}
+    cachedMediaVaultKey = generated;
+    return cachedMediaVaultKey;
+  }
+
+  function isLikelyVideoMedia(url: string, meta?: any): boolean {
+    if (meta?.type === 'video' || String(meta?.mimeType || '').startsWith('video/')) return true;
+    const clean = String(url || '').split('?')[0].toLowerCase();
+    return /\.(mp4|mov|webm|m4v|avi|mkv)$/.test(clean);
+  }
+
+  function encryptMediaVaultUrl(collectionId: string, index: number, realUrl: string): string {
+    const clean = String(realUrl || '').trim();
+    if (
+      !clean ||
+      clean.startsWith('/api/media-vault/') ||
+      clean.startsWith('data:') ||
+      clean.startsWith('blob:')
+    ) {
+      return clean;
+    }
+    try {
+      const key = getMediaVaultKey();
+      const iv = crypto
+        .createHmac('sha256', key)
+        .update(`${collectionId}:${index}:${clean}`)
+        .digest()
+        .subarray(0, 12);
+      const payload = Buffer.from(
+        JSON.stringify({ c: String(collectionId), i: Number(index), u: clean }),
+        'utf8'
+      );
+      const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+      const encrypted = Buffer.concat([cipher.update(payload), cipher.final()]);
+      const tag = cipher.getAuthTag();
+      const packed = Buffer.concat([iv, tag, encrypted]).toString('base64url');
+      return `/api/media-vault/v1.${packed}`;
+    } catch {
+      return clean;
+    }
+  }
+
+  function decryptMediaVaultToken(rawToken: string): { c: string; i: number; u: string } | null {
+    try {
+      const clean = String(rawToken || '').trim();
+      const body = clean.startsWith('v1.') ? clean.slice(3) : clean;
+      const buf = Buffer.from(body, 'base64url');
+      if (buf.length < 29) return null;
+      const iv = buf.subarray(0, 12);
+      const tag = buf.subarray(12, 28);
+      const ciphertext = buf.subarray(28);
+      const key = getMediaVaultKey();
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(tag);
+      const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+      const parsed = JSON.parse(plain);
+      if (!parsed || typeof parsed.u !== 'string' || typeof parsed.c !== 'string') return null;
+      return { c: parsed.c, i: Number(parsed.i), u: parsed.u };
+    } catch {
+      return null;
+    }
+  }
+
+  function hasStorePaymentConfigured(col: any, ownerRecord?: any): boolean {
+    if (!col || !col.storeEnabled) return true;
+    const pixEnabled =
+      col.pixEnabled !== undefined
+        ? Boolean(col.pixEnabled)
+        : ownerRecord
+          ? ownerRecord.pixEnabled !== false
+          : true;
+    const hasPixKey = Boolean(String(col.pixKey || ownerRecord?.pixKey || '').trim());
+    const cardEnabled =
+      col.cardEnabled !== undefined
+        ? Boolean(col.cardEnabled)
+        : Boolean(ownerRecord?.cardEnabled);
+    const hasCardKeys =
+      Boolean(String(col.cardPublicKey || ownerRecord?.cardPublicKey || '').trim()) &&
+      Boolean(String(col.cardSecretKey || ownerRecord?.cardSecretKey || '').trim());
+    return (pixEnabled && hasPixKey) || (cardEnabled && hasCardKeys);
+  }
+
+  function sanitizePublicCollectionMedia(col: any, usersMap?: Record<string, any>): any {
+    if (!col) return col;
+    const ownerRecord = usersMap
+      ? findExistingUser(usersMap, col?.ownerId, col?.ownerEmail)?.record
+      : null;
+    const paymentConfigured = hasStorePaymentConfigured(col, ownerRecord);
+
+    if (col.storeEnabled && !paymentConfigured) {
+      return {
+        ...col,
+        paymentConfigured: false,
+        media: [],
+        mediaMetadata: [],
+      };
+    }
+
+    if (!col.storeEnabled && !col.antiPrintEnabled) {
+      return {
+        ...col,
+        paymentConfigured: true,
+      };
+    }
+
+    const mediaArr: string[] = Array.isArray(col.media) ? col.media : [];
+    const metaArr: any[] = Array.isArray(col.mediaMetadata) ? col.mediaMetadata : [];
+    const urlMap = new Map<string, string>();
+
+    const encryptedMedia = mediaArr.map((rawUrl: string, idx: number) => {
+      const meta = metaArr.find((m: any) => m?.url === rawUrl) || metaArr[idx];
+      if (isLikelyVideoMedia(rawUrl, meta)) return rawUrl;
+      const vaultUrl = encryptMediaVaultUrl(String(col.id), idx, rawUrl);
+      if (rawUrl) urlMap.set(rawUrl, vaultUrl);
+      return vaultUrl;
+    });
+
+    const sanitizedMeta = Array.isArray(col.mediaMetadata)
+      ? col.mediaMetadata.map((m: any, idx: number) => {
+          if (!m || typeof m !== 'object') return m;
+          const mappedUrl = m.url && urlMap.has(m.url) ? urlMap.get(m.url) : m.url;
+          if (isLikelyVideoMedia(String(m.url || ''), m)) return m;
+          const safeMeta: any = {
+            ...m,
+            url: mappedUrl || encryptMediaVaultUrl(String(col.id), idx, String(m.url || '')),
+          };
+          delete safeMeta.driveFileId;
+          return safeMeta;
+        })
+      : col.mediaMetadata;
+
+    return {
+      ...col,
+      paymentConfigured,
+      media: encryptedMedia,
+      mediaMetadata: sanitizedMeta,
+    };
+  }
+
+  app.get('/api/media-vault/:token', async (req, res) => {
+    try {
+      const fetchDest = String(req.headers['sec-fetch-dest'] || '').toLowerCase();
+      const fetchMode = String(req.headers['sec-fetch-mode'] || '').toLowerCase();
+      const vaultHeader = String(req.headers['x-vault-client'] || '');
+      // Block direct tab opening / HTML navigation / raw link scraping
+      if (fetchDest === 'document' || fetchMode === 'navigate' || vaultHeader !== 'frame-vault-1') {
+        return res.status(403).json({ error: 'Acesso protegido. Visualização permitida apenas dentro da galeria.' });
+      }
+
+      const decoded = decryptMediaVaultToken(req.params.token);
+      if (!decoded || !decoded.u) {
+        return res.status(403).json({ error: 'Token de mídia inválido ou expirado.' });
+      }
+
+      const wantDownload = req.query.download === '1' || req.query.download === 'true';
+      const collections = readCollections();
+      const col = collections.find((c: any) => String(c.id) === String(decoded.c));
+      if (col?.storeEnabled) {
+        const usersMap = readUsers();
+        const ownerRecord = findExistingUser(usersMap, col.ownerId, col.ownerEmail)?.record;
+        if (!hasStorePaymentConfigured(col, ownerRecord) && !isCallerOwnerOrAdmin(req, col.ownerId)) {
+          return res.status(403).json({ error: 'Pagamento da loja não configurado pelo fotógrafo.' });
+        }
+      }
+
+      if (wantDownload) {
+        const clientEmail = String(req.query.clientEmail || req.headers['x-client-email'] || '').trim();
+        const clientKey = clientEmail.replace(/\./g, '_');
+        const isOwner = col ? isCallerOwnerOrAdmin(req, col.ownerId) : false;
+        let authorized = isOwner;
+
+        if (!authorized && col) {
+          if (!col.storeEnabled && col.allowDownload !== false) {
+            authorized = true;
+          } else if (clientKey) {
+            const downloaded = col.clientSelections?.[clientKey]?.downloadedIndices;
+            if (Array.isArray(downloaded) && downloaded.includes(decoded.i)) {
+              authorized = true;
+            }
+          }
+          if (!authorized && clientEmail) {
+            const orders = readStoreOrders();
+            authorized = orders.some(
+              (o: any) =>
+                o.status === 'paid' &&
+                String(o.collectionId) === String(col.id) &&
+                String(o.clientEmail || '').trim().toLowerCase() === clientEmail.toLowerCase() &&
+                Array.isArray(o.photoIndices) &&
+                o.photoIndices.includes(decoded.i)
+            );
+          }
+        }
+
+        if (!authorized) {
+          return res.status(403).json({ error: 'Download bloqueado. Adquira esta foto via PIX para liberar em alta resolução.' });
+        }
+      }
+
+      const realUrl = decoded.u;
+      const rawFilename = String(req.query.filename || '').trim();
+      const safeName = (rawFilename || `foto-${decoded.i + 1}.jpg`).replace(/[\r\n"\\/]+/g, '_').trim() || 'foto.jpg';
+
+      // Fast private internal read from Cloudflare R2 when URL matches our public CDN prefix
+      const r2Prefix = String(process.env.R2_PUBLIC_URL_PREFIX || 'https://cdn.plus.framepro.click').replace(/\/+$/, '');
+      if (realUrl.startsWith(r2Prefix + '/') && checkR2CredsAvailable()) {
+        try {
+          const parsedR2 = new URL(realUrl);
+          const r2Key = decodeURIComponent(parsedR2.pathname.replace(/^\/+/, ''));
+          const client = getS3Client();
+          const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
+          const r2Res = await client.send(new GetObjectCommand({ Bucket: bucketName, Key: r2Key }));
+          if (r2Res.Body) {
+            res.status(200);
+            res.setHeader('Content-Type', r2Res.ContentType || 'image/jpeg');
+            if (r2Res.ContentLength) res.setHeader('Content-Length', String(r2Res.ContentLength));
+            res.setHeader('Cache-Control', 'private, max-age=300');
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+            res.setHeader('Content-Disposition', wantDownload ? `attachment; filename="${safeName}"` : 'inline');
+            const bodyStream = r2Res.Body as any;
+            if (typeof bodyStream.pipe === 'function') {
+              return bodyStream.pipe(res);
+            }
+            const bytes = await bodyStream.transformToByteArray();
+            return res.send(Buffer.from(bytes));
+          }
+        } catch {}
+      }
+
+      // Google Drive direct upstream inside server
+      const driveMatch =
+        realUrl.match(/drive\.google\.com\/.*?[?&]id=([a-zA-Z0-9_-]{10,})/) ||
+        realUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,})/) ||
+        realUrl.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{10,})/);
+      const targetFetchUrl = driveMatch
+        ? `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveMatch[1])}&export=download&confirm=t`
+        : realUrl;
+
+      let parsedTarget: URL;
+      try {
+        parsedTarget = new URL(targetFetchUrl);
+      } catch {
+        return res.status(400).json({ error: 'Destino de mídia inválido.' });
+      }
+      if (parsedTarget.protocol !== 'http:' && parsedTarget.protocol !== 'https:') {
+        return res.status(400).json({ error: 'Protocolo não permitido.' });
+      }
+      const hostLower = parsedTarget.hostname.toLowerCase();
+      if (
+        hostLower === 'localhost' ||
+        hostLower.endsWith('.local') ||
+        hostLower.endsWith('.internal') ||
+        isPrivateOrLoopbackIp(hostLower)
+      ) {
+        return res.status(403).json({ error: 'Host não permitido.' });
+      }
+      const resolvedIps = await dns.lookup(hostLower, { all: true });
+      if (resolvedIps.some((entry) => isPrivateOrLoopbackIp(entry.address))) {
+        return res.status(403).json({ error: 'Destino não permitido.' });
+      }
+
+      const upstream = await fetch(parsedTarget.toString(), {
+        headers: { 'User-Agent': 'FramePlusVault/1.0' },
+        redirect: 'follow',
+      });
+      if (!upstream.ok || !upstream.body) {
+        return res.status(upstream.status === 404 ? 404 : 502).json({ error: 'Mídia indisponível.' });
+      }
+      const ct = upstream.headers.get('content-type') || 'image/jpeg';
+      if (ct.toLowerCase().includes('text/html')) {
+        return res.status(403).json({ error: 'Conteúdo inválido.' });
+      }
+
+      res.status(200);
+      res.setHeader('Content-Type', ct);
+      const cl = upstream.headers.get('content-length');
+      if (cl) res.setHeader('Content-Length', cl);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      res.setHeader('Content-Disposition', wantDownload ? `attachment; filename="${safeName}"` : 'inline');
+
+      const nodeStream = Readable.fromWeb(upstream.body as any);
+      nodeStream.on('error', () => {
+        if (!res.headersSent) res.status(502).end();
+        else res.end();
+      });
+      req.on('close', () => {
+        try { nodeStream.destroy(); } catch {}
+      });
+      nodeStream.pipe(res);
+    } catch (err: any) {
+      console.error('[Media Vault] Erro:', err?.message || err);
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'Erro ao carregar mídia protegida.' });
+      }
+    }
+  });
+
   // Safe same-origin download proxy for external CDN/S3/R2 media URLs so browsers download directly instead of navigating
   const isPrivateOrLoopbackIp = (ip: string): boolean => {
     const clean = ip.replace(/^::ffff:/i, '').toLowerCase();
@@ -1945,6 +2272,12 @@ async function startServer() {
           return a.idx - b.idx;
         })
         .map((entry) => entry.c);
+
+      const isPublicRequest = req.query.public === '1' || req.query.public === 'true';
+      if (isPublicRequest) {
+        const usersMap = readUsers();
+        collections = collections.map((c: any) => sanitizePublicCollectionMedia(c, usersMap));
+      }
 
       return res.json(collections);
     } catch (err: any) {
@@ -7283,7 +7616,7 @@ Retorne EXCLUSIVAMENTE um JSON estrito no formato:
         attempts++;
       }
 
-      // Optional Unique Cents Signature (0.01 - 0.99) avoiding active pending collisions
+      // Optional Unique Cents Signature (0.01 - 0.20) avoiding active pending collisions
       let expectedAmount = baseAmount;
       let uniqueCentsAdded = 0;
       if (pixCfg.useUniqueCents) {
@@ -7298,14 +7631,19 @@ Retorne EXCLUSIVAMENTE um JSON estrito no formato:
             )
             .map((o: any) => Number(o.expectedAmount).toFixed(2))
         );
-        for (let attempt = 0; attempt < 99; attempt++) {
-          const cents = ((Math.floor(Math.random() * 99) + 1 + attempt) % 99) + 1;
+        for (let attempt = 0; attempt < 20; attempt++) {
+          const cents = ((Math.floor(Math.random() * 20) + 1 + attempt) % 20) + 1;
           const candidate = Number((baseAmount + cents / 100).toFixed(2));
           if (!recentAmounts.has(candidate.toFixed(2))) {
             expectedAmount = candidate;
             uniqueCentsAdded = cents;
             break;
           }
+        }
+        if (uniqueCentsAdded === 0) {
+          const fallbackCents = Math.floor(Math.random() * 20) + 1;
+          expectedAmount = Number((baseAmount + fallbackCents / 100).toFixed(2));
+          uniqueCentsAdded = fallbackCents;
         }
       }
 

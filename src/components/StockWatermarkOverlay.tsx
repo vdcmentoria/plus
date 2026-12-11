@@ -5,9 +5,7 @@ export type WatermarkPatternMode = 'diagonal_stock' | 'cross_mosaic' | 'single';
 export function isWatermarkEnabledForCollection(collection: any): boolean {
   if (!collection || !collection.storeEnabled) return false;
   if (collection.watermarkEnabled === false) return false;
-  if (collection.watermarkEnabled === true) return true;
-  // Backwards compatibility for galleries configured before explicit toggle
-  return Boolean(collection.watermarkType);
+  return true;
 }
 
 export function getEffectiveWatermarkPattern(collection: any): WatermarkPatternMode {
@@ -156,8 +154,8 @@ export function StockWatermarkOverlay({
   // Adaptive tile dimensions so longer phrases never clip inside the SVG brick tile
   const baseFontSize = variant === 'lightbox' ? (isCrossMosaic ? 20 : 23) : isCrossMosaic ? 14 : 16;
   const subFontSize = variant === 'lightbox' ? 9 : 7.5;
-  const tileW = Math.max(variant === 'lightbox' ? 320 : 230, Math.round(charCount * baseFontSize * 0.82) + 64);
-  const tileH = isCrossMosaic ? (variant === 'lightbox' ? 145 : 110) : variant === 'lightbox' ? 175 : 132;
+  const tileW = Math.max(variant === 'lightbox' ? 380 : 260, Math.round(charCount * baseFontSize * 1.18) + 88);
+  const tileH = isCrossMosaic ? (variant === 'lightbox' ? 155 : 118) : variant === 'lightbox' ? 185 : 140;
   const patternId = `wm-stock-${rawId}`;
   const crossPatternId = `wm-cross-${rawId}`;
 

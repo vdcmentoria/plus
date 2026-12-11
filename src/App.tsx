@@ -123,7 +123,8 @@ import { PublicBioView } from './components/PublicBioView';
 import { LinkBioBuilderView } from './components/LinkBioBuilderView';
 import { OFFICIAL_ASSOCIATION_SEALS, getAssociationSealLogoUrl } from './components/ScrollytellingThemes';
 import { 
-  SecureCanvasViewer, 
+  SecureCanvasViewer,
+  VaultSafeThumb,
   useSecurityEnforcer, 
   SecureAuditLogsDashboard, 
   addAuditLog, 
@@ -131,6 +132,27 @@ import {
   generateLocalSessionSecret 
 } from './components/SecurePhotoProtection';
 import { StockWatermarkOverlay, isWatermarkEnabledForCollection } from './components/StockWatermarkOverlay';
+
+function isGalleryPaymentConfigured(col: any, ownerProfile?: any): boolean {
+  if (!col || !col.storeEnabled) return true;
+  const pixEnabled =
+    col.pixEnabled !== undefined
+      ? Boolean(col.pixEnabled)
+      : ownerProfile
+        ? ownerProfile.pixEnabled !== false
+        : true;
+  const hasPixKey = Boolean(String(col.pixKey || ownerProfile?.pixKey || '').trim());
+  const cardEnabled =
+    col.cardEnabled !== undefined
+      ? Boolean(col.cardEnabled)
+      : Boolean(ownerProfile?.cardEnabled);
+  const hasCardKeys =
+    Boolean(String(col.cardPublicKey || ownerProfile?.cardPublicKey || '').trim()) &&
+    Boolean(String(col.cardSecretKey || ownerProfile?.cardSecretKey || '').trim());
+  if ((pixEnabled && hasPixKey) || (cardEnabled && hasCardKeys)) return true;
+  if (col.paymentConfigured !== undefined) return Boolean(col.paymentConfigured);
+  return false;
+}
 import { 
   isUserAdmin, 
   calculateUserStorage, 
@@ -2360,6 +2382,7 @@ function CollectionsView({
   const [openMenuId, setOpenMenuId] = useState<number | null>(null);
   const [folderCoverModalOpen, setFolderCoverModalOpen] = useState(false);
   const [selectedFolderForCover, setSelectedFolderForCover] = useState<any>(null);
+  const [paymentWarningCollection, setPaymentWarningCollection] = useState<any | null>(null);
   useEffect(() => {
     const handleClickOutside = () => setOpenMenuId(null);
     document.addEventListener('click', handleClickOutside);
@@ -3619,7 +3642,13 @@ function CollectionsView({
                         target="_blank"
                         rel="noopener noreferrer"
                         className={`bg-white/90 backdrop-blur-md ${viewMode === 'dense' ? 'px-2 py-1' : 'px-4 py-2'} rounded-xl flex items-center justify-between shadow-lg hover:bg-white transition-colors cursor-pointer`}
-                        onClick={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (item.storeEnabled && !isGalleryPaymentConfigured(item, userProfile)) {
+                            e.preventDefault();
+                            setPaymentWarningCollection(item);
+                          }
+                        }}
                       >
                         <span className={`${viewMode === 'dense' ? 'text-[8px]' : 'text-[10px]'} font-bold text-gray-900 uppercase text-center flex-1`}>Ver Galeria</span>
                         <ExternalLink className={`${viewMode === 'dense' ? 'w-3 h-3' : 'w-3.5 h-3.5'} text-[#D05634] ml-1`} />
@@ -4145,6 +4174,41 @@ function CollectionsView({
           </button>
         </div>
       )}
+      {paymentWarningCollection && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[120] flex items-center justify-center p-4" onClick={() => setPaymentWarningCollection(null)}>
+          <div className="bg-white rounded-3xl max-w-md w-full p-7 shadow-2xl border border-red-100 text-center space-y-5" onClick={(e) => e.stopPropagation()}>
+            <div className="w-16 h-16 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-8 h-8" />
+            </div>
+            <div>
+              <h3 className="text-xl font-bold text-gray-900">Configure a parte de pagamento</h3>
+              <p className="text-sm text-gray-600 mt-2 leading-relaxed">
+                A loja da galeria <strong>{paymentWarningCollection.title}</strong> está ativada, mas nenhum método de pagamento (Chave PIX ou Cartão) foi configurado ainda. Configure o pagamento antes de abrir ou enviar a galeria.
+              </p>
+            </div>
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setPaymentWarningCollection(null)}
+                className="flex-1 py-3 rounded-xl border border-gray-200 text-gray-600 text-xs font-bold uppercase tracking-wider hover:bg-gray-50 cursor-pointer"
+              >
+                Fechar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentCollectionId(paymentWarningCollection.id);
+                  setPaymentWarningCollection(null);
+                  setActiveTab('editor');
+                }}
+                className="flex-[1.5] py-3 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold uppercase tracking-wider shadow-lg shadow-[#D05634]/20 cursor-pointer"
+              >
+                Configurar Pagamento
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -4559,6 +4623,8 @@ function EditorView({
   }, [initialLinkParts.prefix, initialLinkParts.name]);
 
   const [editorTab, setEditorTab] = useState<'midia' | 'design' | 'layout' | 'loja' | 'aparencia' | 'privacidade' | 'download' | 'album'>('midia');
+  const [showPaymentWarningModal, setShowPaymentWarningModal] = useState(false);
+  const [requestedLojaTab, setRequestedLojaTab] = useState<'geral' | 'marca' | 'escolhas' | 'historico' | 'config' | undefined>(undefined);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
   const [openDesignSections, setOpenDesignSections] = useState<Record<string, boolean>>({});
@@ -5838,7 +5904,12 @@ function EditorView({
             href={`${window.location.origin}/?gallery=${collection?.slug || collection?.id || (collection?.title || 'galeria').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')}`}
             target="_blank"
             rel="noopener noreferrer"
-            onClick={() => {
+            onClick={(e) => {
+              if (collection?.storeEnabled && !isGalleryPaymentConfigured(collection, userProfile)) {
+                e.preventDefault();
+                setShowPaymentWarningModal(true);
+                return;
+              }
               let slug = collection?.slug;
               if (!slug) {
                 slug = (collection?.title || 'galeria').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
@@ -5852,6 +5923,42 @@ function EditorView({
           </a>
         </div>
       </div>
+
+      {showPaymentWarningModal && (
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[130] flex items-center justify-center p-4" onClick={() => setShowPaymentWarningModal(false)}>
+          <div className="bg-white rounded-3xl max-w-md w-full p-7 shadow-2xl border border-red-100 text-center space-y-5" onClick={(e) => e.stopPropagation()}>
+            <div className="w-16 h-16 rounded-2xl bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-8 h-8" />
+            </div>
+            <div>
+              <h3 className="text-xl font-bold text-gray-900">Configure a parte de pagamento</h3>
+              <p className="text-sm text-gray-600 mt-2 leading-relaxed">
+                A venda de fotos foi ativada nesta galeria, mas você ainda não configurou sua Chave PIX ou método de pagamento. Configure a parte de pagamento antes de abrir a galeria para clientes.
+              </p>
+            </div>
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowPaymentWarningModal(false)}
+                className="flex-1 py-3 rounded-xl border border-gray-200 text-gray-600 text-xs font-bold uppercase tracking-wider hover:bg-gray-50 cursor-pointer"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditorTab('loja');
+                  setRequestedLojaTab('config');
+                  setShowPaymentWarningModal(false);
+                }}
+                className="flex-[1.5] py-3 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold uppercase tracking-wider shadow-lg shadow-[#D05634]/20 cursor-pointer"
+              >
+                Configurar Pagamento Agora
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <DriveActionConfirmModal
         dialog={editorDriveConfirm}
@@ -7455,7 +7562,7 @@ function EditorView({
               </div>
             </div>
           ) : editorTab === 'loja' ? (
-            <LojaSidebar collection={collection} onUpdateCollection={onUpdateCollection} userProfile={userProfile} />
+            <LojaSidebar collection={collection} onUpdateCollection={onUpdateCollection} userProfile={userProfile} requestedTab={requestedLojaTab} />
           ) : null}
         </div>
 
@@ -7764,10 +7871,10 @@ function EditorView({
               <div className="grid grid-cols-5 gap-2 mb-6">
                 {selectedClientDetails.data.selection?.slice(0, 10).map((idx: number) => (
                   <div key={idx} className="aspect-square rounded-lg bg-gray-100 overflow-hidden relative">
-                    <img 
-                      src={collection.media[idx]} 
-                      className="w-full h-full object-cover" 
-                      referrerPolicy="no-referrer"
+                    <VaultSafeThumb
+                      url={collection.media[idx]}
+                      collection={collection}
+                      className="w-full h-full object-cover"
                     />
                   </div>
                 ))}
@@ -7905,7 +8012,12 @@ const ImageWrap = React.memo(function ImageWrap({
     return localDownloadedIndices.includes(imageIndex) || firestoreDownloadedIndices.includes(imageIndex);
   }, [isPurchasedProp, clientEmail, collection?.id, collection?.clientSelections, imageIndex]);
 
-  const isAntiPrint = !!collection?.antiPrintEnabled;
+  const isAntiPrint =
+    collection?.antiPrintEnabled !== undefined
+      ? Boolean(collection.antiPrintEnabled)
+      : Boolean(collection?.storeEnabled);
+  const isVaultProtected = typeof resolvedSrc === 'string' && resolvedSrc.startsWith('/api/media-vault/');
+  const useSecureCanvas = isAntiPrint || isVaultProtected;
   const clientName = useMemo(() => {
     try {
       return localStorage.getItem(`client_name_${collection?.id}`) || clientEmail?.split('@')[0] || 'Cliente';
@@ -7916,8 +8028,8 @@ const ImageWrap = React.memo(function ImageWrap({
   const sessionSecret = useRef(generateLocalSessionSecret()).current;
   const sessionId = useRef('SES-' + Math.random().toString(36).substring(2, 9).toUpperCase()).current;
   const signedToken = useMemo(
-    () => (isAntiPrint ? generateSignedToken(imageIndex, clientEmail || 'anon@anon.com', sessionSecret) : null),
-    [isAntiPrint, imageIndex, clientEmail, sessionSecret]
+    () => (useSecureCanvas ? generateSignedToken(imageIndex, clientEmail || 'anon@anon.com', sessionSecret) : null),
+    [useSecureCanvas, imageIndex, clientEmail, sessionSecret]
   );
 
   const roundingClass = {
@@ -7942,8 +8054,9 @@ const ImageWrap = React.memo(function ImageWrap({
       style={aspectRatio ? { aspectRatio: `${aspectRatio}` } : undefined}
       onClick={onClick}
       onContextMenu={(e) => {
-        if (!isPurchased && isWatermarkEnabledForCollection(collection)) {
+        if (useSecureCanvas || (!isPurchased && isWatermarkEnabledForCollection(collection))) {
           e.preventDefault();
+          e.stopPropagation();
         }
       }}
     >
@@ -7957,7 +8070,7 @@ const ImageWrap = React.memo(function ImageWrap({
           isProtected={isAntiPrint || collection?.allowDownload === false}
           onExpand={onClick}
         />
-      ) : isAntiPrint && signedToken ? (
+      ) : useSecureCanvas && signedToken ? (
         <SecureCanvasViewer
           imageIndex={imageIndex}
           url={resolvedSrc}
@@ -8025,7 +8138,7 @@ const ImageWrap = React.memo(function ImageWrap({
         </div>
       )}
       
-      {!(isAntiPrint && signedToken) && (
+      {!(useSecureCanvas && signedToken) && (
         <StockWatermarkOverlay collection={collection} isPurchased={isPurchased} variant="grid" />
       )}
 
@@ -8046,6 +8159,7 @@ const ImageWrap = React.memo(function ImageWrap({
               fileName,
               metadata: collection?.mediaMetadata,
               askDirectory: false,
+              clientEmail,
             });
           }}
           title="Baixar foto em alta resolução"
@@ -8729,8 +8843,11 @@ function StoreCartModal({
             isVideoUrl(url, galleryCollection?.mediaMetadata) ? 'video' : 'foto',
             i
           );
-        const proxyUrl = `/api/download-media?url=${encodeURIComponent(url)}&filename=${encodeURIComponent(fileName)}`;
-        const resp = await fetch(proxyUrl);
+        const isVault = url.startsWith('/api/media-vault/');
+        const proxyUrl = isVault
+          ? `${url}${url.includes('?') ? '&' : '?'}download=1&filename=${encodeURIComponent(fileName)}&clientEmail=${encodeURIComponent(finalEmail || '')}`
+          : `/api/download-media?url=${encodeURIComponent(url)}&filename=${encodeURIComponent(fileName)}`;
+        const resp = await fetch(proxyUrl, isVault ? { headers: { 'X-Vault-Client': 'frame-vault-1' } } : undefined);
         if (resp.ok) {
           const blob = await resp.blob();
           zip.file(fileName, blob);
@@ -8805,6 +8922,7 @@ function StoreCartModal({
           fileName: filename,
           metadata: galleryCollection?.mediaMetadata,
           askDirectory: false,
+          clientEmail: finalEmail,
         });
       }
 
@@ -9036,7 +9154,13 @@ function StoreCartModal({
                             return (
                               <div key={`${url}_${idx}`} className="bg-white rounded-xl border border-emerald-100 overflow-hidden flex flex-col">
                                 <div className="aspect-square bg-gray-100 overflow-hidden">
-                                  <img src={url} alt={fileName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                                  <VaultSafeThumb
+                                    url={url}
+                                    alt={fileName}
+                                    collection={galleryCollection}
+                                    isPurchased={true}
+                                    className="w-full h-full object-cover"
+                                  />
                                 </div>
                                 <button
                                   type="button"
@@ -9046,6 +9170,7 @@ function StoreCartModal({
                                       fileName,
                                       metadata: galleryCollection?.mediaMetadata,
                                       askDirectory: false,
+                                      clientEmail: finalEmail,
                                     })
                                   }
                                   className="py-2 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[10px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
@@ -9690,7 +9815,12 @@ function StoreCartModal({
                     <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-2">
                       {newIndices.map((idx) => (
                         <div key={idx} className="aspect-square rounded-lg overflow-hidden border border-gray-100 relative group">
-                          <img src={galleryCollection.media[idx]} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                          <VaultSafeThumb
+                            url={galleryCollection.media[idx]}
+                            collection={galleryCollection}
+                            isPurchased={false}
+                            className="w-full h-full object-cover"
+                          />
                           <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                              <span className="text-white text-[10px] font-bold">#{idx + 1}</span>
                           </div>
@@ -9708,7 +9838,12 @@ function StoreCartModal({
                     <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-2">
                       {alreadyDownloadedIndices.map((idx) => (
                         <div key={idx} className="aspect-square rounded-lg overflow-hidden ring-2 ring-emerald-500 ring-offset-1 relative group">
-                          <img src={galleryCollection.media[idx]} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                          <VaultSafeThumb
+                            url={galleryCollection.media[idx]}
+                            collection={galleryCollection}
+                            isPurchased={true}
+                            className="w-full h-full object-cover"
+                          />
                           <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1">
                              <span className="text-white text-[10px] font-bold">#{idx + 1}</span>
                              <span className="text-[8px] bg-emerald-500 text-white px-1 rounded font-bold uppercase">Já Adquirida</span>
@@ -11037,8 +11172,12 @@ function PublicFolderView({ folder, collections }: { folder: any, collections: a
   );
 }
 
-async function resizeImage(url: string, targetSize: number | null): Promise<Blob> {
-  const response = await fetch(url);
+async function resizeImage(url: string, targetSize: number | null, clientEmail?: string): Promise<Blob> {
+  const isVault = url.startsWith('/api/media-vault/');
+  const fetchUrl = isVault
+    ? `${url}${url.includes('?') ? '&' : '?'}download=1&clientEmail=${encodeURIComponent(clientEmail || '')}`
+    : url;
+  const response = await fetch(fetchUrl, isVault ? { headers: { 'X-Vault-Client': 'frame-vault-1' } } : undefined);
   const blob = await response.blob();
   
   if (!targetSize) return blob;
@@ -11085,7 +11224,16 @@ async function resizeImage(url: string, targetSize: number | null): Promise<Blob
   });
 }
 
-async function fetchMediaBlobForDownload(url: string, fileName: string, metadata?: any[]): Promise<Blob> {
+async function fetchMediaBlobForDownload(url: string, fileName: string, metadata?: any[], clientEmail?: string): Promise<Blob> {
+  if (url.startsWith('/api/media-vault/')) {
+    const vaultDlUrl = `${url}${url.includes('?') ? '&' : '?'}download=1&filename=${encodeURIComponent(fileName)}&clientEmail=${encodeURIComponent(clientEmail || '')}`;
+    const res = await fetch(vaultDlUrl, { headers: { 'X-Vault-Client': 'frame-vault-1' } });
+    if (!res.ok) {
+      throw new Error('Download bloqueado ou indisponível.');
+    }
+    return await res.blob();
+  }
+
   const metaItem = Array.isArray(metadata) ? metadata.find((m: any) => m?.url === url) : null;
   const driveId = metaItem?.driveFileId || extractDriveFileIdFromUrl(url);
   const proxyUrl = driveId
@@ -11115,12 +11263,14 @@ async function downloadMediaToDevice({
   fileName,
   metadata,
   askDirectory = true,
+  clientEmail,
   onDownloadStart,
 }: {
   url: string;
   fileName: string;
   metadata?: any[];
   askDirectory?: boolean;
+  clientEmail?: string;
   onDownloadStart?: () => void;
 }): Promise<{ status: 'saved-directory' | 'saved-file' | 'downloaded' | 'cancelled' }> {
   let directoryHandle: any = null;
@@ -11150,7 +11300,7 @@ async function downloadMediaToDevice({
   }
 
   onDownloadStart?.();
-  const blob = await fetchMediaBlobForDownload(url, fileName, metadata);
+  const blob = await fetchMediaBlobForDownload(url, fileName, metadata, clientEmail);
 
   if (directoryHandle) {
     try {
@@ -11187,7 +11337,7 @@ async function downloadMediaToDevice({
   return { status: 'downloaded' };
 }
 
-function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { collection: any, parentFolder?: any, onUpdateCollection?: (id: any, updates: any) => void }) {
+function PublicGalleryView({ collection, parentFolder, onUpdateCollection, ownerProfile }: { collection: any, parentFolder?: any, onUpdateCollection?: (id: any, updates: any) => void, ownerProfile?: any }) {
   const [photobookSelection, setPhotobookSelection] = useState<string[]>([]);
   const [showPhotobook, setShowPhotobook] = useState(false);
   const [showCart, setShowCart] = useState(false);
@@ -11220,9 +11370,15 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
   const [localInputName, setLocalInputName] = useState('');
   const [identityError, setIdentityError] = useState('');
 
+  const effectiveAntiPrint =
+    collection?.antiPrintEnabled !== undefined
+      ? Boolean(collection.antiPrintEnabled)
+      : Boolean(collection?.storeEnabled);
+
   useSecurityEnforcer({
     collectionId: collection?.id,
-    antiPrintEnabled: !!collection?.antiPrintEnabled,
+    antiPrintEnabled: effectiveAntiPrint,
+    blockInspect: Boolean(effectiveAntiPrint || collection?.storeEnabled),
     clientEmail: clientEmail || 'anon@anon.com',
     clientName: localStorage.getItem(`client_name_${collection?.id}`) || clientEmail?.split('@')[0] || 'Cliente',
     sessionId,
@@ -11232,19 +11388,37 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
   const [pendingSelectionUrl, setPendingSelectionUrl] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!collection?.antiPrintEnabled) {
+    if (!effectiveAntiPrint) {
       setIsBlackout(false);
       return;
     }
 
+    let recoverTimer: number | null = null;
+    const clearRecoverTimer = () => {
+      if (recoverTimer !== null) {
+        window.clearTimeout(recoverTimer);
+        recoverTimer = null;
+      }
+    };
+
+    const isDesktopDevice =
+      window.matchMedia?.('(pointer: fine)').matches || navigator.maxTouchPoints === 0;
+
     const removeBlackout = () => {
       if (
+        document.hidden ||
+        !document.hasFocus() ||
         (modifierKeys.current.meta && modifierKeys.current.shift) ||
         (modifierKeys.current.ctrl && modifierKeys.current.shift)
       ) {
-        return; // Don't remove blackout if screenshot modifiers are still held down
+        return; // Stay blacked out while hidden, unfocused, or screenshot modifiers held
       }
       setIsBlackout(false);
+    };
+
+    const triggerBlackout = () => {
+      clearRecoverTimer();
+      setIsBlackout(true);
     };
 
     const handleScreenshotKeyDown = (e: KeyboardEvent) => {
@@ -11253,13 +11427,14 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
       if (e.key === 'Control') modifierKeys.current.ctrl = true;
 
       if (
-        e.key === 'PrintScreen' || 
-        (e.metaKey && e.shiftKey) || 
-        (e.ctrlKey && e.shiftKey) || // Broader check if both are held
-        (e.ctrlKey && e.key === 'p')
+        e.key === 'PrintScreen' ||
+        e.code === 'PrintScreen' ||
+        (e.metaKey && e.shiftKey) ||
+        (e.ctrlKey && e.shiftKey) ||
+        ((e.ctrlKey || e.metaKey) && (e.key === 'p' || e.code === 'KeyP'))
       ) {
-        setIsBlackout(true);
-        try { navigator.clipboard.writeText('Captura de tela protegida.'); } catch(e) {}
+        triggerBlackout();
+        try { navigator.clipboard.writeText('Captura de tela protegida.'); } catch {}
       }
     };
 
@@ -11273,56 +11448,87 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
       modifierKeys.current.shift = e.shiftKey;
       modifierKeys.current.meta = e.metaKey;
       modifierKeys.current.ctrl = e.ctrlKey;
-    };
-
-    const handleCopy = (e: ClipboardEvent) => {
-       e.preventDefault();
-    };
-
-    const handleContextMenu = (e: MouseEvent) => {
-       e.preventDefault();
+      if (isDesktopDevice && document.hasFocus() && !document.hidden) {
+        const inside =
+          e.clientX > 2 &&
+          e.clientY > 2 &&
+          e.clientX < window.innerWidth - 2 &&
+          e.clientY < window.innerHeight - 2;
+        if (inside && recoverTimer === null) {
+          recoverTimer = window.setTimeout(() => {
+            recoverTimer = null;
+            removeBlackout();
+          }, 250);
+        }
+      }
     };
 
     const handleBlur = () => {
-      setIsBlackout(true);
+      triggerBlackout();
     };
-    
+
     const handleFocus = () => {
-      setTimeout(removeBlackout, 2000);
+      clearRecoverTimer();
+      recoverTimer = window.setTimeout(removeBlackout, 900);
     };
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        setIsBlackout(true);
+        triggerBlackout();
       } else {
-        setTimeout(removeBlackout, 2000);
+        clearRecoverTimer();
+        recoverTimer = window.setTimeout(removeBlackout, 900);
       }
     };
 
-    const handleMouseLeave = (e: MouseEvent) => {
-      if (e.clientY <= 0 || e.clientX <= 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight) {
-        setIsBlackout(true);
+    const handleMouseLeave = () => {
+      if (isDesktopDevice) {
+        triggerBlackout();
+      }
+    };
+
+    const handleWindowMouseOut = (e: MouseEvent) => {
+      if (!isDesktopDevice) return;
+      if (!e.relatedTarget && !(e as any).toElement) {
+        triggerBlackout();
       }
     };
 
     const handleMouseEnter = () => {
-      setTimeout(removeBlackout, 1500);
+      if (!isDesktopDevice) return;
+      clearRecoverTimer();
+      recoverTimer = window.setTimeout(removeBlackout, 250);
     };
 
-    window.addEventListener('keydown', handleScreenshotKeyDown);
-    window.addEventListener('keyup', handleScreenshotKeyUp);
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('copy', handleCopy);
-    window.addEventListener('contextmenu', handleContextMenu);
+    window.addEventListener('keydown', handleScreenshotKeyDown, { capture: true });
+    window.addEventListener('keyup', handleScreenshotKeyUp, { capture: true });
+    window.addEventListener('mousemove', handleMouseMove, { passive: true });
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    if (isDesktopDevice) {
+      document.addEventListener('mouseleave', handleMouseLeave);
+      document.documentElement.addEventListener('mouseleave', handleMouseLeave);
+      document.addEventListener('mouseenter', handleMouseEnter);
+      window.addEventListener('mouseout', handleWindowMouseOut);
+    }
 
     return () => {
-      window.removeEventListener('keydown', handleScreenshotKeyDown);
-      window.removeEventListener('keyup', handleScreenshotKeyUp);
+      clearRecoverTimer();
+      window.removeEventListener('keydown', handleScreenshotKeyDown, { capture: true });
+      window.removeEventListener('keyup', handleScreenshotKeyUp, { capture: true });
       window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('copy', handleCopy);
-      window.removeEventListener('contextmenu', handleContextMenu);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (isDesktopDevice) {
+        document.removeEventListener('mouseleave', handleMouseLeave);
+        document.documentElement.removeEventListener('mouseleave', handleMouseLeave);
+        document.removeEventListener('mouseenter', handleMouseEnter);
+        window.removeEventListener('mouseout', handleWindowMouseOut);
+      }
     };
-  }, [collection?.antiPrintEnabled]);
+  }, [effectiveAntiPrint]);
 
   const [quotaExceeded, setQuotaExceeded] = useState(() => {
     try {
@@ -11535,7 +11741,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
         // Resize only images; download videos at full native quality
         const processedBlob = itemIsVideo
           ? await fetch(resolvedDownloadUrl).then((r) => r.blob())
-          : await resizeImage(resolvedDownloadUrl, targetPx);
+          : await resizeImage(resolvedDownloadUrl, targetPx, clientEmail);
 
         if (directoryHandle) {
           // Direct file writing approach
@@ -11732,6 +11938,31 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
       <span>⚠️ Atenção: Cota do Firebase esgotada. Suas alterações serão salvas apenas localmente neste navegador até a renovação da cota (diária).</span>
     </div>
   ) : null;
+
+  // Payment configuration gate when Store is enabled
+  if (collection.storeEnabled && !isGalleryPaymentConfigured(collection, ownerProfile)) {
+    return (
+      <div className="min-h-screen flex flex-col bg-gray-50" style={{ backgroundColor: themeVars.bg, color: themeVars.text }}>
+        {QuotaWarning}
+        <div className="flex-1 flex items-center justify-center p-6">
+          <div className="max-w-md w-full bg-white p-8 rounded-[2rem] shadow-2xl border border-red-100 text-center animate-in zoom-in-95 duration-300 space-y-5">
+            <div className="w-20 h-20 rounded-3xl bg-red-50 flex items-center justify-center mx-auto text-red-600">
+              <AlertTriangle className="w-10 h-10" />
+            </div>
+            <div>
+              <h2 className="text-2xl font-bold tracking-tight text-gray-900">Configuração de Pagamento Pendente</h2>
+              <p className="text-gray-600 mt-3 text-sm leading-relaxed">
+                Esta galeria está com a loja ativada, mas a parte de pagamento ainda não foi configurada pelo fotógrafo.
+              </p>
+            </div>
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs leading-relaxed text-left">
+              <strong>Aviso ao administrador da galeria:</strong> acesse o painel da galeria → aba <strong>Escolha de Fotos</strong> → <strong>Pagamentos</strong>, informe sua Chave PIX (ou gateway de cartão) e clique em salvar para liberar a visualização da galeria.
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // Authentication Gates
   if (collection.storeEnabled) {
@@ -11957,7 +12188,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
     }
   }
 
-  if (collection.antiPrintEnabled && !clientEmail) {
+  if (effectiveAntiPrint && !clientEmail) {
     return (
       <div className="min-h-screen flex flex-col bg-gray-50 dark:bg-neutral-950" style={{ backgroundColor: themeVars.bg, color: themeVars.text }}>
         {QuotaWarning}
@@ -12496,6 +12727,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
                        fileName,
                        metadata: collection.mediaMetadata,
                        askDirectory: true,
+                       clientEmail,
                        onDownloadStart: () => setIsDownloadingSingle(true),
                      });
 
@@ -12559,16 +12791,23 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
                 controls
                 autoPlay
                 playsInline
-                controlsList={collection?.allowDownload === false || collection?.antiPrintEnabled ? 'nodownload' : undefined}
-                disablePictureInPicture={!!collection?.antiPrintEnabled}
+                controlsList={collection?.allowDownload === false || effectiveAntiPrint ? 'nodownload' : undefined}
+                disablePictureInPicture={effectiveAntiPrint}
                 onContextMenu={(e) => {
-                  if (collection?.antiPrintEnabled) e.preventDefault();
+                  if (effectiveAntiPrint) e.preventDefault();
                 }}
                 onClick={(e) => e.stopPropagation()}
                 className="max-w-full max-h-[85vh] w-auto rounded-lg shadow-2xl bg-black outline-none"
               />
-            ) : collection?.antiPrintEnabled ? (
-              <div onClick={(e) => e.stopPropagation()} className="w-full max-w-5xl h-[82vh] flex items-center justify-center p-2">
+            ) : effectiveAntiPrint || collection?.storeEnabled || String(collection.media[lightboxIndex] || '').startsWith('/api/media-vault/') ? (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                className="w-full max-w-5xl h-[82vh] flex items-center justify-center p-2"
+              >
                 <SecureCanvasViewer
                   imageIndex={lightboxIndex}
                   url={collection.media[lightboxIndex]}
@@ -12578,7 +12817,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
                   sessionSecret={sessionSecret}
                   expires={generateSignedToken(lightboxIndex, clientEmail || 'anon@anon.com', sessionSecret).expires}
                   signature={generateSignedToken(lightboxIndex, clientEmail || 'anon@anon.com', sessionSecret).signature}
-                  antiPrintEnabled={true}
+                  antiPrintEnabled={effectiveAntiPrint}
                   collectionId={collection.id}
                   isPurchased={downloadedIndices.includes(lightboxIndex)}
                   collection={collection}
@@ -14643,8 +14882,8 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
                         className="mt-0.5 accent-emerald-600"
                       />
                       <div>
-                        <span className="text-xs font-bold text-emerald-900 block">Centavos Únicos (R$ 0,01–0,99)</span>
-                        <span className="text-[10px] text-emerald-800/80">Garante identificação exata de cada pedido mesmo quando o banco oculta o TXID.</span>
+                        <span className="text-xs font-bold text-emerald-900 block">Centavos Únicos (R$ 0,01–0,20)</span>
+                        <span className="text-[10px] text-emerald-800/80">Garante identificação exata de cada pedido (1 a 20 centavos) mesmo quando o banco oculta o TXID.</span>
                       </div>
                     </label>
                   </div>
@@ -16064,7 +16303,7 @@ export default function App() {
         let finalDocs: any[] = [];
         const publicStatusList = ['Público', 'Pública', 'Publico', 'Publica', 'Publicada', 'Publicado', 'público', 'pública', 'publico', 'publica', 'publicada', 'publicado'];
         
-        const response = await fetch('/api/collections');
+        const response = await fetch('/api/collections?public=1');
         if (response.ok) {
           const allCollections = await response.json();
           
@@ -16515,7 +16754,7 @@ export default function App() {
       
       if (gallery) {
         const parentFolder = collectionsState.find((c: any) => c.type === 'folder' && c.id === gallery.parentId);
-        return <PublicGalleryView collection={gallery} parentFolder={parentFolder} onUpdateCollection={updateCollection} />;
+        return <PublicGalleryView collection={gallery} parentFolder={parentFolder} onUpdateCollection={updateCollection} ownerProfile={userProfile} />;
       }
     }
     

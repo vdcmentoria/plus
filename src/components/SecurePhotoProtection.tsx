@@ -90,6 +90,7 @@ export async function fetchAuditLogs(collectionId: string, resultsLimit: number 
 export interface SecurityEnforcerOpts {
   collectionId: string;
   antiPrintEnabled: boolean;
+  blockInspect?: boolean;
   clientEmail: string;
   clientName: string;
   sessionId: string;
@@ -100,6 +101,7 @@ export interface SecurityEnforcerOpts {
 export function useSecurityEnforcer({
   collectionId,
   antiPrintEnabled,
+  blockInspect = false,
   clientEmail,
   clientName,
   sessionId,
@@ -109,16 +111,21 @@ export function useSecurityEnforcer({
 
   const hasLoggedDevtools = useRef(false);
   const hasLoggedPrint = useRef(false);
+  const activeInspectGuard = Boolean(antiPrintEnabled || blockInspect);
 
   useEffect(() => {
-    if (!antiPrintEnabled) return;
+    if (!activeInspectGuard) return;
 
-    // A. Intercept standard Keyboard shortcuts
     const handleKeyDown = (e: KeyboardEvent) => {
+      const code = e.code || '';
+      const key = (e.key || '').toLowerCase();
+      const hasCtrlOrCmd = e.ctrlKey || e.metaKey;
+
       // 1. Block Print Screen / Printing keys
-      if (e.key === 'PrintScreen') {
+      if (e.key === 'PrintScreen' || code === 'PrintScreen') {
         e.preventDefault();
-        onBlockStatusChange(true);
+        e.stopPropagation();
+        if (antiPrintEnabled) onBlockStatusChange(true);
         if (!hasLoggedPrint.current) {
           addAuditLog(collectionId, {
             clientEmail,
@@ -131,12 +138,14 @@ export function useSecurityEnforcer({
           hasLoggedPrint.current = true;
           setTimeout(() => { hasLoggedPrint.current = false; }, 3000);
         }
+        return;
       }
 
-      // 2. Block Command+P / Ctrl+P (Printing)
-      if ((e.ctrlKey || e.metaKey) && e.key === 'p') {
+      // 2. Block Command+P / Ctrl+P (Printing) and Command+S / Ctrl+S (Save page)
+      if (hasCtrlOrCmd && (key === 'p' || code === 'KeyP' || key === 's' || code === 'KeyS')) {
         e.preventDefault();
-        onBlockStatusChange(true);
+        e.stopPropagation();
+        if (antiPrintEnabled) onBlockStatusChange(true);
         if (!hasLoggedPrint.current) {
           addAuditLog(collectionId, {
             clientEmail,
@@ -144,21 +153,32 @@ export function useSecurityEnforcer({
             sessionId,
             action: 'print_attempt',
             severity: 'danger',
-            details: 'Print shortcut (Ctrl/Cmd + P) intercepted.'
+            details: `Print/Save shortcut (${code || key}) intercepted.`
           });
           hasLoggedPrint.current = true;
           setTimeout(() => { hasLoggedPrint.current = false; }, 3000);
         }
+        return;
       }
 
-      // 3. Block Devtools Hotkeys: F12, Ctrl+Shift+I, Cmd+Opt+I, Ctrl+Shift+C etc.
-      if (
-        e.key === 'F12' || 
-        ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'I' || e.key === 'i' || e.key === 'C' || e.key === 'c' || e.key === 'J' || e.key === 'j')) ||
-        ((e.ctrlKey || e.metaKey) && (e.key === 'u' || e.key === 'U')) || // View Source
-        (e.metaKey && e.altKey && (e.key === 'i' || e.key === 'I' || e.key === 'c' || e.key === 'C' || e.key === 'j' || e.key === 'J'))
-      ) {
+      // 3. Block DevTools Hotkeys: F12, Ctrl+Shift+I/J/C/K, Cmd+Opt+I/J/C/U/K, Ctrl/Cmd+U
+      const isF12 = e.key === 'F12' || code === 'F12';
+      const isCtrlShiftInspect =
+        hasCtrlOrCmd &&
+        e.shiftKey &&
+        ['i', 'c', 'j', 'k'].includes(key) ||
+        (hasCtrlOrCmd && e.shiftKey && ['KeyI', 'KeyC', 'KeyJ', 'KeyK'].includes(code));
+      const isMacOptInspect =
+        e.metaKey &&
+        e.altKey &&
+        (['i', 'c', 'j', 'u', 'k'].includes(key) || ['KeyI', 'KeyC', 'KeyJ', 'KeyU', 'KeyK'].includes(code));
+      const isViewSource = hasCtrlOrCmd && !e.shiftKey && (key === 'u' || code === 'KeyU');
+
+      if (isF12 || isCtrlShiftInspect || isMacOptInspect || isViewSource) {
         e.preventDefault();
+        e.stopPropagation();
+        onDevtoolsDetected?.(true);
+        if (antiPrintEnabled) onBlockStatusChange(true);
         if (!hasLoggedDevtools.current) {
           addAuditLog(collectionId, {
             clientEmail,
@@ -166,7 +186,7 @@ export function useSecurityEnforcer({
             sessionId,
             action: 'devtools_attempt',
             severity: 'warning',
-            details: `Developer tools hotkey intercepted (${e.key}).`
+            details: `Developer tools hotkey intercepted (${code || e.key}).`
           });
           hasLoggedDevtools.current = true;
           setTimeout(() => { hasLoggedDevtools.current = false; }, 4000);
@@ -174,16 +194,30 @@ export function useSecurityEnforcer({
       }
     };
 
-    // B. Intercept mouse events & text selection
+    // B. Block context menu ("Inspecionar", "Salvar como"), drag, copy, cut, and text selection outside inputs
     const handleContextMenu = (e: MouseEvent) => {
       e.preventDefault();
+      e.stopPropagation();
     };
 
     const handleDragStart = (e: DragEvent) => {
       e.preventDefault();
+      e.stopPropagation();
+    };
+
+    const handleSelectStart = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      e.preventDefault();
     };
 
     const handleCopy = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
       e.preventDefault();
       addAuditLog(collectionId, {
         clientEmail,
@@ -195,45 +229,58 @@ export function useSecurityEnforcer({
       });
     };
 
-    // Listeners assignment
     window.addEventListener('keydown', handleKeyDown, { capture: true });
+    document.addEventListener('contextmenu', handleContextMenu, { capture: true });
     window.addEventListener('contextmenu', handleContextMenu, { capture: true });
     window.addEventListener('dragstart', handleDragStart, { capture: true });
+    document.addEventListener('selectstart', handleSelectStart, { capture: true });
     window.addEventListener('copy', handleCopy, { capture: true });
+    window.addEventListener('cut', handleCopy as any, { capture: true });
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown, { capture: true });
+      document.removeEventListener('contextmenu', handleContextMenu, { capture: true });
       window.removeEventListener('contextmenu', handleContextMenu, { capture: true });
       window.removeEventListener('dragstart', handleDragStart, { capture: true });
+      document.removeEventListener('selectstart', handleSelectStart, { capture: true });
       window.removeEventListener('copy', handleCopy, { capture: true });
+      window.removeEventListener('cut', handleCopy as any, { capture: true });
     };
-  }, [collectionId, antiPrintEnabled, clientEmail, clientName, sessionId]);
+  }, [collectionId, antiPrintEnabled, activeInspectGuard, clientEmail, clientName, sessionId, onBlockStatusChange, onDevtoolsDetected]);
 
-
-  // C. TAB FOCUS / BLUR LISTENER (Blur optionally on inactive tab to block screen-clipper grab background)
+  // D. Active DevTools Open Detector (docked side/bottom DevTools on top-level desktop window)
   useEffect(() => {
-    if (!antiPrintEnabled) return;
+    if (!activeInspectGuard) {
+      onDevtoolsDetected?.(false);
+      return;
+    }
 
-    let totalBlurs = 0;
-    const handleBlur = () => {
-      totalBlurs++;
+    const checkDevtoolsOpen = () => {
+      try {
+        // Only compare outer vs inner dimensions when top-level window (never inside preview iframe)
+        if (window.self !== window.top) return;
+        const isDesktop =
+          window.innerWidth > 420 &&
+          (navigator.maxTouchPoints === 0 || window.matchMedia?.('(pointer: fine)').matches);
+        if (!isDesktop) return;
+
+        const widthDiff = window.outerWidth - window.innerWidth;
+        const heightDiff = window.outerHeight - window.innerHeight;
+        // Normal browser chrome + bookmark bar + tab bar is ~85-130px vertically and ~0-24px horizontally
+        const dockedOpen = widthDiff > 170 || heightDiff > 210;
+        onDevtoolsDetected?.(dockedOpen);
+      } catch {}
     };
 
-    const handleFocus = () => {};
+    checkDevtoolsOpen();
+    window.addEventListener('resize', checkDevtoolsOpen);
+    const intervalId = window.setInterval(checkDevtoolsOpen, 600);
 
-    window.addEventListener('blur', handleBlur);
-    window.addEventListener('focus', handleFocus);
     return () => {
-      window.removeEventListener('blur', handleBlur);
-      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('resize', checkDevtoolsOpen);
+      window.clearInterval(intervalId);
     };
-  }, [collectionId, antiPrintEnabled, clientEmail, clientName, sessionId]);
-
-
-  // D. DEVTOOLS DETECTOR
-  useEffect(() => {
-    if (!antiPrintEnabled) return;
-  }, [collectionId, antiPrintEnabled, clientEmail, clientName, sessionId, onDevtoolsDetected]);
+  }, [activeInspectGuard, onDevtoolsDetected]);
 }
 
 
@@ -363,12 +410,48 @@ export function SecureCanvasViewer({
       return;
     }
 
-    const loadImageSource = (srcToLoad: string, allowRetryFallback: boolean) => {
+    let activeAbortController: AbortController | null = null;
+    let activeObjectUrl: string | null = null;
+
+    const loadImageSource = async (srcToLoad: string, allowRetryFallback: boolean) => {
+      let resolvedLoadSrc = getLowResUrl(srcToLoad);
+
+      // Encrypted Media Vault URLs require X-Vault-Client header and are immediately converted to ephemeral Blob -> Canvas
+      if (srcToLoad.startsWith('/api/media-vault/')) {
+        try {
+          activeAbortController = new AbortController();
+          const resp = await fetch(srcToLoad, {
+            headers: { 'X-Vault-Client': 'frame-vault-1' },
+            signal: activeAbortController.signal,
+          });
+          if (!resp.ok) {
+            throw new Error(`Vault HTTP ${resp.status}`);
+          }
+          const blob = await resp.blob();
+          if (cancelled) return;
+          activeObjectUrl = URL.createObjectURL(blob);
+          resolvedLoadSrc = activeObjectUrl;
+        } catch (err: any) {
+          if (cancelled || err?.name === 'AbortError') return;
+          if (allowRetryFallback && fallbackUrl && fallbackUrl !== srcToLoad && !fallbackUrl.startsWith('/api/media-vault/')) {
+            loadImageSource(fallbackUrl, false);
+            return;
+          }
+          setLoadState('error');
+          onLoadSuccessRef.current?.();
+          return;
+        }
+      }
+
       const img = new Image();
       img.referrerPolicy = 'no-referrer';
-      img.src = getLowResUrl(srcToLoad);
+      img.src = resolvedLoadSrc;
 
       img.onload = () => {
+        if (activeObjectUrl) {
+          try { URL.revokeObjectURL(activeObjectUrl); } catch {}
+          activeObjectUrl = null;
+        }
         if (cancelled) return;
         const imgWidth = img.naturalWidth || 1;
         const imgHeight = img.naturalHeight || 1;
@@ -378,7 +461,11 @@ export function SecureCanvasViewer({
 
         const containerWidth = containerRef.current?.getBoundingClientRect().width || 600;
         const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1.5, 2) : 1.5;
-        const targetW = Math.min(imgWidth, Math.max(Math.round(containerWidth * dpr), 900));
+        const maxSafePreviewW = watermarkVariant === 'lightbox' ? 1400 : 960;
+        const desiredW = Math.max(Math.round(containerWidth * dpr), 850);
+        const targetW = isPurchased
+          ? Math.min(imgWidth, desiredW)
+          : Math.min(imgWidth, maxSafePreviewW, desiredW);
         const targetH = Math.max(1, Math.round((imgHeight / imgWidth) * targetW));
 
         canvas.width = targetW;
@@ -409,10 +496,20 @@ export function SecureCanvasViewer({
       };
 
       img.onerror = () => {
+        if (activeObjectUrl) {
+          try { URL.revokeObjectURL(activeObjectUrl); } catch {}
+          activeObjectUrl = null;
+        }
         if (cancelled) return;
         if (allowRetryFallback && fallbackUrl && fallbackUrl !== srcToLoad) {
           setActiveSrc(fallbackUrl);
           loadImageSource(fallbackUrl, false);
+          return;
+        }
+        // Never leak raw encrypted vault URLs into an HTML <img> fallback
+        if (srcToLoad.startsWith('/api/media-vault/')) {
+          setLoadState('error');
+          onLoadSuccessRef.current?.();
           return;
         }
         console.warn("CORS/Fetch error on canvas block. Proceeding with hybrid layout overlay.");
@@ -439,6 +536,13 @@ export function SecureCanvasViewer({
 
     return () => {
       cancelled = true;
+      if (activeAbortController) {
+        try { activeAbortController.abort(); } catch {}
+      }
+      if (activeObjectUrl) {
+        try { URL.revokeObjectURL(activeObjectUrl); } catch {}
+        activeObjectUrl = null;
+      }
     };
   }, [
     imageIndex,
@@ -453,6 +557,7 @@ export function SecureCanvasViewer({
     isPurchased,
     antiPrintEnabled,
     collectionId,
+    watermarkVariant,
     collection?.storeEnabled,
     collection?.watermarkEnabled,
     collection?.watermarkPattern,
@@ -480,9 +585,13 @@ export function SecureCanvasViewer({
       ref={containerRef}
       onDoubleClick={handleDoubleTap}
       onClick={onDirectClick}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       className={`relative select-none overflow-hidden ${aspectRatioClass} ${imageRounding} ${
         fillMode === 'contain' ? 'flex items-center justify-center' : 'block w-full'
-      } transition-all ${tabIsBlurred ? 'blur-[18px]' : ''}`}
+      } transition-all ${tabIsBlurred ? 'bg-black brightness-0' : ''}`}
       style={{
         touchAction: fillMode === 'contain' ? 'none' : 'pan-y',
         WebkitUserSelect: 'none',
@@ -547,6 +656,118 @@ export function SecureCanvasViewer({
     </div>
   );
 }
+
+export function VaultSafeThumb({
+  url,
+  alt = '',
+  className = 'w-full h-full object-cover',
+  collection,
+  isPurchased = false,
+}: {
+  url: string;
+  alt?: string;
+  className?: string;
+  collection?: any;
+  isPurchased?: boolean;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [failed, setFailed] = useState(false);
+  const isVault = typeof url === 'string' && url.startsWith('/api/media-vault/');
+
+  useEffect(() => {
+    if (!isVault) return;
+    let cancelled = false;
+    let objUrl: string | null = null;
+    const controller = new AbortController();
+    setFailed(false);
+
+    (async () => {
+      try {
+        const res = await fetch(url, {
+          headers: { 'X-Vault-Client': 'frame-vault-1' },
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        if (cancelled) return;
+        objUrl = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+          if (objUrl) {
+            try { URL.revokeObjectURL(objUrl); } catch {}
+            objUrl = null;
+          }
+          if (cancelled) return;
+          const canvas = canvasRef.current;
+          if (!canvas) return;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return;
+          const w = img.naturalWidth || 1;
+          const h = img.naturalHeight || 1;
+          const targetW = Math.min(w, 420);
+          const targetH = Math.max(1, Math.round((h / w) * targetW));
+          canvas.width = targetW;
+          canvas.height = targetH;
+          ctx.clearRect(0, 0, targetW, targetH);
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          if (!isPurchased && collection) {
+            drawStockWatermarkOnCanvas(ctx, targetW, targetH, collection);
+          }
+        };
+        img.onerror = () => {
+          if (objUrl) {
+            try { URL.revokeObjectURL(objUrl); } catch {}
+            objUrl = null;
+          }
+          if (!cancelled) setFailed(true);
+        };
+        img.src = objUrl;
+      } catch (err: any) {
+        if (!cancelled && err?.name !== 'AbortError') {
+          setFailed(true);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      try { controller.abort(); } catch {}
+      if (objUrl) {
+        try { URL.revokeObjectURL(objUrl); } catch {}
+        objUrl = null;
+      }
+    };
+  }, [url, isVault, isPurchased, collection?.storeEnabled, collection?.watermarkEnabled, collection?.watermarkPattern, collection?.watermarkText, collection?.watermarkOpacity]);
+
+  if (!isVault) {
+    return (
+      <img
+        src={url}
+        alt={alt}
+        className={className}
+        referrerPolicy="no-referrer"
+        draggable={false}
+      />
+    );
+  }
+
+  if (failed) {
+    return <div className="w-full h-full bg-gray-200 animate-pulse" aria-label={alt} />;
+  }
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-label={alt}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      className={`${className} select-none pointer-events-none block`}
+    />
+  );
+}
+
 
 
 // ==========================================

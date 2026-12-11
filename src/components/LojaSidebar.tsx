@@ -16,6 +16,7 @@ import {
   Sparkles,
   ShieldCheck,
 } from 'lucide-react';
+import { VaultSafeThumb } from './SecurePhotoProtection';
 
 interface StoreOrderItem {
   id: string;
@@ -55,8 +56,14 @@ interface StoreOrderItem {
   paidAt?: string | null;
 }
 
-export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any) {
-  const [activeTab, setActiveTab] = useState<'geral' | 'marca' | 'escolhas' | 'historico' | 'config'>('geral');
+export function LojaSidebar({ collection, onUpdateCollection, userProfile, requestedTab }: any) {
+  const [activeTab, setActiveTab] = useState<'geral' | 'marca' | 'escolhas' | 'historico' | 'config'>(requestedTab || 'geral');
+
+  useEffect(() => {
+    if (requestedTab) {
+      setActiveTab(requestedTab);
+    }
+  }, [requestedTab]);
 
   // Local controlled state for PIX & Prices with clear Save feedback
   const [freePhotosInput, setFreePhotosInput] = useState<number>(collection?.freePhotos || 0);
@@ -335,6 +342,15 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
   const handleSaveStoreConfig = async () => {
     setIsSavingConfig(true);
     try {
+      const cardOn =
+        collection?.cardEnabled !== undefined
+          ? Boolean(collection.cardEnabled)
+          : Boolean(userProfile?.cardEnabled);
+      const cardKeysOk =
+        Boolean(String(collection?.cardPublicKey || userProfile?.cardPublicKey || '').trim()) &&
+        Boolean(String(collection?.cardSecretKey || userProfile?.cardSecretKey || '').trim());
+      const paymentConfigured = Boolean((pixEnabled && pixKey.trim()) || (cardOn && cardKeysOk));
+
       const cleanUpdates = {
         pixEnabled,
         pixKey: pixKey.trim(),
@@ -343,6 +359,7 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
         pixRecipientDoc: pixRecipientDoc.trim(),
         pixWhatsapp: pixWhatsapp.trim(),
         pixUseUniqueCents,
+        paymentConfigured,
       };
       onUpdateCollection(collection.id, cleanUpdates);
 
@@ -378,6 +395,11 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
   const paidOrders = orders.filter((o) => o.status === 'paid');
   const totalRevenue = paidOrders.reduce((acc, o) => acc + Number(o.expectedAmount || 0), 0);
   const hasPixKeyConfigured = Boolean((pixKey || collection?.pixKey || userProfile?.pixKey || '').trim());
+  const isCardConfigured =
+    Boolean(collection?.cardEnabled ?? userProfile?.cardEnabled) &&
+    Boolean(String(collection?.cardPublicKey || userProfile?.cardPublicKey || '').trim()) &&
+    Boolean(String(collection?.cardSecretKey || userProfile?.cardSecretKey || '').trim());
+  const isPaymentReady = (pixEnabled && hasPixKeyConfigured) || isCardConfigured;
 
   const formatBRL = (val: number) =>
     Number(val || 0)
@@ -405,7 +427,18 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
                 onUpdateCollection(collection.id, {
                   storeEnabled: newStoreEnabled,
                   allowDownload: newStoreEnabled ? false : collection.allowDownload,
-                  ...(newStoreEnabled && collection.pixEnabled === undefined ? { pixEnabled: true } : {}),
+                  ...(newStoreEnabled
+                    ? {
+                        antiPrintEnabled: true,
+                        watermarkEnabled: true,
+                        watermarkType: collection.watermarkType || 'text',
+                        watermarkPattern: collection.watermarkPattern || 'diagonal_stock',
+                        watermarkText: collection.watermarkText || 'CÓPIA NÃO AUTORIZADA',
+                        watermarkOpacity: typeof collection.watermarkOpacity === 'number' ? collection.watermarkOpacity : 50,
+                        paymentConfigured: isPaymentReady,
+                        ...(collection.pixEnabled === undefined ? { pixEnabled: true } : {}),
+                      }
+                    : {}),
                 });
               }}
               className={`w-11 h-6 rounded-full flex items-center px-0.5 cursor-pointer transition-colors ${collection.storeEnabled ? 'bg-emerald-500' : 'bg-gray-200'}`}
@@ -418,6 +451,27 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
           </div>
         </div>
       </div>
+
+      {collection?.storeEnabled && !isPaymentReady && (
+        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 space-y-2">
+          <div className="flex items-start gap-2 text-red-800">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+            <div className="text-xs leading-snug">
+              <p className="font-bold">Configure a parte de pagamento</p>
+              <p className="text-[11px] text-red-700 mt-0.5">
+                A galeria fica bloqueada para visualização enquanto nenhuma chave PIX ou forma de pagamento estiver salva.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('config')}
+            className="w-full py-2 px-3 bg-red-600 hover:bg-red-700 text-white rounded-lg text-[11px] font-bold transition-colors cursor-pointer"
+          >
+            Configurar Pagamento Agora →
+          </button>
+        </div>
+      )}
 
       {/* Sub-navigation Tabs */}
       <div className="flex flex-wrap gap-1 border-b border-gray-200 pb-2">
@@ -487,7 +541,11 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
                       {(data.selection || data.downloadedIndices || []).slice(0, 10).map((idx: number) => (
                         <div key={idx} className="aspect-square bg-gray-200 rounded overflow-hidden">
                           {collection.media?.[idx] && (
-                            <img src={collection.media[idx]} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                            <VaultSafeThumb
+                              url={collection.media[idx]}
+                              collection={collection}
+                              className="w-full h-full object-cover"
+                            />
                           )}
                         </div>
                       ))}
@@ -593,7 +651,7 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
         const isWmOn =
           collection?.watermarkEnabled !== undefined
             ? Boolean(collection.watermarkEnabled)
-            : Boolean(collection?.watermarkType);
+            : Boolean(collection?.storeEnabled || collection?.watermarkType);
         const wmPattern =
           collection?.watermarkPattern === 'single' ||
           collection?.watermarkPattern === 'cross_mosaic' ||
@@ -1104,10 +1162,10 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile }: any
                   <div>
                     <div className="text-[11px] font-bold text-emerald-900 flex items-center gap-1">
                       <Sparkles className="w-3 h-3 text-emerald-600" />
-                      Centavos Únicos (R$ 0,01 a R$ 0,99)
+                      Centavos Únicos (R$ 0,01 a R$ 0,20)
                     </div>
                     <p className="text-[10px] text-emerald-800/80 leading-tight mt-0.5">
-                      Adiciona centavos únicos por pedido (ex: R$ 60,14) para garantir identificação exata mesmo em bancos que ocultam o TXID.
+                      Adiciona centavos únicos por pedido (de R$ 0,01 a R$ 0,20, ex: R$ 60,14) para garantir identificação exata mesmo em bancos que ocultam o TXID.
                     </p>
                   </div>
                 </label>
