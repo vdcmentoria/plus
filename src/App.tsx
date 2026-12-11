@@ -75,8 +75,15 @@ import {
   Award,
   Copy,
   Eye,
-  EyeOff
+  EyeOff,
+  QrCode,
+  FileText,
+  CheckCircle2,
+  ShieldCheck,
+  MessageCircle
 } from 'lucide-react';
+import QRCode from 'qrcode';
+import JSZip from 'jszip';
 
 import { 
   getAuth, 
@@ -7441,7 +7448,7 @@ function EditorView({
               </div>
             </div>
           ) : editorTab === 'loja' ? (
-            <LojaSidebar collection={collection} onUpdateCollection={onUpdateCollection} />
+            <LojaSidebar collection={collection} onUpdateCollection={onUpdateCollection} userProfile={userProfile} />
           ) : null}
         </div>
 
@@ -8004,7 +8011,7 @@ const ImageWrap = React.memo(function ImageWrap({
         </div>
       )}
       
-      {collection?.watermarkType && collection?.storeEnabled && typeof collection.watermarkOpacity === 'number' && (
+      {!isPurchased && collection?.watermarkType && collection?.storeEnabled && typeof collection.watermarkOpacity === 'number' && (
         <div 
           className="absolute inset-0 pointer-events-none flex"
           style={{ 
@@ -8020,6 +8027,33 @@ const ImageWrap = React.memo(function ImageWrap({
              <div className="font-bold text-center drop-shadow-md text-3xl sm:text-4xl" style={{ color: collection.watermarkColor || '#FFFFFF' }}>{collection.watermarkText || 'Cópia não autorizada'}</div>
           )}
         </div>
+      )}
+
+      {isPurchased && collection?.storeEnabled && (
+        <button
+          type="button"
+          onClick={async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const metaItem = Array.isArray(collection?.mediaMetadata)
+              ? collection.mediaMetadata.find((m: any) => m?.url === url)
+              : null;
+            const fileName =
+              metaItem?.name ||
+              getFilenameFromUrl(url, itemIsVideo ? 'video' : 'foto', imageIndex >= 0 ? imageIndex : 0);
+            await downloadMediaToDevice({
+              url,
+              fileName,
+              metadata: collection?.mediaMetadata,
+              askDirectory: false,
+            });
+          }}
+          title="Baixar foto em alta resolução"
+          className="absolute bottom-3 left-3 px-2.5 py-1.5 bg-emerald-600/90 hover:bg-emerald-700 text-white rounded-full text-[10px] font-bold flex items-center gap-1 shadow-md backdrop-blur-sm z-10 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>Baixar</span>
+        </button>
       )}
 
       {showIcon && (
@@ -8397,7 +8431,13 @@ function StoreCartModal({
   const clientData = galleryCollection.clientSelections?.[clientKey] || {};
   
   const localSyncKey = `acquired_${galleryCollection.id}_${clientKey}`;
-  const localDownloadedIndices = JSON.parse(localStorage.getItem(localSyncKey) || '[]');
+  const localDownloadedIndices = useMemo(() => {
+    try {
+      return JSON.parse(localStorage.getItem(localSyncKey) || '[]');
+    } catch {
+      return [];
+    }
+  }, [localSyncKey]);
   const firestoreDownloadedIndices = clientData.downloadedIndices || [];
   
   const downloadedIndices = Array.from(new Set([...firestoreDownloadedIndices, ...localDownloadedIndices]));
@@ -8408,12 +8448,13 @@ function StoreCartModal({
   const totalCount = images.length;
   const usedFreeCount = downloadedIndices.length;
   const remainingFreeCount = Math.max(0, freePhotos - usedFreeCount);
-  const billableCount = Math.max(0, newIndices.length - remainingFreeCount);
+  const billableCount = isAlbum ? totalCount : Math.max(0, newIndices.length - remainingFreeCount);
   const totalPrice = billableCount * photoPrice;
 
-  const [checkoutStep, setCheckoutStep] = useState(0); // 0: Summary, 1: Data, 2: Payment, 3: Gateway Processing Screen
+  const [checkoutStep, setCheckoutStep] = useState(0); // 0: Summary, 1: Data, 2: Payment, 3: PIX QR / Receipt Validation / Approved
   const [albumDetails, setAlbumDetails] = useState({
     nome: galleryCollection.albumSettings?.nome || '',
+    whatsapp: '',
     endereco: galleryCollection.albumSettings?.endereco || '',
     tamanho: galleryCollection.albumSettings?.tamanho || '20x20',
     status: galleryCollection.albumSettings?.status || 'Em edição'
@@ -8439,8 +8480,16 @@ function StoreCartModal({
     }
   }, [galleryCollection?.ownerId]);
 
-  const isPixActive = ownerProfile ? ownerProfile.pixEnabled : (galleryCollection.pixEnabled !== false);
-  const isCardActive = ownerProfile ? ownerProfile.cardEnabled : galleryCollection.cardEnabled;
+  const isPixActive =
+    galleryCollection.pixEnabled !== undefined
+      ? Boolean(galleryCollection.pixEnabled)
+      : ownerProfile
+      ? ownerProfile.pixEnabled !== false
+      : true;
+  const isCardActive =
+    galleryCollection.cardEnabled !== undefined
+      ? Boolean(galleryCollection.cardEnabled)
+      : Boolean(ownerProfile?.cardEnabled);
 
   const [selectedMethod, setSelectedMethod] = useState<'pix' | 'card'>('pix');
 
@@ -8458,24 +8507,263 @@ function StoreCartModal({
   const [paymentSuccess, setPaymentSuccess] = useState(false);
   const [copiedPix, setCopiedPix] = useState(false);
 
+  // Real PIX Order + QR Code + Receipt Validation state
+  const [pixStage, setPixStage] = useState<'qr' | 'upload' | 'validating' | 'manual_review' | 'approved'>('qr');
+  const [pixOrder, setPixOrder] = useState<any | null>(null);
+  const [pixQrDataUrl, setPixQrDataUrl] = useState<string>('');
+  const [pixOrderError, setPixOrderError] = useState<string | null>(null);
+  const [isCreatingOrder, setIsCreatingOrder] = useState(false);
+
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [validationResult, setValidationResult] = useState<any | null>(null);
+  const [isCheckingStatus, setIsCheckingStatus] = useState(false);
+  const [isDownloadingZip, setIsDownloadingZip] = useState(false);
+  const [zipProgress, setZipProgress] = useState(0);
+  const receiptInputRef = useRef<HTMLInputElement | null>(null);
+
   useEffect(() => {
-    // Sync with collection settings if available
     if (galleryCollection.albumSettings) {
-      setAlbumDetails({
-        nome: galleryCollection.albumSettings.nome || '',
-        endereco: galleryCollection.albumSettings.endereco || '',
+      setAlbumDetails((prev) => ({
+        ...prev,
+        nome: galleryCollection.albumSettings.nome || prev.nome || '',
+        endereco: galleryCollection.albumSettings.endereco || prev.endereco || '',
         tamanho: galleryCollection.albumSettings.tamanho || '20x20',
         status: galleryCollection.albumSettings.status || 'Em edição'
-      });
+      }));
     }
   }, [galleryCollection.albumSettings]);
 
-  const simulateConfirmPayment = () => {
-    setProcessingPayment(true);
-    setTimeout(() => {
-      setProcessingPayment(false);
-      setPaymentSuccess(true);
-    }, 1500);
+  useEffect(() => {
+    return () => {
+      if (receiptPreviewUrl) URL.revokeObjectURL(receiptPreviewUrl);
+    };
+  }, [receiptPreviewUrl]);
+
+  const syncUnlockedPhotosLocally = useCallback(
+    (unlockedIndices: number[]) => {
+      const targetIndices = unlockedIndices.length > 0 ? unlockedIndices : currentIndices;
+      if (targetIndices.length > 0 && finalEmail) {
+        try {
+          const prevLocal = JSON.parse(localStorage.getItem(localSyncKey) || '[]');
+          const mergedLocal = Array.from(new Set([...(Array.isArray(prevLocal) ? prevLocal : []), ...targetIndices]));
+          localStorage.setItem(localSyncKey, JSON.stringify(mergedLocal));
+        } catch {}
+
+        try {
+          const sanitizedKey = finalEmail.replace(/\./g, '_');
+          const currentSelections = galleryCollection.clientSelections?.[sanitizedKey] || {};
+          const oldDl = Array.isArray(currentSelections.downloadedIndices) ? currentSelections.downloadedIndices : [];
+          const updatedDl = Array.from(new Set([...oldDl, ...targetIndices]));
+          const newSelections = {
+            ...(galleryCollection.clientSelections || {}),
+            [sanitizedKey]: {
+              ...currentSelections,
+              downloadedIndices: updatedDl,
+              updatedAt: new Date().toISOString(),
+              email: finalEmail,
+              ...(albumDetails.nome ? { name: albumDetails.nome } : {}),
+            },
+          };
+          if (onUpdateCollection) {
+            onUpdateCollection(galleryCollection.id, { clientSelections: newSelections });
+          }
+        } catch (err) {
+          console.error('Non-blocking local unlock sync error:', err);
+        }
+      }
+    },
+    [currentIndices, finalEmail, localSyncKey, galleryCollection.id, galleryCollection.clientSelections, albumDetails.nome, onUpdateCollection]
+  );
+
+  const createRealPixOrder = async () => {
+    setIsCreatingOrder(true);
+    setPixOrderError(null);
+    setValidationError(null);
+    setPixStage('qr');
+    try {
+      const res = await fetch('/api/store/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          collectionId: galleryCollection.id,
+          photoIndices: currentIndices,
+          clientEmail: finalEmail,
+          clientName: albumDetails.nome || finalEmail,
+          clientWhatsapp: albumDetails.whatsapp || '',
+          isAlbum,
+          albumDetails: isAlbum ? albumDetails : null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'Não foi possível gerar a cobrança PIX.');
+      }
+      const order = data.order;
+      setPixOrder(order);
+      const qrUrl = await QRCode.toDataURL(order.pixPayload, {
+        width: 280,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+        color: {
+          dark: '#111827',
+          light: '#FFFFFF',
+        },
+      });
+      setPixQrDataUrl(qrUrl);
+    } catch (err: any) {
+      setPixOrderError(err?.message || 'Erro ao gerar QR Code PIX.');
+    } finally {
+      setIsCreatingOrder(false);
+    }
+  };
+
+  const handleReceiptFileChange = (file: File | null) => {
+    if (!file) return;
+    const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'application/pdf'];
+    if (!allowed.includes(file.type.toLowerCase())) {
+      setValidationError('Formato inválido. Envie o print da tela (JPG, PNG, WEBP) ou o comprovante em PDF.');
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setValidationError('O arquivo ultrapassa o limite de 10 MB.');
+      return;
+    }
+    setValidationError(null);
+    setReceiptFile(file);
+    if (receiptPreviewUrl) URL.revokeObjectURL(receiptPreviewUrl);
+    if (file.type.startsWith('image/')) {
+      setReceiptPreviewUrl(URL.createObjectURL(file));
+    } else {
+      setReceiptPreviewUrl(null);
+    }
+  };
+
+  const handleSubmitReceiptValidation = async () => {
+    if (!pixOrder?.orderCode || !receiptFile) return;
+    setValidationError(null);
+    setPixStage('validating');
+
+    try {
+      const base64Data: string = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = typeof reader.result === 'string' ? reader.result : '';
+          const commaIdx = result.indexOf(',');
+          resolve(commaIdx !== -1 ? result.slice(commaIdx + 1) : result);
+        };
+        reader.onerror = () => reject(new Error('Falha ao ler o arquivo do comprovante.'));
+        reader.readAsDataURL(receiptFile);
+      });
+
+      const res = await fetch(`/api/store/orders/${encodeURIComponent(pixOrder.orderCode)}/validate-receipt`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileBase64: base64Data,
+          mimeType: receiptFile.type || 'image/jpeg',
+        }),
+      });
+      const data = await res.json();
+
+      if (data.approved) {
+        setValidationResult(data);
+        setPixStage('approved');
+        setPaymentSuccess(true);
+        syncUnlockedPhotosLocally(Array.isArray(data.unlockedIndices) ? data.unlockedIndices : currentIndices);
+        return;
+      }
+
+      if (data.manualReview) {
+        setValidationResult(data);
+        setPixStage('manual_review');
+        return;
+      }
+
+      setValidationError(data.message || 'Não foi possível validar este comprovante. Verifique o arquivo e tente novamente.');
+      setPixStage('upload');
+    } catch (err: any) {
+      setValidationError(err?.message || 'Erro de conexão ao validar o comprovante. Tente novamente.');
+      setPixStage('upload');
+    }
+  };
+
+  const handleCheckManualApproval = async () => {
+    if (!pixOrder?.orderCode) return;
+    setIsCheckingStatus(true);
+    try {
+      const res = await fetch(`/api/store/orders/${encodeURIComponent(pixOrder.orderCode)}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.status === 'paid') {
+          setValidationResult(data);
+          setPixStage('approved');
+          setPaymentSuccess(true);
+          syncUnlockedPhotosLocally(Array.isArray(data.unlockedIndices) ? data.unlockedIndices : currentIndices);
+        } else if (data.status === 'rejected') {
+          setValidationError(data.validationNotes || 'O fotógrafo não confirmou este comprovante. Envie um novo comprovante válido.');
+          setPixStage('upload');
+        }
+      }
+    } finally {
+      setIsCheckingStatus(false);
+    }
+  };
+
+  const handleDownloadAllAsZip = async () => {
+    if (isDownloadingZip || images.length === 0) return;
+    setIsDownloadingZip(true);
+    setZipProgress(5);
+    try {
+      const zip = new JSZip();
+      for (let i = 0; i < images.length; i++) {
+        const url = images[i];
+        const metaItem = Array.isArray(galleryCollection?.mediaMetadata)
+          ? galleryCollection.mediaMetadata.find((m: any) => m?.url === url)
+          : null;
+        const fileName =
+          metaItem?.name ||
+          getFilenameFromUrl(
+            url,
+            isVideoUrl(url, galleryCollection?.mediaMetadata) ? 'video' : 'foto',
+            i
+          );
+        const proxyUrl = `/api/download-media?url=${encodeURIComponent(url)}&filename=${encodeURIComponent(fileName)}`;
+        const resp = await fetch(proxyUrl);
+        if (resp.ok) {
+          const blob = await resp.blob();
+          zip.file(fileName, blob);
+        }
+        setZipProgress(Math.min(90, Math.round(((i + 1) / images.length) * 85) + 5));
+      }
+
+      const content = await zip.generateAsync({ type: 'blob' }, (meta) => {
+        setZipProgress(Math.min(99, Math.round(90 + meta.percent * 0.09)));
+      });
+      const blobUrl = URL.createObjectURL(content);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      const safeTitle = (galleryCollection?.title || 'fotos')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9_-]+/g, '_');
+      a.download = `${safeTitle}_${pixOrder?.orderCode || 'pedido'}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+      setZipProgress(100);
+    } catch (err) {
+      console.error('Erro ao gerar ZIP das fotos compradas:', err);
+      // Fallback: download individually
+      await completeFully();
+    } finally {
+      setTimeout(() => {
+        setIsDownloadingZip(false);
+        setZipProgress(0);
+      }, 800);
+    }
   };
 
   const handleCardSubmit = (e: React.FormEvent) => {
@@ -8484,6 +8772,7 @@ function StoreCartModal({
     setTimeout(() => {
       setProcessingPayment(false);
       setPaymentSuccess(true);
+      syncUnlockedPhotosLocally(currentIndices);
     }, 1500);
   };
 
@@ -8497,18 +8786,20 @@ function StoreCartModal({
         }
       }
 
-      if (newIndices.length > 0) {
-        const updatedLocal = Array.from(new Set([...localDownloadedIndices, ...newIndices]));
-        localStorage.setItem(localSyncKey, JSON.stringify(updatedLocal));
-      }
+      syncUnlockedPhotosLocally(currentIndices);
 
       for (let i = 0; i < images.length; i++) {
         const url = images[i];
-        const filename = getFilenameFromUrl(
-          url,
-          isVideoUrl(url, galleryCollection?.mediaMetadata) ? 'video' : 'foto',
-          i
-        );
+        const metaItem = Array.isArray(galleryCollection?.mediaMetadata)
+          ? galleryCollection.mediaMetadata.find((m: any) => m?.url === url)
+          : null;
+        const filename =
+          metaItem?.name ||
+          getFilenameFromUrl(
+            url,
+            isVideoUrl(url, galleryCollection?.mediaMetadata) ? 'video' : 'foto',
+            i
+          );
         await downloadMediaToDevice({
           url,
           fileName: filename,
@@ -8517,34 +8808,8 @@ function StoreCartModal({
         });
       }
 
-      if (newIndices.length > 0 && finalEmail) {
-        try {
-          const sanitizedKey = finalEmail.replace(/\./g, '_');
-          const currentSelections = galleryCollection.clientSelections?.[sanitizedKey] || {};
-          const oldDl = currentSelections.downloadedIndices || [];
-          const updatedDl = Array.from(new Set([...oldDl, ...newIndices]));
-
-          const newSelections = {
-            ...(galleryCollection.clientSelections || {}),
-            [sanitizedKey]: {
-              ...currentSelections,
-              downloadedIndices: updatedDl,
-              updatedAt: new Date().toISOString(),
-              email: finalEmail
-            }
-          };
-
-          if (onUpdateCollection) {
-            onUpdateCollection(galleryCollection.id, { clientSelections: newSelections });
-          }
-        } catch (err: any) {
-          console.error("Non-blocking sync error:", err);
-        }
-      }
       onClose();
     } else {
-      alert(`Obrigado pelo seu pedido do álbum "${albumDetails.nome}"! O status agora é "Produzindo". Estimativa de 20 dias para entrega no endereço: ${albumDetails.endereco}`);
-      
       const updatedDetails = { ...albumDetails, status: 'Produzindo' };
       setAlbumDetails(updatedDetails);
       await set(`album_details_${galleryCollection.id}_${clientKey}`, updatedDetails);
@@ -8570,7 +8835,6 @@ function StoreCartModal({
             onUpdateCollection(galleryCollection.id, { clientSelections: newSelections });
           }
 
-          // Store identified credentials
           localStorage.setItem(`client_email_${galleryCollection.id}`, finalEmail);
           if (albumDetails.nome) {
             localStorage.setItem(`client_name_${galleryCollection.id}`, albumDetails.nome);
@@ -8580,8 +8844,6 @@ function StoreCartModal({
         }
       }
       onClose();
-      // Force reload to let the view reflect identification
-      window.location.reload();
     }
   };
 
@@ -8598,85 +8860,43 @@ function StoreCartModal({
 
     // Now in payment step (index 2)
     if (totalPrice === 0 && !isAlbum) {
-      if (galleryCollection.downloadPinEnabled) {
-        const pin = prompt('Digite o PIN de download:');
-        if (pin !== galleryCollection.downloadPin) {
-          alert('PIN incorreto!');
-          return;
-        }
-      }
-
-      if (newIndices.length > 0) {
-        const updatedLocal = Array.from(new Set([...localDownloadedIndices, ...newIndices]));
-        localStorage.setItem(localSyncKey, JSON.stringify(updatedLocal));
-      }
-
-      for (let i = 0; i < images.length; i++) {
-        const url = images[i];
-        const filename = getFilenameFromUrl(
-          url,
-          isVideoUrl(url, galleryCollection?.mediaMetadata) ? 'video' : 'foto',
-          i
-        );
-        await downloadMediaToDevice({
-          url,
-          fileName: filename,
-          metadata: galleryCollection?.mediaMetadata,
-          askDirectory: false,
-        });
-      }
-
-      if (newIndices.length > 0 && finalEmail) {
-        try {
-          const sanitizedKey = finalEmail.replace(/\./g, '_');
-          const currentSelections = galleryCollection.clientSelections?.[sanitizedKey] || {};
-          const oldDl = currentSelections.downloadedIndices || [];
-          const updatedDl = Array.from(new Set([...oldDl, ...newIndices]));
-
-          const newSelections = {
-            ...(galleryCollection.clientSelections || {}),
-            [sanitizedKey]: {
-              ...currentSelections,
-              downloadedIndices: updatedDl,
-              updatedAt: new Date().toISOString(),
-              email: finalEmail
-            }
-          };
-
-          if (onUpdateCollection) {
-            onUpdateCollection(galleryCollection.id, { clientSelections: newSelections });
-          }
-        } catch (err: any) {
-          console.error("Non-blocking sync error:", err);
-        }
-      }
-      onClose();
+      await completeFully();
     } else {
-      // Go to simulation step 3
       setCheckoutStep(3);
+      if (selectedMethod === 'pix') {
+        await createRealPixOrder();
+      }
     }
   };
 
+  const effectiveAmountDisplay = pixOrder?.expectedAmount ?? totalPrice;
+  const whatsappClean = String(pixOrder?.photographerWhatsapp || ownerProfile?.studioPhone || '').replace(/\D/g, '');
+  const whatsappLink = whatsappClean
+    ? `https://wa.me/${whatsappClean.startsWith('55') ? whatsappClean : `55${whatsappClean}`}?text=${encodeURIComponent(
+        `Olá! Acabei de enviar o comprovante PIX do pedido ${pixOrder?.orderCode || ''} (R$ ${Number(effectiveAmountDisplay).toFixed(2).replace('.', ',')}) na galeria "${galleryCollection.title}".`
+      )}`
+    : null;
+
   return (
     <div className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-300">
-      <div className="bg-white rounded-[2rem] w-full max-w-4xl max-h-[90vh] overflow-hidden flex flex-col shadow-2xl">
+      <div className="bg-white rounded-[2rem] w-full max-w-4xl max-h-[92vh] overflow-hidden flex flex-col shadow-2xl">
         {/* Header */}
-        <div className="p-6 border-b border-gray-100 flex flex-col md:flex-row items-center justify-between gap-6">
-          <div className="flex flex-col gap-4">
+        <div className="p-5 sm:p-6 border-b border-gray-100 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div className="flex flex-col gap-3">
             <div className="flex items-center gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[8px] font-bold ${checkoutStep >= 0 ? 'bg-[#D05634] text-white' : 'bg-gray-100 text-gray-400'}`}>1</div>
-                <span className={`text-[8px] font-bold uppercase tracking-widest ${checkoutStep === 0 ? 'text-[#D05634]' : 'text-gray-400'}`}>Resumo</span>
+                <span className={`text-[9px] font-bold uppercase tracking-widest ${checkoutStep === 0 ? 'text-[#D05634]' : 'text-gray-400'}`}>Resumo</span>
               </div>
               <div className="w-4 h-[1px] bg-gray-200"></div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[8px] font-bold ${checkoutStep >= 1 ? 'bg-[#D05634] text-white' : 'bg-gray-100 text-gray-400'}`}>2</div>
-                <span className={`text-[8px] font-bold uppercase tracking-widest ${checkoutStep === 1 ? 'text-[#D05634]' : 'text-gray-400'}`}>Dados</span>
+                <span className={`text-[9px] font-bold uppercase tracking-widest ${checkoutStep === 1 ? 'text-[#D05634]' : 'text-gray-400'}`}>Dados</span>
               </div>
               <div className="w-4 h-[1px] bg-gray-200"></div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[8px] font-bold ${checkoutStep >= 2 ? 'bg-[#D05634] text-white' : 'bg-gray-100 text-gray-400'}`}>3</div>
-                <span className={`text-[8px] font-bold uppercase tracking-widest ${checkoutStep >= 2 ? 'text-[#D05634]' : 'text-gray-400'}`}>Pagamento</span>
+                <span className={`text-[9px] font-bold uppercase tracking-widest ${checkoutStep >= 2 ? 'text-[#D05634]' : 'text-gray-400'}`}>Pagamento</span>
               </div>
             </div>
             
@@ -8686,292 +8906,655 @@ function StoreCartModal({
               </div>
               <div>
                 <h2 className="text-xl font-bold text-gray-900 leading-none mb-1">
-                  {checkoutStep === 0 ? (isAlbum ? 'Resumo do Álbum' : 'Seu Carrinho') : checkoutStep === 1 ? 'Dados de Entrega' : checkoutStep === 2 ? 'Pagamento' : 'Checkout Seguro'}
+                  {checkoutStep === 0
+                    ? isAlbum
+                      ? 'Resumo do Álbum'
+                      : 'Seu Carrinho'
+                    : checkoutStep === 1
+                    ? isAlbum
+                      ? 'Dados de Entrega'
+                      : 'Seus Dados'
+                    : checkoutStep === 2
+                    ? 'Pagamento'
+                    : pixStage === 'approved' || paymentSuccess
+                    ? 'Fotos Liberadas!'
+                    : pixStage === 'upload' || pixStage === 'validating'
+                    ? 'Enviar Comprovante PIX'
+                    : pixStage === 'manual_review'
+                    ? 'Comprovante em Análise'
+                    : 'Pagamento via PIX'}
                 </h2>
                 <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">
-                  {checkoutStep === 0 ? 'Confira os itens do seu pedido' : checkoutStep === 1 ? 'Informe os detalhes para entrega' : checkoutStep === 2 ? 'Escolha como deseja pagar' : 'Aguardando liquidação'}
+                  {checkoutStep === 0
+                    ? 'Confira os itens do seu pedido'
+                    : checkoutStep === 1
+                    ? isAlbum
+                      ? 'Informe os detalhes para entrega'
+                      : 'Identificação para liberar suas fotos'
+                    : checkoutStep === 2
+                    ? 'Escolha como deseja pagar'
+                    : pixOrder?.orderCode
+                    ? `Pedido ${pixOrder.orderCode} · Liberação Automática`
+                    : 'Checkout Seguro'}
                 </p>
               </div>
             </div>
           </div>
-          <button onClick={onClose} className="p-2.5 hover:bg-red-50 text-gray-400 hover:text-red-500 rounded-2xl transition-all active:scale-90 border border-transparent hover:border-red-100">
+          <button
+            type="button"
+            onClick={onClose}
+            className="absolute top-4 right-4 md:static p-2.5 hover:bg-red-50 text-gray-400 hover:text-red-500 rounded-2xl transition-all active:scale-90 border border-transparent hover:border-red-100 cursor-pointer"
+          >
             <X className="w-6 h-6" />
           </button>
         </div>
 
         {/* Content */}
-        <div className="flex-1 overflow-y-auto p-6 scroll-smooth">
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6 scroll-smooth">
           {checkoutStep === 3 ? (
-            <div className="max-w-xl mx-auto py-8 animate-in slide-in-from-right-4 duration-300">
-               {paymentSuccess ? (
-                  <div className="bg-emerald-50/50 p-8 rounded-[2.5rem] border border-emerald-100 flex flex-col items-center text-center animate-in zoom-in-95 duration-200">
-                    <div className="w-16 h-16 bg-emerald-500 text-white rounded-full flex items-center justify-center mb-6 shadow-lg shadow-emerald-500/20">
-                      <Check className="w-8 h-8" />
-                    </div>
-                    <h3 className="text-2xl font-black text-gray-900 mb-2">Pagamento Transacionado!</h3>
-                    <p className="text-sm text-gray-600 mb-6 max-w-sm">
-                      O pagamento de <span className="font-bold text-gray-950">R$ {totalPrice.toFixed(2).replace('.', ',')}</span> foi liquidado e aprovado com sucesso através do gateway <span className="font-bold text-gray-950">{selectedMethod === 'pix' ? (ownerProfile?.pixProvider || 'Mercado Pago') : (ownerProfile?.cardProvider || 'Stripe')}</span>.
+            <div className="max-w-2xl mx-auto py-2 sm:py-4 animate-in slide-in-from-right-4 duration-300">
+              {paymentSuccess || pixStage === 'approved' ? (
+                <div className="bg-emerald-50/60 p-6 sm:p-8 rounded-[2rem] border border-emerald-200 flex flex-col items-center text-center animate-in zoom-in-95 duration-200 space-y-5">
+                  <div className="w-16 h-16 bg-emerald-500 text-white rounded-full flex items-center justify-center shadow-lg shadow-emerald-500/25">
+                    <CheckCircle2 className="w-9 h-9" />
+                  </div>
+                  <div>
+                    <h3 className="text-2xl font-black text-gray-900">Pagamento PIX Confirmado!</h3>
+                    <p className="text-sm text-gray-600 mt-1 max-w-md mx-auto">
+                      {validationResult?.message ||
+                        `Pagamento de R$ ${Number(effectiveAmountDisplay).toFixed(2).replace('.', ',')} validado com sucesso. A marca d'água foi removida e suas fotos em alta resolução estão liberadas.`}
                     </p>
-                    <div className="p-4 bg-white border border-emerald-100 rounded-2xl w-full text-left space-y-2 mb-6">
-                      <p className="text-xs text-gray-500 flex justify-between"><span>Transação:</span> <span className="font-mono text-[10px] font-bold text-gray-700 font-sans">TX_{Math.floor(Math.random()*10000000)}</span></p>
-                      <p className="text-xs text-gray-500 flex justify-between"><span>E-mail:</span> <span className="font-semibold text-gray-700">{finalEmail}</span></p>
-                      <p className="text-xs text-gray-500 flex justify-between"><span>Status:</span> <span className="font-bold text-emerald-600">Aprovado</span></p>
+                  </div>
+
+                  <div className="p-4 bg-white border border-emerald-100 rounded-2xl w-full text-left space-y-2 text-xs">
+                    {pixOrder?.orderCode && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-gray-500">Código do Pedido (TXID):</span>
+                        <span className="font-mono font-black text-gray-900">{pixOrder.orderCode}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between gap-2">
+                      <span className="text-gray-500">Valor Pago:</span>
+                      <span className="font-bold text-emerald-700">R$ {Number(effectiveAmountDisplay).toFixed(2).replace('.', ',')}</span>
                     </div>
-                    <button 
+                    {validationResult?.endToEndId && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-gray-500 shrink-0">ID End-to-End:</span>
+                        <span className="font-mono text-[10px] font-semibold text-gray-700 truncate">{validationResult.endToEndId}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between gap-2">
+                      <span className="text-gray-500">Cliente:</span>
+                      <span className="font-semibold text-gray-700 truncate">{finalEmail}</span>
+                    </div>
+                  </div>
+
+                  {!isAlbum && (
+                    <>
+                      <div className="flex flex-col sm:flex-row gap-3 w-full">
+                        <button
+                          type="button"
+                          disabled={isDownloadingZip}
+                          onClick={handleDownloadAllAsZip}
+                          className="flex-1 py-4 px-5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold uppercase tracking-widest transition-all shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                        >
+                          {isDownloadingZip ? (
+                            <>
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                              Gerando ZIP ({zipProgress}%)...
+                            </>
+                          ) : (
+                            <>
+                              <Download className="w-4 h-4" />
+                              Baixar Todas (.zip)
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={completeFully}
+                          className="flex-1 py-4 px-5 bg-gray-900 hover:bg-black text-white rounded-2xl text-xs font-bold uppercase tracking-widest transition-all flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          <Download className="w-4 h-4" />
+                          Baixar Uma a Uma
+                        </button>
+                      </div>
+
+                      {/* Individual instant high-res download grid */}
+                      <div className="w-full pt-2">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-gray-500 text-left mb-2.5">
+                          Suas Fotos Liberadas em Alta Resolução ({images.length})
+                        </p>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 max-h-56 overflow-y-auto pr-1">
+                          {images.map((url, idx) => {
+                            const metaItem = Array.isArray(galleryCollection?.mediaMetadata)
+                              ? galleryCollection.mediaMetadata.find((m: any) => m?.url === url)
+                              : null;
+                            const fileName =
+                              metaItem?.name ||
+                              getFilenameFromUrl(url, isVideoUrl(url, galleryCollection?.mediaMetadata) ? 'video' : 'foto', idx);
+                            return (
+                              <div key={`${url}_${idx}`} className="bg-white rounded-xl border border-emerald-100 overflow-hidden flex flex-col">
+                                <div className="aspect-square bg-gray-100 overflow-hidden">
+                                  <img src={url} alt={fileName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    downloadMediaToDevice({
+                                      url,
+                                      fileName,
+                                      metadata: galleryCollection?.mediaMetadata,
+                                      askDirectory: false,
+                                    })
+                                  }
+                                  className="py-2 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[10px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                                >
+                                  <Download className="w-3 h-3" /> Baixar em Alta
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {isAlbum && (
+                    <button
+                      type="button"
                       onClick={completeFully}
-                      className="w-full py-4 bg-emerald-600 text-white rounded-2xl text-xs font-bold uppercase tracking-widest hover:bg-emerald-700 transition-all font-sans"
+                      className="w-full py-4 bg-emerald-600 text-white rounded-2xl text-xs font-bold uppercase tracking-widest hover:bg-emerald-700 transition-all cursor-pointer"
                     >
-                      {isAlbum ? 'Concluir Álbum' : 'Baixar Fotos Selecionadas'}
+                      Concluir Pedido do Álbum
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="text-xs font-bold text-gray-500 hover:text-gray-800 underline cursor-pointer"
+                  >
+                    Voltar para a galeria (Minhas Fotos)
+                  </button>
+                </div>
+              ) : processingPayment || isCreatingOrder ? (
+                <div className="p-8 flex flex-col items-center justify-center text-center py-20">
+                  <div className="w-12 h-12 border-4 border-[#D05634] border-t-transparent rounded-full animate-spin mb-5"></div>
+                  <h3 className="text-lg font-bold text-gray-900 mb-1">
+                    {isCreatingOrder ? 'Gerando QR Code PIX...' : 'Processando Pagamento...'}
+                  </h3>
+                  <p className="text-xs text-gray-500 max-w-xs leading-relaxed">
+                    {isCreatingOrder
+                      ? 'Criando código identificador exclusivo (TXID) padrão Banco Central para o seu pedido.'
+                      : 'Aguarde um instante enquanto confirmamos a transação.'}
+                  </p>
+                </div>
+              ) : selectedMethod === 'pix' ? (
+                pixOrderError ? (
+                  <div className="p-6 sm:p-8 bg-red-50/70 border border-red-200 rounded-[2rem] text-center space-y-4">
+                    <div className="w-14 h-14 bg-red-100 text-red-600 rounded-2xl flex items-center justify-center mx-auto">
+                      <AlertTriangle className="w-7 h-7" />
+                    </div>
+                    <h3 className="text-lg font-bold text-gray-900">Não foi possível gerar o PIX</h3>
+                    <p className="text-xs text-red-700 max-w-md mx-auto leading-relaxed">{pixOrderError}</p>
+                    <div className="flex gap-3 justify-center pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setCheckoutStep(2)}
+                        className="px-5 py-3 bg-white border border-gray-200 text-gray-700 rounded-xl text-xs font-bold cursor-pointer"
+                      >
+                        Voltar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={createRealPixOrder}
+                        className="px-5 py-3 bg-[#D05634] text-white rounded-xl text-xs font-bold cursor-pointer"
+                      >
+                        Tentar Novamente
+                      </button>
+                    </div>
+                  </div>
+                ) : pixStage === 'validating' ? (
+                  <div className="p-10 bg-white border border-gray-100 rounded-[2rem] flex flex-col items-center justify-center text-center space-y-4 py-16">
+                    <div className="w-16 h-16 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center relative">
+                      <Loader2 className="w-8 h-8 animate-spin" />
+                    </div>
+                    <div>
+                      <h3 className="text-lg font-black text-gray-900">Validando comprovante automaticamente...</h3>
+                      <p className="text-xs text-gray-500 mt-1 max-w-sm mx-auto leading-relaxed">
+                        Conferindo o código identificador <span className="font-mono font-bold text-gray-800">{pixOrder?.orderCode}</span>, valor exato, recebedor e autenticidade da transação PIX.
+                      </p>
+                    </div>
+                  </div>
+                ) : pixStage === 'manual_review' ? (
+                  <div className="p-6 sm:p-8 bg-amber-50/60 border border-amber-200 rounded-[2rem] flex flex-col items-center text-center space-y-5">
+                    <div className="w-16 h-16 bg-amber-100 text-amber-600 rounded-2xl flex items-center justify-center">
+                      <Clock className="w-8 h-8" />
+                    </div>
+                    <div>
+                      <h3 className="text-xl font-black text-gray-900">Comprovante enviado para análise rápida!</h3>
+                      <p className="text-xs text-gray-600 mt-2 max-w-md mx-auto leading-relaxed">
+                        {validationResult?.message ||
+                          'Recebemos o seu comprovante! Como o layout do seu banco ocultou parte das informações automáticas, o fotógrafo recebeu seu comprovante para liberar em instantes.'}
+                      </p>
+                    </div>
+
+                    <div className="w-full bg-white border border-amber-200/80 rounded-2xl p-4 text-left text-xs space-y-1.5">
+                      <div className="flex justify-between">
+                        <span className="text-gray-500">Pedido:</span>
+                        <span className="font-mono font-black text-gray-900">{pixOrder?.orderCode}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-500">Valor esperado:</span>
+                        <span className="font-bold text-gray-900">R$ {Number(effectiveAmountDisplay).toFixed(2).replace('.', ',')}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-500">Status:</span>
+                        <span className="font-bold text-amber-700">Em Análise pelo Fotógrafo</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-3 w-full">
+                      <button
+                        type="button"
+                        disabled={isCheckingStatus}
+                        onClick={handleCheckManualApproval}
+                        className="flex-1 py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                      >
+                        <RefreshCw className={`w-4 h-4 ${isCheckingStatus ? 'animate-spin' : ''}`} />
+                        {isCheckingStatus ? 'Verificando...' : 'Verificar se já foi aprovado'}
+                      </button>
+                      {whatsappLink && (
+                        <a
+                          href={whatsappLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex-1 py-3.5 px-4 bg-[#25D366] hover:bg-[#1ebe5d] text-white rounded-2xl text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2"
+                        >
+                          <MessageCircle className="w-4 h-4" />
+                          Avisar no WhatsApp
+                        </a>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setValidationError(null);
+                        setReceiptFile(null);
+                        setReceiptPreviewUrl(null);
+                        setPixStage('upload');
+                      }}
+                      className="text-xs font-semibold text-gray-500 hover:text-gray-800 underline cursor-pointer"
+                    >
+                      Enviar outro print ou PDF do comprovante
                     </button>
                   </div>
-               ) : processingPayment ? (
-                  <div className="p-8 flex flex-col items-center justify-center text-center py-24">
-                     <div className="w-12 h-12 border-4 border-[#D05634] border-t-transparent rounded-full animate-spin mb-6"></div>
-                     <h3 className="text-lg font-bold text-gray-900 mb-2 font-sans">Comunicação com Gateway</h3>
-                     <p className="text-xs text-gray-500 max-w-xs leading-relaxed">
-                        Iniciando transação com o provedor de pagamento <span className="font-bold text-gray-900">{selectedMethod === 'pix' ? (ownerProfile?.pixProvider || 'Mercado Pago') : (ownerProfile?.cardProvider || 'Stripe')}</span> do fotógrafo...
-                     </p>
-                  </div>
-               ) : selectedMethod === 'pix' ? (
-                  <div className="p-6 bg-white border border-gray-100 rounded-[2.5rem] flex flex-col items-center text-center space-y-6">
-                     <div className="w-12 h-12 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center font-bold text-xs uppercase tracking-wider">
-                       pix
-                     </div>
-                     <div>
-                       <h3 className="text-lg font-bold text-gray-900 font-sans">Pagamento Pix QRCode</h3>
-                       <p className="text-xs text-gray-500 mt-1">Escaneie o código abaixo com o app do seu banco ou use a chave Copia e Cola.</p>
-                     </div>
+                ) : pixStage === 'upload' ? (
+                  <div className="p-5 sm:p-7 bg-white border border-gray-200 rounded-[2rem] space-y-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest bg-emerald-50 text-emerald-700 px-2.5 py-1 rounded-full border border-emerald-200">
+                          <ShieldCheck className="w-3.5 h-3.5" /> Pedido {pixOrder?.orderCode}
+                        </span>
+                        <h3 className="text-lg font-black text-gray-900 mt-2">Envie o comprovante do seu PIX</h3>
+                        <p className="text-xs text-gray-500 mt-1 leading-relaxed">
+                          Anexe o <strong>print da tela (JPG, PNG, WEBP)</strong> ou o <strong>PDF</strong> do comprovante gerado pelo seu banco. Nosso sistema confere automaticamente o código <span className="font-mono font-bold text-gray-800">{pixOrder?.orderCode}</span> e o valor de <strong>R$ {Number(effectiveAmountDisplay).toFixed(2).replace('.', ',')}</strong> para liberar suas fotos na hora.
+                        </p>
+                      </div>
+                    </div>
 
-                     {/* Visual QR Code placeholder */}
-                     <div className="p-4 bg-gray-50 border border-gray-100 rounded-3xl relative">
-                       <svg className="w-44 h-44 text-gray-950" viewBox="0 0 100 100">
-                         <rect x="5" y="5" width="20" height="20" fill="currentColor" />
-                         <rect x="8" y="8" width="14" height="14" fill="white" />
-                         <rect x="11" y="11" width="8" height="8" fill="currentColor" />
+                    <input
+                      ref={receiptInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,application/pdf"
+                      className="hidden"
+                      onChange={(e) => handleReceiptFileChange(e.target.files?.[0] || null)}
+                    />
 
-                         <rect x="75" y="5" width="20" height="20" fill="currentColor" />
-                         <rect x="78" y="8" width="14" height="14" fill="white" />
-                         <rect x="81" y="11" width="8" height="8" fill="currentColor" />
-
-                         <rect x="5" y="75" width="20" height="20" fill="currentColor" />
-                         <rect x="8" y="78" width="14" height="14" fill="white" />
-                         <rect x="11" y="81" width="8" height="8" fill="currentColor" />
-
-                         <rect x="35" y="10" width="5" height="5" fill="currentColor" />
-                         <rect x="45" y="15" width="5" height="10" fill="currentColor" />
-                         <rect x="55" y="5" width="10" height="5" fill="currentColor" />
-
-                         <rect x="30" y="30" width="10" height="10" fill="currentColor" />
-                         <rect x="45" y="40" width="15" height="5" fill="currentColor" />
-                         <rect x="5" y="35" width="10" height="5" fill="currentColor" />
-
-                         <rect x="70" y="35" width="10" height="10" fill="currentColor" />
-                         <rect x="85" y="45" width="5" height="15" fill="currentColor" />
-
-                         <rect x="35" y="60" width="5" height="15" fill="currentColor" />
-                         <rect x="50" y="55" width="15" height="10" fill="currentColor" />
-                         <rect x="30" y="80" width="15" height="5" fill="currentColor" />
-                         <rect x="55" y="80" width="10" height="10" fill="currentColor" />
-                         <rect x="70" y="65" width="15" height="5" fill="currentColor" />
-                       </svg>
-                       <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 bg-white p-2 rounded-xl border shadow-sm">
-                         <div className="font-bold text-[8px] tracking-tighter text-[#D05634] uppercase font-sans">Pix</div>
-                       </div>
-                     </div>
-
-                     <div className="w-full space-y-2">
-                       <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest text-left block">Código Copia e Cola PIX</label>
-                       <div className="flex gap-2">
-                          <input 
-                             type="text" 
-                             readOnly 
-                             value="00020101021226830014br.gov.bcb.pix25610211029302192039120930129302190312903" 
-                             className="flex-1 px-4 py-2 bg-gray-50 border border-gray-100 rounded-xl text-xs font-mono text-gray-500 overflow-hidden text-ellipsis shadow-inner outline-none"
-                          />
-                          <button 
-                             onClick={() => {
-                               navigator.clipboard.writeText("00020101021226830014br.gov.bcb.pix25610211029302192039120930129302190312903");
-                               setCopiedPix(true);
-                               setTimeout(() => setCopiedPix(false), 2000);
-                             }}
-                             className="px-4 py-2 bg-gray-900 hover:bg-black text-white rounded-xl text-xs font-bold whitespace-nowrap transition-all active:scale-95 font-sans"
-                          >
-                             {copiedPix ? 'Copiado!' : 'Copiar'}
-                          </button>
-                       </div>
-                     </div>
-
-                     <div className="border border-amber-100 bg-amber-50/50 p-4 rounded-2xl text-left flex gap-3 text-amber-800 text-[11px] leading-relaxed">
-                        <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0" />
-                        <div>
-                          <p className="font-bold">Modo de Demonstração Ativo</p>
-                          <p>O Pix real usará o gateway <span className="font-bold">{ownerProfile?.pixProvider || 'Mercado Pago'}</span> do fotógrafo. Para testar o fluxo simulado de liberação, clique no botão abaixo.</p>
+                    <div
+                      onClick={() => receiptInputRef.current?.click()}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        handleReceiptFileChange(e.dataTransfer.files?.[0] || null);
+                      }}
+                      className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all ${
+                        receiptFile
+                          ? 'border-emerald-400 bg-emerald-50/40'
+                          : 'border-gray-300 bg-gray-50 hover:border-[#D05634] hover:bg-[#FFF0EB]/30'
+                      }`}
+                    >
+                      {receiptFile ? (
+                        <div className="flex flex-col items-center gap-3">
+                          {receiptPreviewUrl ? (
+                            <img
+                              src={receiptPreviewUrl}
+                              alt="Prévia do comprovante"
+                              className="max-h-52 rounded-xl border border-gray-200 shadow-sm object-contain bg-white"
+                            />
+                          ) : (
+                            <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                              <FileText className="w-7 h-7" />
+                            </div>
+                          )}
+                          <div>
+                            <p className="text-xs font-bold text-gray-900">{receiptFile.name}</p>
+                            <p className="text-[11px] text-emerald-700 font-medium mt-0.5">
+                              {(receiptFile.size / 1024).toFixed(0)} KB · Clique para trocar o arquivo
+                            </p>
+                          </div>
                         </div>
-                     </div>
-
-                     <div className="flex gap-3 w-full">
-                        <button 
-                          onClick={() => setCheckoutStep(2)}
-                          className="flex-1 py-4 bg-gray-100 text-gray-500 rounded-2xl text-xs font-bold uppercase transition-all font-sans"
-                        >
-                          Voltar
-                        </button>
-                        <button 
-                          onClick={simulateConfirmPayment}
-                          className="flex-[2] py-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold uppercase transition-all shadow-lg active:scale-95 flex items-center justify-center gap-1.5 font-sans"
-                        >
-                          <Check className="w-4 h-4" /> Confirmar Pagamento Simulado
-                        </button>
-                     </div>
-                  </div>
-               ) : (
-                  <form onSubmit={handleCardSubmit} className="p-6 bg-white border border-gray-100 rounded-[2.5rem] flex flex-col space-y-6">
-                     <div className="text-center">
-                       <div className="w-12 h-12 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-3">
-                         <CreditCard className="w-6 h-6" />
-                       </div>
-                       <h3 className="text-lg font-bold text-gray-900 font-sans">Cartão de Crédito</h3>
-                       <p className="text-xs text-gray-500">Insira os dados do cartão fictício para simular o recebimento.</p>
-                     </div>
-
-                     <div className="space-y-4">
-                       <div>
-                         <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block">Nome no Cartão</label>
-                         <input 
-                           type="text" 
-                           required
-                           className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] rounded-xl text-xs font-medium outline-none"
-                           placeholder="Ex: JOAO DA SILVA"
-                         />
-                       </div>
-                       <div>
-                         <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block">Número do Cartão</label>
-                         <input 
-                           type="text" 
-                           required
-                           className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] rounded-xl text-xs font-medium outline-none font-mono"
-                           placeholder="4000 1234 5678 9010"
-                         />
-                       </div>
-                       <div className="grid grid-cols-2 gap-4">
-                         <div>
-                           <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block font-sans">Validade</label>
-                           <input 
-                             type="text" 
-                             required
-                             className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] rounded-xl text-xs font-medium outline-none font-mono"
-                             placeholder="MM/AA"
-                           />
-                         </div>
-                         <div>
-                           <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block font-sans">Código CVV</label>
-                           <input 
-                             type="text" 
-                             required
-                             maxLength={4}
-                             className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] rounded-xl text-xs font-medium outline-none font-mono"
-                             placeholder="123"
-                           />
-                         </div>
-                       </div>
-                     </div>
-
-                     <div className="border border-blue-100 bg-blue-50/50 p-4 rounded-2xl text-left flex gap-3 text-blue-800 text-[11px] leading-relaxed">
-                        <Info className="w-5 h-5 text-blue-500 shrink-0" />
-                        <div>
-                          <p className="font-bold">Processamento via {ownerProfile?.cardProvider || 'Stripe'}</p>
-                          <p>Em produção real, as chaves API PK e SK configuradas globalmente carregarão as credenciais do seu estúdio de fotos.</p>
+                      ) : (
+                        <div className="flex flex-col items-center gap-2 py-4">
+                          <div className="w-12 h-12 rounded-2xl bg-white border border-gray-200 text-[#D05634] flex items-center justify-center shadow-xs">
+                            <Upload className="w-6 h-6" />
+                          </div>
+                          <p className="text-sm font-bold text-gray-800">Clique para anexar ou arraste o comprovante aqui</p>
+                          <p className="text-[11px] text-gray-400">Aceita print de celular (JPG, PNG, WEBP) ou PDF bancário (até 10 MB)</p>
                         </div>
-                     </div>
+                      )}
+                    </div>
 
-                     <div className="flex gap-3 pt-2">
-                        <button 
+                    {validationError && (
+                      <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200 flex items-start gap-2.5 text-xs text-red-700">
+                        <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" />
+                        <span>{validationError}</span>
+                      </div>
+                    )}
+
+                    <div className="flex gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setValidationError(null);
+                          setPixStage('qr');
+                        }}
+                        className="flex-1 py-4 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-2xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer"
+                      >
+                        Voltar ao QR Code
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!receiptFile}
+                        onClick={handleSubmitReceiptValidation}
+                        className="flex-[2] py-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold uppercase tracking-wider transition-all shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                        Validar Comprovante e Liberar Fotos
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  /* Stage: QR Code PIX (Real BR Code EMV + TXID) */
+                  <div className="p-5 sm:p-7 bg-white border border-gray-200 rounded-[2rem] flex flex-col items-center text-center space-y-5">
+                    <div className="w-full flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-gray-100">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-10 h-10 bg-emerald-50 text-emerald-700 rounded-xl flex items-center justify-center">
+                          <QrCode className="w-5 h-5" />
+                        </div>
+                        <div className="text-left">
+                          <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">Identificador do Pedido (TXID)</p>
+                          <p className="font-mono text-base font-black text-gray-900 tracking-wider">{pixOrder?.orderCode || '...'}</p>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-gray-400">Valor Exato do PIX</p>
+                        <p className="text-xl font-black text-emerald-700">
+                          R$ {Number(effectiveAmountDisplay).toFixed(2).replace('.', ',')}
+                        </p>
+                        {pixOrder?.uniqueCentsAdded > 0 && (
+                          <p className="text-[9px] text-emerald-600 font-semibold">
+                            Inclui +R$ 0,{String(pixOrder.uniqueCentsAdded).padStart(2, '0')} para identificação automática
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <h3 className="text-base font-bold text-gray-900">Escaneie o QR Code ou use o PIX Copia e Cola</h3>
+                      <p className="text-xs text-gray-500 mt-1">
+                        Favorecido: <strong className="text-gray-800">{pixOrder?.expectedReceiver || 'Fotógrafo'}</strong>
+                        {pixOrder?.expectedMerchantCity ? ` · ${pixOrder.expectedMerchantCity}` : ''}
+                      </p>
+                    </div>
+
+                    {/* Real Scannable QR Code */}
+                    <div className="p-4 bg-white border-2 border-emerald-100 rounded-3xl shadow-sm">
+                      {pixQrDataUrl ? (
+                        <img
+                          src={pixQrDataUrl}
+                          alt={`QR Code PIX ${pixOrder?.orderCode}`}
+                          className="w-52 h-52 sm:w-56 sm:h-56 object-contain"
+                        />
+                      ) : (
+                        <div className="w-52 h-52 flex items-center justify-center text-gray-400 text-xs">
+                          Gerando QR Code...
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Official BR Code Copia e Cola */}
+                    <div className="w-full space-y-1.5 text-left">
+                      <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest block">
+                        Código PIX Copia e Cola (Padrão Banco Central)
+                      </label>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          readOnly
+                          value={pixOrder?.pixPayload || ''}
+                          className="flex-1 px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-[11px] font-mono text-gray-600 overflow-hidden text-ellipsis outline-none"
+                        />
+                        <button
                           type="button"
-                          onClick={() => setCheckoutStep(2)}
-                          className="flex-1 py-4 bg-gray-100 text-gray-500 rounded-2xl text-xs font-bold uppercase transition-all font-sans"
+                          onClick={() => {
+                            if (pixOrder?.pixPayload) {
+                              navigator.clipboard.writeText(pixOrder.pixPayload);
+                              setCopiedPix(true);
+                              setTimeout(() => setCopiedPix(false), 2500);
+                            }
+                          }}
+                          className="px-4 py-2.5 bg-gray-900 hover:bg-black text-white rounded-xl text-xs font-bold whitespace-nowrap transition-all active:scale-95 flex items-center gap-1.5 cursor-pointer"
                         >
-                          Voltar
+                          {copiedPix ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                          {copiedPix ? 'Copiado!' : 'Copiar PIX'}
                         </button>
-                        <button 
-                          type="submit"
-                          className="flex-[2] py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl text-xs font-bold uppercase transition-all shadow-lg active:scale-95 flex items-center justify-center gap-1.5 font-sans"
-                        >
-                          <CreditCard className="w-4 h-4" /> Concluir e Processar Cartão
-                        </button>
-                     </div>
-                  </form>
-               )}
+                      </div>
+                    </div>
+
+                    <div className="w-full p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 text-left flex gap-3 text-emerald-900 text-[11px] leading-relaxed">
+                      <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                      <div>
+                        <p className="font-bold">Como funciona a liberação imediata:</p>
+                        <p>
+                          1) Faça o pagamento no app do seu banco usando o QR Code ou Copia e Cola acima.{' '}
+                          2) Salve o comprovante (print ou PDF) e clique no botão abaixo para liberar suas fotos automaticamente.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-3 w-full pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setCheckoutStep(2)}
+                        className="sm:flex-1 py-4 bg-gray-100 hover:bg-gray-200 text-gray-600 rounded-2xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer"
+                      >
+                        Voltar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!pixOrder?.orderCode}
+                        onClick={() => {
+                          setValidationError(null);
+                          setPixStage('upload');
+                        }}
+                        className="sm:flex-[2] py-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold uppercase tracking-wider transition-all shadow-lg shadow-emerald-600/20 active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40"
+                      >
+                        <Upload className="w-4 h-4" />
+                        Já paguei — Enviar Comprovante
+                      </button>
+                    </div>
+                  </div>
+                )
+              ) : (
+                <form onSubmit={handleCardSubmit} className="p-6 bg-white border border-gray-100 rounded-[2.5rem] flex flex-col space-y-6">
+                  <div className="text-center">
+                    <div className="w-12 h-12 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-3">
+                      <CreditCard className="w-6 h-6" />
+                    </div>
+                    <h3 className="text-lg font-bold text-gray-900 font-sans">Cartão de Crédito</h3>
+                    <p className="text-xs text-gray-500">Insira os dados do cartão para finalizar o pagamento.</p>
+                  </div>
+
+                  <div className="space-y-4">
+                    <div>
+                      <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block">Nome no Cartão</label>
+                      <input
+                        type="text"
+                        required
+                        className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] rounded-xl text-xs font-medium outline-none"
+                        placeholder="Ex: JOAO DA SILVA"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block">Número do Cartão</label>
+                      <input
+                        type="text"
+                        required
+                        className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] rounded-xl text-xs font-medium outline-none font-mono"
+                        placeholder="4000 1234 5678 9010"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block font-sans">Validade</label>
+                        <input
+                          type="text"
+                          required
+                          className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] rounded-xl text-xs font-medium outline-none font-mono"
+                          placeholder="MM/AA"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block font-sans">Código CVV</label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={4}
+                          className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] rounded-xl text-xs font-medium outline-none font-mono"
+                          placeholder="123"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setCheckoutStep(2)}
+                      className="flex-1 py-4 bg-gray-100 text-gray-500 rounded-2xl text-xs font-bold uppercase transition-all font-sans cursor-pointer"
+                    >
+                      Voltar
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-[2] py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl text-xs font-bold uppercase transition-all shadow-lg active:scale-95 flex items-center justify-center gap-1.5 font-sans cursor-pointer"
+                    >
+                      <CreditCard className="w-4 h-4" /> Concluir e Processar Cartão
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           ) : checkoutStep === 1 ? (
-            <div className="max-w-2xl mx-auto py-8 animate-in slide-in-from-right-4 duration-300">
-               <div className="space-y-6">
+            <div className="max-w-2xl mx-auto py-4 sm:py-6 animate-in slide-in-from-right-4 duration-300">
+               <div className="space-y-5">
                   <div>
-                    <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 block">Nome Completo</label>
+                    <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 block">Nome Completo *</label>
                     <input 
                       type="text" 
                       value={albumDetails.nome}
                       onChange={(e) => setAlbumDetails({ ...albumDetails, nome: e.target.value })}
-                      className="w-full px-5 py-4 bg-gray-50 border border-gray-100 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium"
-                      placeholder="Nome para entrega"
+                      className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium"
+                      placeholder="Seu nome completo"
                     />
                   </div>
-
-                  <div>
-                    <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 block">Endereço de Entrega</label>
-                    <textarea 
-                      value={albumDetails.endereco}
-                      onChange={(e) => setAlbumDetails({ ...albumDetails, endereco: e.target.value })}
-                      className="w-full px-5 py-4 bg-gray-50 border border-gray-100 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium h-32 resize-none"
-                      placeholder="Rua, Número, Bairro, Cidade, CEP..."
-                    />
-                  </div>
-
-                  {isAlbum && (
-                    <div>
-                      <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 block">Tamanho do Álbum</label>
-                      <select 
-                        value={albumDetails.tamanho}
-                        onChange={(e) => setAlbumDetails({ ...albumDetails, tamanho: e.target.value })}
-                        className="w-full px-5 py-4 bg-gray-50 border border-gray-100 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium appearance-none"
-                      >
-                        <option value="20x20">20x20 cm</option>
-                        <option value="25x25">25x25 cm</option>
-                        <option value="30x30">30x30 cm</option>
-                      </select>
-                    </div>
-                  )}
 
                   {!clientEmail && (
                     <div>
-                      <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 block">Seu E-mail (Para salvar seu progresso)</label>
+                      <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 block">Seu E-mail * (Para liberar suas fotos)</label>
                       <input 
                         type="email" 
                         value={localEmail}
                         onChange={(e) => setLocalEmail(e.target.value)}
-                        className="w-full px-5 py-4 bg-gray-50 border border-gray-100 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium"
-                        placeholder="seu@e-mail.com (Obrigatório)"
+                        className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium"
+                        placeholder="seu@e-mail.com"
                       />
                     </div>
                   )}
 
-                  <div className="p-6 bg-blue-50/50 rounded-2xl border border-blue-100/50 flex gap-4">
-                    <Info className="w-5 h-5 text-blue-500 shrink-0" />
-                    <p className="text-xs text-blue-600 font-medium leading-relaxed">
-                      O prazo estimado de produção e entrega é de 20 dias úteis após a confirmação do pagamento.
+                  <div>
+                    <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 block">WhatsApp (Opcional)</label>
+                    <input 
+                      type="tel" 
+                      value={albumDetails.whatsapp}
+                      onChange={(e) => setAlbumDetails({ ...albumDetails, whatsapp: e.target.value })}
+                      className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium"
+                      placeholder="(00) 90000-0000"
+                    />
+                  </div>
+
+                  {isAlbum && (
+                    <>
+                      <div>
+                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 block">Endereço de Entrega *</label>
+                        <textarea 
+                          value={albumDetails.endereco}
+                          onChange={(e) => setAlbumDetails({ ...albumDetails, endereco: e.target.value })}
+                          className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium h-28 resize-none"
+                          placeholder="Rua, Número, Bairro, Cidade, CEP..."
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-2 block">Tamanho do Álbum</label>
+                        <select 
+                          value={albumDetails.tamanho}
+                          onChange={(e) => setAlbumDetails({ ...albumDetails, tamanho: e.target.value })}
+                          className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium appearance-none"
+                        >
+                          <option value="20x20">20x20 cm</option>
+                          <option value="25x25">25x25 cm</option>
+                          <option value="30x30">30x30 cm</option>
+                        </select>
+                      </div>
+                    </>
+                  )}
+
+                  <div className="p-4 bg-emerald-50/60 rounded-2xl border border-emerald-100 flex gap-3">
+                    <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                    <p className="text-xs text-emerald-800 font-medium leading-relaxed">
+                      {isAlbum
+                        ? 'O prazo estimado de produção e entrega é de 20 dias úteis após a confirmação do pagamento.'
+                        : 'Após pagar via PIX e anexar o comprovante, o sistema valida automaticamente e libera o download em alta resolução na hora.'}
                     </p>
                   </div>
 
                   <div className="flex gap-4">
                     <button 
+                      type="button"
                       onClick={() => setCheckoutStep(0)}
-                      className="flex-1 py-4 bg-gray-100 text-gray-500 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-200 transition-all font-sans"
+                      className="flex-1 py-4 bg-gray-100 text-gray-600 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-200 transition-all cursor-pointer"
                     >
                       Voltar
                     </button>
                     <button 
-                      disabled={!albumDetails.nome || !albumDetails.endereco || (!clientEmail && !localEmail)}
+                      type="button"
+                      disabled={!albumDetails.nome.trim() || (isAlbum && !albumDetails.endereco.trim()) || (!clientEmail && !localEmail.trim())}
                       onClick={() => setCheckoutStep(2)}
-                      className="flex-[2] py-4 bg-[#111827] text-white rounded-2xl text-xs font-bold uppercase tracking-widest hover:bg-black transition-all shadow-lg active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 font-sans"
+                      className="flex-[2] py-4 bg-[#111827] text-white rounded-2xl text-xs font-bold uppercase tracking-widest hover:bg-black transition-all shadow-lg active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
                     >
                       Próximo Passo <ArrowRight className="w-4 h-4" />
                     </button>
@@ -8979,31 +9562,32 @@ function StoreCartModal({
                </div>
             </div>
           ) : checkoutStep === 2 ? (
-            <div className="max-w-xl mx-auto py-8 animate-in slide-in-from-right-4 duration-300">
-               <div className="bg-gray-50 p-8 rounded-[2.5rem] border border-gray-100 flex flex-col items-center text-center">
-                  <div className="w-16 h-16 bg-[#FFF0EB] rounded-2xl flex items-center justify-center mb-6 text-[#D05634]">
-                    <CreditCard className="w-8 h-8" />
+            <div className="max-w-xl mx-auto py-6 animate-in slide-in-from-right-4 duration-300">
+               <div className="bg-gray-50 p-6 sm:p-8 rounded-[2.5rem] border border-gray-100 flex flex-col items-center text-center">
+                  <div className="w-16 h-16 bg-emerald-50 rounded-2xl flex items-center justify-center mb-5 text-emerald-600">
+                    <QrCode className="w-8 h-8" />
                   </div>
-                  <h3 className="text-xl font-bold text-gray-900 mb-2 font-sans">Método de Pagamento</h3>
-                  <p className="text-sm text-gray-500 mb-8 max-w-xs">
-                    Selecione como deseja finalizar o pagamento do seu pedido de <span className="font-bold text-gray-900">R$ {totalPrice.toFixed(2).replace('.', ',')}</span>.
+                  <h3 className="text-xl font-bold text-gray-900 mb-2">Método de Pagamento</h3>
+                  <p className="text-sm text-gray-500 mb-6 max-w-xs">
+                    Selecione como deseja pagar o pedido de <span className="font-bold text-gray-900">R$ {totalPrice.toFixed(2).replace('.', ',')}</span>.
                   </p>
 
-                  <div className="grid grid-cols-1 gap-3 w-full mb-8">
+                  <div className="grid grid-cols-1 gap-3 w-full mb-7">
                      {/* PIX Option */}
                      {isPixActive ? (
                        <button 
+                         type="button"
                          onClick={() => setSelectedMethod('pix')}
-                         className={`flex items-center justify-between p-5 bg-white border-2 rounded-2xl transition-all group ${selectedMethod === 'pix' ? 'border-[#D05634] shadow-sm' : 'border-gray-100 hover:border-gray-200'}`}
+                         className={`flex items-center justify-between p-5 bg-white border-2 rounded-2xl transition-all group cursor-pointer ${selectedMethod === 'pix' ? 'border-emerald-500 shadow-sm' : 'border-gray-100 hover:border-gray-200'}`}
                        >
                           <div className="flex items-center gap-4">
-                             <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl font-bold text-xs uppercase">PIX</div>
+                             <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl font-black text-xs uppercase">PIX</div>
                              <div className="text-left">
-                                 <p className="text-sm font-bold text-gray-900">Pix à Vista</p>
-                                 <p className="text-[10px] text-emerald-500 font-bold uppercase">Liberação Imediata</p>
+                                 <p className="text-sm font-bold text-gray-900">PIX QR Code + Comprovante</p>
+                                 <p className="text-[10px] text-emerald-600 font-bold uppercase">Validação Automática · Liberação Imediata</p>
                              </div>
                           </div>
-                          <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all ${selectedMethod === 'pix' ? 'border-[#D05634] bg-[#D05634]' : 'border-gray-200 group-hover:border-gray-300'}`}>
+                          <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all ${selectedMethod === 'pix' ? 'border-emerald-500 bg-emerald-500' : 'border-gray-200 group-hover:border-gray-300'}`}>
                              {selectedMethod === 'pix' && <div className="w-2 h-2 bg-white rounded-full"></div>}
                           </div>
                        </button>
@@ -9013,18 +9597,18 @@ function StoreCartModal({
                              <div className="p-3 bg-gray-100 text-gray-400 rounded-xl font-bold text-xs uppercase">PIX</div>
                              <div className="text-left">
                                  <p className="text-sm font-bold text-gray-400">Pix Indisponível</p>
-                                 <p className="text-[10px] text-gray-400 font-bold uppercase">Fotógrafo não habilitou globalmente</p>
+                                 <p className="text-[10px] text-gray-400 font-bold uppercase">Fotógrafo não habilitou nesta loja</p>
                              </div>
                           </div>
                        </div>
                      )}
                      
                      {/* Credit Card Option */}
-                     {isCardActive ? (
+                     {isCardActive && (
                        <button 
                          type="button"
                          onClick={() => setSelectedMethod('card')}
-                         className={`flex items-center justify-between p-5 bg-white border-2 rounded-2xl transition-all group ${selectedMethod === 'card' ? 'border-[#D05634] shadow-sm' : 'border-gray-100 hover:border-gray-200'}`}
+                         className={`flex items-center justify-between p-5 bg-white border-2 rounded-2xl transition-all group cursor-pointer ${selectedMethod === 'card' ? 'border-[#D05634] shadow-sm' : 'border-gray-100 hover:border-gray-200'}`}
                        >
                           <div className="flex items-center gap-4">
                              <div className="p-3 bg-[#EBF5FF] text-[#0080FF] rounded-xl">
@@ -9039,38 +9623,29 @@ function StoreCartModal({
                              {selectedMethod === 'card' && <div className="w-2 h-2 bg-white rounded-full"></div>}
                           </div>
                        </button>
-                     ) : (
-                       <div className="flex items-center justify-between p-5 bg-gray-50 border border-gray-100 rounded-2xl opacity-40 cursor-not-allowed">
-                          <div className="flex items-center gap-4 py-1">
-                             <div className="p-3 bg-gray-100 text-gray-400 rounded-xl">
-                                <CreditCard className="w-5 h-5" />
-                             </div>
-                             <div className="text-left">
-                                 <p className="text-sm font-bold text-gray-400">Cartão de Crédito Indisponível</p>
-                                 <p className="text-[10px] text-gray-400 font-bold uppercase font-sans">Fotógrafo não habilitou globalmente</p>
-                             </div>
-                          </div>
-                       </div>
                      )}
                   </div>
 
                   {(!isPixActive && !isCardActive) && (
-                    <p className="text-xs text-red-500 font-bold mb-6 font-sans">⚠️ Nenhum método de pagamento está configurado no momento pelo fotógrafo.</p>
+                    <p className="text-xs text-red-500 font-bold mb-6">Nenhum método de pagamento está configurado no momento pelo fotógrafo.</p>
                   )}
 
                   <div className="flex gap-4 w-full">
                     <button 
+                      type="button"
                       onClick={() => setCheckoutStep(1)}
-                      className="flex-1 py-4 bg-white border border-gray-200 text-gray-500 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-50 transition-all font-sans"
+                      className="flex-1 py-4 bg-white border border-gray-200 text-gray-500 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-50 transition-all cursor-pointer"
                     >
                       Voltar
                     </button>
                     <button 
+                      type="button"
                       onClick={handleAction}
                       disabled={!isPixActive && !isCardActive}
-                      className="flex-[2] py-4 bg-[#D05634] text-white rounded-2xl text-xs font-bold uppercase tracking-widest hover:brightness-110 transition-all shadow-xl shadow-[#D05634]/20 flex items-center justify-center gap-2 font-sans disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="flex-[2] py-4 bg-[#D05634] text-white rounded-2xl text-xs font-bold uppercase tracking-widest hover:brightness-110 transition-all shadow-xl shadow-[#D05634]/20 flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     >
-                      <Check className="w-4 h-4" /> Finalizar Pedido
+                      <QrCode className="w-4 h-4" />
+                      {totalPrice === 0 && !isAlbum ? 'Baixar Fotos Gratuitas' : selectedMethod === 'pix' ? 'Gerar QR Code PIX' : 'Finalizar Pedido'}
                     </button>
                   </div>
                </div>
@@ -9092,8 +9667,9 @@ function StoreCartModal({
                       <p className="text-xs text-gray-400 truncate">{albumDetails.endereco || 'Endereço não informado'}</p>
                     </div>
                     <button 
+                      type="button"
                       onClick={() => setCheckoutStep(1)}
-                      className="ml-auto text-[10px] font-black text-[#D05634] uppercase tracking-widest hover:underline"
+                      className="ml-auto text-[10px] font-black text-[#D05634] uppercase tracking-widest hover:underline cursor-pointer"
                     >
                       Alterar
                     </button>
@@ -9106,7 +9682,7 @@ function StoreCartModal({
                        {isAlbum ? 'Fotos no Álbum' : 'Novas Escolhas'} <span className="bg-[#D05634] text-white text-[10px] px-2 py-0.5 rounded-full">{newIndices.length}</span>
                     </h3>
                     <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-2">
-                      {newIndices.map((idx, i) => (
+                      {newIndices.map((idx) => (
                         <div key={idx} className="aspect-square rounded-lg overflow-hidden border border-gray-100 relative group">
                           <img src={galleryCollection.media[idx]} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                           <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
@@ -9118,122 +9694,123 @@ function StoreCartModal({
                   </section>
                 )}
 
-            {alreadyDownloadedIndices.length > 0 && (
-              <section>
-                <h3 className="text-sm font-bold text-emerald-600 mb-4 uppercase tracking-wider flex items-center gap-2">
-                  Minhas Fotos <span className="bg-emerald-500 text-white text-[10px] px-2 py-0.5 rounded-full">{alreadyDownloadedIndices.length}</span>
-                </h3>
-                <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-2">
-                  {alreadyDownloadedIndices.map((idx, i) => (
-                    <div key={idx} className="aspect-square rounded-lg overflow-hidden ring-2 ring-emerald-500 ring-offset-1 relative group">
-                      <img src={galleryCollection.media[idx]} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                      <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1">
-                         <span className="text-white text-[10px] font-bold">#{idx + 1}</span>
-                         <span className="text-[8px] bg-emerald-500 text-white px-1 rounded font-bold uppercase">Já Adquirida</span>
-                      </div>
-                      <div className="absolute top-1 right-1 bg-emerald-500 text-white p-0.5 rounded-full shadow-sm">
-                        <Check className="w-2.5 h-2.5" />
-                      </div>
+                {alreadyDownloadedIndices.length > 0 && (
+                  <section>
+                    <h3 className="text-sm font-bold text-emerald-600 mb-4 uppercase tracking-wider flex items-center gap-2">
+                      Minhas Fotos <span className="bg-emerald-500 text-white text-[10px] px-2 py-0.5 rounded-full">{alreadyDownloadedIndices.length}</span>
+                    </h3>
+                    <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-2">
+                      {alreadyDownloadedIndices.map((idx) => (
+                        <div key={idx} className="aspect-square rounded-lg overflow-hidden ring-2 ring-emerald-500 ring-offset-1 relative group">
+                          <img src={galleryCollection.media[idx]} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                          <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1">
+                             <span className="text-white text-[10px] font-bold">#{idx + 1}</span>
+                             <span className="text-[8px] bg-emerald-500 text-white px-1 rounded font-bold uppercase">Já Adquirida</span>
+                          </div>
+                          <div className="absolute top-1 right-1 bg-emerald-500 text-white p-0.5 rounded-full shadow-sm">
+                            <Check className="w-2.5 h-2.5" />
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-                <p className="text-[10px] text-emerald-600 mt-2 font-medium">Fotos já adquiridas podem ser baixadas novamente sem custo.</p>
-              </section>
-            )}
+                    <p className="text-[10px] text-emerald-600 mt-2 font-medium">Fotos já adquiridas podem ser baixadas novamente sem custo.</p>
+                  </section>
+                )}
 
-            {images.length === 0 && (
-              <div className="flex flex-col items-center justify-center py-20 text-gray-400">
-                <Store className="w-12 h-12 mb-4 opacity-20" />
-                <p className="text-sm font-medium">Carrinho vazio.</p>
-              </div>
-            )}
-          </div>
-
-          {/* Resume */}
-          <div className="w-full md:w-80 bg-gray-50 rounded-2xl p-6 h-fit border border-gray-100 shrink-0">
-            <h3 className="text-sm font-bold text-gray-900 mb-6 uppercase tracking-wider">{isAlbum ? 'Resumo do Álbum' : 'Resumo do Pedido'}</h3>
-            
-            <div className="space-y-4 mb-8">
-              <div className="flex justify-between text-sm">
-                <span className="text-gray-500 font-medium">{isAlbum ? 'Fotos selecionadas' : 'Total de fotos'}</span>
-                <span className="font-bold text-gray-900">{totalCount}</span>
+                {images.length === 0 && (
+                  <div className="flex flex-col items-center justify-center py-20 text-gray-400">
+                    <Store className="w-12 h-12 mb-4 opacity-20" />
+                    <p className="text-sm font-medium">Carrinho vazio.</p>
+                  </div>
+                )}
               </div>
 
-              {isAlbum && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-gray-500 font-medium italic">Tamanho</span>
-                  <span className="font-bold text-gray-900">{albumDetails.tamanho} cm</span>
-                </div>
-              )}
+              {/* Resume */}
+              <div className="w-full md:w-80 bg-gray-50 rounded-2xl p-6 h-fit border border-gray-100 shrink-0">
+                <h3 className="text-sm font-bold text-gray-900 mb-6 uppercase tracking-wider">{isAlbum ? 'Resumo do Álbum' : 'Resumo do Pedido'}</h3>
+                
+                <div className="space-y-4 mb-8">
+                  <div className="flex justify-between text-sm">
+                    <span className="text-gray-500 font-medium">{isAlbum ? 'Fotos selecionadas' : 'Total de fotos'}</span>
+                    <span className="font-bold text-gray-900">{totalCount}</span>
+                  </div>
 
-              {alreadyDownloadedIndices.length > 0 && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-emerald-600 font-medium italic">Já adquiridas</span>
-                  <span className="font-bold text-emerald-600">-{alreadyDownloadedIndices.length}</span>
-                </div>
-              )}
-              
-              {remainingFreeCount > 0 && newIndices.length > 0 && (
-                <div className="flex justify-between text-sm">
-                  <span className="text-[#D05634] font-medium">Fotos gratuitas restantes</span>
-                  <span className="font-bold text-[#D05634]">-{Math.min(newIndices.length, remainingFreeCount)}</span>
-                </div>
-              )}
+                  {isAlbum && (
+                    <div className="flex justify-between text-sm">
+                      <span className="text-gray-500 font-medium italic">Tamanho</span>
+                      <span className="font-bold text-gray-900">{albumDetails.tamanho} cm</span>
+                    </div>
+                  )}
 
-              {remainingFreeCount === 0 && freePhotos > 0 && newIndices.length > 0 && (
-                <div className="p-2 bg-amber-50 border border-amber-100 rounded-lg text-[10px] text-amber-700 font-medium leading-tight">
-                  Limite de fotos gratuitas atingido. Adicionais custam R$ {photoPrice.toFixed(2)} cada.
-                </div>
-              )}
+                  {alreadyDownloadedIndices.length > 0 && (
+                    <div className="flex justify-between text-sm">
+                      <span className="text-emerald-600 font-medium italic">Já adquiridas</span>
+                      <span className="font-bold text-emerald-600">-{alreadyDownloadedIndices.length}</span>
+                    </div>
+                  )}
+                  
+                  {remainingFreeCount > 0 && newIndices.length > 0 && (
+                    <div className="flex justify-between text-sm">
+                      <span className="text-[#D05634] font-medium">Fotos gratuitas restantes</span>
+                      <span className="font-bold text-[#D05634]">-{Math.min(newIndices.length, remainingFreeCount)}</span>
+                    </div>
+                  )}
 
-              <div className="flex justify-between text-sm pt-4 border-t border-gray-200">
-                <span className="text-gray-500 font-medium">{isAlbum ? 'Total de fotos no álbum' : 'Fotos a pagar'}</span>
-                <span className="font-bold text-gray-900">{isAlbum ? totalCount : billableCount}</span>
-              </div>
-              
-              <div className="flex justify-between text-sm text-gray-500">
-                <span>{isAlbum ? 'Preço por foto impressa' : 'Preço por foto'}</span>
-                <span>R$ {photoPrice.toFixed(2).replace('.', ',')}</span>
+                  {remainingFreeCount === 0 && freePhotos > 0 && newIndices.length > 0 && (
+                    <div className="p-2 bg-amber-50 border border-amber-100 rounded-lg text-[10px] text-amber-700 font-medium leading-tight">
+                      Limite de fotos gratuitas atingido. Adicionais custam R$ {photoPrice.toFixed(2).replace('.', ',')} cada.
+                    </div>
+                  )}
+
+                  <div className="flex justify-between text-sm pt-4 border-t border-gray-200">
+                    <span className="text-gray-500 font-medium">{isAlbum ? 'Total de fotos no álbum' : 'Fotos a pagar'}</span>
+                    <span className="font-bold text-gray-900">{isAlbum ? totalCount : billableCount}</span>
+                  </div>
+                  
+                  <div className="flex justify-between text-sm text-gray-500">
+                    <span>{isAlbum ? 'Preço por foto impressa' : 'Preço por foto'}</span>
+                    <span>R$ {photoPrice.toFixed(2).replace('.', ',')}</span>
+                  </div>
+                </div>
+
+                <div className="pt-6 border-t-2 border-dashed border-gray-200 mb-8">
+                   <div className="flex justify-between items-center">
+                      <div>
+                        <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Total a Pagar</p>
+                        <p className="text-3xl font-black text-gray-900 tracking-tighter">
+                          R$ {totalPrice.toFixed(2).replace('.', ',')}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="text-[10px] font-black text-emerald-500 uppercase tracking-widest flex items-center justify-end gap-1">
+                          <Lock className="w-3 h-3" /> Seguro
+                        </p>
+                      </div>
+                   </div>
+                </div>
+
+                <button 
+                  type="button"
+                  disabled={images.length === 0}
+                  onClick={handleAction}
+                  className="w-full bg-[#111827] text-white py-4 rounded-xl font-bold shadow-lg hover:brightness-110 active:scale-95 transition-all text-sm uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40"
+                >
+                  Finalizar Compra
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                
+                <p className="text-[10px] text-gray-400 mt-4 text-center leading-relaxed">
+                  {isAlbum 
+                    ? 'Ao finalizar, você confirma que as fotos e o endereço de entrega estão corretos.'
+                    : 'Pagamento via PIX com liberação automática das imagens em alta resolução.'}
+                </p>
               </div>
             </div>
-
-            <div className="pt-6 border-t-2 border-dashed border-gray-200 mb-8">
-               <div className="flex justify-between items-center">
-                  <div>
-                    <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Total a Pagar</p>
-                    <p className="text-3xl font-black text-gray-900 tracking-tighter">
-                      R$ {totalPrice.toFixed(2).replace('.', ',')}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-[10px] font-black text-emerald-500 uppercase tracking-widest flex items-center justify-end gap-1">
-                      <Lock className="w-3 h-3" /> Seguro
-                    </p>
-                  </div>
-               </div>
-            </div>
-
-            <button 
-              onClick={handleAction}
-              className="w-full bg-[#D05634] text-white py-4 rounded-xl font-bold shadow-lg shadow-[#D05634]/20 hover:scale-[1.02] active:scale-95 transition-all text-sm uppercase tracking-wider flex items-center justify-center gap-2"
-              style={{ backgroundColor: themeVars.primary }}
-            >
-              {checkoutStep === 2 ? 'Concluir Pedido' : 'Finalizar Compra'}
-              <ArrowRight className="w-4 h-4" />
-            </button>
-            
-            <p className="text-[10px] text-gray-400 mt-4 text-center leading-relaxed">
-              {isAlbum 
-                ? 'Ao finalizar, você confirma que as fotos e o endereço de entrega estão corretos.'
-                : 'Ao continuar, você concorda com os termos de uso e entrega digital das imagens.'}
-            </p>
-          </div>
+          )}
         </div>
-      )}
+      </div>
     </div>
-  </div>
-</div>
-);
+  );
 }
 
 function PhotobookMockup({ images, onClose, onFinish, collection, onUpdateCollection }: { images: string[], onClose: () => void, onFinish: () => void, collection: any, onUpdateCollection?: (id: any, updates: any) => void }) {
@@ -11735,7 +12312,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection }: { c
                 </span>
               </button>
             )}
-            {!collection.storeEnabled && collection.allowDownload !== false && (
+            {((!collection.storeEnabled && collection.allowDownload !== false) || (collection.storeEnabled && downloadedIndices.includes(lightboxIndex))) && (
               <button 
                  type="button"
                  disabled={isDownloadingSingle}
@@ -13501,10 +14078,13 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
   
   // Gateways
   const [pixEnabled, setPixEnabled] = useState(userProfile?.pixEnabled ?? true);
-  const [pixProvider, setPixProvider] = useState(userProfile?.pixProvider || 'Mercado Pago');
+  const [pixProvider, setPixProvider] = useState(userProfile?.pixProvider || 'PIX Direto (BR Code + IA)');
   const [pixKey, setPixKey] = useState(userProfile?.pixKey || '');
+  const [pixMerchantName, setPixMerchantName] = useState(userProfile?.pixMerchantName || userProfile?.displayName || userProfile?.studioName || '');
+  const [pixMerchantCity, setPixMerchantCity] = useState(userProfile?.pixMerchantCity || '');
+  const [pixUseUniqueCents, setPixUseUniqueCents] = useState(Boolean(userProfile?.pixUseUniqueCents));
 
-  const [cardEnabled, setCardEnabled] = useState(userProfile?.cardEnabled ?? true);
+  const [cardEnabled, setCardEnabled] = useState(userProfile?.cardEnabled ?? false);
   const [cardProvider, setCardProvider] = useState(userProfile?.cardProvider || 'Stripe');
   const [cardPublicKey, setCardPublicKey] = useState(userProfile?.cardPublicKey || '');
   const [cardSecretKey, setCardSecretKey] = useState(userProfile?.cardSecretKey || '');
@@ -13535,9 +14115,12 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
       if (userProfile.studioEmail !== undefined) setStudioEmail(userProfile.studioEmail || '');
       if (userProfile.defaultPhotoPrice !== undefined) setDefaultPhotoPrice(userProfile.defaultPhotoPrice ?? 10);
       if (userProfile.pixEnabled !== undefined) setPixEnabled(userProfile.pixEnabled ?? true);
-      if (userProfile.pixProvider !== undefined) setPixProvider(userProfile.pixProvider || 'Mercado Pago');
+      if (userProfile.pixProvider !== undefined) setPixProvider(userProfile.pixProvider || 'PIX Direto (BR Code + IA)');
       if (userProfile.pixKey !== undefined) setPixKey(userProfile.pixKey || '');
-      if (userProfile.cardEnabled !== undefined) setCardEnabled(userProfile.cardEnabled ?? true);
+      if (userProfile.pixMerchantName !== undefined) setPixMerchantName(userProfile.pixMerchantName || '');
+      if (userProfile.pixMerchantCity !== undefined) setPixMerchantCity(userProfile.pixMerchantCity || '');
+      if (userProfile.pixUseUniqueCents !== undefined) setPixUseUniqueCents(Boolean(userProfile.pixUseUniqueCents));
+      if (userProfile.cardEnabled !== undefined) setCardEnabled(userProfile.cardEnabled ?? false);
       if (userProfile.cardProvider !== undefined) setCardProvider(userProfile.cardProvider || 'Stripe');
       if (userProfile.cardPublicKey !== undefined) setCardPublicKey(userProfile.cardPublicKey || '');
       if (userProfile.cardSecretKey !== undefined) setCardSecretKey(userProfile.cardSecretKey || '');
@@ -13597,6 +14180,9 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
         pixEnabled,
         pixProvider,
         pixKey,
+        pixMerchantName,
+        pixMerchantCity,
+        pixUseUniqueCents,
         cardEnabled,
         cardProvider,
         cardPublicKey,
@@ -13813,45 +14399,70 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
                 <p className="text-xs text-gray-400 mt-1 font-sans">Insira as credenciais de produção. Os clientes pagarão diretamente para as suas contas.</p>
               </div>
 
-              {/* PIX Gateway Section */}
+              {/* PIX Direct BR Code Section */}
               <div className="space-y-4 border-b border-gray-100 pb-6">
                 <div className="flex items-center justify-between">
                    <div>
-                      <h4 className="text-sm font-bold text-gray-900 uppercase tracking-wider font-sans">Gateway PIX</h4>
-                      <p className="text-xs text-gray-400 mt-0.5 font-sans">Habilita e configura o QR Code de Pix automático.</p>
+                      <h4 className="text-sm font-bold text-gray-900 uppercase tracking-wider font-sans">PIX Direto (QR Code BR Code + Validação por Comprovante)</h4>
+                      <p className="text-xs text-gray-400 mt-0.5 font-sans">Receba direto na sua chave PIX sem taxa de gateway, com código identificador (TXID) e leitura automática do comprovante.</p>
                    </div>
                    <button 
                      type="button" 
                      onClick={() => setPixEnabled(!pixEnabled)}
-                     className={`w-12 h-6 rounded-full p-1 transition-all ${pixEnabled ? 'bg-emerald-500' : 'bg-gray-200'}`}
+                     className={`w-12 h-6 rounded-full p-1 transition-all cursor-pointer ${pixEnabled ? 'bg-emerald-500' : 'bg-gray-200'}`}
                    >
                      <div className={`w-4 h-4 rounded-full bg-white transition-all transform ${pixEnabled ? 'translate-x-6' : 'translate-x-0'}`}></div>
                    </button>
                 </div>
 
                 {pixEnabled && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 animate-in slide-in-from-top-2 duration-300">
-                    <div>
-                      <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block">Provedor PIX</label>
-                      <select 
-                        value={pixProvider} 
-                        onChange={(e) => setPixProvider(e.target.value)}
-                        className="w-full px-4 py-3 bg-gray-50 border border-gray-105 focus:border-[#D05634] focus:bg-white rounded-xl text-xs font-semibold outline-none appearance-none"
-                      >
-                        <option value="Mercado Pago">Mercado Pago</option>
-                        <option value="Asaas">Asaas</option>
-                        <option value="Efí / Gerencianet">Efí / Gerencianet</option>
-                      </select>
+                  <div className="space-y-4 pt-2 animate-in slide-in-from-top-2 duration-300">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block">Chave PIX do Recebedor</label>
+                        <input 
+                          type="text" 
+                          value={pixKey}
+                          onChange={(e) => setPixKey(e.target.value)}
+                          placeholder="CPF, CNPJ, E-mail, Celular ou Chave Aleatória"
+                          className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] focus:bg-white rounded-xl text-xs font-semibold outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block">Nome Completo / Razão Social (como no banco)</label>
+                        <input 
+                          type="text" 
+                          value={pixMerchantName}
+                          onChange={(e) => setPixMerchantName(e.target.value)}
+                          placeholder="Ex: FELIPE MACHADO"
+                          className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] focus:bg-white rounded-xl text-xs font-semibold outline-none"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block">Chave Pix Comercial</label>
-                      <input 
-                        type="text" 
-                        value={pixKey}
-                        onChange={(e) => setPixKey(e.target.value)}
-                        placeholder="Ex: pix@estudio.com"
-                        className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] focus:bg-white rounded-xl text-xs font-semibold outline-none"
-                      />
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+                      <div>
+                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block">Cidade do Recebedor</label>
+                        <input 
+                          type="text" 
+                          value={pixMerchantCity}
+                          onChange={(e) => setPixMerchantCity(e.target.value)}
+                          placeholder="Ex: SALVADOR"
+                          className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] focus:bg-white rounded-xl text-xs font-semibold outline-none"
+                        />
+                      </div>
+                      <label className="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-50/60 border border-emerald-100 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={pixUseUniqueCents}
+                          onChange={(e) => setPixUseUniqueCents(e.target.checked)}
+                          className="mt-0.5 accent-emerald-600"
+                        />
+                        <div>
+                          <span className="text-xs font-bold text-emerald-900 block">Centavos Únicos (R$ 0,01–0,99)</span>
+                          <span className="text-[10px] text-emerald-800/80">Garante identificação exata de cada pedido mesmo quando o banco oculta o TXID.</span>
+                        </div>
+                      </label>
                     </div>
                   </div>
                 )}

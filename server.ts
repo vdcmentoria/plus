@@ -20,6 +20,12 @@ import {
   isBannedNormalizedEmail,
   isMasterAdminEmail as checkMasterAdminEmail
 } from './src/lib/disposableDomains';
+import {
+  generatePixCopiaECola,
+  generatePixOrderCode,
+  normalizePixText,
+  sanitizePixKey
+} from './src/utils/pixGenerator';
 
 async function startServer() {
   const app = express();
@@ -62,6 +68,8 @@ async function startServer() {
   const crmPipelinesFile = path.join(dataDir, 'crm_pipelines.json');
   const tombstonesFile = path.join(dataDir, 'tombstones.json');
   const galleryLinksFile = path.join(dataDir, 'gallery_links.json');
+  const storeOrdersFile = path.join(dataDir, 'store_orders.json');
+  const receiptsDir = path.join(dataDir, 'receipts');
 
   // Seeds (new accounts start with 0 galleries)
   const initialCollections: any[] = [];
@@ -69,6 +77,9 @@ async function startServer() {
   // Initialize DB directory & files if not exist
   if (!fs.existsSync(dataDir)) {
     fs.mkdirSync(dataDir, { recursive: true });
+  }
+  if (!fs.existsSync(receiptsDir)) {
+    fs.mkdirSync(receiptsDir, { recursive: true });
   }
 
   function atomicWriteJson(filePath: string, data: any) {
@@ -140,6 +151,7 @@ async function startServer() {
     styleProfiles: {}
   });
   ensureInitFile(galleryLinksFile, {});
+  ensureInitFile(storeOrdersFile, []);
 
   // In-memory authoritative store caches + Cloudflare R2 DB mirror queue
   let collectionsCache: any[] | null = null;
@@ -155,6 +167,7 @@ async function startServer() {
   let bannedIpsCache: Record<string, any> | null = null;
   let tombstonesCache: Record<string, Record<string, string>> | null = null;
   let galleryLinksCache: Record<string, { collectionId: string; ownerId?: string; prefix: string; name: string; fullLink: string; createdAt: string; updatedAt: string }> | null = null;
+  let storeOrdersCache: any[] | null = null;
 
   const RESERVED_GALLERY_PREFIXES = new Set([
     'folder',
@@ -706,6 +719,20 @@ async function startServer() {
     scheduleR2DbSync('plans', () => plansCache);
   }
 
+  function readStoreOrders(): any[] {
+    if (!storeOrdersCache) {
+      const parsed = safeReadJson<any[]>(storeOrdersFile, []);
+      storeOrdersCache = Array.isArray(parsed) ? parsed : [];
+    }
+    return storeOrdersCache;
+  }
+
+  function writeStoreOrders(data: any[]) {
+    storeOrdersCache = Array.isArray(data) ? data : [];
+    atomicWriteJson(storeOrdersFile, storeOrdersCache);
+    scheduleR2DbSync('store_orders', () => storeOrdersCache);
+  }
+
   let dbHydrationComplete = false;
   async function hydrateDbFromR2(): Promise<void> {
     if (dbHydrationComplete) return;
@@ -750,7 +777,8 @@ async function startServer() {
         rStyleProfiles,
         rCrmPipelines,
         rBannedIps,
-        rGalleryLinks
+        rGalleryLinks,
+        rStoreOrders
       ] = await Promise.all([
         pullDbSnapshotFromR2<any[]>('collections'),
         pullDbSnapshotFromR2<Record<string, any>>('users'),
@@ -763,7 +791,8 @@ async function startServer() {
         pullDbSnapshotFromR2<any[]>('style_profiles'),
         pullDbSnapshotFromR2<Record<string, any[]>>('crm_pipelines'),
         pullDbSnapshotFromR2<Record<string, any>>('banned_ips'),
-        pullDbSnapshotFromR2<Record<string, any>>('gallery_links')
+        pullDbSnapshotFromR2<Record<string, any>>('gallery_links'),
+        pullDbSnapshotFromR2<any[]>('store_orders')
       ]);
 
       // Merge users
@@ -919,6 +948,16 @@ async function startServer() {
       if (rBannedIps && typeof rBannedIps === 'object' && !Array.isArray(rBannedIps)) {
         bannedIpsCache = { ...localBanned, ...rBannedIps };
         atomicWriteJson(bannedIpsFile, bannedIpsCache);
+      }
+
+      // Merge store orders
+      const localStoreOrders = readStoreOrders();
+      if (Array.isArray(rStoreOrders)) {
+        const mergedOrders = mergeArrayCollectionsById(localStoreOrders, rStoreOrders, {});
+        storeOrdersCache = mergedOrders;
+        atomicWriteJson(storeOrdersFile, mergedOrders);
+      } else if (localStoreOrders.length > 0) {
+        scheduleR2DbSync('store_orders', () => storeOrdersCache);
       }
 
       console.log(
@@ -6929,6 +6968,904 @@ Retorne EXCLUSIVAMENTE um JSON estrito no formato:
       return res.json(audit);
     } catch (err: any) {
       return res.status(500).json({ error: err.message });
+    }
+  });
+
+  // ============================================================================
+  // LOJA PIX — BR CODE (EMV/TXID) + VALIDAÇÃO AUTOMÁTICA DE COMPROVANTE (GEMINI)
+  // ============================================================================
+
+  const ALLOWED_RECEIPT_MIMES = new Set([
+    'image/jpeg',
+    'image/jpg',
+    'image/png',
+    'image/webp',
+    'application/pdf',
+  ]);
+
+  function normalizeForComparison(text: string): string {
+    return (text || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function normalizeAlphanumeric(text: string): string {
+    return (text || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  }
+
+  function isCallerOwnerOrAdmin(req: express.Request, ownerId?: string): boolean {
+    const users = readUsers();
+    if (isRequestFromAdmin(req, users)) return true;
+    const headerUid = String(req.headers['x-user-id'] || '').trim();
+    const headerEmail = String(req.headers['x-user-email'] || '').trim().toLowerCase();
+    if (!ownerId || (!headerUid && !headerEmail)) return false;
+    if (headerUid && headerUid === String(ownerId)) return true;
+    const foundOwner = findExistingUser(users, String(ownerId), undefined);
+    if (headerEmail && foundOwner?.record?.email && String(foundOwner.record.email).toLowerCase() === headerEmail) {
+      return true;
+    }
+    if (headerUid && Array.isArray(foundOwner?.record?.linkedUids) && foundOwner.record.linkedUids.includes(headerUid)) {
+      return true;
+    }
+    return false;
+  }
+
+  function resolveCollectionPixConfig(collection: any) {
+    const users = readUsers();
+    const ownerEntry = collection?.ownerId ? findExistingUser(users, String(collection.ownerId), undefined) : null;
+    const ownerProfile = ownerEntry?.record || {};
+
+    const pixEnabled =
+      collection?.pixEnabled !== undefined
+        ? Boolean(collection.pixEnabled)
+        : ownerProfile?.pixEnabled !== false;
+
+    const pixKey = String(collection?.pixKey || ownerProfile?.pixKey || '').trim();
+    const merchantName = String(
+      collection?.pixMerchantName ||
+        ownerProfile?.pixMerchantName ||
+        ownerProfile?.displayName ||
+        ownerProfile?.studioName ||
+        'FOTOGRAFO'
+    ).trim();
+    const merchantCity = String(
+      collection?.pixMerchantCity || ownerProfile?.pixMerchantCity || 'BRASIL'
+    ).trim();
+    const useUniqueCents =
+      collection?.pixUseUniqueCents !== undefined
+        ? Boolean(collection.pixUseUniqueCents)
+        : Boolean(ownerProfile?.pixUseUniqueCents);
+    const photographerWhatsapp = String(
+      collection?.pixWhatsapp || ownerProfile?.studioPhone || ''
+    ).trim();
+
+    return {
+      pixEnabled,
+      pixKey,
+      merchantName,
+      merchantCity,
+      useUniqueCents,
+      photographerWhatsapp,
+    };
+  }
+
+  function unlockPhotosForOrder(order: any): number[] {
+    if (!order || !order.collectionId) return [];
+    const collections = readCollections();
+    const colIdx = collections.findIndex((c: any) => String(c.id) === String(order.collectionId));
+    if (colIdx === -1) return [];
+
+    const col = collections[colIdx];
+    const clientEmail = String(order.clientEmail || '').trim();
+    const photoIndices: number[] = Array.isArray(order.photoIndices)
+      ? order.photoIndices.filter((n: any) => Number.isInteger(n) && n >= 0)
+      : [];
+
+    if (!clientEmail || photoIndices.length === 0) return photoIndices;
+
+    const sanitizedKey = clientEmail.replace(/\./g, '_');
+    const existingSelections = col.clientSelections && typeof col.clientSelections === 'object' ? col.clientSelections : {};
+    const clientEntry = existingSelections[sanitizedKey] || {};
+    const prevDownloaded: number[] = Array.isArray(clientEntry.downloadedIndices) ? clientEntry.downloadedIndices : [];
+    const mergedDownloaded = Array.from(new Set([...prevDownloaded, ...photoIndices]));
+
+    const updatedCol = {
+      ...col,
+      clientSelections: {
+        ...existingSelections,
+        [sanitizedKey]: {
+          ...clientEntry,
+          downloadedIndices: mergedDownloaded,
+          email: clientEmail,
+          name: order.clientName || clientEntry.name || '',
+          ...(order.isAlbum && order.albumDetails
+            ? {
+                selection: Array.from(new Set([...(Array.isArray(clientEntry.selection) ? clientEntry.selection : []), ...photoIndices])),
+                albumDetails: { ...order.albumDetails, status: 'Produzindo' },
+              }
+            : {}),
+          updatedAt: new Date().toISOString(),
+        },
+      },
+      updatedAt: new Date().toISOString(),
+    };
+
+    collections[colIdx] = updatedCol;
+    writeCollections(collections);
+    return mergedDownloaded;
+  }
+
+  async function savePrivateReceiptFile(orderCode: string, mimeType: string, buffer: Buffer): Promise<string> {
+    const ext =
+      mimeType === 'application/pdf'
+        ? 'pdf'
+        : mimeType === 'image/png'
+        ? 'png'
+        : mimeType === 'image/webp'
+        ? 'webp'
+        : 'jpg';
+    const safeCode = orderCode.replace(/[^A-Z0-9]/gi, '').slice(0, 20);
+    const fileName = `receipt_${safeCode}_${Date.now()}.${ext}`;
+    const resolvedTarget = path.resolve(receiptsDir, fileName);
+    if (!resolvedTarget.startsWith(path.resolve(receiptsDir) + path.sep)) {
+      throw new Error('Caminho de comprovante inválido.');
+    }
+    fs.mkdirSync(receiptsDir, { recursive: true });
+    fs.writeFileSync(resolvedTarget, buffer);
+
+    if (checkR2CredsAvailable()) {
+      try {
+        const client = getS3Client();
+        const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
+        await client.send(
+          new PutObjectCommand({
+            Bucket: bucketName,
+            Key: `_private_receipts/${fileName}`,
+            Body: buffer,
+            ContentType: mimeType,
+          })
+        );
+      } catch (err: any) {
+        console.warn('[Store PIX] Aviso ao espelhar comprovante no R2:', err?.message || err);
+      }
+    }
+
+    return fileName;
+  }
+
+  // 1. Create a PIX Store Order (authoritative server-side amount + BR Code EMV + TXID)
+  app.post('/api/store/orders', async (req, res) => {
+    try {
+      const {
+        collectionId,
+        photoIndices,
+        clientEmail,
+        clientName,
+        clientWhatsapp,
+        isAlbum = false,
+        albumDetails = null,
+      } = req.body || {};
+
+      if (!collectionId) {
+        return res.status(400).json({ error: 'collectionId é obrigatório.' });
+      }
+      const cleanEmail = String(clientEmail || '').trim();
+      if (!cleanEmail || cleanEmail.length > 250) {
+        return res.status(400).json({ error: 'Informe um e-mail ou identificação válida para gerar a cobrança PIX.' });
+      }
+
+      const collections = readCollections();
+      const collection = collections.find((c: any) => String(c.id) === String(collectionId));
+      if (!collection) {
+        return res.status(404).json({ error: 'Galeria não encontrada.' });
+      }
+
+      const mediaList: string[] = Array.isArray(collection.media) ? collection.media : [];
+      const validIndices: number[] = Array.from(
+        new Set(
+          (Array.isArray(photoIndices) ? photoIndices : [])
+            .map((n: any) => Number(n))
+            .filter((n: number) => Number.isInteger(n) && n >= 0 && n < mediaList.length)
+        )
+      );
+
+      if (validIndices.length === 0) {
+        return res.status(400).json({ error: 'Selecione pelo menos uma foto para gerar o pedido.' });
+      }
+
+      const pixCfg = resolveCollectionPixConfig(collection);
+      if (!pixCfg.pixEnabled || !pixCfg.pixKey) {
+        return res.status(400).json({
+          error: 'O fotógrafo ainda não cadastrou a Chave PIX nesta loja. Configure em Loja → Configurações ou em Configurações Gerais.',
+          code: 'PIX_KEY_MISSING',
+        });
+      }
+
+      // Compute authoritative server-side billable amount
+      const sanitizedKey = cleanEmail.replace(/\./g, '_');
+      const clientSel = collection.clientSelections?.[sanitizedKey] || {};
+      const alreadyDownloaded: number[] = Array.isArray(clientSel.downloadedIndices) ? clientSel.downloadedIndices : [];
+      const newIndices = isAlbum ? validIndices : validIndices.filter((idx) => !alreadyDownloaded.includes(idx));
+      const freePhotos = isAlbum ? 0 : Math.max(0, Number(collection.freePhotos || 0));
+      const remainingFree = Math.max(0, freePhotos - alreadyDownloaded.length);
+      const billableCount = isAlbum ? validIndices.length : Math.max(0, newIndices.length - remainingFree);
+      const unitPrice = isAlbum
+        ? Math.max(0, Number(collection.albumPhotoPrice ?? 20))
+        : Math.max(0, Number(collection.photoPrice || 0));
+
+      const baseAmount = Number((billableCount * unitPrice).toFixed(2));
+      if (baseAmount <= 0) {
+        return res.status(400).json({
+          error: 'Este pedido não possui valor a pagar (R$ 0,00).',
+          code: 'ZERO_AMOUNT',
+        });
+      }
+
+      const orders = readStoreOrders();
+
+      // Generate unique FPXXXXXX order code
+      let orderCode = generatePixOrderCode('FP');
+      let attempts = 0;
+      while (orders.some((o: any) => o.orderCode === orderCode) && attempts < 20) {
+        orderCode = generatePixOrderCode('FP');
+        attempts++;
+      }
+
+      // Optional Unique Cents Signature (0.01 - 0.99) avoiding active pending collisions
+      let expectedAmount = baseAmount;
+      let uniqueCentsAdded = 0;
+      if (pixCfg.useUniqueCents) {
+        const recentCutoff = Date.now() - 48 * 60 * 60 * 1000;
+        const recentAmounts = new Set(
+          orders
+            .filter(
+              (o: any) =>
+                String(o.ownerId) === String(collection.ownerId) &&
+                o.status !== 'rejected' &&
+                new Date(o.createdAt || 0).getTime() >= recentCutoff
+            )
+            .map((o: any) => Number(o.expectedAmount).toFixed(2))
+        );
+        for (let attempt = 0; attempt < 99; attempt++) {
+          const cents = ((Math.floor(Math.random() * 99) + 1 + attempt) % 99) + 1;
+          const candidate = Number((baseAmount + cents / 100).toFixed(2));
+          if (!recentAmounts.has(candidate.toFixed(2))) {
+            expectedAmount = candidate;
+            uniqueCentsAdded = cents;
+            break;
+          }
+        }
+      }
+
+      const pixPayload = generatePixCopiaECola({
+        pixKey: pixCfg.pixKey,
+        merchantName: pixCfg.merchantName,
+        merchantCity: pixCfg.merchantCity,
+        amount: expectedAmount,
+        txid: orderCode,
+        description: `Pedido ${orderCode}`,
+      });
+
+      const now = new Date().toISOString();
+      const newOrder = {
+        id: `ord_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+        orderCode,
+        collectionId: String(collection.id),
+        collectionTitle: String(collection.title || 'Galeria'),
+        ownerId: String(collection.ownerId || ''),
+        clientEmail: cleanEmail,
+        clientName: String(clientName || '').trim().slice(0, 120),
+        clientWhatsapp: String(clientWhatsapp || '').trim().slice(0, 40),
+        isAlbum: Boolean(isAlbum),
+        albumDetails: isAlbum && albumDetails ? albumDetails : null,
+        photoIndices: validIndices,
+        photoCount: validIndices.length,
+        billableCount,
+        unitPrice,
+        baseAmount,
+        uniqueCentsAdded,
+        expectedAmount,
+        useUniqueCents: pixCfg.useUniqueCents,
+        expectedReceiver: normalizePixText(pixCfg.merchantName, 40) || 'FOTOGRAFO',
+        expectedMerchantCity: normalizePixText(pixCfg.merchantCity, 20) || 'BRASIL',
+        pixKeyUsed: sanitizePixKey(pixCfg.pixKey),
+        pixPayload,
+        photographerWhatsapp: pixCfg.photographerWhatsapp,
+        status: 'pending', // pending | paid | manual_review | rejected
+        approvalMode: null, // automatic | manual
+        endToEndId: null,
+        receiptHash: null,
+        receiptFile: null,
+        receiptMimeType: null,
+        extractedData: null,
+        validationNotes: null,
+        createdAt: now,
+        updatedAt: now,
+        paidAt: null,
+      };
+
+      orders.unshift(newOrder);
+      writeStoreOrders(orders);
+      await flushDbSyncNow('store_orders', () => storeOrdersCache);
+
+      return res.json({
+        order: {
+          id: newOrder.id,
+          orderCode: newOrder.orderCode,
+          collectionId: newOrder.collectionId,
+          expectedAmount: newOrder.expectedAmount,
+          baseAmount: newOrder.baseAmount,
+          uniqueCentsAdded: newOrder.uniqueCentsAdded,
+          expectedReceiver: newOrder.expectedReceiver,
+          expectedMerchantCity: newOrder.expectedMerchantCity,
+          pixKeyMasked: newOrder.pixKeyUsed,
+          pixPayload: newOrder.pixPayload,
+          photographerWhatsapp: newOrder.photographerWhatsapp,
+          photoIndices: newOrder.photoIndices,
+          photoCount: newOrder.photoCount,
+          status: newOrder.status,
+          createdAt: newOrder.createdAt,
+        },
+      });
+    } catch (err: any) {
+      console.error('[Store PIX Create Order] Erro:', err);
+      return res.status(500).json({ error: err?.message || 'Erro ao gerar cobrança PIX.' });
+    }
+  });
+
+  // 2. List orders for photographer (Loja > Histórico)
+  app.get('/api/store/orders', (req, res) => {
+    try {
+      const collectionId = typeof req.query.collectionId === 'string' ? req.query.collectionId.trim() : '';
+      const ownerIdQuery = typeof req.query.ownerId === 'string' ? req.query.ownerId.trim() : '';
+
+      const collections = readCollections();
+      let targetOwnerId = ownerIdQuery;
+      if (collectionId) {
+        const col = collections.find((c: any) => String(c.id) === collectionId);
+        if (col?.ownerId) targetOwnerId = String(col.ownerId);
+      }
+
+      if (!isCallerOwnerOrAdmin(req, targetOwnerId)) {
+        return res.status(403).json({ error: 'Acesso negado aos pedidos desta loja.' });
+      }
+
+      let orders = readStoreOrders();
+      if (collectionId) {
+        orders = orders.filter((o: any) => String(o.collectionId) === collectionId);
+      } else if (targetOwnerId) {
+        orders = orders.filter((o: any) => String(o.ownerId) === targetOwnerId);
+      }
+
+      orders.sort((a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
+      return res.json(
+        orders.map((o: any) => ({
+          id: o.id,
+          orderCode: o.orderCode,
+          collectionId: o.collectionId,
+          collectionTitle: o.collectionTitle,
+          clientEmail: o.clientEmail,
+          clientName: o.clientName,
+          clientWhatsapp: o.clientWhatsapp,
+          isAlbum: o.isAlbum,
+          photoIndices: o.photoIndices,
+          photoCount: o.photoCount,
+          billableCount: o.billableCount,
+          expectedAmount: o.expectedAmount,
+          baseAmount: o.baseAmount,
+          uniqueCentsAdded: o.uniqueCentsAdded,
+          expectedReceiver: o.expectedReceiver,
+          status: o.status,
+          approvalMode: o.approvalMode,
+          endToEndId: o.endToEndId,
+          hasReceipt: Boolean(o.receiptFile),
+          receiptMimeType: o.receiptMimeType,
+          extractedData: o.extractedData,
+          validationNotes: o.validationNotes,
+          createdAt: o.createdAt,
+          paidAt: o.paidAt,
+        }))
+      );
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao listar pedidos.' });
+    }
+  });
+
+  // 3. Check live order status (used by client after manual_review to unlock immediately once photographer approves)
+  app.get('/api/store/orders/:orderCode', (req, res) => {
+    try {
+      const orderCode = String(req.params.orderCode || '').trim().toUpperCase();
+      if (!/^FP[A-Z0-9]{4,16}$/.test(orderCode)) {
+        return res.status(400).json({ error: 'Código de pedido inválido.' });
+      }
+      const order = readStoreOrders().find((o: any) => o.orderCode === orderCode);
+      if (!order) {
+        return res.status(404).json({ error: 'Pedido não encontrado.' });
+      }
+      return res.json({
+        orderCode: order.orderCode,
+        status: order.status,
+        approvalMode: order.approvalMode,
+        expectedAmount: order.expectedAmount,
+        endToEndId: order.endToEndId,
+        validationNotes: order.validationNotes,
+        paidAt: order.paidAt,
+        unlockedIndices: order.status === 'paid' ? order.photoIndices : [],
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao consultar pedido.' });
+    }
+  });
+
+  // 4. Serve stored receipt proof ONLY to the photographer (owner) or admin
+  app.get('/api/store/orders/:orderCode/receipt', async (req, res) => {
+    try {
+      const orderCode = String(req.params.orderCode || '').trim().toUpperCase();
+      if (!/^FP[A-Z0-9]{4,16}$/.test(orderCode)) {
+        return res.status(400).json({ error: 'Código de pedido inválido.' });
+      }
+      const order = readStoreOrders().find((o: any) => o.orderCode === orderCode);
+      if (!order || !order.receiptFile) {
+        return res.status(404).json({ error: 'Comprovante não encontrado.' });
+      }
+      if (!isCallerOwnerOrAdmin(req, order.ownerId)) {
+        return res.status(403).json({ error: 'Acesso negado ao comprovante.' });
+      }
+
+      const safeName = path.basename(String(order.receiptFile));
+      const resolvedPath = path.resolve(receiptsDir, safeName);
+      if (!resolvedPath.startsWith(path.resolve(receiptsDir) + path.sep)) {
+        return res.status(400).json({ error: 'Arquivo de comprovante inválido.' });
+      }
+
+      const contentType = order.receiptMimeType || (safeName.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+      res.setHeader('Cache-Control', 'private, max-age=300');
+
+      if (fs.existsSync(resolvedPath)) {
+        return res.sendFile(resolvedPath);
+      }
+
+      if (checkR2CredsAvailable()) {
+        const client = getS3Client();
+        const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
+        const r2Res = await client.send(
+          new GetObjectCommand({
+            Bucket: bucketName,
+            Key: `_private_receipts/${safeName}`,
+          })
+        );
+        if (r2Res.Body) {
+          const bytes = await r2Res.Body.transformToByteArray();
+          const buf = Buffer.from(bytes);
+          try {
+            fs.mkdirSync(receiptsDir, { recursive: true });
+            fs.writeFileSync(resolvedPath, buf);
+          } catch {}
+          return res.send(buf);
+        }
+      }
+
+      return res.status(404).json({ error: 'Arquivo de comprovante indisponível.' });
+    } catch (err: any) {
+      console.error('[Store PIX Receipt Fetch] Erro:', err);
+      return res.status(500).json({ error: 'Erro ao carregar comprovante.' });
+    }
+  });
+
+  // 5. Automatic AI Receipt Validation (Gemini Flash Multimodal + Anti-Reuse Lock)
+  app.post('/api/store/orders/:orderCode/validate-receipt', async (req, res) => {
+    try {
+      const orderCode = String(req.params.orderCode || '').trim().toUpperCase();
+      if (!/^FP[A-Z0-9]{4,16}$/.test(orderCode)) {
+        return res.status(400).json({ approved: false, message: 'Código do pedido inválido.' });
+      }
+
+      const { fileBase64, mimeType } = req.body || {};
+      const normalizedMime = String(mimeType || '').trim().toLowerCase();
+      if (!fileBase64 || typeof fileBase64 !== 'string') {
+        return res.status(400).json({ approved: false, message: 'Envie a imagem ou PDF do comprovante PIX.' });
+      }
+      if (!ALLOWED_RECEIPT_MIMES.has(normalizedMime)) {
+        return res.status(400).json({
+          approved: false,
+          message: 'Formato não suportado. Envie uma imagem (JPG, PNG, WEBP) ou PDF do comprovante.',
+        });
+      }
+
+      const cleanBase64 = fileBase64.replace(/^data:[a-zA-Z0-9/+.-]+;base64,/, '').trim();
+      const fileBuffer = Buffer.from(cleanBase64, 'base64');
+      if (fileBuffer.length === 0 || fileBuffer.length > 10 * 1024 * 1024) {
+        return res.status(400).json({
+          approved: false,
+          message: 'Arquivo inválido ou muito grande (máximo 10 MB).',
+        });
+      }
+
+      const orders = readStoreOrders();
+      const orderIdx = orders.findIndex((o: any) => o.orderCode === orderCode);
+      if (orderIdx === -1) {
+        return res.status(404).json({ approved: false, message: 'Pedido não encontrado.' });
+      }
+
+      const order = orders[orderIdx];
+      if (order.status === 'paid') {
+        return res.json({
+          approved: true,
+          alreadyPaid: true,
+          message: 'Este pedido já foi confirmado! Suas fotos estão liberadas.',
+          unlockedIndices: order.photoIndices,
+          orderCode: order.orderCode,
+          endToEndId: order.endToEndId,
+        });
+      }
+
+      const receiptHash = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+
+      // Anti-reuse check #1 (file SHA-256 hash across other paid orders)
+      const duplicateHashOrder = orders.find(
+        (o: any) => o.id !== order.id && o.status === 'paid' && o.receiptHash && o.receiptHash === receiptHash
+      );
+      if (duplicateHashOrder) {
+        return res.status(409).json({
+          approved: false,
+          duplicate: true,
+          message: 'Este comprovante já foi utilizado em outro pedido.',
+        });
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        // Store receipt for manual photographer review when GEMINI_API_KEY is not configured
+        const receiptFile = await savePrivateReceiptFile(orderCode, normalizedMime, fileBuffer);
+        orders[orderIdx] = {
+          ...order,
+          status: 'manual_review',
+          receiptFile,
+          receiptMimeType: normalizedMime,
+          receiptHash,
+          validationNotes: 'Leitura automática indisponível no servidor (GEMINI_API_KEY não configurada). Enviado para aprovação do fotógrafo.',
+          updatedAt: new Date().toISOString(),
+        };
+        writeStoreOrders(orders);
+        await flushDbSyncNow('store_orders', () => storeOrdersCache);
+        return res.json({
+          approved: false,
+          manualReview: true,
+          message: 'Comprovante recebido e enviado para liberação rápida do fotógrafo.',
+        });
+      }
+
+      const prompt = `Você é um auditor antifraude especializado em comprovantes de transferência PIX de bancos brasileiros (Nubank, Itaú, Inter, Bradesco, Santander, Banco do Brasil, Caixa, Sicredi, Mercado Pago, PicPay, C6, PagBank, etc.).
+
+Analise cuidadosamente o comprovante anexado (print de tela ou PDF) e extraia os dados reais visíveis no documento.
+Procure atentamente pelo código identificador do pedido "${order.orderCode}" em campos como Identificador, TXID, ID da Transação, Descrição, Mensagem, Informações Adicionais ou Observações.
+Também procure o ID End-to-End oficial do PIX (código longo que começa com a letra "E" seguida de cerca de 31 caracteres alfanuméricos, ex: E18236120202612101530s0123456789).
+
+Regras importantes:
+- Só marque is_pix_receipt como true se o documento for claramente um comprovante de pagamento/transferência PIX concluída (não agendamento pendente, não QR Code em aberto, não foto aleatória).
+- Extraia amount como número decimal em reais (ex: 60.14 para R$ 60,14).
+- Extraia payment_date no formato YYYY-MM-DD se visível.
+- Extraia receiver_name (nome completo ou razão social de quem recebeu o PIX) e receiver_key_or_doc (chave PIX ou CPF/CNPJ parcial/completo de quem recebeu, se visível).
+- Extraia payer_name (quem pagou, se visível).
+- Extraia found_order_code caso encontre o código "${order.orderCode}" ou qualquer identificador/TXID curto impresso.
+- Extraia description_text com qualquer texto de descrição/mensagem impresso no comprovante.`;
+
+      const geminiMime = normalizedMime === 'image/jpg' ? 'image/jpeg' : normalizedMime;
+      const aiResponse = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: geminiMime,
+                data: cleanBase64,
+              },
+            },
+            { text: prompt },
+          ],
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              is_pix_receipt: { type: Type.BOOLEAN },
+              is_scheduled_not_paid: { type: Type.BOOLEAN },
+              amount: { type: Type.NUMBER, nullable: true },
+              receiver_name: { type: Type.STRING, nullable: true },
+              receiver_key_or_doc: { type: Type.STRING, nullable: true },
+              payer_name: { type: Type.STRING, nullable: true },
+              end_to_end_id: { type: Type.STRING, nullable: true },
+              found_order_code: { type: Type.STRING, nullable: true },
+              description_text: { type: Type.STRING, nullable: true },
+              payment_date: { type: Type.STRING, nullable: true },
+              confidence_notes: { type: Type.STRING, nullable: true },
+            },
+            required: ['is_pix_receipt'],
+          },
+        },
+      });
+
+      const rawText = (aiResponse.text || '{}').trim();
+      let extracted: any = {};
+      try {
+        extracted = JSON.parse(rawText);
+      } catch {
+        extracted = { is_pix_receipt: false };
+      }
+
+      if (!extracted.is_pix_receipt || extracted.is_scheduled_not_paid) {
+        return res.status(422).json({
+          approved: false,
+          message: extracted.is_scheduled_not_paid
+            ? 'Este comprovante parece ser um PIX agendado e ainda não concluído. Envie o comprovante de pagamento efetivado.'
+            : 'O arquivo enviado não parece ser um comprovante PIX válido. Envie o print completo ou PDF do comprovante.',
+        });
+      }
+
+      // Normalize extracted End-to-End ID
+      const cleanE2E = extracted.end_to_end_id ? normalizeAlphanumeric(String(extracted.end_to_end_id)) : '';
+      const validE2E = cleanE2E.length >= 16 ? cleanE2E : null;
+
+      // Anti-reuse check #2 (MANDATORY End-to-End ID uniqueness across all paid orders)
+      if (validE2E) {
+        const duplicateTx = orders.find(
+          (o: any) =>
+            o.id !== order.id &&
+            o.status === 'paid' &&
+            o.endToEndId &&
+            normalizeAlphanumeric(String(o.endToEndId)) === validE2E
+        );
+        if (duplicateTx) {
+          return res.status(409).json({
+            approved: false,
+            duplicate: true,
+            message: 'Este comprovante já foi utilizado em outro pedido.',
+          });
+        }
+      }
+
+      // Save private receipt archive for photographer audit trail
+      const receiptFile = await savePrivateReceiptFile(orderCode, normalizedMime, fileBuffer);
+
+      // Validation Layer 1: Exact Amount
+      const amountTolerance = order.useUniqueCents ? 0.01 : 0.05;
+      const extractedAmount = typeof extracted.amount === 'number' && Number.isFinite(extracted.amount) ? extracted.amount : null;
+      const amountMatches =
+        extractedAmount !== null &&
+        Math.abs(extractedAmount - Number(order.expectedAmount)) <= amountTolerance;
+
+      // Validation Layer 2: Direct TXID / Order Code match
+      const expectedCodeNorm = normalizeAlphanumeric(order.orderCode);
+      const foundCodeNorm = normalizeAlphanumeric(String(extracted.found_order_code || ''));
+      const descNorm = normalizeAlphanumeric(String(extracted.description_text || ''));
+      const codeMatches =
+        (foundCodeNorm.length >= 6 && foundCodeNorm.includes(expectedCodeNorm)) ||
+        (descNorm.length >= 6 && descNorm.includes(expectedCodeNorm));
+
+      // Validation Layer 3: Fallback (Receiver Name OR Receiver PIX Key + Payment Date >= Order Date)
+      const expectedReceiverNorm = normalizeForComparison(order.expectedReceiver || '');
+      const extractedReceiverNorm = normalizeForComparison(extracted.receiver_name || '');
+      const expectedTokens = expectedReceiverNorm.split(' ').filter((w) => w.length >= 3);
+      const matchedTokens = expectedTokens.filter((tok) => extractedReceiverNorm.includes(tok));
+      const receiverNameMatches =
+        expectedTokens.length > 0 &&
+        (matchedTokens.length >= Math.min(2, expectedTokens.length) ||
+          (expectedTokens.length === 1 && matchedTokens.length === 1));
+
+      const expectedKeyNorm = normalizeAlphanumeric(order.pixKeyUsed || '');
+      const extractedKeyNorm = normalizeAlphanumeric(extracted.receiver_key_or_doc || '');
+      const receiverKeyMatches =
+        expectedKeyNorm.length >= 6 &&
+        extractedKeyNorm.length >= 6 &&
+        (extractedKeyNorm.includes(expectedKeyNorm) || expectedKeyNorm.includes(extractedKeyNorm));
+
+      const receiverMatches = receiverNameMatches || receiverKeyMatches;
+
+      // Date check: payment_date should not be older than order creation date (allowing 1-day timezone buffer)
+      let dateValid = true;
+      if (extracted.payment_date && /^\d{4}-\d{2}-\d{2}/.test(String(extracted.payment_date))) {
+        const paymentDayMs = new Date(`${String(extracted.payment_date).slice(0, 10)}T23:59:59Z`).getTime();
+        const orderCreatedMs = new Date(order.createdAt).getTime() - 24 * 60 * 60 * 1000;
+        if (Number.isFinite(paymentDayMs) && Number.isFinite(orderCreatedMs) && paymentDayMs < orderCreatedMs) {
+          dateValid = false;
+        }
+      }
+
+      const hasConfiguredReceiverName = Boolean(order.expectedReceiver && order.expectedReceiver !== 'FOTOGRAFO');
+      const hasExtractedReceiverInfo = Boolean(extractedReceiverNorm || extractedKeyNorm);
+      const receiverVerifiedOrUnset =
+        receiverMatches || (!hasConfiguredReceiverName && !hasExtractedReceiverInfo);
+
+      const approvedByTxid = amountMatches && codeMatches && dateValid && receiverVerifiedOrUnset;
+      const approvedByFallback = amountMatches && receiverMatches && dateValid;
+
+      if (approvedByTxid || approvedByFallback) {
+        const now = new Date().toISOString();
+        const reason = approvedByTxid
+          ? `Aprovado automaticamente via TXID (${order.orderCode}), valor R$ ${extractedAmount?.toFixed(2)} e recebedor confirmado`
+          : `Aprovado automaticamente via Valor (R$ ${extractedAmount?.toFixed(2)}) + Recebedor (${extracted.receiver_name || extracted.receiver_key_or_doc})`;
+
+        orders[orderIdx] = {
+          ...order,
+          status: 'paid',
+          approvalMode: 'automatic',
+          endToEndId: validE2E,
+          receiptHash,
+          receiptFile,
+          receiptMimeType: normalizedMime,
+          extractedData: {
+            amount: extractedAmount,
+            receiverName: extracted.receiver_name || null,
+            payerName: extracted.payer_name || null,
+            foundOrderCode: extracted.found_order_code || null,
+            paymentDate: extracted.payment_date || null,
+            endToEndId: validE2E,
+          },
+          validationNotes: reason,
+          paidAt: now,
+          updatedAt: now,
+        };
+
+        writeStoreOrders(orders);
+        const unlockedIndices = unlockPhotosForOrder(orders[orderIdx]);
+        await Promise.all([
+          flushDbSyncNow('store_orders', () => storeOrdersCache),
+          flushDbSyncNow('collections', () => collectionsCache),
+        ]);
+
+        return res.json({
+          approved: true,
+          message: 'Pagamento PIX confirmado com sucesso! Suas fotos em alta resolução foram liberadas.',
+          orderCode: order.orderCode,
+          endToEndId: validE2E,
+          validationNotes: reason,
+          unlockedIndices,
+          photoIndices: order.photoIndices,
+        });
+      }
+
+      // Otherwise send to photographer manual review (do NOT unlock photos yet)
+      const mismatchReasons: string[] = [];
+      if (!amountMatches) {
+        mismatchReasons.push(
+          `valor extraído (${extractedAmount !== null ? `R$ ${extractedAmount.toFixed(2)}` : 'não identificado'}) difere do esperado (R$ ${Number(order.expectedAmount).toFixed(2)})`
+        );
+      }
+      if (!codeMatches && !receiverMatches) {
+        mismatchReasons.push(
+          `código ${order.orderCode} e recebedor "${order.expectedReceiver}" não confirmados no print`
+        );
+      } else if (codeMatches && !receiverVerifiedOrUnset) {
+        mismatchReasons.push(
+          `código ${order.orderCode} encontrado, mas o recebedor no comprovante ("${extracted.receiver_name || 'não identificado'}") difere do titular cadastrado ("${order.expectedReceiver}")`
+        );
+      }
+      if (!dateValid) {
+        mismatchReasons.push(`data do comprovante (${extracted.payment_date}) anterior à criação do pedido`);
+      }
+
+      const reviewNote = `Em análise manual: ${mismatchReasons.join('; ') || 'leitura parcial do banco'}.`;
+      orders[orderIdx] = {
+        ...order,
+        status: 'manual_review',
+        receiptFile,
+        receiptMimeType: normalizedMime,
+        receiptHash,
+        endToEndId: validE2E,
+        extractedData: {
+          amount: extractedAmount,
+          receiverName: extracted.receiver_name || null,
+          payerName: extracted.payer_name || null,
+          foundOrderCode: extracted.found_order_code || null,
+          paymentDate: extracted.payment_date || null,
+          endToEndId: validE2E,
+        },
+        validationNotes: reviewNote,
+        updatedAt: new Date().toISOString(),
+      };
+
+      writeStoreOrders(orders);
+      await flushDbSyncNow('store_orders', () => storeOrdersCache);
+
+      return res.json({
+        approved: false,
+        manualReview: true,
+        orderCode: order.orderCode,
+        validationNotes: reviewNote,
+        message:
+          'Comprovante recebido e enviado para análise rápida do fotógrafo! Assim que ele aprovar no painel, suas fotos serão liberadas.',
+      });
+    } catch (err: any) {
+      console.error('[Store PIX Validate Receipt] Erro:', err);
+      const msg = String(err?.message || '');
+      if (msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED')) {
+        return res.status(502).json({
+          approved: false,
+          message: 'Erro na chave Gemini configurada no servidor. Verifique Settings > Secrets.',
+        });
+      }
+      return res.status(500).json({
+        approved: false,
+        message: 'Não foi possível validar o comprovante agora. Tente novamente em instantes.',
+      });
+    }
+  });
+
+  // 6. Photographer Manual Approval (unlocks client's photos immediately)
+  app.post('/api/store/orders/:orderCode/approve', async (req, res) => {
+    try {
+      const orderCode = String(req.params.orderCode || '').trim().toUpperCase();
+      const orders = readStoreOrders();
+      const idx = orders.findIndex((o: any) => o.orderCode === orderCode);
+      if (idx === -1) {
+        return res.status(404).json({ error: 'Pedido não encontrado.' });
+      }
+      const order = orders[idx];
+      if (!isCallerOwnerOrAdmin(req, order.ownerId)) {
+        return res.status(403).json({ error: 'Acesso negado para aprovar este pedido.' });
+      }
+
+      const now = new Date().toISOString();
+      orders[idx] = {
+        ...order,
+        status: 'paid',
+        approvalMode: 'manual',
+        validationNotes: 'Aprovado manualmente pelo fotógrafo no painel da Loja.',
+        paidAt: order.paidAt || now,
+        updatedAt: now,
+      };
+      writeStoreOrders(orders);
+      const unlockedIndices = unlockPhotosForOrder(orders[idx]);
+      await Promise.all([
+        flushDbSyncNow('store_orders', () => storeOrdersCache),
+        flushDbSyncNow('collections', () => collectionsCache),
+      ]);
+
+      return res.json({
+        success: true,
+        order: orders[idx],
+        unlockedIndices,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao aprovar pedido.' });
+    }
+  });
+
+  // 7. Photographer Manual Rejection
+  app.post('/api/store/orders/:orderCode/reject', async (req, res) => {
+    try {
+      const orderCode = String(req.params.orderCode || '').trim().toUpperCase();
+      const reason = String(req.body?.reason || 'Recusado pelo fotógrafo.').trim().slice(0, 200);
+      const orders = readStoreOrders();
+      const idx = orders.findIndex((o: any) => o.orderCode === orderCode);
+      if (idx === -1) {
+        return res.status(404).json({ error: 'Pedido não encontrado.' });
+      }
+      const order = orders[idx];
+      if (!isCallerOwnerOrAdmin(req, order.ownerId)) {
+        return res.status(403).json({ error: 'Acesso negado para recusar este pedido.' });
+      }
+
+      orders[idx] = {
+        ...order,
+        status: 'rejected',
+        validationNotes: reason,
+        updatedAt: new Date().toISOString(),
+      };
+      writeStoreOrders(orders);
+      await flushDbSyncNow('store_orders', () => storeOrdersCache);
+
+      return res.json({ success: true, order: orders[idx] });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao recusar pedido.' });
     }
   });
 
