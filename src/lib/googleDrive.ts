@@ -2,11 +2,39 @@ import { GoogleAuthProvider, signInWithPopup, onAuthStateChanged } from 'firebas
 import { auth } from './firebase';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-// Non-sensitive Google Drive per-file scope (works with official Google Picker without CASA / restricted-scope verification)
+// Lightweight per-file OAuth scope only (non-sensitive — zero Google CASA approval needed).
+// Existing folders & subfolders are read via the public link reader ("Qualquer pessoa com o link -> Leitor").
 export const SCOPES = ['https://www.googleapis.com/auth/drive.file'];
 
 // Non-secret account metadata only (NEVER store OAuth access tokens in localStorage or sessionStorage)
 const DRIVE_LINKED_ACCOUNT_STORAGE_KEY = 'frameplus_drive_linked_account_v1';
+
+const IMAGE_EXTENSIONS = new Set([
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'gif',
+  'bmp',
+  'tif',
+  'tiff',
+  'heic',
+  'heif',
+  'avif',
+  'jfif',
+]);
+
+const VIDEO_EXTENSIONS = new Set([
+  'mp4',
+  'mov',
+  'webm',
+  'm4v',
+  'avi',
+  'mkv',
+  'mpeg',
+  'mpg',
+  '3gp',
+]);
 
 export interface DriveAccountInfo {
   email: string;
@@ -17,12 +45,17 @@ export interface DriveAccountInfo {
   linkedAt?: string;
 }
 
+export type DriveBrowseScope = 'root' | 'shared' | 'all';
+
 export interface DriveFolderItem {
   id: string;
   name: string;
   modifiedTime?: string;
   parents?: string[];
   shared?: boolean;
+  isSharedDrive?: boolean;
+  isShortcut?: boolean;
+  shortcutId?: string;
 }
 
 export interface DriveMediaItem {
@@ -32,6 +65,8 @@ export interface DriveMediaItem {
   size: number;
   isVideo: boolean;
   parentId?: string;
+  subfolderName?: string;
+  isPublicReadable?: boolean;
   createdTime?: string;
   modifiedTime?: string;
   width?: number;
@@ -41,6 +76,148 @@ export interface DriveMediaItem {
   posterUrl?: string;
   thumbnailLink?: string;
   webViewLink?: string;
+}
+
+export interface DriveFolderScanResult {
+  items: DriveMediaItem[];
+  subfolderIds: string[];
+  scannedFolderCount: number;
+  truncatedBySafetyLimit: boolean;
+}
+
+export interface DrivePublicFolderReadResult {
+  folder: DriveFolderItem & { resourceKey?: string };
+  items: DriveMediaItem[];
+  subfolders: DriveFolderItem[];
+  scannedFolderCount: number;
+  source?: string;
+}
+
+export class DrivePublicFolderError extends Error {
+  code: 'FOLDER_NOT_PUBLIC' | 'DRIVE_READ_ERROR';
+  folderId?: string;
+  folderUrl?: string;
+
+  constructor(
+    message: string,
+    code: 'FOLDER_NOT_PUBLIC' | 'DRIVE_READ_ERROR',
+    folderId?: string,
+    folderUrl?: string
+  ) {
+    super(message);
+    this.name = 'DrivePublicFolderError';
+    this.code = code;
+    this.folderId = folderId;
+    this.folderUrl = folderUrl;
+  }
+}
+
+export function buildDriveFolderUrl(folderId?: string | null): string {
+  const clean = String(folderId || '').trim();
+  if (!clean) return 'https://drive.google.com/drive/my-drive';
+  return `https://drive.google.com/drive/folders/${encodeURIComponent(clean)}`;
+}
+
+export function extractDriveFolderIdFromInput(input?: string | null): string | null {
+  const raw = String(input || '').trim();
+  if (!raw) return null;
+  if (/^[a-zA-Z0-9_-]{10,120}$/.test(raw)) return raw;
+  try {
+    const parsed = new URL(raw);
+    const pathMatch = parsed.pathname.match(/\/folders\/([a-zA-Z0-9_-]{10,120})/);
+    if (pathMatch?.[1]) return pathMatch[1];
+    const qId = parsed.searchParams.get('id');
+    if (qId && /^[a-zA-Z0-9_-]{10,120}$/.test(qId)) return qId;
+  } catch {}
+  const fallback =
+    raw.match(/\/folders\/([a-zA-Z0-9_-]{10,120})/) ||
+    raw.match(/[?&]id=([a-zA-Z0-9_-]{10,120})/);
+  return fallback?.[1] || null;
+}
+
+export async function readPublicDriveFolder(
+  folderUrlOrId: string,
+  options: { includeSubfolders?: boolean } = {}
+): Promise<DrivePublicFolderReadResult> {
+  const raw = String(folderUrlOrId || '').trim();
+  const extractedId = extractDriveFolderIdFromInput(raw) || undefined;
+  const fallbackUrl = buildDriveFolderUrl(extractedId);
+
+  const res = await fetch('/api/drive/read-public-folder', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      folderUrlOrId: raw,
+      includeSubfolders: options.includeSubfolders !== false,
+    }),
+  });
+
+  const data = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    if (res.status === 403 || data?.error === 'FOLDER_NOT_PUBLIC') {
+      throw new DrivePublicFolderError(
+        data?.message ||
+          'Esta pasta ainda está restrita no Google Drive. Libere o acesso para "Qualquer pessoa com o link (Leitor)".',
+        'FOLDER_NOT_PUBLIC',
+        data?.folderId || extractedId,
+        data?.folderUrl || fallbackUrl
+      );
+    }
+    throw new DrivePublicFolderError(
+      data?.message || 'Não foi possível ler esta pasta do Google Drive.',
+      'DRIVE_READ_ERROR',
+      data?.folderId || extractedId,
+      data?.folderUrl || fallbackUrl
+    );
+  }
+
+  const rawItems: any[] = Array.isArray(data?.items) ? data.items : [];
+  const items: DriveMediaItem[] = sortDriveMediaItems(
+    rawItems.map((it) => ({
+      fileId: String(it.fileId),
+      name: String(it.name || (it.isVideo ? 'video.mp4' : 'foto.jpg')),
+      mimeType: String(it.mimeType || (it.isVideo ? 'video/mp4' : 'image/jpeg')),
+      size: Number(it.size) || 0,
+      isVideo: Boolean(it.isVideo),
+      parentId: it.parentId ? String(it.parentId) : undefined,
+      subfolderName: it.subfolderName ? String(it.subfolderName) : undefined,
+      isPublicReadable: true,
+      createdTime: it.createdTime || undefined,
+      modifiedTime: it.modifiedTime || undefined,
+      width: it.width ? Number(it.width) : undefined,
+      height: it.height ? Number(it.height) : undefined,
+      durationSec: it.durationSec ? Number(it.durationSec) : undefined,
+      mediaUrl: String(
+        it.mediaUrl ||
+          (it.isVideo ? buildDriveVideoUrl(String(it.fileId)) : buildDriveImageUrl(String(it.fileId), 2048))
+      ),
+      posterUrl: it.posterUrl ? String(it.posterUrl) : undefined,
+      thumbnailLink: it.thumbnailLink ? String(it.thumbnailLink) : undefined,
+      webViewLink: it.webViewLink ? String(it.webViewLink) : undefined,
+    }))
+  );
+
+  const subfolders: DriveFolderItem[] = Array.isArray(data?.subfolders)
+    ? data.subfolders.map((sf: any) => ({
+        id: String(sf.id),
+        name: String(sf.name || 'Subpasta'),
+        shared: true,
+      }))
+    : [];
+
+  return {
+    folder: {
+      id: String(data?.folder?.id || extractedId || ''),
+      name: String(data?.folder?.name || 'Pasta do Google Drive'),
+      resourceKey: data?.folder?.resourceKey ? String(data.folder.resourceKey) : undefined,
+      shared: true,
+    },
+    items,
+    subfolders,
+    scannedFolderCount: Number(data?.scannedFolderCount) || 1,
+    source: data?.source ? String(data.source) : undefined,
+  };
 }
 
 const driveNameCollator = new Intl.Collator('pt-BR', {
@@ -53,6 +230,61 @@ function stripFileExtension(filename: string): string {
   const lastDot = trimmed.lastIndexOf('.');
   if (lastDot <= 0) return trimmed;
   return trimmed.slice(0, lastDot);
+}
+
+function getFileExtension(filename: string): string {
+  const trimmed = (filename || '').trim();
+  const lastDot = trimmed.lastIndexOf('.');
+  if (lastDot < 0 || lastDot === trimmed.length - 1) return '';
+  return trimmed.slice(lastDot + 1).toLowerCase();
+}
+
+function classifyMediaFile(
+  mimeType?: string | null,
+  filename?: string | null
+): { isMedia: boolean; isVideo: boolean; resolvedMime: string } {
+  const mime = String(mimeType || '').toLowerCase().trim();
+  if (mime === 'application/vnd.google-apps.folder') {
+    return { isMedia: false, isVideo: false, resolvedMime: mime };
+  }
+  if (mime.startsWith('image/')) {
+    return { isMedia: true, isVideo: false, resolvedMime: mime };
+  }
+  if (mime.startsWith('video/')) {
+    return { isMedia: true, isVideo: true, resolvedMime: mime };
+  }
+  // Fallback by file extension (handles Lightroom/Mac/HEIC uploads stored as application/octet-stream)
+  const ext = getFileExtension(filename || '');
+  if (ext && IMAGE_EXTENSIONS.has(ext)) {
+    const extMime =
+      ext === 'png'
+        ? 'image/png'
+        : ext === 'webp'
+          ? 'image/webp'
+          : ext === 'gif'
+            ? 'image/gif'
+            : ext === 'heic' || ext === 'heif'
+              ? `image/${ext}`
+              : 'image/jpeg';
+    return { isMedia: true, isVideo: false, resolvedMime: extMime };
+  }
+  if (ext && VIDEO_EXTENSIONS.has(ext)) {
+    const extMime =
+      ext === 'mov'
+        ? 'video/quicktime'
+        : ext === 'webm'
+          ? 'video/webm'
+          : 'video/mp4';
+    return { isMedia: true, isVideo: true, resolvedMime: extMime };
+  }
+  return { isMedia: false, isVideo: false, resolvedMime: mime };
+}
+
+function hasAnyoneReaderPermission(permissions?: any[]): boolean {
+  if (!Array.isArray(permissions)) return false;
+  return permissions.some(
+    (p) => p && String(p.type || '').toLowerCase() === 'anyone'
+  );
 }
 
 export function compareFileNamesNatural(nameA: string, nameB: string): number {
@@ -193,6 +425,9 @@ export function hydrateDriveAccountFromProfile(rawAccount: any): void {
       photoURL: cachedDriveAccount.photoURL || clean.photoURL,
     };
   } else {
+    // Switching to another linked Drive account — drop any stale in-memory token from a different user
+    cachedDriveAccessToken = null;
+    cachedDriveTokenExpiresAt = 0;
     cachedDriveAccount = clean;
   }
   saveLinkedAccountToStorage(cachedDriveAccount);
@@ -263,7 +498,7 @@ export function disconnectGoogleDrive(): void {
   } catch {}
 }
 
-// Called on FramePlus logout (clears local cache & in-memory token without wiping server profile for next login)
+// Called on FramePlus logout or user switch (clears local cache & in-memory token without wiping server profile)
 export function clearDriveAuth(options: { clearServerLink?: boolean } = {}): void {
   if (options.clearServerLink) {
     disconnectGoogleDrive();
@@ -299,6 +534,9 @@ export function extractDriveFileIdFromUrl(url?: string | null): string | null {
 
   const queryMatch = trimmed.match(/drive\.google\.com\/(?:thumbnail|uc)\?[^#]*\bid=([a-zA-Z0-9_-]{10,120})/);
   if (queryMatch?.[1]) return queryMatch[1];
+
+  const fileMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,120})/);
+  if (fileMatch?.[1]) return fileMatch[1];
 
   const lh3Match = trimmed.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{10,120})/);
   if (lh3Match?.[1]) return lh3Match[1];
@@ -385,8 +623,8 @@ function loadGisClientApi(): Promise<void> {
 
 async function requestGisAccessToken(options: {
   hintEmail?: string;
-  prompt?: '' | 'select_account' | 'consent';
-}): Promise<{ accessToken: string; expiresInSec: number }> {
+  prompt?: '' | 'select_account' | 'consent' | 'select_account consent';
+}): Promise<{ accessToken: string; expiresInSec: number; scope: string }> {
   const clientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId;
   if (!clientId) {
     throw new Error('GIS_CLIENT_ID_MISSING');
@@ -410,9 +648,21 @@ async function requestGisAccessToken(options: {
       const tokenClient = oauth2.initTokenClient({
         client_id: clientId,
         scope: SCOPES.join(' '),
+        include_granted_scopes: true,
         ...(options.hintEmail ? { hint: options.hintEmail } : {}),
         callback: (resp: any) => {
           if (resp?.error) {
+            const errCode = String(resp.error || '').toLowerCase();
+            if (errCode === 'access_denied') {
+              finish(() =>
+                reject(
+                  new Error(
+                    'Acesso ao Google Drive não autorizado. Autorize o acesso na janela do Google ou cole o link público da pasta diretamente no Frame+.'
+                  )
+                )
+              );
+              return;
+            }
             finish(() => reject(new Error(resp.error_description || resp.error || 'GIS_TOKEN_ERROR')));
             return;
           }
@@ -424,6 +674,7 @@ async function requestGisAccessToken(options: {
             resolve({
               accessToken: String(resp.access_token),
               expiresInSec: Number(resp.expires_in) || 3500,
+              scope: typeof resp.scope === 'string' ? resp.scope : '',
             })
           );
         },
@@ -432,7 +683,9 @@ async function requestGisAccessToken(options: {
           if (type === 'popup_closed') {
             finish(() => reject(new Error('Conexão com o Google Drive cancelada.')));
           } else if (type === 'popup_failed_to_open') {
-            finish(() => reject(new Error('O navegador bloqueou a janela do Google. Permita pop-ups e tente novamente.')));
+            finish(() =>
+              reject(new Error('O navegador bloqueou a janela do Google. Permita pop-ups e tente novamente.'))
+            );
           } else {
             finish(() => reject(new Error(`GIS_ERROR_${type}`)));
           }
@@ -491,37 +744,69 @@ async function applyFreshDriveToken(
 
 export async function connectGoogleDrive(options: {
   forceAccountSelect?: boolean;
+  forceConsent?: boolean;
   hintEmail?: string;
 } = {}): Promise<{
   accessToken: string;
   account: DriveAccountInfo;
 }> {
-  const hintEmail = options.hintEmail || (!options.forceAccountSelect ? cachedDriveAccount?.email : undefined);
+  const isFirstConnect = !cachedDriveAccount;
+  const hintEmail =
+    options.hintEmail || (!options.forceAccountSelect ? cachedDriveAccount?.email : undefined);
 
-  // Prefer GIS when already linked (or switching account) so Firebase Auth session is never disturbed
-  // and previously granted permissions renew with zero consent screen
+  const desiredGisPrompt: '' | 'select_account' | 'consent' | 'select_account consent' =
+    options.forceAccountSelect || isFirstConnect
+      ? 'select_account'
+      : options.forceConsent
+        ? 'consent'
+        : '';
+
   const clientId = (firebaseConfig as { oAuthClientId?: string }).oAuthClientId;
   if (clientId) {
     driveConnectInProgress = true;
     try {
-      const gisRes = await requestGisAccessToken({
-        hintEmail,
-        prompt: options.forceAccountSelect ? 'select_account' : '',
-      });
+      let gisRes: { accessToken: string; expiresInSec: number; scope: string };
+      try {
+        gisRes = await requestGisAccessToken({
+          hintEmail,
+          prompt: desiredGisPrompt,
+        });
+      } catch (firstErr: any) {
+        const firstMsg = String(firstErr?.message || '').toLowerCase();
+        if (
+          desiredGisPrompt === '' &&
+          (firstMsg.includes('consent') ||
+            firstMsg.includes('interaction') ||
+            firstMsg.includes('login_required'))
+        ) {
+          gisRes = await requestGisAccessToken({
+            hintEmail,
+            prompt: 'consent',
+          });
+        } else {
+          throw firstErr;
+        }
+      }
+
       const account = await applyFreshDriveToken(
         gisRes.accessToken,
         gisRes.expiresInSec,
         cachedDriveAccount,
-        options.forceAccountSelect || !cachedDriveAccount ? 'connect' : 'refresh'
+        options.forceAccountSelect || isFirstConnect ? 'connect' : 'refresh'
       );
-      return { accessToken: gisRes.accessToken, account };
+      return {
+        accessToken: gisRes.accessToken,
+        account,
+      };
     } catch (gisErr: any) {
       const msg = String(gisErr?.message || '');
-      // If user explicitly cancelled or blocked popup, do NOT open a second popup
-      if (msg.includes('cancelada') || msg.includes('bloqueou')) {
+      if (
+        msg.includes('cancelada') ||
+        msg.includes('bloqueou') ||
+        msg.includes('não autorizado')
+      ) {
         throw gisErr;
       }
-      // Otherwise fall back cleanly to Firebase Auth signInWithPopup below
     } finally {
       driveConnectInProgress = false;
     }
@@ -531,8 +816,10 @@ export async function connectGoogleDrive(options: {
   const provider = new GoogleAuthProvider();
   SCOPES.forEach((scope) => provider.addScope(scope));
   const customParams: Record<string, string> = {};
-  if (options.forceAccountSelect) {
+  if (options.forceAccountSelect || isFirstConnect) {
     customParams.prompt = 'select_account';
+  } else if (options.forceConsent) {
+    customParams.prompt = 'consent';
   }
   if (hintEmail) {
     customParams.login_hint = hintEmail;
@@ -555,8 +842,16 @@ export async function connectGoogleDrive(options: {
       photoURL: result.user.photoURL || undefined,
       linkedAt: new Date().toISOString(),
     };
-    const account = await applyFreshDriveToken(credential.accessToken, 3300, fallback, 'connect');
-    return { accessToken: credential.accessToken, account };
+    const account = await applyFreshDriveToken(
+      credential.accessToken,
+      3300,
+      fallback,
+      'connect'
+    );
+    return {
+      accessToken: credential.accessToken,
+      account,
+    };
   } catch (err: any) {
     if (err?.code === 'auth/popup-closed-by-user' || err?.code === 'auth/cancelled-popup-request') {
       throw new Error('Conexão com o Google Drive cancelada.');
@@ -578,8 +873,11 @@ export async function connectGoogleDrive(options: {
 
 // Ensures a valid in-memory access token exists before any Drive operation.
 // After reload, deploy, or 1h expiry, seamlessly renews using the persisted account hint without dropping the Drive link.
-export async function ensureDriveAccessToken(forceRefresh = false): Promise<string> {
-  if (!forceRefresh && hasValidInMemoryToken() && cachedDriveAccessToken) {
+export async function ensureDriveAccessToken(
+  forceRefresh = false,
+  options: { forceConsent?: boolean } = {}
+): Promise<string> {
+  if (!forceRefresh && !options.forceConsent && hasValidInMemoryToken() && cachedDriveAccessToken) {
     return cachedDriveAccessToken;
   }
 
@@ -591,6 +889,7 @@ export async function ensureDriveAccessToken(forceRefresh = false): Promise<stri
     try {
       const res = await connectGoogleDrive({
         forceAccountSelect: false,
+        forceConsent: Boolean(options.forceConsent),
         hintEmail: cachedDriveAccount?.email,
       });
       return res.accessToken;
@@ -644,7 +943,7 @@ async function driveFetchJson(url: string, init: RequestInit = {}, retried = fal
   }
 
   if (!res.ok) {
-    const msg = parsed?.error?.message || `Erro no Google Drive (${res.status})`;
+    const msg = String(parsed?.error?.message || '') || `Erro no Google Drive (${res.status})`;
     throw new Error(msg);
   }
   return parsed;
@@ -736,7 +1035,7 @@ function getPickerOrigin(): string {
 async function fetchDriveFileDetails(fileId: string): Promise<any | null> {
   try {
     return await driveFetchJson(
-      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,mimeType,size,parents,createdTime,modifiedTime,thumbnailLink,webViewLink,imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis)`
+      `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true&fields=id,name,mimeType,size,parents,shared,createdTime,modifiedTime,thumbnailLink,webViewLink,shortcutDetails(targetId,targetMimeType),permissions(type,role),imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis)`
     );
   } catch {
     return null;
@@ -787,27 +1086,34 @@ export async function openDriveMediaPicker(): Promise<{
     try {
       const pickerOrigin = getPickerOrigin();
 
-      // View 1: Visual grid with navigable folders + images & videos
+      // View 1: Visual grid with navigable folders + images & videos (Meu Drive)
       const mediaGridView = new googlePicker.DocsView(googlePicker.ViewId.DOCS_IMAGES_AND_VIDEOS)
         .setIncludeFolders(true)
+        .setSelectFolderEnabled(true)
         .setMode(googlePicker.DocsViewMode.GRID);
 
-      // View 2: General Drive files filtered to common photo/video types (also navigable by folder)
+      // View 2: Shared With Me folders + media
+      const sharedMediaView = new googlePicker.DocsView(googlePicker.ViewId.DOCS_IMAGES_AND_VIDEOS)
+        .setIncludeFolders(true)
+        .setSelectFolderEnabled(true)
+        .setOwnedByMe(false)
+        .setMode(googlePicker.DocsViewMode.GRID);
+
+      // View 3: General Drive files (supports searching & uncommon image/video formats)
       const allMediaView = new googlePicker.DocsView(googlePicker.ViewId.DOCS)
         .setIncludeFolders(true)
-        .setMimeTypes(
-          'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/bmp,image/tiff,video/mp4,video/quicktime,video/webm,video/x-msvideo,video/x-matroska,video/mpeg'
-        );
+        .setSelectFolderEnabled(true);
 
       const builder = new googlePicker.PickerBuilder()
         .addView(mediaGridView)
+        .addView(sharedMediaView)
         .addView(allMediaView)
         .enableFeature(googlePicker.Feature.MULTISELECT_ENABLED)
         .enableFeature(googlePicker.Feature.SUPPORT_DRIVES)
         .setOAuthToken(token)
         .setOrigin(pickerOrigin)
         .setLocale('pt-BR')
-        .setTitle('Escolha as fotos e vídeos do seu Google Drive (você pode selecionar vários de uma vez)')
+        .setTitle('Escolha fotos, vídeos ou pastas inteiras do seu Google Drive')
         .setCallback((data: any) => {
           if (data.action === googlePicker.Action.PICKED) {
             resolve(Array.isArray(data.docs) ? data.docs : []);
@@ -832,64 +1138,104 @@ export async function openDriveMediaPicker(): Promise<{
     return { items: [], detectedFolder: null };
   }
 
-  // Enrich picked files with exact size/dimensions/duration via Drive API v3 (batched for speed)
-  const items: DriveMediaItem[] = [];
+  // Enrich picked files (and automatically expand any picked folders!)
+  const itemsById = new Map<string, DriveMediaItem>();
   const parentCounts = new Map<string, number>();
+  let explicitPickedFolder: DriveFolderItem | null = null;
   const batchSize = 8;
 
   for (let i = 0; i < rawDocs.length; i += batchSize) {
     const chunk = rawDocs.slice(i, i + batchSize);
-    const enriched = await Promise.all(
+    await Promise.all(
       chunk.map(async (doc: any) => {
-        const fileId = String(doc.id || '').trim();
-        if (!fileId) return null;
-        const details = await fetchDriveFileDetails(fileId);
-        const mime = String(details?.mimeType || doc.mimeType || '').toLowerCase();
-        if (mime === 'application/vnd.google-apps.folder') return null;
+        const rawFileId = String(doc.id || '').trim();
+        if (!rawFileId) return;
+        const details = await fetchDriveFileDetails(rawFileId);
+        const rawMime = String(details?.mimeType || doc.mimeType || '').toLowerCase();
 
-        const isVideo = mime.startsWith('video/');
+        // Handle shortcuts cleanly
+        const isShortcut = rawMime === 'application/vnd.google-apps.shortcut';
+        const effectiveId =
+          isShortcut && details?.shortcutDetails?.targetId
+            ? String(details.shortcutDetails.targetId)
+            : rawFileId;
+        const effectiveMime =
+          isShortcut && details?.shortcutDetails?.targetMimeType
+            ? String(details.shortcutDetails.targetMimeType).toLowerCase()
+            : rawMime;
+
+        // If user selected a whole folder inside the Picker, expand all media inside it!
+        if (effectiveMime === 'application/vnd.google-apps.folder') {
+          if (!explicitPickedFolder) {
+            explicitPickedFolder = {
+              id: effectiveId,
+              name: String(details?.name || doc.name || 'Pasta do Google Drive'),
+              modifiedTime: details?.modifiedTime,
+            };
+          }
+          // Try public folder reader first (works for all public folders & subfolders with drive.file),
+          // then merge with drive.file listing for any files already owned/opened by this app
+          const [publicScan, apiScan] = await Promise.all([
+            readPublicDriveFolder(effectiveId, { includeSubfolders: true }).catch(() => null),
+            listDriveFolderMedia(effectiveId, { includeSubfolders: true }).catch(
+              () => [] as DriveMediaItem[]
+            ),
+          ]);
+          for (const fm of publicScan?.items || []) {
+            itemsById.set(fm.fileId, fm);
+          }
+          for (const fm of apiScan) {
+            if (!itemsById.has(fm.fileId)) itemsById.set(fm.fileId, fm);
+          }
+          return;
+        }
+
+        const effectiveName = String(details?.name || doc.name || 'foto.jpg');
+        const classified = classifyMediaFile(effectiveMime, effectiveName);
+        if (!classified.isMedia) return;
+
+        const isVideo = classified.isVideo;
         const sizeNum = Number(details?.size || doc.sizeBytes) || 0;
         const width =
           Number(details?.imageMediaMetadata?.width || details?.videoMediaMetadata?.width) || undefined;
         const height =
           Number(details?.imageMediaMetadata?.height || details?.videoMediaMetadata?.height) || undefined;
         const durationMillis = Number(details?.videoMediaMetadata?.durationMillis) || 0;
-        const parentId = Array.isArray(details?.parents) && details.parents[0]
-          ? String(details.parents[0])
-          : doc.parentId
-            ? String(doc.parentId)
-            : undefined;
+        const parentId =
+          Array.isArray(details?.parents) && details.parents[0]
+            ? String(details.parents[0])
+            : doc.parentId
+              ? String(doc.parentId)
+              : undefined;
 
         if (parentId) {
           parentCounts.set(parentId, (parentCounts.get(parentId) || 0) + 1);
         }
 
-        return {
-          fileId,
-          name: String(details?.name || doc.name || (isVideo ? 'video.mp4' : 'foto.jpg')),
-          mimeType: String(details?.mimeType || doc.mimeType || (isVideo ? 'video/mp4' : 'image/jpeg')),
+        itemsById.set(effectiveId, {
+          fileId: effectiveId,
+          name: effectiveName || (isVideo ? 'video.mp4' : 'foto.jpg'),
+          mimeType: classified.resolvedMime || (isVideo ? 'video/mp4' : 'image/jpeg'),
           size: sizeNum,
           isVideo,
           parentId,
+          isPublicReadable: hasAnyoneReaderPermission(details?.permissions),
           createdTime: details?.createdTime || new Date().toISOString(),
           modifiedTime: details?.modifiedTime,
           width,
           height,
           durationSec: durationMillis > 0 ? Math.round(durationMillis / 1000) : undefined,
-          mediaUrl: isVideo ? buildDriveVideoUrl(fileId) : buildDriveImageUrl(fileId, 2048),
-          posterUrl: isVideo ? buildDriveImageUrl(fileId, 1200) : undefined,
+          mediaUrl: isVideo ? buildDriveVideoUrl(effectiveId) : buildDriveImageUrl(effectiveId, 2048),
+          posterUrl: isVideo ? buildDriveImageUrl(effectiveId, 1200) : undefined,
           thumbnailLink: details?.thumbnailLink || doc.iconUrl || undefined,
           webViewLink: details?.webViewLink || doc.url || undefined,
-        } as DriveMediaItem;
+        });
       })
     );
-    enriched.forEach((item) => {
-      if (item) items.push(item);
-    });
   }
 
-  let detectedFolder: DriveFolderItem | null = null;
-  if (parentCounts.size > 0) {
+  let detectedFolder: DriveFolderItem | null = explicitPickedFolder;
+  if (!detectedFolder && parentCounts.size > 0) {
     const topParentId = Array.from(parentCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0];
     if (topParentId) {
       const folderMeta = await fetchDriveFileDetails(topParentId);
@@ -903,7 +1249,7 @@ export async function openDriveMediaPicker(): Promise<{
     }
   }
 
-  return { items: sortDriveMediaItems(items), detectedFolder };
+  return { items: sortDriveMediaItems(Array.from(itemsById.values())), detectedFolder };
 }
 
 export async function openDriveFolderPicker(): Promise<DriveFolderItem | null> {
@@ -919,18 +1265,25 @@ export async function openDriveFolderPicker(): Promise<DriveFolderItem | null> {
   return new Promise<DriveFolderItem | null>((resolve, reject) => {
     try {
       const pickerOrigin = getPickerOrigin();
-      const folderView = new googlePicker.DocsView(googlePicker.ViewId.FOLDERS)
+      const myFoldersView = new googlePicker.DocsView(googlePicker.ViewId.FOLDERS)
         .setIncludeFolders(true)
         .setSelectFolderEnabled(true)
         .setMimeTypes('application/vnd.google-apps.folder');
 
+      const sharedFoldersView = new googlePicker.DocsView(googlePicker.ViewId.FOLDERS)
+        .setIncludeFolders(true)
+        .setSelectFolderEnabled(true)
+        .setOwnedByMe(false)
+        .setMimeTypes('application/vnd.google-apps.folder');
+
       const builder = new googlePicker.PickerBuilder()
-        .addView(folderView)
+        .addView(myFoldersView)
+        .addView(sharedFoldersView)
         .enableFeature(googlePicker.Feature.SUPPORT_DRIVES)
         .setOAuthToken(token)
         .setOrigin(pickerOrigin)
         .setLocale('pt-BR')
-        .setTitle('Escolha uma pasta no Google Drive para salvar novos envios')
+        .setTitle('Escolha uma pasta no seu Google Drive')
         .setCallback((data: any) => {
           if (data.action === googlePicker.Action.PICKED && Array.isArray(data.docs) && data.docs[0]) {
             const doc = data.docs[0];
@@ -956,40 +1309,155 @@ export async function openDriveFolderPicker(): Promise<DriveFolderItem | null> {
   });
 }
 
+async function listSharedDrives(): Promise<DriveFolderItem[]> {
+  try {
+    const data = await driveFetchJson(
+      'https://www.googleapis.com/drive/v3/drives?pageSize=100&fields=drives(id,name,createdTime)'
+    );
+    const drives: any[] = Array.isArray(data?.drives) ? data.drives : [];
+    return drives
+      .filter((d) => d?.id)
+      .map((d) => ({
+        id: String(d.id),
+        name: String(d.name || 'Drive Compartilhado'),
+        modifiedTime: d.createdTime,
+        shared: true,
+        isSharedDrive: true,
+      }));
+  } catch {
+    return [];
+  }
+}
+
 export async function listDriveFolders(
-  parentId?: string | null,
-  searchQuery?: string
+  options: {
+    parentId?: string | null;
+    scope?: DriveBrowseScope;
+    searchQuery?: string;
+    maxPages?: number;
+  } = {}
 ): Promise<DriveFolderItem[]> {
-  const trimmedSearch = (searchQuery || '').trim();
-  const clauses: string[] = [
-    "mimeType = 'application/vnd.google-apps.folder'",
-    'trashed = false',
-  ];
+  const { parentId = null, scope = 'root', searchQuery = '', maxPages = 5 } = options;
+  const trimmedSearch = searchQuery.trim();
+  const folderOrShortcutClause =
+    "(mimeType = 'application/vnd.google-apps.folder' or mimeType = 'application/vnd.google-apps.shortcut')";
+  const clauses: string[] = [folderOrShortcutClause, 'trashed = false'];
 
   if (trimmedSearch) {
     clauses.push(`name contains '${escapeDriveQueryValue(trimmedSearch)}'`);
   } else if (parentId && parentId !== 'root') {
     clauses.push(`'${escapeDriveQueryValue(parentId)}' in parents`);
+  } else if (scope === 'shared') {
+    clauses.push('sharedWithMe = true');
+  } else if (scope === 'root') {
+    clauses.push("'root' in parents");
   }
 
-  const params = new URLSearchParams({
-    q: clauses.join(' and '),
-    fields: 'files(id,name,modifiedTime,parents,shared)',
-    orderBy: 'modifiedTime desc,name',
-    pageSize: '100',
-    includeItemsFromAllDrives: 'true',
-    supportsAllDrives: 'true',
-  });
+  const foldersById = new Map<string, DriveFolderItem>();
 
-  const data = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?${params.toString()}`);
-  const files: any[] = Array.isArray(data?.files) ? data.files : [];
-  return files.map((f) => ({
-    id: String(f.id),
-    name: String(f.name || 'Pasta sem nome'),
-    modifiedTime: f.modifiedTime,
-    parents: Array.isArray(f.parents) ? f.parents : undefined,
-    shared: Boolean(f.shared),
-  }));
+  // Include Shared Drives at the top of 'shared' or 'all' root views
+  if (!parentId && !trimmedSearch && (scope === 'shared' || scope === 'all')) {
+    const sharedDrives = await listSharedDrives();
+    for (const sd of sharedDrives) {
+      foldersById.set(sd.id, sd);
+    }
+  }
+
+  let pageToken: string | undefined = undefined;
+  let pageCount = 0;
+
+  while (pageCount < maxPages) {
+    pageCount += 1;
+    const params = new URLSearchParams({
+      q: clauses.join(' and '),
+      fields:
+        'nextPageToken,files(id,name,mimeType,modifiedTime,parents,shared,shortcutDetails(targetId,targetMimeType))',
+      pageSize: '200',
+      includeItemsFromAllDrives: 'true',
+      supportsAllDrives: 'true',
+    });
+    if (scope === 'all' || trimmedSearch) {
+      params.set('corpora', 'allDrives');
+    }
+    if (pageToken) {
+      params.set('pageToken', pageToken);
+    }
+
+    let data: any;
+    try {
+      data = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?${params.toString()}`);
+    } catch (err) {
+      // Some personal accounts reject corpora=allDrives with specific queries; retry cleanly without corpora
+      if (params.has('corpora')) {
+        params.delete('corpora');
+        data = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?${params.toString()}`);
+      } else {
+        throw err;
+      }
+    }
+
+    const files: any[] = Array.isArray(data?.files) ? data.files : [];
+    for (const f of files) {
+      if (!f?.id) continue;
+      const mime = String(f.mimeType || '').toLowerCase();
+      if (mime === 'application/vnd.google-apps.shortcut') {
+        const targetMime = String(f.shortcutDetails?.targetMimeType || '').toLowerCase();
+        const targetId = String(f.shortcutDetails?.targetId || '').trim();
+        if (targetMime !== 'application/vnd.google-apps.folder' || !targetId) {
+          continue;
+        }
+        if (!foldersById.has(targetId)) {
+          foldersById.set(targetId, {
+            id: targetId,
+            shortcutId: String(f.id),
+            isShortcut: true,
+            name: String(f.name || 'Atalho de pasta'),
+            modifiedTime: f.modifiedTime,
+            parents: Array.isArray(f.parents) ? f.parents : undefined,
+            shared: Boolean(f.shared),
+          });
+        }
+      } else {
+        const id = String(f.id);
+        if (!foldersById.has(id)) {
+          foldersById.set(id, {
+            id,
+            name: String(f.name || 'Pasta sem nome'),
+            modifiedTime: f.modifiedTime,
+            parents: Array.isArray(f.parents) ? f.parents : undefined,
+            shared: Boolean(f.shared),
+          });
+        }
+      }
+    }
+
+    if (data?.nextPageToken) {
+      pageToken = String(data.nextPageToken);
+    } else {
+      break;
+    }
+  }
+
+  const list = Array.from(foldersById.values());
+  if (trimmedSearch || scope === 'all') {
+    // Most recently modified folders first when searching or viewing all folders
+    list.sort((a, b) => {
+      if (a.isSharedDrive && !b.isSharedDrive) return -1;
+      if (!a.isSharedDrive && b.isSharedDrive) return 1;
+      const timeA = a.modifiedTime ? Date.parse(a.modifiedTime) : 0;
+      const timeB = b.modifiedTime ? Date.parse(b.modifiedTime) : 0;
+      if (timeB !== timeA) return timeB - timeA;
+      return compareFileNamesNatural(a.name, b.name);
+    });
+  } else {
+    // Shared drives first, then natural alphabetical order
+    list.sort((a, b) => {
+      if (a.isSharedDrive && !b.isSharedDrive) return -1;
+      if (!a.isSharedDrive && b.isSharedDrive) return 1;
+      return compareFileNamesNatural(a.name, b.name);
+    });
+  }
+  return list;
 }
 
 export async function createDriveFolder(
@@ -1029,7 +1497,11 @@ export async function createDriveFolder(
   };
 }
 
-export async function ensureDrivePublicRead(fileOrFolderId: string): Promise<boolean> {
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function ensureDrivePublicRead(fileOrFolderId: string, retryOnRateLimit = true): Promise<boolean> {
   if (!fileOrFolderId) return false;
   try {
     await driveFetchJson(
@@ -1047,6 +1519,14 @@ export async function ensureDrivePublicRead(fileOrFolderId: string): Promise<boo
     );
     return true;
   } catch (err: any) {
+    const msg = String(err?.message || '').toLowerCase();
+    if (
+      retryOnRateLimit &&
+      (msg.includes('rate limit') || msg.includes('429') || msg.includes('quota'))
+    ) {
+      await sleep(750);
+      return ensureDrivePublicRead(fileOrFolderId, false);
+    }
     console.warn('[GoogleDrive] Não foi possível ajustar permissão pública:', err?.message || err);
     return false;
   }
@@ -1054,73 +1534,206 @@ export async function ensureDrivePublicRead(fileOrFolderId: string): Promise<boo
 
 export async function ensureDriveItemsPublicRead(fileIds: string[]): Promise<void> {
   const uniqueIds = Array.from(new Set(fileIds.filter(Boolean)));
-  const batchSize = 6;
+  const batchSize = 5;
   for (let i = 0; i < uniqueIds.length; i += batchSize) {
     const batch = uniqueIds.slice(i, i + batchSize);
     await Promise.all(batch.map((id) => ensureDrivePublicRead(id)));
+    if (i + batchSize < uniqueIds.length) {
+      await sleep(120);
+    }
   }
 }
 
-export async function listDriveFolderMedia(folderId: string): Promise<DriveMediaItem[]> {
-  if (!folderId) return [];
-  const q = `'${escapeDriveQueryValue(folderId)}' in parents and trashed = false and (mimeType contains 'image/' or mimeType contains 'video/')`;
-  const allItems: DriveMediaItem[] = [];
-  let pageToken: string | undefined = undefined;
-  let safetyPages = 0;
+// Fast & rate-limit-safe public sharing: shares the folder + any subfolders first (inheriting to all
+// children in Google Drive), then only shares individual files that weren't already covered.
+export async function ensureDriveFolderAndItemsPublicRead(
+  rootFolderId: string | null | undefined,
+  items: DriveMediaItem[],
+  extraFolderIds: string[] = []
+): Promise<void> {
+  const folderIds = Array.from(
+    new Set(
+      [
+        ...(rootFolderId ? [rootFolderId] : []),
+        ...extraFolderIds,
+        ...items.map((it) => it.parentId || '').filter(Boolean),
+      ].filter(Boolean)
+    )
+  );
 
-  while (safetyPages < 15) {
-    safetyPages += 1;
-    const params = new URLSearchParams({
-      q,
-      fields:
-        'nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,thumbnailLink,webViewLink,imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis))',
-      orderBy: 'name_natural',
-      pageSize: '200',
-      includeItemsFromAllDrives: 'true',
-      supportsAllDrives: 'true',
+  const sharedFolderIds = new Set<string>();
+  const folderBatchSize = 4;
+  for (let i = 0; i < folderIds.length; i += folderBatchSize) {
+    const batch = folderIds.slice(i, i + folderBatchSize);
+    const results = await Promise.all(
+      batch.map(async (fid) => ({ fid, ok: await ensureDrivePublicRead(fid) }))
+    );
+    results.forEach(({ fid, ok }) => {
+      if (ok) sharedFolderIds.add(fid);
     });
-    if (pageToken) params.set('pageToken', pageToken);
+  }
 
-    const data = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?${params.toString()}`);
-    const files: any[] = Array.isArray(data?.files) ? data.files : [];
+  // Only share individual files if they are NOT already publicly readable AND either:
+  // - their parent folder could not be shared (or they have no parent folder), OR
+  // - it's a small selection (<= 30 files) where explicit file permissions add extra safety
+  const filesNeedingPermission = items
+    .filter((item) => {
+      if (item.isPublicReadable) return false;
+      const parentCovered = Boolean(item.parentId && sharedFolderIds.has(item.parentId));
+      if (!parentCovered) return true;
+      return items.length <= 30;
+    })
+    .map((item) => item.fileId);
 
-    for (const f of files) {
-      if (!f?.id) continue;
-      const mime = String(f.mimeType || '').toLowerCase();
-      const isVideo = mime.startsWith('video/');
-      const fileId = String(f.id);
-      const sizeNum = Number(f.size) || 0;
-      const width = Number(f.imageMediaMetadata?.width || f.videoMediaMetadata?.width) || undefined;
-      const height = Number(f.imageMediaMetadata?.height || f.videoMediaMetadata?.height) || undefined;
-      const durationMillis = Number(f.videoMediaMetadata?.durationMillis) || 0;
+  if (filesNeedingPermission.length > 0) {
+    await ensureDriveItemsPublicRead(filesNeedingPermission);
+  }
+}
 
-      allItems.push({
-        fileId,
-        name: String(f.name || (isVideo ? 'video.mp4' : 'foto.jpg')),
-        mimeType: String(f.mimeType || (isVideo ? 'video/mp4' : 'image/jpeg')),
-        size: sizeNum,
-        isVideo,
-        parentId: folderId,
-        createdTime: f.createdTime,
-        modifiedTime: f.modifiedTime,
-        width,
-        height,
-        durationSec: durationMillis > 0 ? Math.round(durationMillis / 1000) : undefined,
-        mediaUrl: isVideo ? buildDriveVideoUrl(fileId) : buildDriveImageUrl(fileId, 2048),
-        posterUrl: isVideo ? buildDriveImageUrl(fileId, 1200) : undefined,
-        thumbnailLink: f.thumbnailLink || undefined,
-        webViewLink: f.webViewLink || undefined,
+export async function listDriveFolderMediaDetailed(
+  folderId: string,
+  options: {
+    includeSubfolders?: boolean;
+    maxDepth?: number;
+    maxSubfolders?: number;
+  } = {}
+): Promise<DriveFolderScanResult> {
+  if (!folderId) {
+    return {
+      items: [],
+      subfolderIds: [],
+      scannedFolderCount: 0,
+      truncatedBySafetyLimit: false,
+    };
+  }
+
+  const {
+    includeSubfolders = true,
+    maxDepth = 4,
+    maxSubfolders = 60,
+  } = options;
+
+  const itemsById = new Map<string, DriveMediaItem>();
+  const subfolderIds: string[] = [];
+  const visitedFolders = new Set<string>([folderId]);
+  const queue: Array<{ id: string; depth: number; label: string }> = [
+    { id: folderId, depth: 0, label: '' },
+  ];
+  let scannedFolderCount = 0;
+  let truncatedBySafetyLimit = false;
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    scannedFolderCount += 1;
+
+    const q = `'${escapeDriveQueryValue(current.id)}' in parents and trashed = false`;
+    let pageToken: string | undefined = undefined;
+    let safetyPages = 0;
+
+    while (safetyPages < 15) {
+      safetyPages += 1;
+      const params = new URLSearchParams({
+        q,
+        fields:
+          'nextPageToken,files(id,name,mimeType,size,parents,shared,createdTime,modifiedTime,thumbnailLink,webViewLink,shortcutDetails(targetId,targetMimeType),permissions(type,role),imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis))',
+        pageSize: '1000',
+        includeItemsFromAllDrives: 'true',
+        supportsAllDrives: 'true',
       });
-    }
+      if (pageToken) params.set('pageToken', pageToken);
 
-    if (data?.nextPageToken) {
-      pageToken = String(data.nextPageToken);
-    } else {
-      break;
+      const data = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?${params.toString()}`);
+      const files: any[] = Array.isArray(data?.files) ? data.files : [];
+
+      for (const f of files) {
+        if (!f?.id) continue;
+        const rawMime = String(f.mimeType || '').toLowerCase();
+        const isShortcut = rawMime === 'application/vnd.google-apps.shortcut';
+        const effectiveId =
+          isShortcut && f.shortcutDetails?.targetId
+            ? String(f.shortcutDetails.targetId)
+            : String(f.id);
+        const effectiveMime =
+          isShortcut && f.shortcutDetails?.targetMimeType
+            ? String(f.shortcutDetails.targetMimeType).toLowerCase()
+            : rawMime;
+
+        // Queue subfolders for recursive scan if enabled
+        if (effectiveMime === 'application/vnd.google-apps.folder') {
+          if (includeSubfolders && current.depth < maxDepth && !visitedFolders.has(effectiveId)) {
+            if (subfolderIds.length < maxSubfolders) {
+              visitedFolders.add(effectiveId);
+              subfolderIds.push(effectiveId);
+              const subName = String(f.name || 'Subpasta');
+              queue.push({
+                id: effectiveId,
+                depth: current.depth + 1,
+                label: current.label ? `${current.label} / ${subName}` : subName,
+              });
+            } else {
+              truncatedBySafetyLimit = true;
+            }
+          }
+          continue;
+        }
+
+        const fileName = String(f.name || '');
+        const classified = classifyMediaFile(effectiveMime, fileName);
+        if (!classified.isMedia) continue;
+
+        if (itemsById.has(effectiveId)) continue;
+
+        const isVideo = classified.isVideo;
+        const sizeNum = Number(f.size) || 0;
+        const width = Number(f.imageMediaMetadata?.width || f.videoMediaMetadata?.width) || undefined;
+        const height = Number(f.imageMediaMetadata?.height || f.videoMediaMetadata?.height) || undefined;
+        const durationMillis = Number(f.videoMediaMetadata?.durationMillis) || 0;
+
+        itemsById.set(effectiveId, {
+          fileId: effectiveId,
+          name: fileName || (isVideo ? 'video.mp4' : 'foto.jpg'),
+          mimeType: classified.resolvedMime || (isVideo ? 'video/mp4' : 'image/jpeg'),
+          size: sizeNum,
+          isVideo,
+          parentId: current.id,
+          subfolderName: current.label || undefined,
+          isPublicReadable: hasAnyoneReaderPermission(f.permissions),
+          createdTime: f.createdTime,
+          modifiedTime: f.modifiedTime,
+          width,
+          height,
+          durationSec: durationMillis > 0 ? Math.round(durationMillis / 1000) : undefined,
+          mediaUrl: isVideo ? buildDriveVideoUrl(effectiveId) : buildDriveImageUrl(effectiveId, 2048),
+          posterUrl: isVideo ? buildDriveImageUrl(effectiveId, 1200) : undefined,
+          thumbnailLink: f.thumbnailLink || undefined,
+          webViewLink: f.webViewLink || undefined,
+        });
+      }
+
+      if (data?.nextPageToken) {
+        pageToken = String(data.nextPageToken);
+      } else {
+        break;
+      }
     }
   }
 
-  return sortDriveMediaItems(allItems);
+  return {
+    items: sortDriveMediaItems(Array.from(itemsById.values())),
+    subfolderIds,
+    scannedFolderCount,
+    truncatedBySafetyLimit,
+  };
+}
+
+export async function listDriveFolderMedia(
+  folderId: string,
+  options: { includeSubfolders?: boolean } = {}
+): Promise<DriveMediaItem[]> {
+  const result = await listDriveFolderMediaDetailed(folderId, {
+    includeSubfolders: options.includeSubfolders ?? true,
+  });
+  return result.items;
 }
 
 export async function uploadFileToDriveFolder(
@@ -1239,6 +1852,7 @@ export async function uploadFileToDriveFolder(
     size: Number(uploadedFile.size) || file.size,
     isVideo,
     parentId: folderId,
+    isPublicReadable: true,
     createdTime: uploadedFile.createdTime || new Date().toISOString(),
     modifiedTime: uploadedFile.modifiedTime,
     width,

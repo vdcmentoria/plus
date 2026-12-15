@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Folder,
+  FolderOpen,
   FolderPlus,
   Check,
   Loader2,
@@ -13,18 +14,30 @@ import {
   ExternalLink,
   Plus,
   Trash2,
+  Link2,
+  RefreshCw,
+  HelpCircle,
+  LockOpen,
+  ChevronRight,
 } from 'lucide-react';
 import {
   DriveAccountInfo,
   DriveFolderItem,
   DriveMediaItem,
+  DrivePublicFolderError,
   connectGoogleDrive,
   disconnectGoogleDrive,
   subscribeDriveAuth,
   openDriveMediaPicker,
   openDriveFolderPicker,
+  ensureDrivePublicRead,
+  readPublicDriveFolder,
+  listDriveFolderMedia,
+  extractDriveFolderIdFromInput,
+  buildDriveFolderUrl,
   formatDriveBytes,
   sortDriveMediaItems,
+  getDriveAccessToken,
 } from '../lib/googleDrive';
 
 export function GoogleDriveLogo({
@@ -76,6 +89,7 @@ export function GoogleSignInDriveButton({
   label = 'Conectar com o Google Drive',
   compact = false,
   forceAccountSelect = false,
+  forceConsent = false,
   className = '',
 }: {
   onConnected?: (account: DriveAccountInfo) => void;
@@ -83,6 +97,7 @@ export function GoogleSignInDriveButton({
   label?: string;
   compact?: boolean;
   forceAccountSelect?: boolean;
+  forceConsent?: boolean;
   className?: string;
 }) {
   const [loading, setLoading] = useState(false);
@@ -90,7 +105,7 @@ export function GoogleSignInDriveButton({
   const handleClick = async () => {
     setLoading(true);
     try {
-      const res = await connectGoogleDrive({ forceAccountSelect });
+      const res = await connectGoogleDrive({ forceAccountSelect, forceConsent });
       onConnected?.(res.account);
     } catch (err: any) {
       const msg = err?.message || 'Não foi possível conectar ao Google Drive.';
@@ -121,6 +136,175 @@ export function GoogleSignInDriveButton({
       )}
       <span>{loading ? 'Conectando...' : label}</span>
     </button>
+  );
+}
+
+export interface DrivePermissionModalState {
+  folderId?: string | null;
+  folderName?: string | null;
+  folderUrl?: string | null;
+  reason?: 'not_public' | 'guide';
+  onRetry?: () => void | Promise<void>;
+}
+
+export function DriveFolderPermissionModal({
+  modal,
+  onClose,
+}: {
+  modal: DrivePermissionModalState | null;
+  onClose: () => void;
+}) {
+  const [retrying, setRetrying] = useState(false);
+
+  if (!modal) return null;
+
+  const targetUrl = modal.folderUrl || buildDriveFolderUrl(modal.folderId);
+  const hasSpecificFolder = Boolean(modal.folderId);
+
+  const handleRetry = async () => {
+    if (!modal.onRetry) {
+      onClose();
+      return;
+    }
+    setRetrying(true);
+    try {
+      await modal.onRetry();
+    } finally {
+      setRetrying(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[2600] flex items-center justify-center p-4"
+      onClick={() => {
+        if (!retrying) onClose();
+      }}
+    >
+      <div
+        className="bg-white rounded-2xl w-full max-w-lg shadow-2xl border border-gray-100 overflow-hidden animate-in zoom-in-95 duration-200"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="p-6 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[#FFF0EB] text-[#D05634] flex items-center justify-center shrink-0">
+                <LockOpen className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-gray-900 leading-snug">
+                  Libere a pasta como Leitor no Google Drive
+                </h3>
+                {modal.folderName && (
+                  <p className="text-xs text-gray-500 mt-0.5 truncate max-w-[300px]">
+                    Pasta: <strong className="text-gray-700">{modal.folderName}</strong>
+                  </p>
+                )}
+              </div>
+            </div>
+            {!retrying && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="text-gray-400 hover:text-gray-600 p-1 rounded-full hover:bg-gray-100 cursor-pointer"
+                aria-label="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {modal.reason === 'not_public' && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-amber-900 leading-relaxed">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                Esta pasta ainda está <strong>Restrita</strong> no Google Drive e o Frame+ não conseguiu listar as fotos. Libere como <strong>Qualquer pessoa com o link (Leitor)</strong> abaixo.
+              </span>
+            </div>
+          )}
+
+          <p className="text-sm text-gray-600 leading-relaxed">
+            Coloque a pasta (ou a <strong>pasta pai</strong>) como{' '}
+            <strong className="text-gray-900">Qualquer pessoa com o link → Leitor</strong> para que o{' '}
+            <strong className="text-gray-900">Frame+</strong> possa ler automaticamente a pasta pai, todas as subpastas e importar suas fotos e vídeos.
+          </p>
+
+          <div className="rounded-xl bg-gray-50 border border-gray-200 p-4 space-y-2.5 text-xs text-gray-700">
+            <div className="flex items-start gap-2.5">
+              <span className="w-5 h-5 rounded-full bg-[#D05634] text-white font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
+                1
+              </span>
+              <span className="leading-relaxed">
+                Clique em <strong>{hasSpecificFolder ? 'Abrir esta pasta no Google Drive' : 'Abrir meu Google Drive'}</strong> abaixo.
+              </span>
+            </div>
+            <div className="flex items-start gap-2.5">
+              <span className="w-5 h-5 rounded-full bg-[#D05634] text-white font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
+                2
+              </span>
+              <span className="leading-relaxed">
+                Clique no nome da pasta (ou nos 3 pontinhos) → <strong>Compartilhar</strong> → em{' '}
+                <strong>Acesso geral</strong>, mude de <em>Restrito</em> para{' '}
+                <strong>Qualquer pessoa com o link</strong> e mantenha o papel como <strong>Leitor</strong>.
+              </span>
+            </div>
+            <div className="flex items-start gap-2.5">
+              <span className="w-5 h-5 rounded-full bg-[#D05634] text-white font-bold text-[11px] flex items-center justify-center shrink-0 mt-0.5">
+                3
+              </span>
+              <span className="leading-relaxed">
+                {modal.onRetry
+                  ? 'Volte aqui e clique em "Já liberei — Ler fotos da pasta" para importar na hora.'
+                  : 'Clique em "Copiar link" no Google Drive e cole no campo de link aqui no Frame+.'}
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-[#FFF8F5] border border-[#D05634]/20 px-3.5 py-2.5 text-xs text-gray-700 leading-relaxed">
+            <strong className="text-[#D05634]">Dica da pasta pai:</strong> Se você liberar a{' '}
+            <strong>pasta pai</strong> (ex: <em>"Ensaios 2026"</em>) como <em>Qualquer pessoa com o link → Leitor</em>, todas as subpastas criadas dentro dela já ficam liberadas automaticamente para o Frame+!
+          </div>
+        </div>
+
+        <div className="px-6 py-4 bg-gray-50 border-t border-gray-100 flex flex-col gap-2">
+          <a
+            href={targetUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full px-4 py-2.5 rounded-xl font-semibold text-sm text-white bg-[#D05634] hover:bg-[#b84a2b] transition-colors flex items-center justify-center gap-2 shadow-xs"
+          >
+            <GoogleDriveLogo className="w-4 h-4" />
+            <span>{hasSpecificFolder ? 'Abrir esta pasta no Google Drive' : 'Abrir meu Google Drive'}</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+
+          {modal.onRetry && (
+            <button
+              type="button"
+              disabled={retrying}
+              onClick={handleRetry}
+              className="w-full px-4 py-2.5 rounded-xl font-semibold text-sm text-emerald-800 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-colors flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+            >
+              {retrying ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <RefreshCw className="w-4 h-4" />
+              )}
+              <span>{retrying ? 'Lendo fotos da pasta...' : 'Já liberei — Ler fotos da pasta agora'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={retrying}
+            onClick={onClose}
+            className="w-full px-4 py-2 rounded-xl font-medium text-sm text-gray-500 hover:text-gray-800 hover:bg-gray-100 transition-colors cursor-pointer"
+          >
+            Fechar
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -262,6 +446,8 @@ export function GoogleDriveFolderBrowser({
   onChangeFolderMode,
   galleryName,
   onSuggestedGalleryName,
+  includeSubfolders = true,
+  onChangeIncludeSubfolders,
 }: {
   selectedItems: DriveMediaItem[];
   onChangeItems: (items: DriveMediaItem[]) => void;
@@ -271,19 +457,163 @@ export function GoogleDriveFolderBrowser({
   onChangeFolderMode: (mode: 'auto' | 'existing') => void;
   galleryName: string;
   onSuggestedGalleryName?: (name: string) => void;
+  includeSubfolders?: boolean;
+  onChangeIncludeSubfolders?: (val: boolean) => void;
 }) {
   const [driveState, setDriveState] = useState<{
     connected: boolean;
+    hasActiveToken: boolean;
     account: DriveAccountInfo | null;
-  }>({ connected: false, account: null });
+  }>({ connected: false, hasActiveToken: false, account: null });
 
+  const [folderLinkInput, setFolderLinkInput] = useState('');
+  const [discoveredSubfolders, setDiscoveredSubfolders] = useState<DriveFolderItem[]>([]);
+  const [scannedFolderCount, setScannedFolderCount] = useState(0);
+  const [scanningFolder, setScanningFolder] = useState(false);
   const [pickingMedia, setPickingMedia] = useState(false);
   const [pickingFolder, setPickingFolder] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [permissionModal, setPermissionModal] = useState<DrivePermissionModalState | null>(null);
+
+  const scanRequestIdRef = useRef(0);
 
   useEffect(() => {
     return subscribeDriveAuth(setDriveState);
   }, []);
+
+  const loadFolderByLinkOrId = useCallback(
+    async (
+      folderUrlOrId: string,
+      opts: {
+        knownName?: string;
+        withSubfolders?: boolean;
+        tryAutoShareWithToken?: boolean;
+      } = {}
+    ) => {
+      const raw = String(folderUrlOrId || '').trim();
+      const folderId = extractDriveFolderIdFromInput(raw);
+      if (!folderId) {
+        setErrorMsg('Cole um link válido de pasta do Google Drive (ex: https://drive.google.com/drive/folders/...).');
+        return;
+      }
+
+      const scanId = ++scanRequestIdRef.current;
+      setScanningFolder(true);
+      setErrorMsg(null);
+      const withSubs = opts.withSubfolders ?? includeSubfolders;
+
+      try {
+        // If user just picked this folder via Google Picker (drive.file), silently try setting public reader first
+        if (opts.tryAutoShareWithToken && getDriveAccessToken()) {
+          await ensureDrivePublicRead(folderId).catch(() => false);
+        }
+
+        const result = await readPublicDriveFolder(raw, { includeSubfolders: withSubs });
+        if (scanId !== scanRequestIdRef.current) return;
+
+        // Also merge any files owned/opened by Frame+ via drive.file if an active token exists
+        let finalItems = result.items;
+        if (getDriveAccessToken()) {
+          const ownItems = await listDriveFolderMedia(result.folder.id, {
+            includeSubfolders: withSubs,
+          }).catch(() => [] as DriveMediaItem[]);
+          if (scanId !== scanRequestIdRef.current) return;
+          if (ownItems.length > 0) {
+            const merged = new Map<string, DriveMediaItem>();
+            result.items.forEach((it) => merged.set(it.fileId, it));
+            ownItems.forEach((it) => {
+              if (!merged.has(it.fileId)) merged.set(it.fileId, it);
+            });
+            finalItems = sortDriveMediaItems(Array.from(merged.values()));
+          }
+        }
+
+        const resolvedName =
+          result.folder.name && result.folder.name !== 'Pasta do Google Drive'
+            ? result.folder.name
+            : opts.knownName || result.folder.name || 'Pasta do Google Drive';
+
+        const resolvedFolder: DriveFolderItem = {
+          id: result.folder.id,
+          name: resolvedName,
+          shared: true,
+        };
+
+        onSelectFolder(resolvedFolder);
+        onChangeFolderMode('existing');
+        onChangeItems(finalItems);
+        setDiscoveredSubfolders(result.subfolders);
+        setScannedFolderCount(result.scannedFolderCount);
+        setPermissionModal(null);
+
+        if (!galleryName.trim() && resolvedName && resolvedName !== 'Pasta do Google Drive') {
+          onSuggestedGalleryName?.(resolvedName);
+        }
+      } catch (err: any) {
+        if (scanId !== scanRequestIdRef.current) return;
+        const isNotPublic =
+          err instanceof DrivePublicFolderError
+            ? err.code === 'FOLDER_NOT_PUBLIC'
+            : String(err?.message || '').includes('FOLDER_NOT_PUBLIC');
+
+        if (isNotPublic) {
+          const fallbackFolder: DriveFolderItem = {
+            id: folderId,
+            name: opts.knownName || selectedFolder?.name || 'Pasta do Google Drive',
+          };
+          onSelectFolder(fallbackFolder);
+          onChangeFolderMode('existing');
+          onChangeItems([]);
+          setDiscoveredSubfolders([]);
+          setScannedFolderCount(0);
+          setPermissionModal({
+            folderId,
+            folderName: opts.knownName || undefined,
+            folderUrl: buildDriveFolderUrl(folderId),
+            reason: 'not_public',
+            onRetry: () =>
+              loadFolderByLinkOrId(raw, {
+                knownName: opts.knownName,
+                withSubfolders: withSubs,
+                tryAutoShareWithToken: false,
+              }),
+          });
+        } else {
+          setErrorMsg(err?.message || 'Não foi possível ler esta pasta do Google Drive.');
+        }
+      } finally {
+        if (scanId === scanRequestIdRef.current) {
+          setScanningFolder(false);
+        }
+      }
+    },
+    [galleryName, includeSubfolders, onChangeFolderMode, onChangeItems, onSelectFolder, onSuggestedGalleryName, selectedFolder?.name]
+  );
+
+  const handleOpenFolderPicker = async () => {
+    setErrorMsg(null);
+    setPickingFolder(true);
+    try {
+      const folder = await openDriveFolderPicker();
+      if (folder) {
+        setFolderLinkInput(buildDriveFolderUrl(folder.id));
+        await loadFolderByLinkOrId(folder.id, {
+          knownName: folder.name,
+          withSubfolders: includeSubfolders,
+          tryAutoShareWithToken: true,
+        });
+      }
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (msg === 'DRIVE_AUTH_REQUIRED' || msg === 'DRIVE_AUTH_EXPIRED') {
+        setErrorMsg('Sua sessão do Google Drive expirou. Clique em reconectar ou cole o link público da pasta acima.');
+      } else if (!msg.includes('cancelada')) {
+        setErrorMsg(msg || 'Não foi possível abrir o seletor de pastas do Google Drive.');
+      }
+    } finally {
+      setPickingFolder(false);
+    }
+  };
 
   const handleOpenMediaPicker = async () => {
     setErrorMsg(null);
@@ -304,65 +634,39 @@ export function GoogleDriveFolderBrowser({
         }
       }
     } catch (err: any) {
-      if (err?.message === 'DRIVE_AUTH_REQUIRED' || err?.message === 'DRIVE_AUTH_EXPIRED') {
+      const msg = String(err?.message || '');
+      if (msg === 'DRIVE_AUTH_REQUIRED' || msg === 'DRIVE_AUTH_EXPIRED') {
         setErrorMsg('Sua sessão do Google Drive expirou. Clique em reconectar e tente novamente.');
-      } else {
-        setErrorMsg(err?.message || 'Não foi possível abrir o seletor do Google Drive.');
+      } else if (!msg.includes('cancelada')) {
+        setErrorMsg(msg || 'Não foi possível abrir o seletor do Google Drive.');
       }
     } finally {
       setPickingMedia(false);
     }
   };
 
-  const handleOpenFolderPicker = async () => {
-    setErrorMsg(null);
-    setPickingFolder(true);
-    try {
-      const folder = await openDriveFolderPicker();
-      if (folder) {
-        onSelectFolder(folder);
-        onChangeFolderMode('existing');
-        if (!galleryName.trim()) {
-          onSuggestedGalleryName?.(folder.name);
-        }
-      }
-    } catch (err: any) {
-      if (err?.message === 'DRIVE_AUTH_REQUIRED' || err?.message === 'DRIVE_AUTH_EXPIRED') {
-        setErrorMsg('Sua sessão do Google Drive expirou. Clique em reconectar e tente novamente.');
-      } else {
-        setErrorMsg(err?.message || 'Não foi possível escolher uma pasta no Google Drive.');
-      }
-    } finally {
-      setPickingFolder(false);
+  const handleToggleSubfolders = async (nextVal: boolean) => {
+    onChangeIncludeSubfolders?.(nextVal);
+    if (selectedFolder) {
+      await loadFolderByLinkOrId(selectedFolder.id, {
+        knownName: selectedFolder.name,
+        withSubfolders: nextVal,
+      });
     }
   };
 
-  if (!driveState.connected) {
-    return (
-      <div className="rounded-xl border border-gray-200 bg-gray-50/70 p-6 text-center space-y-4">
-        <div className="w-12 h-12 rounded-2xl bg-white border border-gray-200 shadow-xs flex items-center justify-center mx-auto">
-          <GoogleDriveLogo className="w-6 h-6" />
-        </div>
-        <div className="space-y-1">
-          <h4 className="font-bold text-gray-900 text-base">Conecte seu Google Drive</h4>
-          <p className="text-xs text-gray-500 max-w-sm mx-auto leading-relaxed">
-            Conecte sua conta Google para selecionar fotos e vídeos diretamente do seu Drive. Novas imagens enviadas dentro desta galeria também serão salvas no seu Google Drive.
-          </p>
-        </div>
-        {errorMsg && (
-          <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-            {errorMsg}
-          </div>
-        )}
-        <div className="flex justify-center pt-1">
-          <GoogleSignInDriveButton
-            onError={(msg) => setErrorMsg(msg)}
-            label="Conectar Google Drive"
-          />
-        </div>
-      </div>
-    );
-  }
+  const handleReadLinkSubmit = async () => {
+    await loadFolderByLinkOrId(folderLinkInput, { withSubfolders: includeSubfolders });
+  };
+
+  const handlePasteLink = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData('text');
+    if (pasted && extractDriveFolderIdFromInput(pasted)) {
+      window.setTimeout(() => {
+        loadFolderByLinkOrId(pasted, { withSubfolders: includeSubfolders });
+      }, 60);
+    }
+  };
 
   const photoCount = selectedItems.filter((i) => !i.isVideo).length;
   const videoCount = selectedItems.filter((i) => i.isVideo).length;
@@ -370,126 +674,387 @@ export function GoogleDriveFolderBrowser({
 
   return (
     <div className="space-y-2.5">
-      {/* Connected Account Strip (clean, no green background) */}
-      <div className="flex items-center justify-between gap-2 px-1 py-1">
-        <div className="flex items-center gap-2 min-w-0">
-          {driveState.account?.photoURL ? (
-            <img
-              src={driveState.account.photoURL}
-              alt={driveState.account.name}
-              className="w-7 h-7 rounded-full object-cover shrink-0 border border-gray-200"
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <div className="w-7 h-7 rounded-full bg-gray-100 flex items-center justify-center shrink-0 border border-gray-200">
-              <GoogleDriveLogo className="w-3.5 h-3.5" />
-            </div>
-          )}
-          <div className="min-w-0">
-            <div className="text-xs font-bold text-gray-900 truncate">
-              {driveState.account?.email || 'Google Drive conectado'}
-            </div>
-            {driveState.account?.storageLimitBytes ? (
-              <div className="text-[11px] text-gray-500">
-                Drive: {formatDriveBytes(driveState.account.storageUsageBytes)} de{' '}
-                {formatDriveBytes(driveState.account.storageLimitBytes)} usados
-              </div>
+      {/* Account Strip (Connected or Optional Connect) */}
+      {driveState.connected ? (
+        <div className="flex items-center justify-between gap-2 px-1 py-1">
+          <div className="flex items-center gap-2 min-w-0">
+            {driveState.account?.photoURL ? (
+              <img
+                src={driveState.account.photoURL}
+                alt={driveState.account.name}
+                className="w-7 h-7 rounded-full object-cover shrink-0 border border-gray-200"
+                referrerPolicy="no-referrer"
+              />
             ) : (
-              <div className="text-[11px] text-gray-500">Conectado ao Google Drive</div>
+              <div className="w-7 h-7 rounded-full bg-gray-100 flex items-center justify-center shrink-0 border border-gray-200">
+                <GoogleDriveLogo className="w-3.5 h-3.5" />
+              </div>
             )}
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-gray-900 truncate">
+                {driveState.account?.email || 'Google Drive conectado'}
+              </div>
+              {driveState.account?.storageLimitBytes ? (
+                <div className="text-[11px] text-gray-500">
+                  Drive: {formatDriveBytes(driveState.account.storageUsageBytes)} de{' '}
+                  {formatDriveBytes(driveState.account.storageLimitBytes)} usados
+                </div>
+              ) : (
+                <div className="text-[11px] text-gray-500">Conectado ao Google Drive</div>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={async () => {
+                setErrorMsg(null);
+                try {
+                  await connectGoogleDrive({ forceAccountSelect: true });
+                } catch (err: any) {
+                  if (!String(err?.message || '').includes('cancelada')) {
+                    setErrorMsg(err?.message || 'Não foi possível trocar a conta do Google Drive.');
+                  }
+                }
+              }}
+              className="text-xs font-semibold text-gray-600 hover:text-gray-900 px-2 py-1 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer"
+              title="Trocar conta do Google Drive"
+            >
+              Trocar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                disconnectGoogleDrive();
+              }}
+              className="text-xs font-semibold text-gray-500 hover:text-red-600 px-2 py-1 rounded-lg hover:bg-red-50 transition-colors flex items-center gap-1 cursor-pointer"
+              title="Encerrar sessão do Google Drive"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sair
+            </button>
           </div>
         </div>
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={async () => {
-              setErrorMsg(null);
-              try {
-                await connectGoogleDrive({ forceAccountSelect: true });
-                onSelectFolder(null);
-                onChangeItems([]);
-              } catch (err: any) {
-                if (!String(err?.message || '').includes('cancelada')) {
-                  setErrorMsg(err?.message || 'Não foi possível trocar a conta do Google Drive.');
-                }
-              }
-            }}
-            className="text-xs font-semibold text-gray-600 hover:text-gray-900 px-2 py-1 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer"
-            title="Trocar conta do Google Drive"
-          >
-            Trocar
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              disconnectGoogleDrive();
-              onSelectFolder(null);
-              onChangeItems([]);
-            }}
-            className="text-xs font-semibold text-gray-500 hover:text-red-600 px-2 py-1 rounded-lg hover:bg-red-50 transition-colors flex items-center gap-1 cursor-pointer"
-            title="Encerrar sessão do Google Drive"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            Sair
-          </button>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-gray-50/70 px-3 py-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <GoogleDriveLogo className="w-4 h-4 shrink-0" />
+            <span className="text-xs text-gray-600">
+              Cole o link de uma pasta liberada ou conecte sua conta Google:
+            </span>
+          </div>
+          <GoogleSignInDriveButton
+            compact
+            label="Conectar Drive"
+            onConnected={() => setErrorMsg(null)}
+            onError={(msg) => setErrorMsg(msg)}
+          />
         </div>
-      </div>
+      )}
 
       {errorMsg && (
-        <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2">
-          <span>{errorMsg}</span>
-          <GoogleSignInDriveButton compact label="Reconectar" onError={(m) => setErrorMsg(m)} />
+        <div className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <span className="leading-relaxed">{errorMsg}</span>
+          <button
+            type="button"
+            onClick={() =>
+              setPermissionModal({
+                folderId: selectedFolder?.id || extractDriveFolderIdFromInput(folderLinkInput),
+                folderName: selectedFolder?.name,
+                reason: 'guide',
+                onRetry: selectedFolder
+                  ? () => loadFolderByLinkOrId(selectedFolder.id, { knownName: selectedFolder.name })
+                  : folderLinkInput.trim()
+                    ? () => loadFolderByLinkOrId(folderLinkInput)
+                    : undefined,
+              })
+            }
+            className="shrink-0 text-xs font-semibold text-[#D05634] hover:underline cursor-pointer"
+          >
+            Como liberar acesso?
+          </button>
         </div>
       )}
 
       {/* Unified Drive Setup Card */}
       <div className="rounded-xl border border-gray-200 bg-white p-3.5 space-y-3">
-        {/* Step 1: Import media (optional) */}
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-xs font-bold text-gray-900">
-              Fotos e vídeos <span className="font-normal text-gray-400">(opcional)</span>
+        {/* Mode Switcher */}
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => onChangeFolderMode('existing')}
+            className={`text-left px-3 py-2 rounded-lg border transition-all cursor-pointer ${
+              folderMode === 'existing'
+                ? 'border-[#D05634] bg-[#FFF8F5]'
+                : 'border-gray-200 hover:border-gray-300 bg-white'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-900 truncate">
+                <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <span className="truncate">Usar pasta existente</span>
+              </div>
+              {folderMode === 'existing' && (
+                <span className="w-3.5 h-3.5 rounded-full bg-[#D05634] text-white flex items-center justify-center shrink-0">
+                  <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                </span>
+              )}
             </div>
-            {selectedItems.length > 0 && (
+            <div className="text-[11px] text-gray-500 truncate mt-0.5">
+              {selectedFolder ? selectedFolder.name : 'Colar link ou escolher pasta'}
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onChangeFolderMode('auto')}
+            className={`text-left px-3 py-2 rounded-lg border transition-all cursor-pointer ${
+              folderMode === 'auto'
+                ? 'border-[#D05634] bg-[#FFF8F5]'
+                : 'border-gray-200 hover:border-gray-300 bg-white'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-900 truncate">
+                <FolderPlus className="w-3.5 h-3.5 text-[#D05634] shrink-0" />
+                <span className="truncate">Criar pasta nova</span>
+              </div>
+              {folderMode === 'auto' && (
+                <span className="w-3.5 h-3.5 rounded-full bg-[#D05634] text-white flex items-center justify-center shrink-0">
+                  <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-gray-500 truncate mt-0.5">
+              "{galleryName.trim() || 'Nome da Galeria'}"
+            </div>
+          </button>
+        </div>
+
+        {/* Existing Folder Flow (Paste Link + Picker + Guided Permission Popup) */}
+        {folderMode === 'existing' && (
+          <div className="space-y-2.5 pt-0.5">
+            {/* Instruction Notice */}
+            <div className="rounded-lg bg-amber-50/70 border border-amber-200/80 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-950">
+              <span className="leading-snug">
+                Coloque a pasta (ou a <strong>pasta pai</strong>) como{' '}
+                <strong>Qualquer pessoa com o link → Leitor</strong> para ler todas as fotos e subpastas.
+              </span>
               <button
                 type="button"
-                onClick={() => onChangeItems([])}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-500 hover:text-red-600 transition-colors cursor-pointer"
+                onClick={() =>
+                  setPermissionModal({
+                    folderId: selectedFolder?.id || extractDriveFolderIdFromInput(folderLinkInput),
+                    folderName: selectedFolder?.name,
+                    reason: 'guide',
+                    onRetry: selectedFolder
+                      ? () => loadFolderByLinkOrId(selectedFolder.id, { knownName: selectedFolder.name })
+                      : folderLinkInput.trim()
+                        ? () => loadFolderByLinkOrId(folderLinkInput)
+                        : undefined,
+                  })
+                }
+                className="inline-flex items-center gap-1 font-bold text-[#D05634] hover:underline shrink-0 cursor-pointer"
               >
-                <Trash2 className="w-3 h-3" />
-                Limpar ({selectedItems.length})
+                <HelpCircle className="w-3.5 h-3.5" />
+                Abrir pasta e instrução
               </button>
-            )}
-          </div>
+            </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={pickingMedia}
-              onClick={handleOpenMediaPicker}
-              className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-semibold shadow-2xs transition-all disabled:opacity-60 cursor-pointer"
-            >
-              {pickingMedia ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : selectedItems.length > 0 ? (
-                <Plus className="w-3.5 h-3.5" />
-              ) : (
-                <GoogleDriveLogo className="w-3.5 h-3.5" />
+            {/* Direct Link Input */}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <Link2 className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={folderLinkInput}
+                  onChange={(e) => setFolderLinkInput(e.target.value)}
+                  onPaste={handlePasteLink}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleReadLinkSubmit();
+                    }
+                  }}
+                  placeholder="Cole o link da pasta ou subpasta do Google Drive..."
+                  className="w-full pl-8 pr-3 py-2 text-xs bg-gray-50 border border-gray-200 rounded-lg focus:outline-none focus:bg-white focus:border-[#D05634]"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={scanningFolder || !folderLinkInput.trim()}
+                onClick={handleReadLinkSubmit}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-semibold transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
+              >
+                {scanningFolder ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <FolderOpen className="w-3.5 h-3.5" />
+                )}
+                <span>{scanningFolder ? 'Lendo...' : 'Ler pasta'}</span>
+              </button>
+            </div>
+
+            {/* Picker & Open Drive Row */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={pickingFolder || scanningFolder}
+                onClick={handleOpenFolderPicker}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 bg-white hover:border-[#D05634] text-xs font-semibold text-gray-700 transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                {pickingFolder ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D05634]" />
+                ) : (
+                  <GoogleDriveLogo className="w-3.5 h-3.5" />
+                )}
+                <span>{pickingFolder ? 'Abrindo seletor...' : 'Escolher pasta no Drive'}</span>
+              </button>
+
+              {selectedFolder && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPermissionModal({
+                      folderId: selectedFolder.id,
+                      folderName: selectedFolder.name,
+                      reason: 'guide',
+                      onRetry: () =>
+                        loadFolderByLinkOrId(selectedFolder.id, { knownName: selectedFolder.name }),
+                    })
+                  }
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#D05634] hover:underline cursor-pointer"
+                >
+                  <LockOpen className="w-3 h-3" />
+                  Liberar acesso desta pasta
+                </button>
               )}
-              {pickingMedia
-                ? 'Abrindo Drive...'
-                : selectedItems.length > 0
-                  ? 'Adicionar mais fotos'
-                  : 'Escolher fotos no Drive'}
-            </button>
-            {selectedItems.length === 0 && (
-              <span className="text-[11px] text-gray-400">
-                Ou envie depois dentro do editor.
-              </span>
+            </div>
+
+            {/* Selected Folder Summary Strip */}
+            {selectedFolder && (
+              <div className="rounded-lg border border-[#D05634]/25 bg-[#FFF8F5] px-3 py-2 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <HardDrive className="w-3.5 h-3.5 text-[#D05634] shrink-0" />
+                    <span className="text-xs font-bold text-gray-900 truncate">
+                      {selectedFolder.name}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-gray-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={includeSubfolders}
+                        onChange={(e) => handleToggleSubfolders(e.target.checked)}
+                        className="rounded border-gray-300 text-[#D05634] focus:ring-[#D05634] accent-[#D05634]"
+                      />
+                      Incluir subpastas
+                    </label>
+                    <a
+                      href={buildDriveFolderUrl(selectedFolder.id)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] font-semibold text-[#D05634] hover:underline inline-flex items-center gap-1"
+                    >
+                      Abrir
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                </div>
+
+                {/* Clickable Subfolders when reading a Parent Folder (Pasta Pai) */}
+                {discoveredSubfolders.length > 0 && (
+                  <div className="pt-1.5 border-t border-[#D05634]/15 space-y-1.5">
+                    <div className="text-[11px] font-medium text-gray-600">
+                      Subpastas encontradas ({discoveredSubfolders.length}) — clique em uma para selecionar apenas ela:
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                      {discoveredSubfolders.map((sub) => (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          disabled={scanningFolder}
+                          onClick={() => {
+                            setFolderLinkInput(buildDriveFolderUrl(sub.id));
+                            loadFolderByLinkOrId(sub.id, {
+                              knownName: sub.name,
+                              withSubfolders: includeSubfolders,
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white border border-gray-200 hover:border-[#D05634] text-[11px] font-medium text-gray-800 transition-colors cursor-pointer"
+                        >
+                          <Folder className="w-3 h-3 text-amber-500 shrink-0" />
+                          <span className="truncate max-w-[160px]">{sub.name}</span>
+                          <ChevronRight className="w-3 h-3 text-gray-400 shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
           </div>
+        )}
 
-          {selectedItems.length > 0 && (
+        {/* Create New Folder Flow */}
+        {folderMode === 'auto' && !driveState.connected && (
+          <div className="rounded-lg border border-dashed border-gray-300 bg-gray-50/70 p-4 text-center space-y-2.5">
+            <p className="text-xs text-gray-600">
+              Para criar uma pasta automaticamente no seu Google Drive, conecte sua conta Google abaixo.
+            </p>
+            <div className="flex justify-center">
+              <GoogleSignInDriveButton
+                compact
+                label="Conectar Google Drive"
+                onConnected={() => setErrorMsg(null)}
+                onError={(msg) => setErrorMsg(msg)}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Media Preview & Manual Picker */}
+        <div className="border-t border-gray-100 pt-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-bold text-gray-900">
+              Fotos e vídeos para importar
+            </div>
+            <div className="flex items-center gap-2">
+              {selectedItems.length > 0 && !scanningFolder && (
+                <button
+                  type="button"
+                  onClick={() => onChangeItems([])}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-500 hover:text-red-600 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  Limpar ({selectedItems.length})
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={pickingMedia || scanningFolder}
+                onClick={handleOpenMediaPicker}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-gray-200 bg-white hover:border-[#D05634] text-[11px] font-semibold text-gray-700 transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                {pickingMedia ? (
+                  <Loader2 className="w-3 h-3 animate-spin text-[#D05634]" />
+                ) : (
+                  <Plus className="w-3 h-3 text-[#D05634]" />
+                )}
+                {pickingMedia ? 'Abrindo...' : 'Escolher fotos no Drive'}
+              </button>
+            </div>
+          </div>
+
+          {scanningFolder ? (
+            <div className="rounded-lg bg-[#FFF8F5] border border-[#D05634]/20 p-3 flex items-center gap-2 text-xs text-gray-700">
+              <Loader2 className="w-4 h-4 animate-spin text-[#D05634] shrink-0" />
+              <span>
+                Lendo fotos e vídeos da pasta{includeSubfolders ? ' e subpastas' : ''}...
+              </span>
+            </div>
+          ) : selectedItems.length > 0 ? (
             <div className="rounded-lg bg-[#FFF8F5] border border-[#D05634]/20 p-2.5 space-y-2">
               <div className="flex flex-wrap items-center gap-3 text-[11px] text-gray-800">
                 {photoCount > 0 && (
@@ -504,144 +1069,58 @@ export function GoogleDriveFolderBrowser({
                     {videoCount} {videoCount === 1 ? 'vídeo' : 'vídeos'}
                   </span>
                 )}
+                {scannedFolderCount > 1 && (
+                  <span className="text-gray-500">
+                    ({scannedFolderCount} pastas lidas)
+                  </span>
+                )}
               </div>
 
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <div className="grid grid-cols-6 gap-1.5">
                 {previewThumbs.map((item) => (
                   <div
                     key={item.fileId}
-                    className="relative w-10 h-10 rounded-md overflow-hidden border border-gray-200 bg-gray-100 shrink-0"
+                    className="relative aspect-square rounded-md overflow-hidden bg-gray-200 border border-gray-200/70"
                     title={item.name}
                   >
                     <img
-                      src={item.thumbnailLink || item.posterUrl || item.mediaUrl}
+                      src={item.posterUrl || item.thumbnailLink || item.mediaUrl}
                       alt={item.name}
                       className="w-full h-full object-cover"
                       referrerPolicy="no-referrer"
+                      loading="lazy"
                     />
                     {item.isVideo && (
-                      <span className="absolute bottom-0.5 right-0.5 bg-black/70 text-white rounded px-1 text-[8px] font-bold">
-                        MP4
-                      </span>
+                      <div className="absolute bottom-1 right-1 bg-black/70 text-white rounded px-1 py-0.5 text-[9px] font-bold">
+                        VÍDEO
+                      </div>
                     )}
                   </div>
                 ))}
                 {selectedItems.length > previewThumbs.length && (
-                  <div className="w-10 h-10 rounded-md border border-[#D05634]/25 bg-white text-[#D05634] font-bold text-[11px] flex items-center justify-center shrink-0">
-                    +{selectedItems.length - previewThumbs.length}
+                  <div className="col-span-6 text-[11px] text-gray-500 font-medium pt-0.5">
+                    +{selectedItems.length - previewThumbs.length} arquivo(s) prontos para importação
                   </div>
                 )}
               </div>
             </div>
-          )}
-        </div>
-
-        {/* Step 2: Destination folder */}
-        <div className="border-t border-gray-100 pt-3 space-y-2">
-          <div className="text-xs font-bold text-gray-900">Pasta de destino no Drive</div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => onChangeFolderMode('auto')}
-              className={`text-left px-3 py-2 rounded-lg border transition-all cursor-pointer ${
-                folderMode === 'auto'
-                  ? 'border-[#D05634] bg-[#FFF8F5]'
-                  : 'border-gray-200 hover:border-gray-300 bg-white'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-900 truncate">
-                  <FolderPlus className="w-3.5 h-3.5 text-[#D05634] shrink-0" />
-                  <span className="truncate">Criar pasta nova</span>
-                </div>
-                {folderMode === 'auto' && (
-                  <span className="w-3.5 h-3.5 rounded-full bg-[#D05634] text-white flex items-center justify-center shrink-0">
-                    <Check className="w-2.5 h-2.5" strokeWidth={3} />
-                  </span>
-                )}
-              </div>
-              <div className="text-[11px] text-gray-500 truncate mt-0.5">
-                "{galleryName.trim() || 'Nome da Galeria'}"
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onChangeFolderMode('existing')}
-              className={`text-left px-3 py-2 rounded-lg border transition-all cursor-pointer ${
-                folderMode === 'existing'
-                  ? 'border-[#D05634] bg-[#FFF8F5]'
-                  : 'border-gray-200 hover:border-gray-300 bg-white'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1.5">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-900 truncate">
-                  <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                  <span className="truncate">Pasta existente</span>
-                </div>
-                {folderMode === 'existing' && (
-                  <span className="w-3.5 h-3.5 rounded-full bg-[#D05634] text-white flex items-center justify-center shrink-0">
-                    <Check className="w-2.5 h-2.5" strokeWidth={3} />
-                  </span>
-                )}
-              </div>
-              <div className="text-[11px] text-gray-500 truncate mt-0.5">
-                {selectedFolder ? selectedFolder.name : 'Vincular pasta do Drive'}
-              </div>
-            </button>
-          </div>
-
-          {folderMode === 'existing' && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-gray-200 bg-gray-50/70 px-3 py-2">
-              {selectedFolder ? (
-                <>
-                  <div className="flex items-center gap-2 min-w-0">
-                    <HardDrive className="w-3.5 h-3.5 text-[#D05634] shrink-0" />
-                    <span className="text-xs font-semibold text-gray-900 truncate">{selectedFolder.name}</span>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <a
-                      href={`https://drive.google.com/drive/folders/${encodeURIComponent(selectedFolder.id)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[11px] font-semibold text-[#D05634] hover:underline inline-flex items-center gap-1"
-                    >
-                      Abrir
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                    <button
-                      type="button"
-                      disabled={pickingFolder}
-                      onClick={handleOpenFolderPicker}
-                      className="text-[11px] font-semibold text-gray-700 hover:text-gray-900 bg-white border border-gray-200 px-2 py-0.5 rounded-md cursor-pointer"
-                    >
-                      {pickingFolder ? 'Abrindo...' : 'Trocar'}
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <div className="flex items-center justify-between gap-2 w-full">
-                  <span className="text-[11px] text-gray-500">Nenhuma pasta escolhida.</span>
-                  <button
-                    type="button"
-                    disabled={pickingFolder}
-                    onClick={handleOpenFolderPicker}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white border border-gray-300 hover:border-[#D05634] text-xs font-semibold text-gray-800 transition-colors cursor-pointer"
-                  >
-                    {pickingFolder ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D05634]" />
-                    ) : (
-                      <Folder className="w-3.5 h-3.5 text-amber-500" />
-                    )}
-                    {pickingFolder ? 'Abrindo...' : 'Escolher pasta'}
-                  </button>
-                </div>
-              )}
-            </div>
+          ) : (
+            <p className="text-[11px] text-gray-500 leading-relaxed">
+              {folderMode === 'existing'
+                ? selectedFolder
+                  ? 'Nenhuma foto encontrada ainda. Verifique se a pasta está liberada como Leitor ou clique em "Escolher fotos no Drive".'
+                  : 'Cole o link de uma pasta do Google Drive ou clique em "Escolher pasta no Drive" acima.'
+                : 'A nova pasta será criada automaticamente no seu Google Drive. Você também pode escolher fotos já existentes ou enviar depois no editor.'}
+            </p>
           )}
         </div>
       </div>
+
+      {/* Guided Permission Popup Modal */}
+      <DriveFolderPermissionModal
+        modal={permissionModal}
+        onClose={() => setPermissionModal(null)}
+      />
     </div>
   );
 }

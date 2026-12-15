@@ -1686,6 +1686,388 @@ async function startServer() {
     }
   });
 
+  // Public Google Drive folder & subfolder reader (works with ZERO OAuth / ZERO CASA approval
+  // as long as the folder or its parent folder is shared as "Anyone with the link - Viewer")
+  const DRIVE_PUBLIC_IMG_EXTS = new Set([
+    'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'tif', 'tiff', 'heic', 'heif', 'avif', 'jfif',
+  ]);
+  const DRIVE_PUBLIC_VID_EXTS = new Set([
+    'mp4', 'mov', 'webm', 'm4v', 'avi', 'mkv', 'mpeg', 'mpg', '3gp',
+  ]);
+
+  function decodeHtmlEntitiesServer(input: string): string {
+    return input
+      .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+        const code = parseInt(hex, 16);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : _;
+      })
+      .replace(/&#(\d+);/g, (_, dec) => {
+        const code = parseInt(dec, 10);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : _;
+      })
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&');
+  }
+
+  function extractDriveFolderRefServer(input: string): { folderId: string | null; resourceKey?: string } {
+    const raw = String(input || '').trim();
+    if (!raw) return { folderId: null };
+    if (/^[a-zA-Z0-9_-]{10,120}$/.test(raw)) {
+      return { folderId: raw };
+    }
+    let resourceKey: string | undefined;
+    try {
+      const parsed = new URL(raw);
+      const rk = parsed.searchParams.get('resourcekey') || parsed.searchParams.get('resourceKey');
+      if (rk && /^[a-zA-Z0-9_-]{4,120}$/.test(rk)) {
+        resourceKey = rk;
+      }
+      const pathMatch = parsed.pathname.match(/\/folders\/([a-zA-Z0-9_-]{10,120})/);
+      if (pathMatch?.[1]) return { folderId: pathMatch[1], resourceKey };
+      const qId = parsed.searchParams.get('id');
+      if (qId && /^[a-zA-Z0-9_-]{10,120}$/.test(qId)) return { folderId: qId, resourceKey };
+    } catch {}
+    const fallback =
+      raw.match(/\/folders\/([a-zA-Z0-9_-]{10,120})/) ||
+      raw.match(/[?&]id=([a-zA-Z0-9_-]{10,120})/);
+    return { folderId: fallback?.[1] || null, resourceKey };
+  }
+
+  function classifyPublicDriveFileServer(mimeType: string, filename: string): { isMedia: boolean; isVideo: boolean; mime: string } {
+    const lowerMime = String(mimeType || '').toLowerCase().trim();
+    if (lowerMime === 'application/vnd.google-apps.folder') {
+      return { isMedia: false, isVideo: false, mime: lowerMime };
+    }
+    if (lowerMime.startsWith('image/')) {
+      return { isMedia: true, isVideo: false, mime: lowerMime };
+    }
+    if (lowerMime.startsWith('video/')) {
+      return { isMedia: true, isVideo: true, mime: lowerMime };
+    }
+    const dot = filename.lastIndexOf('.');
+    const ext = dot >= 0 ? filename.slice(dot + 1).toLowerCase().trim() : '';
+    if (ext && DRIVE_PUBLIC_IMG_EXTS.has(ext)) {
+      const m = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg';
+      return { isMedia: true, isVideo: false, mime: m };
+    }
+    if (ext && DRIVE_PUBLIC_VID_EXTS.has(ext)) {
+      const m = ext === 'mov' ? 'video/quicktime' : ext === 'webm' ? 'video/webm' : 'video/mp4';
+      return { isMedia: true, isVideo: true, mime: m };
+    }
+    return { isMedia: false, isVideo: false, mime: lowerMime };
+  }
+
+  app.post('/api/drive/read-public-folder', async (req, res) => {
+    try {
+      const folderUrlOrId = String(req.body?.folderUrlOrId || req.body?.folderId || '').trim();
+      const includeSubfolders = req.body?.includeSubfolders !== false;
+      const { folderId, resourceKey } = extractDriveFolderRefServer(folderUrlOrId);
+
+      if (!folderId) {
+        return res.status(400).json({
+          error: 'INVALID_FOLDER_URL',
+          message: 'Cole um link válido de pasta ou subpasta do Google Drive.',
+        });
+      }
+
+      const folderUrl = `https://drive.google.com/drive/folders/${encodeURIComponent(folderId)}${
+        resourceKey ? `?resourcekey=${encodeURIComponent(resourceKey)}` : ''
+      }`;
+      const apiKey = String(process.env.GOOGLE_DRIVE_API_KEY || '').trim();
+      const uaHeaders: Record<string, string> = {
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+      };
+
+      const itemsById = new Map<string, any>();
+      const directSubfolders: Array<{ id: string; name: string }> = [];
+      const visitedFolders = new Set<string>([folderId]);
+      let rootFolderName = 'Pasta do Google Drive';
+      let scannedFolderCount = 0;
+      let usedSource: 'api_key' | 'embedded' = 'embedded';
+
+      // Strategy 1: Official Google Drive API v3 if GOOGLE_DRIVE_API_KEY is configured on server
+      let apiSucceeded = false;
+      if (apiKey) {
+        try {
+          const metaResp = await fetch(
+            `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(folderId)}?supportsAllDrives=true&fields=id,name,mimeType&key=${encodeURIComponent(apiKey)}`,
+            { headers: resourceKey ? { 'X-Goog-Drive-Resource-Keys': `${folderId}/${resourceKey}` } : undefined }
+          );
+          if (metaResp.ok) {
+            const metaData: any = await metaResp.json();
+            if (metaData?.name) rootFolderName = String(metaData.name);
+
+            const queue: Array<{ id: string; depth: number; label: string }> = [{ id: folderId, depth: 0, label: '' }];
+            let discoveredSubfolders = 0;
+
+            while (queue.length > 0) {
+              const current = queue.shift()!;
+              scannedFolderCount += 1;
+              let pageToken: string | undefined;
+              let pages = 0;
+
+              while (pages < 15) {
+                pages += 1;
+                const q = `'${current.id.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' in parents and trashed = false`;
+                const params = new URLSearchParams({
+                  q,
+                  fields: 'nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,thumbnailLink,webViewLink,shortcutDetails(targetId,targetMimeType),imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis))',
+                  pageSize: '1000',
+                  includeItemsFromAllDrives: 'true',
+                  supportsAllDrives: 'true',
+                  key: apiKey,
+                });
+                if (pageToken) params.set('pageToken', pageToken);
+
+                const listResp = await fetch(`https://www.googleapis.com/drive/v3/files?${params.toString()}`, {
+                  headers: resourceKey ? { 'X-Goog-Drive-Resource-Keys': `${folderId}/${resourceKey}` } : undefined,
+                });
+                if (!listResp.ok) break;
+                const listData: any = await listResp.json();
+                const files: any[] = Array.isArray(listData?.files) ? listData.files : [];
+
+                for (const f of files) {
+                  if (!f?.id) continue;
+                  const rawMime = String(f.mimeType || '').toLowerCase();
+                  const isShortcut = rawMime === 'application/vnd.google-apps.shortcut';
+                  const effId = isShortcut && f.shortcutDetails?.targetId ? String(f.shortcutDetails.targetId) : String(f.id);
+                  const effMime = isShortcut && f.shortcutDetails?.targetMimeType
+                    ? String(f.shortcutDetails.targetMimeType).toLowerCase()
+                    : rawMime;
+
+                  if (effMime === 'application/vnd.google-apps.folder') {
+                    const subName = String(f.name || 'Subpasta');
+                    if (current.depth === 0) {
+                      directSubfolders.push({ id: effId, name: subName });
+                    }
+                    if (includeSubfolders && current.depth < 4 && !visitedFolders.has(effId) && discoveredSubfolders < 50) {
+                      visitedFolders.add(effId);
+                      discoveredSubfolders += 1;
+                      queue.push({
+                        id: effId,
+                        depth: current.depth + 1,
+                        label: current.label ? `${current.label} / ${subName}` : subName,
+                      });
+                    }
+                    continue;
+                  }
+
+                  const fileName = String(f.name || '');
+                  const cls = classifyPublicDriveFileServer(effMime, fileName);
+                  if (!cls.isMedia || itemsById.has(effId)) continue;
+
+                  const durMs = Number(f.videoMediaMetadata?.durationMillis) || 0;
+                  itemsById.set(effId, {
+                    fileId: effId,
+                    name: fileName || (cls.isVideo ? 'video.mp4' : 'foto.jpg'),
+                    mimeType: cls.mime || (cls.isVideo ? 'video/mp4' : 'image/jpeg'),
+                    size: Number(f.size) || 0,
+                    isVideo: cls.isVideo,
+                    parentId: current.id,
+                    subfolderName: current.label || undefined,
+                    isPublicReadable: true,
+                    createdTime: f.createdTime,
+                    modifiedTime: f.modifiedTime,
+                    width: Number(f.imageMediaMetadata?.width || f.videoMediaMetadata?.width) || undefined,
+                    height: Number(f.imageMediaMetadata?.height || f.videoMediaMetadata?.height) || undefined,
+                    durationSec: durMs > 0 ? Math.round(durMs / 1000) : undefined,
+                    mediaUrl: cls.isVideo
+                      ? `/api/drive-media/${encodeURIComponent(effId)}`
+                      : `https://drive.google.com/thumbnail?id=${encodeURIComponent(effId)}&sz=w2048`,
+                    posterUrl: cls.isVideo
+                      ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(effId)}&sz=w1200`
+                      : undefined,
+                    thumbnailLink: f.thumbnailLink || undefined,
+                    webViewLink: f.webViewLink || undefined,
+                  });
+                }
+
+                if (listData?.nextPageToken) {
+                  pageToken = String(listData.nextPageToken);
+                } else {
+                  break;
+                }
+              }
+            }
+
+            apiSucceeded = true;
+            usedSource = 'api_key';
+          }
+        } catch (apiErr: any) {
+          console.warn('[Drive Public Folder API] Falling back to embedded view:', apiErr?.message || apiErr);
+        }
+      }
+
+      // Strategy 2: Zero-key public embedded folder view reader (works immediately without API key or OAuth)
+      if (!apiSucceeded) {
+        visitedFolders.clear();
+        visitedFolders.add(folderId);
+        scannedFolderCount = 0;
+        directSubfolders.length = 0;
+
+        const queue: Array<{ id: string; depth: number; label: string; rk?: string }> = [
+          { id: folderId, depth: 0, label: '', rk: resourceKey },
+        ];
+        let discoveredSubfolders = 0;
+        let rootAccessible = false;
+
+        while (queue.length > 0) {
+          const current = queue.shift()!;
+          const embedUrl = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(current.id)}${
+            current.rk ? `&resourcekey=${encodeURIComponent(current.rk)}` : ''
+          }#list`;
+
+          const resp = await fetch(embedUrl, {
+            headers: uaHeaders,
+            redirect: 'follow',
+          });
+
+          const finalUrl = String(resp.url || '');
+          const html = await resp.text();
+          const isAccessible =
+            resp.ok &&
+            !finalUrl.includes('accounts.google.com') &&
+            (html.includes('flip-contents') || html.includes('flip-entries'));
+
+          if (!isAccessible) {
+            if (current.depth === 0) {
+              return res.status(403).json({
+                error: 'FOLDER_NOT_PUBLIC',
+                folderId,
+                folderUrl,
+                message:
+                  'Esta pasta ainda está restrita no Google Drive. Abra a pasta (ou a pasta pai) e mude o compartilhamento para "Qualquer pessoa com o link" como "Leitor".',
+              });
+            }
+            continue;
+          }
+
+          if (current.depth === 0) {
+            rootAccessible = true;
+            const titleMatch = html.match(/<title>([\s\S]*?)<\/title>/i);
+            if (titleMatch?.[1]) {
+              const cleaned = decodeHtmlEntitiesServer(titleMatch[1]).replace(/\s*-\s*Google Drive\s*$/i, '').trim();
+              if (cleaned) rootFolderName = cleaned;
+            }
+          }
+
+          scannedFolderCount += 1;
+          const blocks = html.split('<div class="flip-entry"').slice(1);
+
+          for (const block of blocks) {
+            const idMatch = block.match(/\bid="entry-([a-zA-Z0-9_-]{10,120})"/);
+            const entryId = idMatch?.[1];
+            if (!entryId) continue;
+
+            const hrefMatch = block.match(/<a\s+href="([^"]+)"/i);
+            const href = hrefMatch?.[1] ? decodeHtmlEntitiesServer(hrefMatch[1]) : '';
+
+            const titleDivMatch = block.match(/<div class="flip-entry-title">([\s\S]*?)<\/div>/i);
+            const entryName = titleDivMatch?.[1]
+              ? decodeHtmlEntitiesServer(titleDivMatch[1].replace(/<[^>]+>/g, '')).trim()
+              : '';
+
+            const iconMimeMatch = block.match(/drive-thirdparty\.googleusercontent\.com\/\d+\/type\/([^"?&\s]+)/i);
+            const iconMime = iconMimeMatch?.[1] ? decodeURIComponent(iconMimeMatch[1]).toLowerCase() : '';
+
+            const thumbMatch = block.match(/<div class="flip-entry-thumb">\s*<img[^>]+src="([^"]+)"/i);
+            const thumbUrl = thumbMatch?.[1] ? decodeHtmlEntitiesServer(thumbMatch[1]) : undefined;
+
+            const isSubfolder =
+              iconMime === 'application/vnd.google-apps.folder' ||
+              href.includes('/drive/folders/') ||
+              href.includes('/folderview');
+
+            if (isSubfolder) {
+              const subName = entryName || 'Subpasta';
+              const subRef = extractDriveFolderRefServer(href);
+              const subId = subRef.folderId || entryId;
+              if (current.depth === 0) {
+                directSubfolders.push({ id: subId, name: subName });
+              }
+              if (
+                includeSubfolders &&
+                current.depth < 4 &&
+                !visitedFolders.has(subId) &&
+                discoveredSubfolders < 50
+              ) {
+                visitedFolders.add(subId);
+                discoveredSubfolders += 1;
+                queue.push({
+                  id: subId,
+                  depth: current.depth + 1,
+                  label: current.label ? `${current.label} / ${subName}` : subName,
+                  rk: subRef.resourceKey,
+                });
+              }
+              continue;
+            }
+
+            const cls = classifyPublicDriveFileServer(iconMime, entryName);
+            if (!cls.isMedia || itemsById.has(entryId)) continue;
+
+            itemsById.set(entryId, {
+              fileId: entryId,
+              name: entryName || (cls.isVideo ? 'video.mp4' : 'foto.jpg'),
+              mimeType: cls.mime || (cls.isVideo ? 'video/mp4' : 'image/jpeg'),
+              size: 0,
+              isVideo: cls.isVideo,
+              parentId: current.id,
+              subfolderName: current.label || undefined,
+              isPublicReadable: true,
+              mediaUrl: cls.isVideo
+                ? `/api/drive-media/${encodeURIComponent(entryId)}`
+                : `https://drive.google.com/thumbnail?id=${encodeURIComponent(entryId)}&sz=w2048`,
+              posterUrl: cls.isVideo
+                ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(entryId)}&sz=w1200`
+                : undefined,
+              thumbnailLink: thumbUrl || `https://drive.google.com/thumbnail?id=${encodeURIComponent(entryId)}&sz=w400`,
+              webViewLink: href || `https://drive.google.com/file/d/${encodeURIComponent(entryId)}/view`,
+            });
+          }
+        }
+
+        if (!rootAccessible) {
+          return res.status(403).json({
+            error: 'FOLDER_NOT_PUBLIC',
+            folderId,
+            folderUrl,
+            message:
+              'Esta pasta ainda está restrita no Google Drive. Abra a pasta e altere o compartilhamento para "Qualquer pessoa com o link (Leitor)".',
+          });
+        }
+      }
+
+      const collator = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' });
+      const sortedItems = Array.from(itemsById.values()).sort((a, b) =>
+        collator.compare(String(a.name || ''), String(b.name || ''))
+      );
+      directSubfolders.sort((a, b) => collator.compare(a.name, b.name));
+
+      return res.json({
+        folder: {
+          id: folderId,
+          name: rootFolderName,
+          ...(resourceKey ? { resourceKey } : {}),
+        },
+        items: sortedItems,
+        subfolders: directSubfolders,
+        scannedFolderCount,
+        source: usedSource,
+      });
+    } catch (error: any) {
+      console.error('[Drive Public Folder] Error:', error?.message || error);
+      return res.status(502).json({
+        error: 'DRIVE_READ_ERROR',
+        message: 'Não foi possível ler a pasta do Google Drive. Verifique o link e tente novamente.',
+      });
+    }
+  });
+
   // ============================================================================
   // ENCRYPTED MEDIA VAULT (Hides real CDN/Drive URLs from DevTools & DOM)
   // ============================================================================
@@ -1966,6 +2348,7 @@ async function startServer() {
             ]
           : [
               `https://drive.google.com/thumbnail?id=${fid}&sz=w1800`,
+              `https://lh3.googleusercontent.com/d/${fid}=w1800`,
               `https://drive.usercontent.google.com/download?id=${fid}&export=download&confirm=t`,
               `https://drive.google.com/uc?export=download&confirm=t&id=${fid}`,
             ];

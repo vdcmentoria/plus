@@ -189,8 +189,14 @@ import {
   createDriveFolder,
   ensureDrivePublicRead,
   ensureDriveItemsPublicRead,
+  ensureDriveFolderAndItemsPublicRead,
   openDriveMediaPicker,
   listDriveFolderMedia,
+  listDriveFolderMediaDetailed,
+  readPublicDriveFolder,
+  DrivePublicFolderError,
+  getDriveAccessToken,
+  buildDriveFolderUrl,
   uploadFileToDriveFolder,
   trashDriveFiles,
   extractDriveFileIdFromUrl,
@@ -206,6 +212,8 @@ import {
   GoogleDriveFolderBrowser,
   DriveActionConfirmModal,
   DriveConfirmDialogState,
+  DriveFolderPermissionModal,
+  DrivePermissionModalState,
 } from './components/GoogleDriveComponents';
 import {
   isVideoFile,
@@ -2414,7 +2422,8 @@ function CollectionsView({
   const [newGalleryDesc, setNewGalleryDesc] = useState('');
   const [newGalleryDate, setNewGalleryDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [newGallerySource, setNewGallerySource] = useState<'frame' | 'google_drive'>('google_drive');
-  const [driveFolderMode, setDriveFolderMode] = useState<'auto' | 'existing'>('auto');
+  const [driveFolderMode, setDriveFolderMode] = useState<'auto' | 'existing'>('existing');
+  const [driveIncludeSubfolders, setDriveIncludeSubfolders] = useState<boolean>(true);
   const [selectedDriveFolder, setSelectedDriveFolder] = useState<DriveFolderItem | null>(null);
   const [drivePreviewItems, setDrivePreviewItems] = useState<DriveMediaItem[]>([]);
   const [isImportingDrive, setIsImportingDrive] = useState(false);
@@ -2634,7 +2643,8 @@ function CollectionsView({
     setLinkCheckState({ status: 'idle', normalizedLink: '', reason: null });
     setNewGalleryDesc('');
     setNewGallerySource('google_drive');
-    setDriveFolderMode('auto');
+    setDriveFolderMode('existing');
+    setDriveIncludeSubfolders(true);
     setSelectedDriveFolder(null);
     setDrivePreviewItems([]);
     setDriveModalError(null);
@@ -2739,19 +2749,42 @@ function CollectionsView({
           ? existingFolder
           : await createDriveFolder(galleryTitle);
 
-      await ensureDrivePublicRead(targetFolder.id);
-      if (pickedItems.length > 0) {
-        await ensureDriveItemsPublicRead(pickedItems.map((i) => i.fileId));
-      }
-
-      // Also include any app-accessible files already inside targetFolder, deduplicated by fileId
-      const folderItems = await listDriveFolderMedia(targetFolder.id).catch(() => [] as DriveMediaItem[]);
       const mergedMap = new Map<string, DriveMediaItem>();
       pickedItems.forEach((it) => mergedMap.set(it.fileId, it));
-      folderItems.forEach((it) => {
-        if (!mergedMap.has(it.fileId)) mergedMap.set(it.fileId, it);
-      });
+      let scannedSubfolderIds: string[] = [];
+
+      // Scan existing folder via public link reader first (works without OAuth), then merge any drive.file items if connected
+      if (mode === 'existing' && existingFolder) {
+        const publicResult = await readPublicDriveFolder(targetFolder.id, {
+          includeSubfolders: driveIncludeSubfolders,
+        }).catch(() => null);
+        if (publicResult?.items) {
+          publicResult.items.forEach((it) => {
+            if (!mergedMap.has(it.fileId)) mergedMap.set(it.fileId, it);
+          });
+        }
+        if (getDriveAccessToken()) {
+          const apiScan = await listDriveFolderMediaDetailed(targetFolder.id, {
+            includeSubfolders: driveIncludeSubfolders,
+          }).catch(() => ({
+            items: [] as DriveMediaItem[],
+            subfolderIds: [] as string[],
+            scannedFolderCount: 1,
+            truncatedBySafetyLimit: false,
+          }));
+          scannedSubfolderIds = apiScan.subfolderIds;
+          apiScan.items.forEach((it) => {
+            if (!mergedMap.has(it.fileId)) mergedMap.set(it.fileId, it);
+          });
+        }
+      }
+
       const driveItems = sortDriveMediaItems(Array.from(mergedMap.values()));
+
+      // Only invoke Drive permission API when user has an active OAuth token (public link folders are already readable)
+      if (getDriveAccessToken()) {
+        await ensureDriveFolderAndItemsPublicRead(targetFolder.id, driveItems, scannedSubfolderIds);
+      }
 
       const mediaUrls: string[] = [];
       const mediaSizes: Record<string, number> = {};
@@ -2796,6 +2829,7 @@ function CollectionsView({
         storageProvider: 'google_drive',
         driveFolderId: targetFolder.id,
         driveFolderName: targetFolder.name,
+        driveIncludeSubfolders,
         driveAccountEmail: driveAuthState.account?.email || '',
         driveLastSyncedAt: new Date().toISOString(),
         __mediaUpdate: true
@@ -2829,12 +2863,12 @@ function CollectionsView({
     }
 
     if (newGallerySource === 'google_drive') {
-      if (!driveAuthState.connected) {
-        setDriveModalError('Conecte sua conta do Google Drive antes de continuar.');
+      if (driveFolderMode === 'auto' && !driveAuthState.connected) {
+        setDriveModalError('Conecte sua conta do Google Drive para criar uma pasta nova automaticamente.');
         return;
       }
       if (driveFolderMode === 'existing' && !selectedDriveFolder) {
-        setDriveModalError('Escolha uma pasta existente no Google Drive ou selecione "Criar pasta automaticamente".');
+        setDriveModalError('Cole o link de uma pasta do Google Drive ou clique em "Escolher pasta no Drive".');
         return;
       }
       const finalTitle = newGalleryName.trim() || selectedDriveFolder?.name || '';
@@ -2853,16 +2887,17 @@ function CollectionsView({
         title: pickedCount > 0 ? 'Importar fotos e criar galeria no Drive?' : 'Criar galeria vinculada ao Google Drive?',
         description:
           pickedCount > 0
-            ? `${pickedCount} ${pickedCount === 1 ? 'arquivo selecionado será importado' : 'arquivos selecionados serão importados'} para esta galeria. Para exibir as fotos e vídeos no editor e no link público, os arquivos selecionados e a pasta de destino receberão permissão de visualização por link no seu Google Drive.`
-            : `Uma galeria conectada ao seu Google Drive será criada. A pasta de destino receberá permissão de visualização por link para que as fotos enviadas pelo editor sejam exibidas na galeria.`,
+            ? `${pickedCount} ${pickedCount === 1 ? 'arquivo encontrado será importado' : 'arquivos encontrados serão importados'} para esta galeria diretamente do Google Drive.`
+            : `Uma galeria vinculada à pasta do Google Drive será criada. Você poderá sincronizar novas fotos da pasta ou enviar arquivos pelo editor.`,
         details: [
           folderLine,
           `Link exclusivo: ${normPrefix}/${normLinkName}`,
-          `Conta: ${driveAuthState.account?.email || 'Google Drive conectado'}`,
+          ...(driveAuthState.account?.email
+            ? [`Conta: ${driveAuthState.account.email}`]
+            : ['Leitura via link público (Qualquer pessoa com o link → Leitor)']),
           ...(pickedCount > 0
-            ? [`Mídias selecionadas: ${pickedCount} ${pickedCount === 1 ? 'arquivo' : 'arquivos'}`]
-            : ['Você poderá importar fotos do Drive ou fazer novos envios dentro do editor.']),
-          'Novos envios dentro desta galeria serão salvos diretamente nessa pasta do Google Drive.',
+            ? [`Mídias prontas para importar: ${pickedCount} ${pickedCount === 1 ? 'arquivo' : 'arquivos'}`]
+            : ['Você poderá clicar em "Sincronizar" ou "Importar" dentro do editor a qualquer momento.']),
         ],
         confirmLabel: pickedCount > 0 ? 'Confirmar e Importar Galeria' : 'Confirmar e Criar Galeria',
         onConfirm: async () => {
@@ -3831,6 +3866,8 @@ function CollectionsView({
                     setDriveModalError(null);
                   }}
                   galleryName={newGalleryName}
+                  includeSubfolders={driveIncludeSubfolders}
+                  onChangeIncludeSubfolders={setDriveIncludeSubfolders}
                   onSuggestedGalleryName={(suggested) => {
                     if (!newGalleryName.trim() && suggested) {
                       setNewGalleryName(suggested);
@@ -3981,7 +4018,7 @@ function CollectionsView({
                   !normalizeGalleryLinkSegment(newGalleryLinkName) ||
                   linkCheckState.status !== 'available' ||
                   (newGallerySource === 'google_drive'
-                    ? !driveAuthState.connected ||
+                    ? (driveFolderMode === 'auto' && !driveAuthState.connected) ||
                       (driveFolderMode === 'existing' && !selectedDriveFolder) ||
                       !(newGalleryName.trim() || selectedDriveFolder?.name)
                     : !newGalleryName.trim())
@@ -4585,6 +4622,7 @@ function EditorView({
   const [isSyncingDrive, setIsSyncingDrive] = useState(false);
   const [isImportingMoreDrive, setIsImportingMoreDrive] = useState(false);
   const [editorDriveConfirm, setEditorDriveConfirm] = useState<DriveConfirmDialogState | null>(null);
+  const [editorPermissionModal, setEditorPermissionModal] = useState<DrivePermissionModalState | null>(null);
 
   // Inline gallery title editing state (Image 1)
   const [isEditingHeaderTitle, setIsEditingHeaderTitle] = useState(false);
@@ -5176,8 +5214,63 @@ function EditorView({
     setUploadErrorMessage(null);
     setIsSyncingDrive(true);
     try {
-      await ensureDriveAccessToken();
-      const driveItems = await listDriveFolderMedia(collection.driveFolderId);
+      const includeSubs = collection?.driveIncludeSubfolders !== false;
+      const mergedMap = new Map<string, DriveMediaItem>();
+      let publicNotAllowedErr: DrivePublicFolderError | null = null;
+      let scannedSubfolderIds: string[] = [];
+
+      // 1. Read public folder directly (works even without Google OAuth login!)
+      try {
+        const publicRes = await readPublicDriveFolder(collection.driveFolderId, {
+          includeSubfolders: includeSubs,
+        });
+        publicRes.items.forEach((it) => mergedMap.set(it.fileId, it));
+      } catch (pubErr: any) {
+        if (pubErr instanceof DrivePublicFolderError && pubErr.code === 'FOLDER_NOT_PUBLIC') {
+          publicNotAllowedErr = pubErr;
+        }
+      }
+
+      // 2. If connected with an active drive.file token, also merge any files created/opened by Frame+
+      if (getDriveAccessToken()) {
+        const apiScan = await listDriveFolderMediaDetailed(collection.driveFolderId, {
+          includeSubfolders: includeSubs,
+        }).catch(() => ({
+          items: [] as DriveMediaItem[],
+          subfolderIds: [] as string[],
+          scannedFolderCount: 1,
+          truncatedBySafetyLimit: false,
+        }));
+        scannedSubfolderIds = apiScan.subfolderIds;
+        apiScan.items.forEach((it) => {
+          if (!mergedMap.has(it.fileId)) mergedMap.set(it.fileId, it);
+        });
+      }
+
+      // If the folder is private and nothing could be read, pop up the guided permission modal
+      if (publicNotAllowedErr && mergedMap.size === 0) {
+        setEditorPermissionModal({
+          folderId: collection.driveFolderId,
+          folderName: collection.driveFolderName || collection.title,
+          folderUrl: buildDriveFolderUrl(collection.driveFolderId),
+          reason: 'not_public',
+          onRetry: async () => {
+            setEditorPermissionModal(null);
+            await handleSyncFromDrive();
+          },
+        });
+        return;
+      }
+
+      const driveItems = sortDriveMediaItems(Array.from(mergedMap.values()));
+      if (getDriveAccessToken()) {
+        await ensureDriveFolderAndItemsPublicRead(
+          collection.driveFolderId,
+          driveItems,
+          scannedSubfolderIds
+        );
+      }
+      setEditorPermissionModal(null);
       const existingMedia: string[] = Array.isArray(collection?.media) ? [...collection.media] : [...media];
       const existingSizes: Record<string, number> = { ...(collection?.mediaSizes || {}) };
       const existingThumbs: Record<string, string> = { ...(collection?.mediaThumbnails || {}) };
@@ -5327,7 +5420,7 @@ function EditorView({
         onConfirm: async () => {
           setIsImportingMoreDrive(true);
           try {
-            await ensureDriveItemsPublicRead(items.map((i) => i.fileId));
+            await ensureDriveFolderAndItemsPublicRead(collection?.driveFolderId, items);
 
             const existingMedia: string[] = Array.isArray(collection?.media) ? [...collection.media] : [...media];
             const existingSizes: Record<string, number> = { ...(collection?.mediaSizes || {}) };
@@ -5858,8 +5951,18 @@ function EditorView({
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           {isDriveGallery && (
-            driveAuthState.connected ? (
-              <>
+            <>
+              <button
+                type="button"
+                disabled={isSyncingDrive}
+                onClick={handleSyncFromDrive}
+                title="Sincronizar pasta do Google Drive"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingDrive ? 'animate-spin' : ''}`} />
+                <span>{isSyncingDrive ? 'Sincronizando...' : 'Sincronizar'}</span>
+              </button>
+              {driveAuthState.connected ? (
                 <button
                   type="button"
                   disabled={isImportingMoreDrive}
@@ -5874,24 +5977,14 @@ function EditorView({
                   )}
                   <span>{isImportingMoreDrive ? 'Abrindo...' : 'Importar'}</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={isSyncingDrive}
-                  onClick={handleSyncFromDrive}
-                  title="Sincronizar pasta do Google Drive"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-300 text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncingDrive ? 'animate-spin' : ''}`} />
-                  <span>{isSyncingDrive ? 'Sincronizando...' : 'Sincronizar'}</span>
-                </button>
-              </>
-            ) : (
-              <GoogleSignInDriveButton
-                compact
-                label="Reconectar Drive"
-                onError={(msg) => setUploadErrorMessage(msg)}
-              />
-            )
+              ) : (
+                <GoogleSignInDriveButton
+                  compact
+                  label="Conectar Drive"
+                  onError={(msg) => setUploadErrorMessage(msg)}
+                />
+              )}
+            </>
           )}
           <button 
             onClick={() => fileInputRef.current?.click()}
@@ -5963,6 +6056,11 @@ function EditorView({
       <DriveActionConfirmModal
         dialog={editorDriveConfirm}
         onClose={() => setEditorDriveConfirm(null)}
+      />
+
+      <DriveFolderPermissionModal
+        modal={editorPermissionModal}
+        onClose={() => setEditorPermissionModal(null)}
       />
 
       <div className="flex flex-1">
@@ -15332,6 +15430,9 @@ export default function App() {
     } catch {}
     const queryParams = new URLSearchParams(window.location.search);
     const isSwitchingUser = Boolean(user?.uid && user.uid !== normalized.uid);
+    if (isSwitchingUser) {
+      clearDriveAuth();
+    }
     if (!queryParams.get('gallery') && (isSwitchingUser || collectionsLatestRef.current === null)) {
       setCollectionsState(null);
     }
