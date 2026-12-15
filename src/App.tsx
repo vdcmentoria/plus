@@ -205,6 +205,11 @@ import {
   sortDriveMediaItems,
   compareFileNamesNatural,
   fetchDriveFilesMetadataByIds,
+  DriveLowResJobStatus,
+  startDriveLowResJob,
+  getDriveLowResJobsStatus,
+  cancelDriveLowResJob,
+  dismissDriveLowResJob,
 } from './lib/googleDrive';
 import {
   GoogleDriveLogo,
@@ -214,7 +219,10 @@ import {
   DriveConfirmDialogState,
   DriveFolderPermissionModal,
   DrivePermissionModalState,
+  DriveLowResTopBar,
+  DriveLowResGeneratorCard,
 } from './components/GoogleDriveComponents';
+import { CachedCoverImage } from './lib/thumbCache';
 import {
   isVideoFile,
   isVideoUrl,
@@ -226,6 +234,30 @@ import {
   uploadFileWithProgress
 } from './utils/videoUtils';
 import { GalleryVideoThumbnail } from './components/GalleryVideoCard';
+
+// Resolves lightweight 1600px "fotos em baixa" preview URL for browser viewing (downloads always keep the original high-res URL)
+function getClientPreviewImageUrl(rawUrl: string, collection?: any): string {
+  const clean = String(rawUrl || '').trim();
+  if (!clean || clean.startsWith('/api/media-vault/') || clean.startsWith('data:') || clean.startsWith('blob:')) {
+    return clean;
+  }
+  const metaArr = collection?.mediaMetadata;
+  if (!Array.isArray(metaArr) || metaArr.length === 0) return clean;
+  const origDriveId = extractDriveFileIdFromUrl(clean);
+  const meta = metaArr.find(
+    (m: any) =>
+      m &&
+      (m.url === clean || (origDriveId && m.driveFileId === origDriveId))
+  );
+  if (!meta || meta.isVideo || meta.type === 'video') return clean;
+  if (meta.lowResDriveFileId) {
+    return `https://lh3.googleusercontent.com/d/${encodeURIComponent(String(meta.lowResDriveFileId))}=w1600`;
+  }
+  if (typeof meta.lowResUrl === 'string' && meta.lowResUrl.trim()) {
+    return meta.lowResUrl.trim();
+  }
+  return clean;
+}
 
 function extractFallbackSortName(url: string): string {
   if (!url) return '';
@@ -3515,10 +3547,11 @@ function CollectionsView({
                   <div className={`${viewMode === 'dense' ? 'h-[100px]' : 'h-[160px]'} bg-gray-50 relative w-full overflow-hidden rounded-t-[1.85rem]`}>
                     <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity z-10 pointer-events-none" />
                     {item.image ? (
-                      <img 
-                        src={item.image} 
-                        alt={item.title} 
-                        className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700 pointer-events-none" 
+                      <CachedCoverImage
+                        cacheKey={`folder_${item.id}`}
+                        src={item.image}
+                        alt={item.title}
+                        className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700 pointer-events-none"
                         style={{ objectPosition: `${item?.coverPositionX ?? 50}% ${item?.coverPositionY ?? 50}%` }}
                       />
                     ) : (
@@ -3646,10 +3679,11 @@ function CollectionsView({
                       const fallbackVideo = !coverUrl && Array.isArray(item.media) ? item.media.find((u: string) => isVideoUrl(u, item.mediaMetadata)) : null;
                       if (coverUrl) {
                         return (
-                          <img 
-                            src={coverUrl} 
-                            alt={item.title} 
-                            className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700 pointer-events-none" 
+                          <CachedCoverImage
+                            cacheKey={`col_${item.id}`}
+                            src={coverUrl}
+                            alt={item.title}
+                            className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700 pointer-events-none"
                             style={{ objectPosition: `${item?.coverPositionX ?? 50}% ${item?.coverPositionY ?? 50}%` }}
                           />
                         );
@@ -4563,7 +4597,10 @@ function EditorView({
   collection,
   onUpdateCollection,
   userProfile,
-  storageInfo
+  storageInfo,
+  lowResJob,
+  onStartLowResJob,
+  onCancelLowResJob,
 }: { 
   key?: React.Key;
   setActiveTab: (t: string) => void;
@@ -4571,6 +4608,9 @@ function EditorView({
   onUpdateCollection: (id: number | string, updates: any) => void;
   userProfile?: any;
   storageInfo?: StorageInfo;
+  lowResJob?: DriveLowResJobStatus | null;
+  onStartLowResJob?: (col: any) => Promise<void>;
+  onCancelLowResJob?: (collectionId: string) => Promise<void>;
 }) {
   const getThemeVars = (themeId?: string) => {
     const theme = themeId || collection?.theme || 'light';
@@ -7489,6 +7529,15 @@ function EditorView({
                   </div>
                 )}
               </div>
+
+              {onStartLowResJob && onCancelLowResJob && (
+                <DriveLowResGeneratorCard
+                  collection={collection}
+                  activeJob={lowResJob || null}
+                  onStartJob={() => onStartLowResJob(collection)}
+                  onCancelJob={() => onCancelLowResJob(String(collection.id))}
+                />
+              )}
             </div>
           ) : editorTab === 'album' ? (
             <div className="space-y-6">
@@ -8084,7 +8133,7 @@ const ImageWrap = React.memo(function ImageWrap({
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
 
-  const resolvedSrc = displayUrl || url;
+  const resolvedSrc = displayUrl || getClientPreviewImageUrl(url, collection);
 
   useEffect(() => {
     const el = imgRef.current;
@@ -12935,7 +12984,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
                   key={lightboxIndex}
                   initial={{ opacity: 0, scale: 0.9, x: 20 }}
                   animate={{ opacity: 1, scale: 1, x: 0 }}
-                  src={collection.media[lightboxIndex]} 
+                  src={getClientPreviewImageUrl(collection.media[lightboxIndex], collection)} 
                   className="max-w-full max-h-[90vh] object-contain pointer-events-auto block"
                   draggable={false}
                   style={{ userSelect: 'none', WebkitUserSelect: 'none' }}
@@ -16763,6 +16812,171 @@ export default function App() {
     }, isExplicitPriceUpdate ? 0 : 150);
   };
 
+  // Background Drive 1600px low-res sample jobs state + live incremental sync
+  const [lowResJobs, setLowResJobs] = useState<DriveLowResJobStatus[]>([]);
+  const syncedLowResCountsRef = useRef<Record<string, number>>({});
+  const finalizedLowResKeysRef = useRef<Record<string, string>>({});
+  const collectionsStateRef = useRef<any[] | null>(collectionsState);
+  collectionsStateRef.current = collectionsState;
+
+  const mergeLowResEntriesIntoMeta = (existingMeta: any[], entries: NonNullable<DriveLowResJobStatus['syncedEntries']>) => {
+    const nextMeta = Array.isArray(existingMeta) ? [...existingMeta] : [];
+    for (const ent of entries) {
+      const idx = nextMeta.findIndex(
+        (m: any) =>
+          m &&
+          (m.driveFileId === ent.driveFileId ||
+            m.url === ent.mediaUrl ||
+            extractDriveFileIdFromUrl(m.url) === ent.driveFileId)
+      );
+      if (idx >= 0) {
+        nextMeta[idx] = {
+          ...nextMeta[idx],
+          driveFileId: nextMeta[idx].driveFileId || ent.driveFileId,
+          lowResDriveFileId: ent.lowResDriveFileId,
+          lowResUrl: ent.lowResUrl,
+          ...(ent.lowResSizeBytes ? { lowResSizeBytes: ent.lowResSizeBytes } : {}),
+          ...(ent.lowResWidth ? { lowResWidth: ent.lowResWidth } : {}),
+          ...(ent.lowResHeight ? { lowResHeight: ent.lowResHeight } : {}),
+        };
+      } else {
+        nextMeta.push({
+          url: ent.mediaUrl,
+          driveFileId: ent.driveFileId,
+          storage: 'google_drive',
+          isVideo: false,
+          lowResDriveFileId: ent.lowResDriveFileId,
+          lowResUrl: ent.lowResUrl,
+          ...(ent.lowResSizeBytes ? { lowResSizeBytes: ent.lowResSizeBytes } : {}),
+          ...(ent.lowResWidth ? { lowResWidth: ent.lowResWidth } : {}),
+          ...(ent.lowResHeight ? { lowResHeight: ent.lowResHeight } : {}),
+        });
+      }
+    }
+    return nextMeta;
+  };
+
+  const applyLowResEntriesToState = useCallback(
+    (jobsList: DriveLowResJobStatus[]) => {
+      if (!Array.isArray(jobsList) || jobsList.length === 0) return;
+
+      for (const job of jobsList) {
+        const colIdStr = String(job.collectionId || '');
+        if (!colIdStr) continue;
+        const entries = Array.isArray(job.syncedEntries) ? job.syncedEntries : [];
+        const prevCount = syncedLowResCountsRef.current[colIdStr] || 0;
+        const isTerminal = job.status === 'completed' || job.status === 'cancelled';
+        const terminalKey = isTerminal ? `${job.status}:${job.finishedAt || job.updatedAt}:${entries.length}` : '';
+        const needsFinalSync = Boolean(isTerminal && terminalKey && finalizedLowResKeysRef.current[colIdStr] !== terminalKey);
+
+        if (entries.length <= prevCount && !needsFinalSync) continue;
+        syncedLowResCountsRef.current[colIdStr] = entries.length;
+        if (needsFinalSync) {
+          finalizedLowResKeysRef.current[colIdStr] = terminalKey;
+        }
+
+        const currentCol = Array.isArray(collectionsStateRef.current)
+          ? collectionsStateRef.current.find((c: any) => String(c.id) === colIdStr)
+          : null;
+        const mergedMetaForFirestore = currentCol
+          ? mergeLowResEntriesIntoMeta(currentCol.mediaMetadata, entries)
+          : null;
+
+        setCollectionsState((prev) => {
+          if (!Array.isArray(prev)) return prev;
+          return prev.map((c: any) => {
+            if (String(c.id) !== colIdStr) return c;
+            return {
+              ...c,
+              ...(job.lowResFolderId ? { lowResDriveFolderId: job.lowResFolderId } : {}),
+              ...(job.lowResFolderName ? { lowResDriveFolderName: job.lowResFolderName } : {}),
+              mediaMetadata: mergeLowResEntriesIntoMeta(c.mediaMetadata, entries),
+            };
+          });
+        });
+
+        // Persist synced low-res metadata to Firestore periodically (every 10 photos) and on finish/pause
+        if (mergedMetaForFirestore && (needsFinalSync || entries.length - prevCount >= 10)) {
+          updateCollection(colIdStr, {
+            ...(job.lowResFolderId ? { lowResDriveFolderId: job.lowResFolderId } : {}),
+            ...(job.lowResFolderName ? { lowResDriveFolderName: job.lowResFolderName } : {}),
+            mediaMetadata: mergedMetaForFirestore,
+          });
+        }
+      }
+    },
+    []
+  );
+
+  // Initial check + 3s polling while any background low-res job is running
+  const hasActiveLowResJob = lowResJobs.some((j) => j.status === 'running' || j.status === 'queued');
+  useEffect(() => {
+    if (!user || isPublicView) return;
+    let cancelled = false;
+
+    const poll = async () => {
+      try {
+        const jobs = await getDriveLowResJobsStatus();
+        if (cancelled) return;
+        setLowResJobs(jobs);
+        applyLowResEntriesToState(jobs);
+      } catch {}
+    };
+
+    poll();
+    if (!hasActiveLowResJob) return () => { cancelled = true; };
+
+    const timer = window.setInterval(poll, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [user, isPublicView, hasActiveLowResJob, applyLowResEntriesToState]);
+
+  const handleStartLowResJob = async (col: any) => {
+    if (!col?.id) return;
+    const mediaArr: string[] = Array.isArray(col.media) ? col.media : [];
+    const metaArr: any[] = Array.isArray(col.mediaMetadata) ? col.mediaMetadata : [];
+    const items: Array<{ mediaUrl: string; driveFileId: string; name?: string }> = [];
+    const seen = new Set<string>();
+
+    mediaArr.forEach((u, idx) => {
+      const meta = metaArr.find((m: any) => m?.url === u) || metaArr[idx];
+      if (isVideoUrl(u, metaArr) || meta?.isVideo) return;
+      if (meta?.lowResDriveFileId) return;
+      const fid = String(meta?.driveFileId || extractDriveFileIdFromUrl(u) || '').trim();
+      if (!fid || seen.has(fid)) return;
+      seen.add(fid);
+      items.push({
+        mediaUrl: u,
+        driveFileId: fid,
+        name: meta?.name || `foto_${idx + 1}.jpg`,
+      });
+    });
+
+    const startedJob = await startDriveLowResJob(String(col.id), {
+      collectionTitle: col.title || 'Galeria',
+      driveFolderId: col.driveFolderId || '',
+      items,
+    });
+    setLowResJobs((prev) => {
+      const others = prev.filter((j) => String(j.collectionId) !== String(startedJob.collectionId));
+      return [startedJob, ...others];
+    });
+  };
+
+  const handleCancelLowResJob = async (collectionId: string) => {
+    await cancelDriveLowResJob(collectionId);
+    const jobs = await getDriveLowResJobsStatus().catch(() => []);
+    setLowResJobs(jobs);
+    applyLowResEntriesToState(jobs);
+  };
+
+  const handleDismissLowResJob = async (collectionId: string) => {
+    await dismissDriveLowResJob(collectionId);
+    setLowResJobs((prev) => prev.filter((j) => String(j.collectionId) !== String(collectionId)));
+  };
+
   if (!isFirestoreAvailable && (collectionsState === null || (isInitialized && collectionsState.length === 0))) {
     return (
       <div className="min-h-screen bg-white flex flex-col items-center justify-center p-8 text-center animate-in fade-in duration-500">
@@ -16863,6 +17077,13 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#121212] dark:text-zinc-100 font-sans selection:bg-[#FFF0EB] selection:text-[#D05634]">
+      {!isPublicView && (
+        <DriveLowResTopBar
+          jobs={lowResJobs}
+          onCancel={handleCancelLowResJob}
+          onDismiss={handleDismissLowResJob}
+        />
+      )}
       {quotaExceeded && (
         <div className="bg-red-600 py-3 px-4 flex items-center justify-center gap-3 text-white text-xs font-black uppercase tracking-widest animate-pulse sticky top-0 z-[9999] shadow-lg">
           <AlertTriangle className="w-5 h-5" />
@@ -16950,6 +17171,9 @@ export default function App() {
                 onUpdateCollection={updateCollection}
                 userProfile={userProfile}
                 storageInfo={currentStorageInfo}
+                lowResJob={lowResJobs.find((j) => String(j.collectionId) === String(currentCollectionId)) || null}
+                onStartLowResJob={handleStartLowResJob}
+                onCancelLowResJob={handleCancelLowResJob}
               />
             ) : (
               <AccessLockedView

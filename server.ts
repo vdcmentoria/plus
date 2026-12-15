@@ -11,7 +11,12 @@ import { Readable } from 'stream';
 import dns from 'dns/promises';
 import net from 'net';
 import JSZip from 'jszip';
+import sharp from 'sharp';
 import { GoogleGenAI, Type } from '@google/genai';
+
+// Keep sharp strictly lightweight so VPS hardware stays responsive (<= 10% CPU budget for background jobs)
+sharp.concurrency(1);
+sharp.cache({ memory: 40, files: 0, items: 20 });
 import {
   DISPOSABLE_EMAIL_DOMAINS,
   extractEmailDomain,
@@ -1686,6 +1691,122 @@ async function startServer() {
     }
   });
 
+  // Small compressed cover thumbnail endpoint for persistent browser IndexedDB caching ("Suas Coleções")
+  app.get('/api/thumb-small', async (req, res) => {
+    try {
+      const rawUrl = String(req.query.url || '').trim();
+      const targetW = Math.min(640, Math.max(160, parseInt(String(req.query.w || '480'), 10) || 480));
+      if (!rawUrl || rawUrl.length > 2048) {
+        return res.status(400).json({ error: 'URL inválida.' });
+      }
+
+      let imgBuffer: Buffer | null = null;
+      const r2Prefix = String(process.env.R2_PUBLIC_URL_PREFIX || 'https://cdn.plus.framepro.click').replace(/\/+$/, '');
+
+      // 1. Direct fast R2 read when URL belongs to our R2 bucket
+      if (rawUrl.startsWith(r2Prefix + '/') && checkR2CredsAvailable()) {
+        try {
+          const parsedR2 = new URL(rawUrl);
+          const r2Key = decodeURIComponent(parsedR2.pathname.replace(/^\/+/, ''));
+          const client = getS3Client();
+          const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
+          const r2Res = await client.send(new GetObjectCommand({ Bucket: bucketName, Key: r2Key }));
+          if (r2Res.Body) {
+            const bytes = await (r2Res.Body as any).transformToByteArray();
+            imgBuffer = Buffer.from(bytes);
+          }
+        } catch {}
+      }
+
+      // 2. Google Drive URL -> fetch compact w600 thumbnail directly
+      if (!imgBuffer) {
+        const driveMatch =
+          rawUrl.match(/^\/api\/drive-media\/([a-zA-Z0-9_-]{10,120})(?:\?|$)/) ||
+          rawUrl.match(/drive\.google\.com\/.*?[?&]id=([a-zA-Z0-9_-]{10,120})/) ||
+          rawUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,120})/) ||
+          rawUrl.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{10,120})/);
+
+        if (driveMatch?.[1]) {
+          const fid = encodeURIComponent(driveMatch[1]);
+          const candidates = [
+            `https://drive.google.com/thumbnail?id=${fid}&sz=w${Math.max(520, targetW)}`,
+            `https://lh3.googleusercontent.com/d/${fid}=w${Math.max(520, targetW)}`,
+          ];
+          for (const cand of candidates) {
+            try {
+              const resp = await fetch(cand, {
+                headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FramePlusThumb/1.0)' },
+                redirect: 'follow',
+              });
+              const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+              if (resp.ok && !ctype.includes('text/html')) {
+                const ab = await resp.arrayBuffer();
+                if (ab.byteLength > 0) {
+                  imgBuffer = Buffer.from(ab);
+                  break;
+                }
+              }
+            } catch {}
+          }
+        } else {
+          // 3. Safe external HTTPS image URL (SSRF guarded)
+          let parsedUrl: URL;
+          try {
+            parsedUrl = new URL(rawUrl);
+          } catch {
+            return res.status(400).json({ error: 'URL de imagem inválida.' });
+          }
+          if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+            return res.status(400).json({ error: 'Protocolo não permitido.' });
+          }
+          const hostLower = parsedUrl.hostname.toLowerCase();
+          if (
+            hostLower === 'localhost' ||
+            hostLower.endsWith('.local') ||
+            hostLower.endsWith('.internal') ||
+            isPrivateOrLoopbackIp(hostLower)
+          ) {
+            return res.status(403).json({ error: 'Host não permitido.' });
+          }
+          const resolvedIps = await dns.lookup(hostLower, { all: true }).catch(() => []);
+          if (resolvedIps.some((entry) => isPrivateOrLoopbackIp(entry.address))) {
+            return res.status(403).json({ error: 'Destino não permitido.' });
+          }
+          const resp = await fetch(parsedUrl.toString(), {
+            headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FramePlusThumb/1.0)' },
+            redirect: 'follow',
+          });
+          const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+          if (resp.ok && ctype.startsWith('image/')) {
+            const ab = await resp.arrayBuffer();
+            if (ab.byteLength > 0 && ab.byteLength <= 25 * 1024 * 1024) {
+              imgBuffer = Buffer.from(ab);
+            }
+          }
+        }
+      }
+
+      if (!imgBuffer || imgBuffer.length === 0) {
+        return res.status(404).json({ error: 'Miniatura indisponível.' });
+      }
+
+      const webpBuf = await sharp(imgBuffer)
+        .rotate()
+        .resize(targetW, targetW, { fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 78 })
+        .toBuffer();
+
+      res.status(200);
+      res.setHeader('Content-Type', 'image/webp');
+      res.setHeader('Content-Length', String(webpBuf.length));
+      res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+      return res.send(webpBuf);
+    } catch (err: any) {
+      console.error('[Thumb Small] Error:', err?.message || err);
+      return res.status(502).json({ error: 'Erro ao gerar miniatura.' });
+    }
+  });
+
   // Public Google Drive folder & subfolder reader (works with ZERO OAuth / ZERO CASA approval
   // as long as the folder or its parent folder is shared as "Anyone with the link - Viewer")
   const DRIVE_PUBLIC_IMG_EXTS = new Set([
@@ -1840,7 +1961,11 @@ async function startServer() {
                     : rawMime;
 
                   if (effMime === 'application/vnd.google-apps.folder') {
-                    const subName = String(f.name || 'Subpasta');
+                    const subName = String(f.name || 'Subpasta').trim();
+                    const normSub = subName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                    if (normSub === 'fotos em baixa' || normSub.startsWith('fotos em baixa -')) {
+                      continue;
+                    }
                     if (current.depth === 0) {
                       directSubfolders.push({ id: effId, name: subName });
                     }
@@ -1983,7 +2108,11 @@ async function startServer() {
               href.includes('/folderview');
 
             if (isSubfolder) {
-              const subName = entryName || 'Subpasta';
+              const subName = (entryName || 'Subpasta').trim();
+              const normSub = subName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+              if (normSub === 'fotos em baixa' || normSub.startsWith('fotos em baixa -')) {
+                continue;
+              }
               const subRef = extractDriveFolderRefServer(href);
               const subId = subRef.folderId || entryId;
               if (current.depth === 0) {
@@ -2066,6 +2195,704 @@ async function startServer() {
         message: 'Não foi possível ler a pasta do Google Drive. Verifique o link e tente novamente.',
       });
     }
+  });
+
+  // ============================================================================
+  // BACKGROUND LOW-RES (1600px) DRIVE SAMPLE GENERATOR (<= 10% VPS CPU BUDGET)
+  // Generates crisp 1600px viewing copies into Drive subfolder "fotos em baixa"
+  // while keeping original high-res files untouched for client downloads.
+  // ============================================================================
+  interface LowResQueueItem {
+    mediaUrl: string;
+    driveFileId: string;
+    name: string;
+  }
+
+  interface LowResSyncedEntry {
+    mediaUrl: string;
+    driveFileId: string;
+    lowResDriveFileId: string;
+    lowResUrl: string;
+    lowResSizeBytes?: number;
+    lowResWidth?: number;
+    lowResHeight?: number;
+  }
+
+  interface InternalLowResJob {
+    collectionId: string;
+    collectionTitle: string;
+    parentDriveFolderId: string;
+    accessToken: string | null; // Kept strictly in memory while running, wiped immediately on finish
+    status: 'queued' | 'running' | 'completed' | 'cancelled' | 'error';
+    total: number;
+    completed: number;
+    skipped: number;
+    failed: number;
+    currentFileName?: string;
+    lowResFolderId?: string;
+    lowResFolderName?: string;
+    usedFallbackFolder?: boolean;
+    message?: string;
+    error?: string;
+    startedAt: string;
+    updatedAt: string;
+    finishedAt?: string;
+    cancelled: boolean;
+    queueItems: LowResQueueItem[];
+    syncedEntries: LowResSyncedEntry[];
+  }
+
+  const lowResJobs = new Map<string, InternalLowResJob>();
+  const lowResPendingOrder: string[] = [];
+  let lowResWorkerActive = false;
+
+  function serializeLowResJob(job: InternalLowResJob) {
+    return {
+      collectionId: job.collectionId,
+      collectionTitle: job.collectionTitle,
+      status: job.status,
+      total: job.total,
+      completed: job.completed,
+      skipped: job.skipped,
+      failed: job.failed,
+      currentFileName: job.currentFileName,
+      lowResFolderId: job.lowResFolderId,
+      lowResFolderName: job.lowResFolderName,
+      usedFallbackFolder: job.usedFallbackFolder,
+      message: job.message,
+      error: job.error,
+      startedAt: job.startedAt,
+      updatedAt: job.updatedAt,
+      finishedAt: job.finishedAt,
+      syncedEntries: job.syncedEntries,
+    };
+  }
+
+  function extractDriveIdServer(url?: string | null): string | null {
+    if (!url || typeof url !== 'string') return null;
+    const m =
+      url.match(/^\/api\/drive-media\/([a-zA-Z0-9_-]{10,120})(?:\?|$)/) ||
+      url.match(/drive\.google\.com\/.*?[?&]id=([a-zA-Z0-9_-]{10,120})/) ||
+      url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,120})/) ||
+      url.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{10,120})/);
+    return m?.[1] || null;
+  }
+
+  function sanitizeLowResFilename(rawName: string, fallbackId: string): string {
+    const clean = String(rawName || '')
+      .replace(/[\r\n"\\/:*?<>|]+/g, '_')
+      .trim();
+    const base = clean ? clean.replace(/\.[^.]+$/, '') : `foto_${fallbackId.slice(0, 8)}`;
+    return `${base.slice(0, 120)}.jpg`;
+  }
+
+  async function driveSetAnyoneReaderServer(fileOrFolderId: string, token: string): Promise<boolean> {
+    try {
+      const resp = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileOrFolderId)}/permissions?supportsAllDrives=true`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ role: 'reader', type: 'anyone' }),
+        }
+      );
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async function ensureLowResSubfolderOnDrive(
+    parentFolderId: string,
+    collectionTitle: string,
+    existingLowResFolderId: string | undefined,
+    token: string
+  ): Promise<{ folderId: string; folderName: string; usedFallbackFolder: boolean }> {
+    // 1. Reuse existing saved low-res folder if still accessible and not trashed
+    if (existingLowResFolderId) {
+      try {
+        const chk = await fetch(
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(existingLowResFolderId)}?supportsAllDrives=true&fields=id,name,trashed`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (chk.ok) {
+          const info: any = await chk.json();
+          if (info?.id && !info?.trashed) {
+            await driveSetAnyoneReaderServer(String(info.id), token);
+            return {
+              folderId: String(info.id),
+              folderName: String(info.name || 'fotos em baixa'),
+              usedFallbackFolder: false,
+            };
+          }
+        }
+      } catch {}
+    }
+
+    // 2. Check if a "fotos em baixa" subfolder already exists inside parentFolderId
+    if (parentFolderId) {
+      try {
+        const q = `'${parentFolderId.replace(/'/g, "\\'")}' in parents and mimeType = 'application/vnd.google-apps.folder' and name = 'fotos em baixa' and trashed = false`;
+        const searchResp = await fetch(
+          `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)&supportsAllDrives=true&includeItemsFromAllDrives=true`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (searchResp.ok) {
+          const sData: any = await searchResp.json();
+          if (Array.isArray(sData?.files) && sData.files[0]?.id) {
+            const fid = String(sData.files[0].id);
+            await driveSetAnyoneReaderServer(fid, token);
+            return { folderId: fid, folderName: 'fotos em baixa', usedFallbackFolder: false };
+          }
+        }
+      } catch {}
+
+      // 3. Try creating subfolder "fotos em baixa" directly inside the gallery's Drive folder
+      try {
+        const createResp = await fetch(
+          'https://www.googleapis.com/drive/v3/files?fields=id,name&supportsAllDrives=true',
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              name: 'fotos em baixa',
+              mimeType: 'application/vnd.google-apps.folder',
+              parents: [parentFolderId],
+            }),
+          }
+        );
+        if (createResp.ok) {
+          const created: any = await createResp.json();
+          if (created?.id) {
+            const fid = String(created.id);
+            await driveSetAnyoneReaderServer(fid, token);
+            return { folderId: fid, folderName: 'fotos em baixa', usedFallbackFolder: false };
+          }
+        }
+      } catch {}
+    }
+
+    // 4. Fallback (when drive.file lacks write access on a read-only public parent folder):
+    //    Create/reuse "fotos em baixa" inside a clean folder in the photographer's My Drive
+    const safeTitle = String(collectionTitle || 'Galeria').replace(/[\r\n"\\/]+/g, ' ').trim().slice(0, 70);
+    const fallbackName = `fotos em baixa - ${safeTitle}`;
+    try {
+      const q = `mimeType = 'application/vnd.google-apps.folder' and name = '${fallbackName.replace(/'/g, "\\'")}' and trashed = false`;
+      const sResp = await fetch(
+        `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (sResp.ok) {
+        const sData: any = await sResp.json();
+        if (Array.isArray(sData?.files) && sData.files[0]?.id) {
+          const fid = String(sData.files[0].id);
+          await driveSetAnyoneReaderServer(fid, token);
+          return { folderId: fid, folderName: fallbackName, usedFallbackFolder: true };
+        }
+      }
+    } catch {}
+
+    const fbResp = await fetch(
+      'https://www.googleapis.com/drive/v3/files?fields=id,name',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          name: fallbackName,
+          mimeType: 'application/vnd.google-apps.folder',
+        }),
+      }
+    );
+    if (!fbResp.ok) {
+      const errText = await fbResp.text().catch(() => '');
+      throw new Error(`Não foi possível criar a pasta "fotos em baixa" no Google Drive (${fbResp.status}): ${errText.slice(0, 120)}`);
+    }
+    const fbData: any = await fbResp.json();
+    const fid = String(fbData.id);
+    await driveSetAnyoneReaderServer(fid, token);
+    return { folderId: fid, folderName: fallbackName, usedFallbackFolder: true };
+  }
+
+  async function listExistingLowResFilesInFolder(folderId: string, token: string): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    try {
+      const q = `'${folderId.replace(/'/g, "\\'")}' in parents and trashed = false`;
+      let pageToken: string | undefined = undefined;
+      for (let page = 0; page < 10; page++) {
+        const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=nextPageToken,files(id,name)&pageSize=500&supportsAllDrives=true&includeItemsFromAllDrives=true${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`;
+        const resp = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+        if (!resp.ok) break;
+        const data: any = await resp.json();
+        for (const f of Array.isArray(data?.files) ? data.files : []) {
+          if (f?.id && f?.name) {
+            map.set(String(f.name).toLowerCase(), String(f.id));
+          }
+        }
+        if (data?.nextPageToken) pageToken = String(data.nextPageToken);
+        else break;
+      }
+    } catch {}
+    return map;
+  }
+
+  async function downloadOriginalDriveImageServer(fileId: string, token: string | null): Promise<Buffer> {
+    const fid = encodeURIComponent(fileId);
+    const attempts: Array<{ url: string; headers: Record<string, string> }> = [];
+    if (token) {
+      attempts.push({
+        url: `https://www.googleapis.com/drive/v3/files/${fid}?alt=media&supportsAllDrives=true`,
+        headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'FramePlusLowRes/1.0' },
+      });
+    }
+    attempts.push(
+      {
+        url: `https://drive.usercontent.google.com/download?id=${fid}&export=download&confirm=t`,
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FramePlusLowRes/1.0)' },
+      },
+      {
+        url: `https://lh3.googleusercontent.com/d/${fid}=s0`,
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FramePlusLowRes/1.0)' },
+      },
+      {
+        url: `https://drive.google.com/thumbnail?id=${fid}&sz=w2400`,
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FramePlusLowRes/1.0)' },
+      }
+    );
+
+    for (const att of attempts) {
+      try {
+        const resp = await fetch(att.url, { headers: att.headers, redirect: 'follow' });
+        const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+        if (resp.ok && !ctype.includes('text/html') && !ctype.includes('application/json')) {
+          const ab = await resp.arrayBuffer();
+          if (ab.byteLength > 0 && ab.byteLength <= 120 * 1024 * 1024) {
+            return Buffer.from(ab);
+          }
+        }
+      } catch {}
+    }
+    throw new Error('Falha ao baixar imagem original do Google Drive.');
+  }
+
+  async function uploadLowResJpegToDrive(
+    jpegBuf: Buffer,
+    fileName: string,
+    folderId: string,
+    token: string
+  ): Promise<string> {
+    const boundary = `frameplus_lowres_${crypto.randomBytes(12).toString('hex')}`;
+    const metadataPart = JSON.stringify({
+      name: fileName,
+      parents: [folderId],
+      mimeType: 'image/jpeg',
+    });
+    const preamble = Buffer.from(
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadataPart}\r\n--${boundary}\r\nContent-Type: image/jpeg\r\n\r\n`,
+      'utf8'
+    );
+    const epilogue = Buffer.from(`\r\n--${boundary}--`, 'utf8');
+    const multipartBody = Buffer.concat([preamble, jpegBuf, epilogue]);
+
+    const resp = await fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+          'Content-Length': String(multipartBody.length),
+        },
+        body: multipartBody,
+      }
+    );
+    if (resp.status === 401) {
+      throw new Error('DRIVE_TOKEN_EXPIRED');
+    }
+    if (!resp.ok) {
+      const errTxt = await resp.text().catch(() => '');
+      throw new Error(`Upload para Drive falhou (${resp.status}): ${errTxt.slice(0, 120)}`);
+    }
+    const parsed: any = await resp.json();
+    const newId = String(parsed?.id || '');
+    if (!newId) throw new Error('Drive não retornou ID do arquivo em baixa.');
+    await driveSetAnyoneReaderServer(newId, token);
+    return newId;
+  }
+
+  function persistLowResProgressToCollection(
+    collectionId: string,
+    lowResFolderId: string | undefined,
+    lowResFolderName: string | undefined,
+    entry?: LowResSyncedEntry
+  ) {
+    try {
+      const cols = readCollections();
+      const idx = cols.findIndex((c: any) => String(c?.id) === String(collectionId));
+      if (idx < 0) return;
+      const col = cols[idx];
+      const nextMeta = Array.isArray(col.mediaMetadata) ? [...col.mediaMetadata] : [];
+
+      if (entry) {
+        const mIdx = nextMeta.findIndex(
+          (m: any) =>
+            m &&
+            (m.driveFileId === entry.driveFileId ||
+              m.url === entry.mediaUrl ||
+              extractDriveIdServer(m.url) === entry.driveFileId)
+        );
+        if (mIdx >= 0) {
+          nextMeta[mIdx] = {
+            ...nextMeta[mIdx],
+            driveFileId: nextMeta[mIdx].driveFileId || entry.driveFileId,
+            lowResDriveFileId: entry.lowResDriveFileId,
+            lowResUrl: entry.lowResUrl,
+            ...(entry.lowResSizeBytes ? { lowResSizeBytes: entry.lowResSizeBytes } : {}),
+            ...(entry.lowResWidth ? { lowResWidth: entry.lowResWidth } : {}),
+            ...(entry.lowResHeight ? { lowResHeight: entry.lowResHeight } : {}),
+          };
+        } else {
+          nextMeta.push({
+            url: entry.mediaUrl,
+            driveFileId: entry.driveFileId,
+            storage: 'google_drive',
+            isVideo: false,
+            lowResDriveFileId: entry.lowResDriveFileId,
+            lowResUrl: entry.lowResUrl,
+            ...(entry.lowResSizeBytes ? { lowResSizeBytes: entry.lowResSizeBytes } : {}),
+            ...(entry.lowResWidth ? { lowResWidth: entry.lowResWidth } : {}),
+            ...(entry.lowResHeight ? { lowResHeight: entry.lowResHeight } : {}),
+          });
+        }
+      }
+
+      cols[idx] = {
+        ...col,
+        ...(lowResFolderId ? { lowResDriveFolderId: lowResFolderId } : {}),
+        ...(lowResFolderName ? { lowResDriveFolderName: lowResFolderName } : {}),
+        mediaMetadata: nextMeta,
+        updatedAt: new Date().toISOString(),
+      };
+      writeCollections(cols);
+    } catch (err) {
+      console.warn('[LowRes] Erro ao salvar progresso na coleção:', err);
+    }
+  }
+
+  async function processLowResQueueLoop() {
+    if (lowResWorkerActive) return;
+    lowResWorkerActive = true;
+    try {
+      while (lowResPendingOrder.length > 0) {
+        const colId = lowResPendingOrder.shift()!;
+        const job = lowResJobs.get(colId);
+        if (!job || job.cancelled || job.status === 'cancelled') continue;
+
+        job.status = 'running';
+        job.updatedAt = new Date().toISOString();
+        job.message = 'Preparando pasta "fotos em baixa" no Google Drive...';
+
+        try {
+          const token = job.accessToken;
+          if (!token) {
+            throw new Error('Token do Google Drive ausente. Conecte sua conta e tente novamente.');
+          }
+
+          const cols = readCollections();
+          const colObj = cols.find((c: any) => String(c?.id) === String(job.collectionId));
+          const folderInfo = await ensureLowResSubfolderOnDrive(
+            job.parentDriveFolderId,
+            job.collectionTitle,
+            colObj?.lowResDriveFolderId,
+            token
+          );
+
+          job.lowResFolderId = folderInfo.folderId;
+          job.lowResFolderName = folderInfo.folderName;
+          job.usedFallbackFolder = folderInfo.usedFallbackFolder;
+          job.updatedAt = new Date().toISOString();
+          persistLowResProgressToCollection(job.collectionId, folderInfo.folderId, folderInfo.folderName);
+
+          const existingByName = await listExistingLowResFilesInFolder(folderInfo.folderId, token);
+
+          for (const item of job.queueItems) {
+            if (job.cancelled) break;
+
+            const outFileName = sanitizeLowResFilename(item.name, item.driveFileId);
+            job.currentFileName = item.name || outFileName;
+            job.updatedAt = new Date().toISOString();
+
+            // Reuse if already uploaded inside "fotos em baixa"
+            const existingLowId = existingByName.get(outFileName.toLowerCase());
+            if (existingLowId) {
+              await driveSetAnyoneReaderServer(existingLowId, token);
+              const synced: LowResSyncedEntry = {
+                mediaUrl: item.mediaUrl,
+                driveFileId: item.driveFileId,
+                lowResDriveFileId: existingLowId,
+                lowResUrl: `https://lh3.googleusercontent.com/d/${encodeURIComponent(existingLowId)}=w1600`,
+              };
+              job.syncedEntries.push(synced);
+              job.completed += 1;
+              job.skipped += 1;
+              job.message = `Sincronizando amostras leves (${job.completed}/${job.total})...`;
+              job.updatedAt = new Date().toISOString();
+              persistLowResProgressToCollection(job.collectionId, folderInfo.folderId, folderInfo.folderName, synced);
+              await new Promise((r) => setTimeout(r, 180));
+              continue;
+            }
+
+            try {
+              const originalBuf = await downloadOriginalDriveImageServer(item.driveFileId, token);
+              if (job.cancelled) break;
+
+              // Measure exact CPU time of image processing and sleep 9x that duration -> <= 10% CPU duty cycle!
+              const cpuStart = Date.now();
+              const pipeline = sharp(originalBuf)
+                .rotate()
+                .resize(1600, 1600, {
+                  fit: 'inside',
+                  withoutEnlargement: true,
+                })
+                .jpeg({
+                  quality: 90,
+                  mozjpeg: true,
+                  chromaSubsampling: '4:4:4',
+                });
+              const { data: resizedBuf, info: outInfo } = await pipeline.toBuffer({ resolveWithObject: true });
+              const procMs = Math.max(45, Date.now() - cpuStart);
+
+              if (job.cancelled) break;
+
+              const uploadedLowId = await uploadLowResJpegToDrive(
+                resizedBuf,
+                outFileName,
+                folderInfo.folderId,
+                token
+              );
+              existingByName.set(outFileName.toLowerCase(), uploadedLowId);
+
+              const synced: LowResSyncedEntry = {
+                mediaUrl: item.mediaUrl,
+                driveFileId: item.driveFileId,
+                lowResDriveFileId: uploadedLowId,
+                lowResUrl: `https://lh3.googleusercontent.com/d/${encodeURIComponent(uploadedLowId)}=w1600`,
+                lowResSizeBytes: resizedBuf.length,
+                lowResWidth: outInfo.width,
+                lowResHeight: outInfo.height,
+              };
+              job.syncedEntries.push(synced);
+              job.completed += 1;
+              job.message = `Sincronizando amostras leves (${job.completed}/${job.total})...`;
+              job.updatedAt = new Date().toISOString();
+              persistLowResProgressToCollection(job.collectionId, folderInfo.folderId, folderInfo.folderName, synced);
+
+              // Strict 10% CPU cooldown (9x processing time, bounded 400ms..8000ms)
+              const cooldownMs = Math.max(400, Math.min(8000, Math.round(procMs * 9)));
+              await new Promise((r) => setTimeout(r, cooldownMs));
+            } catch (itemErr: any) {
+              if (String(itemErr?.message || '').includes('DRIVE_TOKEN_EXPIRED')) {
+                throw new Error('Sua autorização do Google Drive expirou durante a sincronização. Clique em continuar para retomar de onde parou.');
+              }
+              job.failed += 1;
+              job.updatedAt = new Date().toISOString();
+              console.warn(`[LowRes] Falha no item ${item.driveFileId}:`, itemErr?.message || itemErr);
+              await new Promise((r) => setTimeout(r, 500));
+            }
+          }
+
+          if (job.cancelled) {
+            job.status = 'cancelled';
+            job.message = `Pausado em ${job.completed}/${job.total} fotos. As fotos já geradas foram salvas.`;
+          } else {
+            job.status = 'completed';
+            job.message =
+              job.failed > 0
+                ? `${job.completed} amostras leves prontas (${job.failed} com falha).`
+                : `${job.completed} amostras leves (1600px) prontas na pasta "${folderInfo.folderName}"!`;
+          }
+          job.currentFileName = undefined;
+          job.finishedAt = new Date().toISOString();
+          job.updatedAt = job.finishedAt;
+        } catch (jobErr: any) {
+          job.status = 'error';
+          job.error = jobErr?.message || 'Erro ao gerar amostras leves no Google Drive.';
+          job.message = job.error;
+          job.currentFileName = undefined;
+          job.finishedAt = new Date().toISOString();
+          job.updatedAt = job.finishedAt;
+        } finally {
+          // Wipe OAuth access token from memory immediately
+          job.accessToken = null;
+        }
+      }
+    } finally {
+      lowResWorkerActive = false;
+    }
+  }
+
+  app.post('/api/drive/low-res-jobs/start', async (req, res) => {
+    try {
+      const authHeader = String(req.headers.authorization || '').trim();
+      const accessToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      if (!accessToken) {
+        return res.status(401).json({ error: 'Conecte sua conta do Google Drive para gerar as amostras leves.' });
+      }
+
+      const collectionId = String(req.body?.collectionId || '').trim();
+      if (!collectionId) {
+        return res.status(400).json({ error: 'collectionId é obrigatório.' });
+      }
+
+      const existing = lowResJobs.get(collectionId);
+      if (existing && (existing.status === 'running' || existing.status === 'queued')) {
+        return res.json({ job: serializeLowResJob(existing) });
+      }
+
+      const cols = readCollections();
+      const col = cols.find((c: any) => String(c?.id) === collectionId);
+      const collectionTitle = String(req.body?.collectionTitle || col?.title || 'Galeria').trim();
+      const parentDriveFolderId = String(req.body?.driveFolderId || col?.driveFolderId || '').trim();
+
+      // Build list of Drive photos needing low-res copies
+      const metaList: any[] = Array.isArray(col?.mediaMetadata) ? col.mediaMetadata : [];
+      const queueItems: LowResQueueItem[] = [];
+      const seenDriveIds = new Set<string>();
+      const bodyItems: any[] = Array.isArray(req.body?.items) ? req.body.items : [];
+
+      if (bodyItems.length > 0) {
+        for (const it of bodyItems) {
+          const fid = String(it?.driveFileId || extractDriveIdServer(it?.mediaUrl) || '').trim();
+          const mUrl = String(it?.mediaUrl || '').trim();
+          if (!fid || !mUrl || seenDriveIds.has(fid)) continue;
+          const existingMeta = metaList.find((m: any) => m?.driveFileId === fid || m?.url === mUrl);
+          if (existingMeta?.lowResDriveFileId) continue;
+          seenDriveIds.add(fid);
+          queueItems.push({
+            mediaUrl: mUrl,
+            driveFileId: fid,
+            name: String(it?.name || existingMeta?.name || `foto_${fid.slice(0, 8)}.jpg`),
+          });
+        }
+      } else if (col && Array.isArray(col.media)) {
+        for (let i = 0; i < col.media.length; i++) {
+          const rawUrl = String(col.media[i] || '').trim();
+          if (!rawUrl) continue;
+          const meta = metaList.find((m: any) => m?.url === rawUrl) || metaList[i];
+          if (isLikelyVideoMedia(rawUrl, meta) || meta?.isVideo) continue;
+          const fid = String(meta?.driveFileId || extractDriveIdServer(rawUrl) || '').trim();
+          if (!fid || seenDriveIds.has(fid)) continue;
+          if (meta?.lowResDriveFileId) continue;
+          seenDriveIds.add(fid);
+          queueItems.push({
+            mediaUrl: rawUrl,
+            driveFileId: fid,
+            name: String(meta?.name || `foto_${i + 1}.jpg`),
+          });
+        }
+      }
+
+      if (queueItems.length === 0) {
+        const doneNow = new Date().toISOString();
+        const completedJob: InternalLowResJob = {
+          collectionId,
+          collectionTitle,
+          parentDriveFolderId,
+          accessToken: null,
+          status: 'completed',
+          total: 0,
+          completed: 0,
+          skipped: 0,
+          failed: 0,
+          lowResFolderId: col?.lowResDriveFolderId,
+          lowResFolderName: col?.lowResDriveFolderName || 'fotos em baixa',
+          message: 'Todas as fotos desta galeria já possuem amostra leve (1600px) gerada!',
+          startedAt: doneNow,
+          updatedAt: doneNow,
+          finishedAt: doneNow,
+          cancelled: false,
+          queueItems: [],
+          syncedEntries: [],
+        };
+        lowResJobs.set(collectionId, completedJob);
+        return res.json({ job: serializeLowResJob(completedJob) });
+      }
+
+      const nowIso = new Date().toISOString();
+      const job: InternalLowResJob = {
+        collectionId,
+        collectionTitle,
+        parentDriveFolderId,
+        accessToken,
+        status: 'queued',
+        total: queueItems.length,
+        completed: 0,
+        skipped: 0,
+        failed: 0,
+        lowResFolderId: col?.lowResDriveFolderId,
+        lowResFolderName: col?.lowResDriveFolderName || 'fotos em baixa',
+        message: `Na fila para gerar ${queueItems.length} amostras leves (1600px)...`,
+        startedAt: nowIso,
+        updatedAt: nowIso,
+        cancelled: false,
+        queueItems,
+        syncedEntries: [],
+      };
+
+      lowResJobs.set(collectionId, job);
+      if (!lowResPendingOrder.includes(collectionId)) {
+        lowResPendingOrder.push(collectionId);
+      }
+
+      void processLowResQueueLoop();
+      return res.json({ job: serializeLowResJob(job) });
+    } catch (error: any) {
+      console.error('[LowRes Start] Error:', error?.message || error);
+      return res.status(500).json({ error: 'Erro ao iniciar geração de amostras leves.' });
+    }
+  });
+
+  app.get('/api/drive/low-res-jobs/status', (req, res) => {
+    const colId = String(req.query.collectionId || '').trim();
+    if (colId) {
+      const job = lowResJobs.get(colId);
+      return res.json({ jobs: job ? [serializeLowResJob(job)] : [] });
+    }
+    const all = Array.from(lowResJobs.values()).map(serializeLowResJob);
+    return res.json({ jobs: all });
+  });
+
+  app.post('/api/drive/low-res-jobs/cancel', (req, res) => {
+    const colId = String(req.body?.collectionId || '').trim();
+    const job = lowResJobs.get(colId);
+    if (job) {
+      job.cancelled = true;
+      job.accessToken = null;
+      if (job.status === 'queued') {
+        job.status = 'cancelled';
+        job.finishedAt = new Date().toISOString();
+        job.updatedAt = job.finishedAt;
+        job.message = 'Geração de amostras leves pausada.';
+      }
+    }
+    return res.json({ ok: true });
+  });
+
+  app.post('/api/drive/low-res-jobs/dismiss', (req, res) => {
+    const colId = String(req.body?.collectionId || '').trim();
+    const job = lowResJobs.get(colId);
+    if (job && job.status !== 'running' && job.status !== 'queued') {
+      lowResJobs.delete(colId);
+    }
+    return res.json({ ok: true });
   });
 
   // ============================================================================
@@ -2223,6 +3050,8 @@ async function startServer() {
             url: mappedUrl || encryptMediaVaultUrl(String(col.id), idx, String(m.url || '')),
           };
           delete safeMeta.driveFileId;
+          delete safeMeta.lowResDriveFileId;
+          delete safeMeta.lowResUrl;
           return safeMeta;
         })
       : col.mediaMetadata;
@@ -2340,13 +3169,38 @@ async function startServer() {
 
       let upstream: globalThis.Response | null = null;
       if (driveMatch) {
-        const fid = encodeURIComponent(driveMatch[1]);
+        const origFid = driveMatch[1];
+        // For browser viewing (not downloading), prefer the generated 1600px "fotos em baixa" file if available!
+        let lowResFid: string | null = null;
+        if (!wantDownload && col && Array.isArray(col.mediaMetadata)) {
+          const metaMatch =
+            col.mediaMetadata.find(
+              (m: any) =>
+                m &&
+                (m.driveFileId === origFid ||
+                  m.url === realUrl ||
+                  extractDriveIdServer(m.url) === origFid)
+            ) || col.mediaMetadata[decoded.i];
+          if (metaMatch?.lowResDriveFileId) {
+            lowResFid = String(metaMatch.lowResDriveFileId);
+          }
+        }
+
+        const fid = encodeURIComponent(origFid);
+        const lowFid = lowResFid ? encodeURIComponent(lowResFid) : null;
         const candidates = wantDownload
           ? [
               `https://drive.usercontent.google.com/download?id=${fid}&export=download&confirm=t`,
               `https://drive.google.com/uc?export=download&confirm=t&id=${fid}`,
             ]
           : [
+              ...(lowFid
+                ? [
+                    `https://lh3.googleusercontent.com/d/${lowFid}=w1600`,
+                    `https://drive.usercontent.google.com/download?id=${lowFid}&export=download&confirm=t`,
+                    `https://drive.google.com/thumbnail?id=${lowFid}&sz=w1600`,
+                  ]
+                : []),
               `https://drive.google.com/thumbnail?id=${fid}&sz=w1800`,
               `https://lh3.googleusercontent.com/d/${fid}=w1800`,
               `https://drive.usercontent.google.com/download?id=${fid}&export=download&confirm=t`,

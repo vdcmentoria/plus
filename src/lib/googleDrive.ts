@@ -1658,13 +1658,17 @@ export async function listDriveFolderMediaDetailed(
             ? String(f.shortcutDetails.targetMimeType).toLowerCase()
             : rawMime;
 
-        // Queue subfolders for recursive scan if enabled
+        // Queue subfolders for recursive scan if enabled (skip generated "fotos em baixa" preview subfolder)
         if (effectiveMime === 'application/vnd.google-apps.folder') {
+          const subName = String(f.name || 'Subpasta').trim();
+          const normalizedSub = subName.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+          if (normalizedSub === 'fotos em baixa' || normalizedSub.startsWith('fotos em baixa -')) {
+            continue;
+          }
           if (includeSubfolders && current.depth < maxDepth && !visitedFolders.has(effectiveId)) {
             if (subfolderIds.length < maxSubfolders) {
               visitedFolders.add(effectiveId);
               subfolderIds.push(effectiveId);
-              const subName = String(f.name || 'Subpasta');
               queue.push({
                 id: effectiveId,
                 depth: current.depth + 1,
@@ -1907,3 +1911,85 @@ export function formatDriveBytes(bytes?: number): string {
   if (mb >= 0.1) return `${mb.toFixed(1)} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
+
+export interface DriveLowResJobStatus {
+  collectionId: string;
+  collectionTitle: string;
+  status: 'queued' | 'running' | 'completed' | 'cancelled' | 'error';
+  total: number;
+  completed: number;
+  skipped: number;
+  failed: number;
+  currentFileName?: string;
+  lowResFolderId?: string;
+  lowResFolderName?: string;
+  usedFallbackFolder?: boolean;
+  message?: string;
+  error?: string;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt?: string;
+  syncedEntries?: Array<{
+    mediaUrl: string;
+    driveFileId: string;
+    lowResDriveFileId: string;
+    lowResUrl: string;
+    lowResSizeBytes?: number;
+    lowResWidth?: number;
+    lowResHeight?: number;
+  }>;
+}
+
+export async function startDriveLowResJob(
+  collectionId: string,
+  options: {
+    collectionTitle?: string;
+    driveFolderId?: string;
+    items?: Array<{ mediaUrl: string; driveFileId: string; name?: string }>;
+  } = {}
+): Promise<DriveLowResJobStatus> {
+  const token = await ensureDriveAccessToken();
+  const res = await fetch('/api/drive/low-res-jobs/start', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      collectionId,
+      collectionTitle: options.collectionTitle,
+      driveFolderId: options.driveFolderId,
+      items: options.items,
+    }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(data?.error || data?.message || 'Não foi possível iniciar a criação das amostras leves.');
+  }
+  return data.job as DriveLowResJobStatus;
+}
+
+export async function getDriveLowResJobsStatus(collectionId?: string): Promise<DriveLowResJobStatus[]> {
+  const qs = collectionId ? `?collectionId=${encodeURIComponent(collectionId)}` : '';
+  const res = await fetch(`/api/drive/low-res-jobs/status${qs}`);
+  if (!res.ok) return [];
+  const data = await res.json().catch(() => null);
+  return Array.isArray(data?.jobs) ? (data.jobs as DriveLowResJobStatus[]) : [];
+}
+
+export async function cancelDriveLowResJob(collectionId: string): Promise<void> {
+  await fetch('/api/drive/low-res-jobs/cancel', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ collectionId }),
+  });
+}
+
+export async function dismissDriveLowResJob(collectionId: string): Promise<void> {
+  await fetch('/api/drive/low-res-jobs/dismiss', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ collectionId }),
+  });
+}
+

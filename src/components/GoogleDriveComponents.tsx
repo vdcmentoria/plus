@@ -19,11 +19,15 @@ import {
   HelpCircle,
   LockOpen,
   ChevronRight,
+  Zap,
+  Pause,
+  CheckCircle2,
 } from 'lucide-react';
 import {
   DriveAccountInfo,
   DriveFolderItem,
   DriveMediaItem,
+  DriveLowResJobStatus,
   DrivePublicFolderError,
   connectGoogleDrive,
   disconnectGoogleDrive,
@@ -34,6 +38,7 @@ import {
   readPublicDriveFolder,
   listDriveFolderMedia,
   extractDriveFolderIdFromInput,
+  extractDriveFileIdFromUrl,
   buildDriveFolderUrl,
   formatDriveBytes,
   sortDriveMediaItems,
@@ -1124,3 +1129,294 @@ export function GoogleDriveFolderBrowser({
     </div>
   );
 }
+
+export function DriveLowResTopBar({
+  jobs,
+  onCancel,
+  onDismiss,
+}: {
+  jobs: DriveLowResJobStatus[];
+  onCancel: (collectionId: string) => void;
+  onDismiss: (collectionId: string) => void;
+}) {
+  if (!jobs || jobs.length === 0) return null;
+
+  // Prefer actively running/queued job first, else most recently updated finished/cancelled/error job
+  const activeJob =
+    jobs.find((j) => j.status === 'running' || j.status === 'queued') ||
+    [...jobs].sort((a, b) => Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || ''))[0];
+
+  if (!activeJob) return null;
+
+  const isWorking = activeJob.status === 'running' || activeJob.status === 'queued';
+  const isCompleted = activeJob.status === 'completed';
+  const isError = activeJob.status === 'error';
+  const pct =
+    activeJob.total > 0
+      ? Math.min(100, Math.round((activeJob.completed / activeJob.total) * 100))
+      : isCompleted
+        ? 100
+        : 0;
+
+  return (
+    <div className="sticky top-0 z-[140] w-full bg-[#18181b] text-white border-b border-white/10 shadow-md">
+      <div className="max-w-7xl mx-auto px-3 sm:px-5 py-1.5 flex items-center justify-between gap-3 text-xs">
+        <div className="flex items-center gap-2 min-w-0">
+          {isWorking ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF8A65] shrink-0" />
+          ) : isCompleted ? (
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          ) : (
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          )}
+
+          <span className="font-semibold truncate">
+            {isWorking ? (
+              <>
+                Amostras leves (1600px) · <span className="text-white/90">{activeJob.collectionTitle}</span>:{' '}
+                <span className="text-[#FF8A65] font-bold">
+                  {activeJob.completed}/{activeJob.total}
+                </span>{' '}
+                ({pct}%)
+              </>
+            ) : (
+              activeJob.message || `${activeJob.collectionTitle}: ${activeJob.completed}/${activeJob.total}`
+            )}
+          </span>
+
+          {isWorking && activeJob.currentFileName && (
+            <span className="hidden md:inline text-[11px] text-white/55 truncate max-w-[200px]">
+              · {activeJob.currentFileName}
+            </span>
+          )}
+
+          {isWorking && (
+            <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-medium text-white/75 shrink-0">
+              10% CPU
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {activeJob.lowResFolderId && !isError && (
+            <a
+              href={buildDriveFolderUrl(activeJob.lowResFolderId)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold text-[#FF8A65] hover:underline"
+            >
+              <span>fotos em baixa</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          )}
+
+          {isWorking ? (
+            <button
+              type="button"
+              onClick={() => onCancel(activeJob.collectionId)}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white transition-colors cursor-pointer"
+              title="Pausar geração em segundo plano (as fotos já criadas ficam salvas)"
+            >
+              <Pause className="w-3 h-3" />
+              <span>Pausar</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onDismiss(activeJob.collectionId)}
+              className="p-0.5 rounded hover:bg-white/15 text-white/70 hover:text-white transition-colors cursor-pointer"
+              title="Fechar barra de status"
+              aria-label="Fechar"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Thin progress line along bottom edge */}
+      <div className="w-full h-[2.5px] bg-white/10 overflow-hidden">
+        <div
+          className={`h-full transition-all duration-500 ${
+            isCompleted ? 'bg-emerald-400' : isError ? 'bg-amber-400' : 'bg-[#D05634]'
+          }`}
+          style={{ width: `${Math.max(isWorking ? 4 : pct, pct)}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function DriveLowResGeneratorCard({
+  collection,
+  activeJob,
+  onStartJob,
+  onCancelJob,
+}: {
+  collection: any;
+  activeJob: DriveLowResJobStatus | null;
+  onStartJob: () => Promise<void>;
+  onCancelJob: () => Promise<void>;
+}) {
+  const [starting, setStarting] = useState(false);
+  const [errText, setErrText] = useState<string | null>(null);
+
+  const mediaArr: string[] = Array.isArray(collection?.media) ? collection.media : [];
+  const metaArr: any[] = Array.isArray(collection?.mediaMetadata) ? collection.mediaMetadata : [];
+
+  const drivePhotos = mediaArr.filter((u, idx) => {
+    const meta = metaArr.find((m: any) => m?.url === u) || metaArr[idx];
+    if (meta?.isVideo || meta?.type === 'video' || String(meta?.mimeType || '').startsWith('video/')) {
+      return false;
+    }
+    const clean = String(u || '').split('?')[0].toLowerCase();
+    if (/\.(mp4|mov|webm|m4v|avi|mkv)$/.test(clean)) return false;
+    return Boolean(meta?.driveFileId || extractDriveFileIdFromUrl(u));
+  });
+
+  if (drivePhotos.length === 0 && collection?.storageProvider !== 'google_drive') {
+    return null;
+  }
+
+  const optimizedCount = drivePhotos.filter((u, idx) => {
+    const meta = metaArr.find((m: any) => m?.url === u) || metaArr[idx];
+    return Boolean(meta?.lowResDriveFileId);
+  }).length;
+
+  const totalCount = drivePhotos.length;
+  const remainingCount = Math.max(0, totalCount - optimizedCount);
+  const isWorking = activeJob?.status === 'running' || activeJob?.status === 'queued';
+  const lowResFolderId = activeJob?.lowResFolderId || collection?.lowResDriveFolderId;
+  const lowResFolderName = activeJob?.lowResFolderName || collection?.lowResDriveFolderName || 'fotos em baixa';
+  const progressPct =
+    isWorking && activeJob && activeJob.total > 0
+      ? Math.min(100, Math.round((activeJob.completed / activeJob.total) * 100))
+      : totalCount > 0
+        ? Math.min(100, Math.round((optimizedCount / totalCount) * 100))
+        : 0;
+
+  const handleStart = async () => {
+    setErrText(null);
+    setStarting(true);
+    try {
+      await onStartJob();
+    } catch (err: any) {
+      setErrText(err?.message || 'Não foi possível iniciar a criação das amostras leves.');
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  return (
+    <div className="border border-gray-200 rounded-xl p-4 shadow-sm bg-white space-y-3.5">
+      <div className="flex items-start gap-3">
+        <div className="w-10 h-10 rounded-full bg-[#FFF0EB] flex items-center justify-center text-[#D05634] shrink-0">
+          <Zap className="w-5 h-5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-sm font-semibold text-gray-900">
+              Amostras Leves para Visualização (1600px)
+            </h4>
+            <GoogleDriveLogo className="w-4 h-4 shrink-0" />
+          </div>
+          <p className="text-xs text-gray-500 mt-1 leading-relaxed">
+            Cria cópias leves (1600px na aresta maior, qualidade visual 1:1) em segundo plano usando apenas 10% do servidor, salvas na subpasta{' '}
+            <strong className="text-gray-700">fotos em baixa</strong> no Drive. O cliente navega super rápido e{' '}
+            <strong className="text-gray-700">sempre baixa as fotos originais em alta</strong>.
+          </p>
+        </div>
+      </div>
+
+      {/* Progress summary */}
+      {totalCount > 0 && (
+        <div className="rounded-lg bg-gray-50 border border-gray-200/80 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-gray-800">
+              {isWorking && activeJob
+                ? `Sincronizando: ${activeJob.completed} de ${activeJob.total} (${progressPct}%)`
+                : `${optimizedCount} de ${totalCount} ${totalCount === 1 ? 'foto otimizada' : 'fotos otimizadas'}`}
+            </span>
+            {lowResFolderId && (
+              <a
+                href={buildDriveFolderUrl(lowResFolderId)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#D05634] hover:underline shrink-0"
+              >
+                <span>{lowResFolderName}</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </div>
+          <div className="w-full h-1.5 rounded-full bg-gray-200 overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${
+                remainingCount === 0 && !isWorking ? 'bg-emerald-500' : 'bg-[#D05634]'
+              }`}
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+          {isWorking && activeJob?.currentFileName && (
+            <div className="text-[11px] text-gray-500 truncate">
+              Processando em segundo plano (10% CPU): {activeJob.currentFileName}
+            </div>
+          )}
+        </div>
+      )}
+
+      {errText && (
+        <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 leading-relaxed">
+          {errText}
+        </div>
+      )}
+
+      {activeJob?.status === 'error' && activeJob.error && !errText && (
+        <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-900 leading-relaxed">
+          {activeJob.error}
+        </div>
+      )}
+
+      {isWorking ? (
+        <button
+          type="button"
+          onClick={() => onCancelJob()}
+          className="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+        >
+          <Pause className="w-3.5 h-3.5 text-[#D05634]" />
+          <span>Pausar geração em segundo plano</span>
+        </button>
+      ) : remainingCount > 0 ? (
+        <button
+          type="button"
+          disabled={starting}
+          onClick={handleStart}
+          className="w-full px-3.5 py-2.5 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-xs transition-colors disabled:opacity-60 cursor-pointer"
+        >
+          {starting ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <Zap className="w-3.5 h-3.5" />
+          )}
+          <span>
+            {starting
+              ? 'Iniciando em segundo plano...'
+              : optimizedCount > 0
+                ? `Gerar amostras das ${remainingCount} fotos restantes`
+                : `Criar amostras leves (1600px) · ${totalCount} fotos`}
+          </span>
+        </button>
+      ) : totalCount > 0 ? (
+        <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 flex items-center justify-center gap-2 text-xs font-semibold text-emerald-800">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>Todas as {totalCount} fotos estão com visualização leve (1600px) ativa</span>
+        </div>
+      ) : (
+        <div className="text-xs text-gray-500 text-center py-1">
+          Adicione fotos do Google Drive nesta galeria para gerar amostras leves.
+        </div>
+      )}
+    </div>
+  );
+}
+
