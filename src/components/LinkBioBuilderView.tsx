@@ -50,6 +50,10 @@ import {
   BioMediaCard,
   BioMediaCardAspect,
   BioMediaCardKind,
+  BioImageCardTextPosition,
+  BioImageCardOverlayStyle,
+  BioImageCardButtonStyle,
+  BioImageCardTextSize,
   BIO_THEME_PRESETS,
   BIO_FONT_OPTIONS,
   parseExternalVideoEmbed,
@@ -1106,7 +1110,21 @@ export function LinkBioBuilderView({
       thumbnailUrl: '',
       linkUrl: '',
       aspectRatio: kind === 'video' ? '16:9' : '4:3',
-      active: true
+      active: true,
+      ...(kind === 'image'
+        ? {
+            showTextOverlay: true,
+            textPosition: 'bottom-left' as BioImageCardTextPosition,
+            overlayStyle: 'gradient' as BioImageCardOverlayStyle,
+            overlayOpacity: 0.78,
+            textFont: '',
+            textColor: '#FFFFFF',
+            textSize: 'md' as BioImageCardTextSize,
+            textUppercase: false,
+            buttonStyle: 'icon_glass' as BioImageCardButtonStyle,
+            buttonLabel: 'Acessar'
+          }
+        : {})
     };
     updateBio({ cards: [...(bio.cards || []), newCard] });
     setExpandedCardId(newCard.id);
@@ -2074,36 +2092,485 @@ export function LinkBioBuilderView({
                                 </div>
                               )}
 
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div>
-                                  <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
-                                    Título / Legenda (opcional)
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={card.title || ''}
-                                    onChange={(e) =>
-                                      handleUpdateCard(card.id, { title: e.target.value })
-                                    }
-                                    placeholder="Ex: Teaser Casamento Serra Gaúcha"
-                                    className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
-                                  />
+                              {card.kind === 'video' ? (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                      Título / Legenda (opcional)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={card.title || ''}
+                                      onChange={(e) =>
+                                        handleUpdateCard(card.id, { title: e.target.value })
+                                      }
+                                      placeholder="Ex: Teaser Casamento Serra Gaúcha"
+                                      className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                      Subtítulo (opcional)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={card.subtitle || ''}
+                                      onChange={(e) =>
+                                        handleUpdateCard(card.id, { subtitle: e.target.value })
+                                      }
+                                      placeholder="Ex: Wedding Cinema 2026"
+                                      className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                                    />
+                                  </div>
                                 </div>
-                                <div>
-                                  <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
-                                    Subtítulo (opcional)
-                                  </label>
-                                  <input
-                                    type="text"
-                                    value={card.subtitle || ''}
-                                    onChange={(e) =>
-                                      handleUpdateCard(card.id, { subtitle: e.target.value })
-                                    }
-                                    placeholder="Ex: Wedding Cinema 2026"
-                                    className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
-                                  />
+                              ) : (
+                                <div className="space-y-4 pt-2 border-t border-gray-100 dark:border-zinc-800">
+                                  {/* 1. Texto embutido na imagem */}
+                                  <div className="space-y-3">
+                                    <div className="flex items-center justify-between gap-3">
+                                      <div>
+                                        <p className="text-[11px] font-bold text-gray-700 dark:text-zinc-200">
+                                          Texto embutido na imagem
+                                        </p>
+                                        <p className="text-[10.5px] text-gray-400">
+                                          Exibe título e legenda diretamente sobre a foto.
+                                        </p>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={card.showTextOverlay !== false}
+                                        onClick={() =>
+                                          handleUpdateCard(card.id, {
+                                            showTextOverlay: card.showTextOverlay === false
+                                          })
+                                        }
+                                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                                          card.showTextOverlay !== false
+                                            ? 'bg-[#D05634]'
+                                            : 'bg-gray-300 dark:bg-zinc-700'
+                                        }`}
+                                      >
+                                        <span
+                                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                                            card.showTextOverlay !== false
+                                              ? 'translate-x-4.5'
+                                              : 'translate-x-1'
+                                          }`}
+                                        />
+                                      </button>
+                                    </div>
+
+                                    {card.showTextOverlay !== false && (
+                                      <div className="space-y-3">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                          <div>
+                                            <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                              Título na Imagem
+                                            </label>
+                                            <input
+                                              type="text"
+                                              value={card.title || ''}
+                                              onChange={(e) =>
+                                                handleUpdateCard(card.id, { title: e.target.value })
+                                              }
+                                              placeholder="Ex: Falar no WhatsApp"
+                                              className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                                            />
+                                          </div>
+                                          <div>
+                                            <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                              Subtítulo (opcional)
+                                            </label>
+                                            <input
+                                              type="text"
+                                              value={card.subtitle || ''}
+                                              onChange={(e) =>
+                                                handleUpdateCard(card.id, { subtitle: e.target.value })
+                                              }
+                                              placeholder="Ex: Solicite seu orçamento"
+                                              className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                                            />
+                                          </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                          <div>
+                                            <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                              Fonte do Texto
+                                            </label>
+                                            <select
+                                              value={card.textFont || ''}
+                                              onChange={(e) =>
+                                                handleUpdateCard(card.id, { textFont: e.target.value })
+                                              }
+                                              className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                                            >
+                                              <option value="">Padrão do tema ({bio.titleFont})</option>
+                                              {BIO_FONT_OPTIONS.map((font) => (
+                                                <option key={font} value={font}>
+                                                  {font}
+                                                </option>
+                                              ))}
+                                            </select>
+                                          </div>
+
+                                          <div>
+                                            <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                              Estilo do Fundo / Leitura
+                                            </label>
+                                            <select
+                                              value={card.overlayStyle || 'gradient'}
+                                              onChange={(e) =>
+                                                handleUpdateCard(card.id, {
+                                                  overlayStyle: e.target.value as BioImageCardOverlayStyle
+                                                })
+                                              }
+                                              className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                                            >
+                                              <option value="gradient">Degradê suave</option>
+                                              <option value="full_dark">Escurecido uniforme</option>
+                                              <option value="glass_box">Caixa fosca (Glass)</option>
+                                              <option value="solid_bar">Faixa sólida</option>
+                                              <option value="none">Sem fundo (texto limpo)</option>
+                                            </select>
+                                          </div>
+                                        </div>
+
+                                        <div>
+                                          <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
+                                            Posição na Imagem
+                                          </label>
+                                          <div className="flex flex-wrap gap-1.5">
+                                            {(
+                                              [
+                                                { id: 'bottom-left', label: 'Inf. Esq.' },
+                                                { id: 'bottom-center', label: 'Inf. Centro' },
+                                                { id: 'center', label: 'Centro' },
+                                                { id: 'top-left', label: 'Topo Esq.' },
+                                                { id: 'top-center', label: 'Topo Centro' }
+                                              ] as { id: BioImageCardTextPosition; label: string }[]
+                                            ).map((pos) => {
+                                              const selected = (card.textPosition || 'bottom-left') === pos.id;
+                                              return (
+                                                <button
+                                                  key={pos.id}
+                                                  type="button"
+                                                  onClick={() =>
+                                                    handleUpdateCard(card.id, { textPosition: pos.id })
+                                                  }
+                                                  className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                                                    selected
+                                                      ? 'bg-[#D05634] text-white'
+                                                      : 'bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 hover:bg-gray-200 dark:hover:bg-zinc-700'
+                                                  }`}
+                                                >
+                                                  {pos.label}
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
+                                        </div>
+
+                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                                          <div>
+                                            <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
+                                              Tamanho
+                                            </label>
+                                            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-gray-100 dark:bg-zinc-800">
+                                              {(
+                                                [
+                                                  { id: 'sm', label: 'P' },
+                                                  { id: 'md', label: 'M' },
+                                                  { id: 'lg', label: 'G' }
+                                                ] as { id: BioImageCardTextSize; label: string }[]
+                                              ).map((sz) => {
+                                                const activeSz = (card.textSize || 'md') === sz.id;
+                                                return (
+                                                  <button
+                                                    key={sz.id}
+                                                    type="button"
+                                                    onClick={() =>
+                                                      handleUpdateCard(card.id, { textSize: sz.id })
+                                                    }
+                                                    className={`flex-1 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                                                      activeSz
+                                                        ? 'bg-white dark:bg-zinc-700 text-gray-900 dark:text-white shadow-xs'
+                                                        : 'text-gray-500 dark:text-zinc-400 hover:text-gray-800'
+                                                    }`}
+                                                  >
+                                                    {sz.label}
+                                                  </button>
+                                                );
+                                              })}
+                                            </div>
+                                          </div>
+
+                                          <div>
+                                            <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
+                                              Estilo
+                                            </label>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleUpdateCard(card.id, {
+                                                  textUppercase: !card.textUppercase
+                                                })
+                                              }
+                                              className={`w-full py-1.5 px-2.5 rounded-lg text-[11px] font-semibold border transition-colors whitespace-nowrap cursor-pointer ${
+                                                card.textUppercase
+                                                  ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634]'
+                                                  : 'border-gray-200 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-800 text-gray-600 dark:text-zinc-300'
+                                              }`}
+                                            >
+                                              {card.textUppercase ? 'MAIÚSCULAS' : 'Normal (Aa)'}
+                                            </button>
+                                          </div>
+
+                                          <div>
+                                            <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
+                                              Cor do Texto
+                                            </label>
+                                            <div className="flex items-center gap-2">
+                                              <input
+                                                type="color"
+                                                value={card.textColor || '#FFFFFF'}
+                                                onChange={(e) =>
+                                                  handleUpdateCard(card.id, {
+                                                    textColor: e.target.value
+                                                  })
+                                                }
+                                                className="w-8 h-7 rounded-md border border-gray-200 dark:border-zinc-700 cursor-pointer bg-transparent p-0.5 shrink-0"
+                                              />
+                                              <div className="flex items-center gap-1">
+                                                {['#FFFFFF', '#F5EFE6', '#111827'].map((swatch) => (
+                                                  <button
+                                                    key={swatch}
+                                                    type="button"
+                                                    onClick={() =>
+                                                      handleUpdateCard(card.id, { textColor: swatch })
+                                                    }
+                                                    className="w-5 h-5 rounded-full border border-gray-300 dark:border-zinc-600 cursor-pointer shrink-0"
+                                                    style={{ backgroundColor: swatch }}
+                                                    title={`Cor ${swatch}`}
+                                                  />
+                                                ))}
+                                              </div>
+                                            </div>
+                                          </div>
+                                        </div>
+
+                                        {(card.overlayStyle || 'gradient') !== 'none' && (
+                                          <div>
+                                            <div className="flex items-center justify-between mb-1">
+                                              <label className="text-[11px] font-bold text-gray-600 dark:text-zinc-300">
+                                                Intensidade do Fundo
+                                              </label>
+                                              <span className="text-[11px] font-mono text-gray-500 tabular-nums">
+                                                {Math.round(
+                                                  (typeof card.overlayOpacity === 'number'
+                                                    ? card.overlayOpacity
+                                                    : 0.78) * 100
+                                                )}
+                                                %
+                                              </span>
+                                            </div>
+                                            <input
+                                              type="range"
+                                              min={0}
+                                              max={100}
+                                              value={Math.round(
+                                                (typeof card.overlayOpacity === 'number'
+                                                  ? card.overlayOpacity
+                                                  : 0.78) * 100
+                                              )}
+                                              onChange={(e) =>
+                                                handleUpdateCard(card.id, {
+                                                  overlayOpacity: Number(e.target.value) / 100
+                                                })
+                                              }
+                                              className="w-full accent-[#D05634] cursor-pointer"
+                                            />
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {/* 2. Botão exibido sobre a imagem */}
+                                  <div className="space-y-3 pt-3 border-t border-gray-100 dark:border-zinc-800">
+                                    <div>
+                                      <label className="block text-[11px] font-bold text-gray-700 dark:text-zinc-200 mb-1.5">
+                                        Botão na Imagem
+                                      </label>
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {(
+                                          [
+                                            { id: 'icon_glass', label: 'Seta Fosca' },
+                                            { id: 'icon_solid', label: 'Seta Sólida' },
+                                            { id: 'icon_outline', label: 'Seta Borda' },
+                                            { id: 'pill_glass', label: 'Botão Fosco' },
+                                            { id: 'pill_solid', label: 'Botão Sólido' },
+                                            { id: 'pill_outline', label: 'Botão Borda' },
+                                            { id: 'none', label: 'Sem Botão' }
+                                          ] as { id: BioImageCardButtonStyle; label: string }[]
+                                        ).map((opt) => {
+                                          const isBtnSelected =
+                                            (card.buttonStyle || 'icon_glass') === opt.id;
+                                          return (
+                                            <button
+                                              key={opt.id}
+                                              type="button"
+                                              onClick={() =>
+                                                handleUpdateCard(card.id, { buttonStyle: opt.id })
+                                              }
+                                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                                                isBtnSelected
+                                                  ? 'bg-[#D05634] text-white'
+                                                  : 'bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 hover:bg-gray-200 dark:hover:bg-zinc-700'
+                                              }`}
+                                            >
+                                              {opt.label}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+
+                                    {(card.buttonStyle || 'icon_glass') !== 'none' && (
+                                      <div className="space-y-3">
+                                        {((card.buttonStyle || 'icon_glass') === 'pill_glass' ||
+                                          (card.buttonStyle || 'icon_glass') === 'pill_solid' ||
+                                          (card.buttonStyle || 'icon_glass') === 'pill_outline') && (
+                                          <div>
+                                            <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1">
+                                              Texto do Botão
+                                            </label>
+                                            <input
+                                              type="text"
+                                              value={card.buttonLabel ?? ''}
+                                              onChange={(e) =>
+                                                handleUpdateCard(card.id, {
+                                                  buttonLabel: e.target.value
+                                                })
+                                              }
+                                              placeholder="Ex: Acessar, Falar no WhatsApp, Ver Galeria"
+                                              className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-xs text-gray-900 dark:text-white outline-none focus:border-[#D05634]"
+                                            />
+                                          </div>
+                                        )}
+
+                                        {card.showTextOverlay === false && (
+                                          <div>
+                                            <label className="block text-[11px] font-bold text-gray-600 dark:text-zinc-300 mb-1.5">
+                                              Posição do Botão na Imagem
+                                            </label>
+                                            <div className="flex flex-wrap gap-1.5">
+                                              {(
+                                                [
+                                                  { id: 'bottom-left', label: 'Inf. Dir.' },
+                                                  { id: 'bottom-center', label: 'Inf. Centro' },
+                                                  { id: 'center', label: 'Centro' },
+                                                  { id: 'top-left', label: 'Topo Dir.' },
+                                                  { id: 'top-center', label: 'Topo Centro' }
+                                                ] as { id: BioImageCardTextPosition; label: string }[]
+                                              ).map((pos) => {
+                                                const selected =
+                                                  (card.textPosition || 'bottom-left') === pos.id;
+                                                return (
+                                                  <button
+                                                    key={pos.id}
+                                                    type="button"
+                                                    onClick={() =>
+                                                      handleUpdateCard(card.id, {
+                                                        textPosition: pos.id
+                                                      })
+                                                    }
+                                                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                                                      selected
+                                                        ? 'bg-[#D05634] text-white'
+                                                        : 'bg-gray-100 dark:bg-zinc-800 text-gray-600 dark:text-zinc-300 hover:bg-gray-200 dark:hover:bg-zinc-700'
+                                                    }`}
+                                                  >
+                                                    {pos.label}
+                                                  </button>
+                                                );
+                                              })}
+                                            </div>
+                                          </div>
+                                        )}
+
+                                        <div className="flex flex-wrap items-center gap-4">
+                                          {!(card.buttonStyle || 'icon_glass').includes('outline') && (
+                                            <div className="flex items-center gap-2">
+                                              <label className="text-[11px] font-bold text-gray-600 dark:text-zinc-300">
+                                                Fundo:
+                                              </label>
+                                              <input
+                                                type="color"
+                                                value={
+                                                  card.buttonBgColor ||
+                                                  ((card.buttonStyle || 'icon_glass').includes('solid')
+                                                    ? '#FFFFFF'
+                                                    : '#111827')
+                                                }
+                                                onChange={(e) =>
+                                                  handleUpdateCard(card.id, {
+                                                    buttonBgColor: e.target.value
+                                                  })
+                                                }
+                                                className="w-7 h-7 rounded-md border border-gray-200 dark:border-zinc-700 cursor-pointer bg-transparent p-0.5"
+                                              />
+                                            </div>
+                                          )}
+
+                                          <div className="flex items-center gap-2">
+                                            <label className="text-[11px] font-bold text-gray-600 dark:text-zinc-300">
+                                              Texto / Ícone:
+                                            </label>
+                                            <input
+                                              type="color"
+                                              value={
+                                                card.buttonTextColor ||
+                                                ((card.buttonStyle || 'icon_glass').includes('solid')
+                                                  ? '#111827'
+                                                  : '#FFFFFF')
+                                              }
+                                              onChange={(e) =>
+                                                handleUpdateCard(card.id, {
+                                                  buttonTextColor: e.target.value
+                                                })
+                                              }
+                                              className="w-7 h-7 rounded-md border border-gray-200 dark:border-zinc-700 cursor-pointer bg-transparent p-0.5"
+                                            />
+                                          </div>
+
+                                          {(card.buttonBgColor || card.buttonTextColor) && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleUpdateCard(card.id, {
+                                                  buttonBgColor: '',
+                                                  buttonTextColor: ''
+                                                })
+                                              }
+                                              className="text-[11px] font-semibold text-[#D05634] hover:underline bg-transparent cursor-pointer"
+                                            >
+                                              Resetar cores
+                                            </button>
+                                          )}
+                                        </div>
+
+                                        {!card.linkUrl?.trim() && (
+                                          <p className="text-[10.5px] text-amber-600 dark:text-amber-400">
+                                            Preencha o campo "Link ao Clicar na Imagem" acima para ativar o clique do botão.
+                                          </p>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
                                 </div>
-                              </div>
+                              )}
                             </div>
                           )}
                         </div>

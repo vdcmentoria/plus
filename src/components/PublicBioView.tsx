@@ -104,6 +104,27 @@ export type BioThemePresetId =
 
 export type BioMediaCardKind = 'video' | 'image';
 export type BioMediaCardAspect = '16:9' | '4:3' | '1:1' | '4:5';
+export type BioImageCardTextPosition =
+  | 'bottom-left'
+  | 'bottom-center'
+  | 'center'
+  | 'top-left'
+  | 'top-center';
+export type BioImageCardOverlayStyle =
+  | 'gradient'
+  | 'full_dark'
+  | 'glass_box'
+  | 'solid_bar'
+  | 'none';
+export type BioImageCardButtonStyle =
+  | 'icon_glass'
+  | 'icon_solid'
+  | 'icon_outline'
+  | 'pill_glass'
+  | 'pill_solid'
+  | 'pill_outline'
+  | 'none';
+export type BioImageCardTextSize = 'sm' | 'md' | 'lg';
 
 export interface BioMediaCard {
   id: string;
@@ -115,6 +136,20 @@ export interface BioMediaCard {
   linkUrl?: string;
   aspectRatio?: BioMediaCardAspect;
   active: boolean;
+  // Personalização de texto embutido na imagem
+  showTextOverlay?: boolean;
+  textPosition?: BioImageCardTextPosition;
+  overlayStyle?: BioImageCardOverlayStyle;
+  overlayOpacity?: number;
+  textFont?: string;
+  textColor?: string;
+  textSize?: BioImageCardTextSize;
+  textUppercase?: boolean;
+  // Personalização do botão sobre a imagem
+  buttonStyle?: BioImageCardButtonStyle;
+  buttonLabel?: string;
+  buttonBgColor?: string;
+  buttonTextColor?: string;
 }
 
 export interface BioPageData {
@@ -289,11 +324,17 @@ export const BIO_FONT_OPTIONS = [
   'Roboto',
   'Playfair Display',
   'Cormorant Garamond',
+  'Bodoni Moda',
+  'Lora',
   'Plus Jakarta Sans',
+  'Outfit',
+  'Manrope',
+  'Oswald',
   'Lato',
   'Montserrat',
   'Inter',
-  'DM Sans'
+  'DM Sans',
+  'Great Vibes'
 ];
 
 function WhatsAppSvg({ className }: { className?: string }) {
@@ -561,6 +602,8 @@ const BioMediaCardItem: React.FC<{
   borderColor: string;
   textColor: string;
   mutedColor: string;
+  titleFont: string;
+  bodyFont: string;
   imageEffectClass: string;
   isPreview?: boolean;
   onOpenImageLightbox?: (card: BioMediaCard) => void;
@@ -571,6 +614,8 @@ const BioMediaCardItem: React.FC<{
   borderColor,
   textColor,
   mutedColor,
+  titleFont,
+  bodyFont,
   imageEffectClass,
   isPreview,
   onOpenImageLightbox
@@ -686,7 +731,151 @@ const BioMediaCardItem: React.FC<{
 
   // Image Card
   const linkHref = resolveCardLinkHref(card.linkUrl);
-  const hasOverlayText = Boolean(card.title?.trim() || card.subtitle?.trim());
+  const showTextOverlay = card.showTextOverlay !== false;
+  const hasOverlayText = showTextOverlay && Boolean(card.title?.trim() || card.subtitle?.trim());
+  const textPosition: BioImageCardTextPosition = card.textPosition || 'bottom-left';
+  const overlayStyle: BioImageCardOverlayStyle = card.overlayStyle || 'gradient';
+  const overlayOpacity =
+    typeof card.overlayOpacity === 'number'
+      ? Math.min(1, Math.max(0, card.overlayOpacity))
+      : 0.78;
+  const customFontFamily = card.textFont?.trim()
+    ? `"${card.textFont.trim()}", sans-serif`
+    : `"${titleFont}", sans-serif`;
+  const customSubFontFamily = card.textFont?.trim()
+    ? `"${card.textFont.trim()}", sans-serif`
+    : `"${bodyFont}", sans-serif`;
+  const overlayTextColor = card.textColor?.trim() || '#FFFFFF';
+  const overlaySubColor = hexToRgba(overlayTextColor, 0.84);
+  const textSize: BioImageCardTextSize = card.textSize || 'md';
+  const isUppercase = Boolean(card.textUppercase);
+
+  const buttonStyle: BioImageCardButtonStyle = card.buttonStyle || 'icon_glass';
+  const isPillButton =
+    buttonStyle === 'pill_glass' || buttonStyle === 'pill_solid' || buttonStyle === 'pill_outline';
+  const showButton =
+    buttonStyle !== 'none' && (Boolean(linkHref) || (isPillButton && Boolean(card.buttonLabel?.trim())));
+  const buttonLabelText = card.buttonLabel?.trim() || 'Acessar';
+
+  const titleSizeClass =
+    textSize === 'lg'
+      ? 'text-lg sm:text-xl font-bold leading-tight'
+      : textSize === 'sm'
+        ? 'text-xs sm:text-[13px] font-semibold leading-snug'
+        : 'text-sm sm:text-[15px] font-semibold leading-snug';
+  const subtitleSizeClass =
+    textSize === 'lg'
+      ? 'text-xs sm:text-[13px] mt-1 line-clamp-2'
+      : textSize === 'sm'
+        ? 'text-[10.5px] mt-0.5 line-clamp-2'
+        : 'text-[11.5px] mt-0.5 line-clamp-2';
+
+  const isCenteredPos =
+    textPosition === 'center' || textPosition === 'bottom-center' || textPosition === 'top-center';
+  const isTopPos = textPosition === 'top-left' || textPosition === 'top-center';
+  const isMiddlePos = textPosition === 'center';
+
+  const containerJustifyClass = isMiddlePos
+    ? 'justify-center'
+    : isTopPos
+      ? 'justify-start'
+      : 'justify-end';
+
+  const renderCardButton = () => {
+    if (!showButton) return null;
+    const isSolidBtn = buttonStyle === 'icon_solid' || buttonStyle === 'pill_solid';
+    const isOutlineBtn = buttonStyle === 'icon_outline' || buttonStyle === 'pill_outline';
+    const isGlassBtn = buttonStyle === 'icon_glass' || buttonStyle === 'pill_glass';
+    const btnBg = isOutlineBtn
+      ? 'transparent'
+      : card.buttonBgColor?.trim()
+        ? isGlassBtn
+          ? hexToRgba(card.buttonBgColor.trim(), 0.38)
+          : card.buttonBgColor.trim()
+        : isSolidBtn
+          ? '#FFFFFF'
+          : 'rgba(255, 255, 255, 0.22)';
+    const btnFg = card.buttonTextColor?.trim()
+      ? card.buttonTextColor.trim()
+      : isSolidBtn
+        ? '#111827'
+        : '#FFFFFF';
+
+    if (isPillButton) {
+      return (
+        <span
+          className={`shrink-0 inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[11.5px] font-semibold tracking-wide whitespace-nowrap transition-transform duration-300 group-hover:translate-x-0.5 ${
+            buttonStyle === 'pill_glass' ? 'backdrop-blur-md' : ''
+          }`}
+          style={{
+            backgroundColor: btnBg,
+            color: btnFg,
+            border: isOutlineBtn
+              ? `1.5px solid ${btnFg}`
+              : buttonStyle === 'pill_glass'
+                ? `1px solid ${hexToRgba(btnFg, 0.28)}`
+                : 'none',
+            fontFamily: customSubFontFamily
+          }}
+        >
+          <span>{buttonLabelText}</span>
+          <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
+        </span>
+      );
+    }
+
+    return (
+      <span
+        className={`shrink-0 w-9 h-9 rounded-full flex items-center justify-center transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 ${
+          buttonStyle === 'icon_glass' ? 'backdrop-blur-md' : ''
+        }`}
+        style={{
+          backgroundColor: btnBg,
+          color: btnFg,
+          border: isOutlineBtn
+            ? `1.5px solid ${btnFg}`
+            : buttonStyle === 'icon_glass'
+              ? `1px solid ${hexToRgba(btnFg, 0.24)}`
+              : 'none'
+        }}
+      >
+        <ArrowUpRight className="w-4 h-4" />
+      </span>
+    );
+  };
+
+  const getBackdropStyle = (): React.CSSProperties | undefined => {
+    if (!hasOverlayText) return undefined;
+    if (overlayStyle === 'none' || overlayStyle === 'glass_box' || overlayStyle === 'solid_bar') {
+      return undefined;
+    }
+    if (overlayStyle === 'full_dark') {
+      return { backgroundColor: `rgba(0, 0, 0, ${(overlayOpacity * 0.65).toFixed(2)})` };
+    }
+    // gradient
+    const strong = overlayOpacity.toFixed(2);
+    const mid = (overlayOpacity * 0.36).toFixed(2);
+    if (isMiddlePos) {
+      return {
+        background: `radial-gradient(circle, rgba(0,0,0,${(overlayOpacity * 0.78).toFixed(2)}) 0%, rgba(0,0,0,${(overlayOpacity * 0.32).toFixed(2)}) 100%)`
+      };
+    }
+    if (isTopPos) {
+      return {
+        background: `linear-gradient(to bottom, rgba(0,0,0,${strong}) 0%, rgba(0,0,0,${mid}) 48%, transparent 100%)`
+      };
+    }
+    return {
+      background: `linear-gradient(to top, rgba(0,0,0,${strong}) 0%, rgba(0,0,0,${mid}) 48%, transparent 100%)`
+    };
+  };
+
+  const textShadowStyle =
+    overlayStyle === 'none'
+      ? { textShadow: '0 2px 10px rgba(0,0,0,0.65), 0 1px 2px rgba(0,0,0,0.45)' }
+      : undefined;
+
+  const isBoxedOverlay = overlayStyle === 'glass_box' || overlayStyle === 'solid_bar';
 
   const cardInner = (
     <div
@@ -715,33 +904,86 @@ const BioMediaCardItem: React.FC<{
       )}
 
       {hasOverlayText && (
-        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent flex flex-col justify-end p-4 text-left">
-          <div className="flex items-end justify-between gap-3">
-            <div className="min-w-0">
+        <div
+          className={`absolute inset-0 flex flex-col ${containerJustifyClass} ${
+            overlayStyle === 'solid_bar' && !isMiddlePos ? 'p-0' : 'p-4'
+          }`}
+          style={getBackdropStyle()}
+        >
+          <div
+            className={`${
+              isCenteredPos
+                ? 'flex flex-col items-center text-center gap-2.5'
+                : 'flex items-end justify-between gap-3 text-left'
+            } ${
+              overlayStyle === 'glass_box'
+                ? 'rounded-xl px-4 py-3 backdrop-blur-md border'
+                : overlayStyle === 'solid_bar'
+                  ? isMiddlePos
+                    ? 'rounded-xl px-5 py-3.5'
+                    : 'w-full px-4 py-3.5'
+                  : 'w-full'
+            }`}
+            style={
+              isBoxedOverlay
+                ? {
+                    backgroundColor:
+                      overlayStyle === 'glass_box'
+                        ? `rgba(12, 12, 16, ${(overlayOpacity * 0.58).toFixed(2)})`
+                        : `rgba(12, 12, 16, ${Math.max(0.76, overlayOpacity).toFixed(2)})`,
+                    borderColor:
+                      overlayStyle === 'glass_box' ? 'rgba(255, 255, 255, 0.22)' : 'transparent'
+                  }
+                : undefined
+            }
+          >
+            <div className={`min-w-0 ${isCenteredPos ? 'w-full' : 'flex-1'}`}>
               {card.title?.trim() && (
-                <p className="text-sm font-semibold text-white leading-snug">
+                <p
+                  className={`${titleSizeClass} ${isUppercase ? 'uppercase tracking-[0.14em]' : ''}`}
+                  style={{
+                    color: overlayTextColor,
+                    fontFamily: customFontFamily,
+                    ...textShadowStyle
+                  }}
+                >
                   {card.title}
                 </p>
               )}
               {card.subtitle?.trim() && (
-                <p className="text-[11.5px] text-white/80 mt-0.5 line-clamp-2">
+                <p
+                  className={`${subtitleSizeClass} ${isUppercase ? 'uppercase tracking-[0.1em]' : ''}`}
+                  style={{
+                    color: overlaySubColor,
+                    fontFamily: customSubFontFamily,
+                    ...textShadowStyle
+                  }}
+                >
                   {card.subtitle}
                 </p>
               )}
             </div>
-            {linkHref && (
-              <span className="shrink-0 w-8 h-8 rounded-full bg-white/20 backdrop-blur-xs text-white flex items-center justify-center transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5">
-                <ArrowUpRight className="w-4 h-4" />
-              </span>
-            )}
+            {renderCardButton()}
           </div>
         </div>
       )}
 
-      {!hasOverlayText && linkHref && (
-        <span className="absolute top-3 right-3 w-8 h-8 rounded-full bg-black/45 backdrop-blur-xs text-white flex items-center justify-center opacity-85 group-hover:opacity-100 transition-all">
-          <ArrowUpRight className="w-4 h-4" />
-        </span>
+      {!hasOverlayText && showButton && (
+        <div
+          className={`absolute inset-0 pointer-events-none flex p-3.5 ${
+            isMiddlePos
+              ? 'items-center justify-center'
+              : isTopPos
+                ? isCenteredPos
+                  ? 'items-start justify-center'
+                  : 'items-start justify-end'
+                : isCenteredPos
+                  ? 'items-end justify-center'
+                  : 'items-end justify-end'
+          }`}
+        >
+          {renderCardButton()}
+        </div>
       )}
     </div>
   );
@@ -785,11 +1027,16 @@ export function BioPageCanvas({
   isPreview?: boolean;
   onLinkClick?: (item: BioLinkItem) => void;
 }) {
+  const cardFonts = (data.cards || [])
+    .map((c) => c.textFont?.trim())
+    .filter((f): f is string => Boolean(f));
+
   useGoogleFontLoader([
     data.titleFont || 'Raleway',
     data.bodyFont || 'Poppins',
     'Cinzel',
-    'Roboto'
+    'Roboto',
+    ...cardFonts
   ]);
 
   const [lightboxCard, setLightboxCard] = useState<BioMediaCard | null>(null);
@@ -1196,15 +1443,16 @@ export function BioPageCanvas({
         </header>
 
         {/* Action Links List */}
-        <nav aria-label="Links principais" className="w-full">
-          {activeLinks.length === 0 ? (
+        {activeLinks.length === 0 ? (
+          (activeCards.length > 0 || Boolean(data.tagline?.trim())) && (
             <div
-              className="py-8 text-center text-xs border-y"
-              style={{ borderColor: hairlineBorder, color: mutedColor }}
-            >
-              Adicione seus links para exibi-los aqui.
-            </div>
-          ) : (
+              className="w-full border-t"
+              style={{ borderColor: hairlineBorder }}
+              aria-hidden="true"
+            />
+          )
+        ) : (
+        <nav aria-label="Links principais" className="w-full">
             <div className={data.buttonStyle === 'line' ? 'flex flex-col' : 'flex flex-col gap-3'}>
               {activeLinks.map((item, idx) => {
                 const indexLabel = String(idx + 1).padStart(2, '0');
@@ -1363,8 +1611,8 @@ export function BioPageCanvas({
                 );
               })}
             </div>
-          )}
         </nav>
+        )}
 
         {/* Optional Editorial Statement / Tagline (e.g. "Mais do que assistir. Sentir novamente.") */}
         {data.tagline?.trim() && (
@@ -1390,6 +1638,8 @@ export function BioPageCanvas({
                 borderColor={softBorder}
                 textColor={textColor}
                 mutedColor={mutedColor}
+                titleFont={titleFont}
+                bodyFont={bodyFont}
                 imageEffectClass={avatarEffectClass}
                 isPreview={isPreview}
                 onOpenImageLightbox={setLightboxCard}
@@ -1448,16 +1698,26 @@ export function BioPageCanvas({
               className="max-h-[80vh] w-auto max-w-full rounded-xl object-contain shadow-2xl"
               referrerPolicy="no-referrer"
             />
-            {(lightboxCard.title?.trim() || lightboxCard.subtitle?.trim()) && (
-              <div className="text-center text-white max-w-xl">
-                {lightboxCard.title?.trim() && (
-                  <p className="text-base font-semibold">{lightboxCard.title}</p>
-                )}
-                {lightboxCard.subtitle?.trim() && (
-                  <p className="text-xs text-white/75 mt-1">{lightboxCard.subtitle}</p>
-                )}
-              </div>
-            )}
+            {lightboxCard.showTextOverlay !== false &&
+              (lightboxCard.title?.trim() || lightboxCard.subtitle?.trim()) && (
+                <div className="text-center text-white max-w-xl">
+                  {lightboxCard.title?.trim() && (
+                    <p
+                      className="text-base font-semibold"
+                      style={{
+                        fontFamily: lightboxCard.textFont?.trim()
+                          ? `"${lightboxCard.textFont.trim()}", sans-serif`
+                          : undefined
+                      }}
+                    >
+                      {lightboxCard.title}
+                    </p>
+                  )}
+                  {lightboxCard.subtitle?.trim() && (
+                    <p className="text-xs text-white/75 mt-1">{lightboxCard.subtitle}</p>
+                  )}
+                </div>
+              )}
           </div>
         </div>
       )}
