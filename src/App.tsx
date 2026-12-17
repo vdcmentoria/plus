@@ -6536,10 +6536,10 @@ function EditorView({
               </div>
             )}
           </div>
-        ) : editorTab === 'design' || editorTab === 'layout' || editorTab === 'privacidade' || editorTab === 'download' || editorTab === 'aparencia' || editorTab === 'loja' || editorTab === 'album' ? (
+        ) : editorTab === 'design' || editorTab === 'layout' || editorTab === 'privacidade' || editorTab === 'download' || editorTab === 'aparencia' || editorTab === 'loja' || editorTab === 'album' || editorTab === 'rostos' ? (
           <div className="flex-1 flex overflow-hidden bg-[#fafafa] dark:bg-zinc-950">
             {/* Sidebar */}
-            <div className={`w-80 border-r border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-y-auto shrink-0 ${editorTab === 'design' ? 'p-4 space-y-3' : 'p-6 space-y-8'}`}>
+            <div className={`${editorTab === 'rostos' ? 'w-96' : 'w-80'} border-r border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-y-auto shrink-0 ${editorTab === 'design' ? 'p-4 space-y-3' : 'p-6 space-y-8'}`}>
               {editorTab === 'design' ? (
                 <>
                   {/* 1. Imagem de Capa + Barras de Posição (X e Y) nas laterais */}

@@ -167,8 +167,10 @@ function buildCorsSafeScanUrl(rawUrl: string): string {
   const clean = String(rawUrl || '').trim();
   if (!clean) return '';
   if (clean.startsWith('data:') || clean.startsWith('blob:')) return clean;
-  if (clean.startsWith('/uploads/') || clean.startsWith('/assets/')) return clean;
-  if (clean.startsWith('/api/thumb-small')) return clean;
+  if (clean.startsWith('/api/drive-media/')) {
+    return `/api/thumb-small?url=${encodeURIComponent(clean)}&w=960`;
+  }
+  if (clean.startsWith('/')) return clean;
   // Route external, R2, and Google Drive URLs through same-origin /api/thumb-small (w=960)
   return `/api/thumb-small?url=${encodeURIComponent(clean)}&w=960`;
 }
