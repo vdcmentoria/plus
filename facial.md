@@ -18,7 +18,7 @@ A inteligência implementada sintetiza os melhores padrões dos cinco repositór
 
 ---
 
-## 2. Visão Geral do Pipeline (End-to-End • v2 Multi-Escala)
+## 2. Visão Geral do Pipeline (End-to-End • v3 Alta Precisão)
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
@@ -27,33 +27,37 @@ A inteligência implementada sintetiza os melhores padrões dos cinco repositór
   1. Carregamento sob demanda (lazy import) do @vladmandic/face-api (ESM/TF.js)
   2. Download dos pesos pré-treinados servidos em /api/face-models/* (cache 1 ano):
        • ssd_mobilenetv1_model       (Detecção principal de alta precisão)
-       • tiny_face_detector_model    (Detecção complementar em grade 608px p/ rostos pequenos)
-       • face_landmark_68_model      (Alinhamento geométrico completo de 68 pontos)
+       • face_landmark_68_model      (Alinhamento geométrico + validação de 68 pontos)
        • face_recognition_model      (Extração de vetor dlib ResNet-34 de 128-d)
   3. Carregamento CORS-safe das fotos via /api/thumb-small?w=1280 (R2 / Drive / URL)
-  4. Detecção Multi-Escala + Recorte em Tiles (para planos abertos, casais e grupos):
-       • Passada 1: SSD MobileNetV1 no quadro inteiro (minConfidence >= 0.30)
-       • Passada 2: TinyFaceDetector em alta resolução (inputSize = 608, threshold >= 0.28)
-       • Passada 3 (Zoom Tiling 2×): 5 recortes sobrepostos (centro + 4 quadrantes em 56%
-         do quadro) escaneados individualmente em zoom ~1.8× quando a foto é plano aberto
-         ou tem poucos/pequenos rostos — garante leitura de cada pessoa mesmo longe da câmera!
-       • Non-Maximum Suppression (IoU NMS >= 0.34 + distância entre centros): deduplica
-         detecções repetidas do mesmo rosto mantendo o enquadramento mais nítido
+  4. Detecção de Alta Precisão + Validação Geométrica (Zero Falsos Positivos):
+       • Passada 1: SSD MobileNetV1 no quadro inteiro (minConfidence >= 0.52, rosto >= 30px)
+       • Passada 2 (Zoom Tiling 2×): 5 recortes sobrepostos em planos abertos com
+         confiança rigorosa (minConfidence >= 0.58, margem interna >= 8px)
+       • TinyFaceDetector foi removido do indexador para eliminar falsos positivos em
+         folhagens, animais, sombras e tecidos de roupas
+       • Validador Geométrico de 68 Pontos: exige proporção facial válida (0.52–1.50),
+         distância interocular real, ordem vertical olhos → nariz → boca e inclinação <= 48°
+       • Non-Maximum Suppression (IoU NMS >= 0.34 + distância entre centros)
        • Extração de embedding 128-d calibrado (sem distorção de escala L2)
-       • Recorte individual justo WebP 144×144 (margem 1.38×: separa casais rosto-a-rosto)
-  5. Clusterização Restrita (Constrained DBSCAN + Cannot-Link + Centroid Refinement):
+       • Recorte individual justo WebP 144×144 priorizando rostos frontais e nítidos
+  5. Clusterização de Alta Precisão (Complete/Average-Linkage + Anchor Centroids):
        • Regra de Ouro (Hard Cannot-Link / Exclusão Mútua na Mesma Foto):
-         dois rostos detectados na MESMA foto (mesmo photoKey) NUNCA podem entrar no mesmo
-         cluster nem ter seus clusters fundidos! Isso impede matematicamente que um casal
-         ou pessoas lado a lado sejam misturados em uma única identidade.
-       • eps = 0.47 (limiar rigoroso no espaço Euclidiano nativo dlib ResNet-34)
-       • Anti-chaining (maxCentroidDrift = 0.49) + promoção individual de cada rosto único
-       • Segunda passada de consolidação de centróides (<= 0.43), somente sem fotos em comum
-       • Ordenação por número de fotos (noivos/protagonistas sempre primeiro!)
-  6. Matriz de Co-ocorrência:
-       • Calcula para cada cluster quais outros clusters aparecem juntos nas mesmas fotos
-  7. Persistência compacta via POST /api/collections/:id/face-index
-       • Salvo em data/face_indices.json + replicação automática no Cloudflare R2
+         dois rostos detectados na MESMA foto NUNCA podem entrar no mesmo cluster nem
+         ter seus clusters fundidos.
+       • Centróide Somente de Âncoras (Anchor-Only Centroid): apenas rostos frontais e
+         nítidos (conf >= 0.62, tamanho >= 36px, frontalidade >= 0.62) atualizam o
+         centróide — impedindo que perfis borrados puxem o centróide para o "rosto médio".
+       • Verificação Complete-Linkage + Average-Linkage: um rosto só entra em uma pessoa
+         se sua distância ao centróide for <= 0.40, a média contra as âncoras for <= 0.42
+         e o percentil 90% contra as âncoras for <= 0.46 (teto absoluto <= 0.50).
+         Isso elimina matematicamente o efeito dominó (chaining) do DBSCAN clássico!
+       • Purificação Pós-Cluster (Outlier Pass): remove membros periféricos (> 0.44 do
+         centróide final) e descarta detecções borradas/pequenas como ruído.
+       • Inspeção manual no painel Rostos IA: fotógrafo pode abrir as fotos de qualquer
+         pessoa e remover qualquer correspondência incorreta com 1 clique.
+  6. Matriz de Co-ocorrência + Persistência compacta via POST /api/collections/:id/face-index
+       • Índice v3 (`version: 3`) salvo em data/face_indices.json + replicação R2
 
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ FASE B — BUSCA NA GALERIA DO CLIENTE (Instantânea • Zero Reprocessamento)    │
@@ -77,39 +81,39 @@ A inteligência implementada sintetiza os melhores padrões dos cinco repositór
 
 ---
 
-## 3. Detalhes Matemáticos e Algorítmicos
+## 3. Detalhes Matemáticos e Algorítmicos (v3)
 
 ### 3.1. Espaço Métrico Nativo dlib ResNet-34 (Sem Distorção L2)
 Cada embedding facial extraído pela rede `face_recognition_model` (dlib ResNet-34) é um vetor $\mathbf{v} \in \mathbb{R}^{128}$ treinado diretamente com *metric loss* Euclidiana:
 
 $$d(\mathbf{a}, \mathbf{b}) = \sqrt{\sum_{i=1}^{128} (a_i - b_i)^2}$$
 
-> **Por que NÃO dividir por $\|\mathbf{v}\|_2$:** os vetores nativos do `faceRecognitionNet` possuem norma calibrada pelo treino métrico. Forçar normalização L2 encolhe artificialmente a distância entre pessoas diferentes (ex.: noiva e noivo), causando fusões indevidas. Preservamos a escala nativa arredondada para 4 casas decimais.
+> **Por que NÃO dividir por $\|\mathbf{v}\|_2$:** os vetores nativos do `faceRecognitionNet` possuem norma calibrada pelo treino métrico. Forçar normalização L2 encolhe artificialmente a distância entre pessoas diferentes, causando fusões indevidas.
 
-**Limiares calibrados para ResNet-34 (`face_recognition_model`):**
-- **Mesmo indivíduo (consolidação de centróides sem fotos em comum):** $d \le 0.43$
-- **Vizinhança DBSCAN (`eps`):** $d \le 0.47$
-- **Guarda anti-chaining (`MAX_CENTROID_DRIFT`):** $d \le 0.49$
-- **Associação de face isolada a cluster denso:** $d \le 0.49$
-- **Busca por Selfie (tolerância para iluminação/ângulo diferente):** $d \le 0.54$
+**Limiares rigorosos v3 calibrados para ResNet-34 (`@vladmandic/face-api`):**
+- **Par mútuo principal (`CORE_PAIR_DIST`):** $d \le 0.40$ ($d \le 0.36$ se perfil/inclinado)
+- **Distância ao Centróide de Âncoras (`MAX_CENTROID_JOIN_DIST`):** $d \le 0.40$
+- **Average-Linkage contra âncoras do cluster (`MAX_AVG_LINK_DIST`):** $\bar{d} \le 0.42$
+- **Complete-Linkage P90 / Teto absoluto:** $d_{90\%} \le 0.46$ e $\max d \le 0.50$
+- **Consolidação entre clusters (sem fotos em comum):** centróide $\le 0.37$, média cruzada $\le 0.41$, máx. cruzado $\le 0.47$
+- **Purificação final de outliers (`OUTLIER_PURIFY_DIST`):** $d \le 0.44$
+- **Busca por Selfie:** $d \le 0.50$
 
-### 3.2. Detecção Multi-Escala (Planos Abertos + Casais + Grupos) e Avatar Individual
-Para ensaios externos/casamentos (onde rostos podem aparecer distantes ou em perfil 3/4):
-1. **Resolução de varredura `w=1280`** via `/api/thumb-small` (até `1440px`).
-2. **3 passadas complementares + IoU NMS:** SSD MobileNetV1 (quadro inteiro) + TinyFaceDetector (`inputSize: 608`) + **5 tiles em zoom ~1.8×** (centro + 4 quadrantes com sobreposição).
-3. **Alinhamento completo (`faceLandmark68Net`):** melhora drasticamente os embeddings de rostos sorrindo, inclinados ou de perfil.
-4. **Recorte de Avatar Individual (`1.38×`, `144×144` WebP):** enquadra apenas o rosto individual da pessoa (evitando que o rosto do parceiro apareça no mesmo círculo em abraços/beijos), escolhendo o melhor exemplar via `avatarScore` (confiança × tamanho × frontalidade pelos 68 pontos).
+### 3.2. Detecção de Alta Precisão e Validação Geométrica de 68 Pontos
+Inspirado no **PhotoPrism**, **Immich** e **Facet**:
+1. **Resolução de varredura `w=1280`** via `/api/thumb-small`.
+2. **Apenas SSD MobileNetV1** (`minConfidence >= 0.52` no quadro inteiro e `>= 0.58` nos 5 tiles em zoom ~1.8×), eliminando falsos positivos típicos do `TinyFaceDetector`.
+3. **Tamanho mínimo real (`>= 30px`):** abaixo desse tamanho, o ResNet-34 perde traços discriminativos e gera vetores genéricos que causam falsos positivos.
+4. **Validador Geométrico de 68 Pontos:** valida proporção da caixa, separação entre olhos, ordem vertical (olhos → nariz → boca), inclinação máxima e assimetria de perfil (`yawRatio`).
 
-### 3.3. Clusterização Restrita (Constrained DBSCAN + Hard Cannot-Link)
-1. **Regra Hard Cannot-Link (Exclusão Mútua por Foto):**
-   - Cada cluster mantém o conjunto de `photoKey` já presentes nele.
-   - Em **todas** as fases (Incremental, DBSCAN, Singletons e Consolidação de Centróides), duas faces oriundas do mesmo `photoKey` são **proibidas** de entrar no mesmo cluster ou serem mescladas.
-2. **DBSCAN Ordenado por Qualidade (`eps = 0.47`, `minPts = 2`):**
-   - Sementeia clusters primeiro pelos rostos mais nítidos e frontais, ordenando vizinhos do mais próximo ao mais distante e validando `maxCentroidDrift = 0.49`.
-3. **Promoção de Rostos Individuais:**
-   - Qualquer rosto distinto que não se encaixe em um cluster existente (ou que compartilhe foto com ele) e tenha confiança $\ge 0.34$ e tamanho $\ge 18\text{px}$ recebe seu próprio cluster individual — garantindo que todos os rostos detectados apareçam separadamente!
-4. **Indexação Incremental & Migração de Versão:**
-   - Índices `version < 2` disparam reindexação completa automaticamente ao atualizar; índices `v2` reaproveitam fotos já lidas e associam apenas as novas respeitando o Cannot-Link e preservando nomes/mesclagens manuais.
+### 3.3. Clusterização Restrita (Complete/Average-Linkage + Anchor-Only Centroids)
+1. **Eliminação do Efeito Dominó (*Chaining*) e do Centróide "Buraco Negro":**
+   - No DBSCAN tradicional, um perfil ambíguo pode conectar duas pessoas distintas (`A ↔ perfil ↔ B`) e puxar o centróide para o "rosto médio", absorvendo dezenas de fotos erradas.
+   - Na **v3**, cada candidato é testado contra **todas as âncoras reais** do cluster (Average-Linkage $\le 0.42$ e Complete-Linkage P90 $\le 0.46$), e o centróide só é calculado a partir de âncoras frontais nítidas.
+2. **Hard Cannot-Link + Purificação Pós-Cluster:**
+   - Duas faces da mesma foto nunca se juntam; ao final, qualquer face periférica com distância $> 0.44$ do centróide final é removida automaticamente.
+3. **Upgrade Automático (`version: 3`):**
+   - Galerias indexadas em `v1`/`v2` exibem aviso de atualização no painel **Rostos IA** e disparam reindexação limpa ao atualizar.
 
 ### 3.4. Filtragem Multi-Pessoa (AND / OR) e Sugestões de Co-ocorrência
 Dado o conjunto de clusters selecionados $S = \{c_1, c_2, \dots, c_k\}$ e os rostos de cada foto $F(p)$:

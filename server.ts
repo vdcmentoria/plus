@@ -3289,6 +3289,54 @@ async function startServer() {
       const rawFilename = String(req.query.filename || '').trim();
       const safeName = (rawFilename || `foto-${decoded.i + 1}.jpg`).replace(/[\r\n"\\/]+/g, '_').trim() || 'foto.jpg';
 
+      const rawRequestedW = Number(req.query.w || 0);
+      const bucketPreviewW =
+        !wantDownload && Number.isFinite(rawRequestedW) && rawRequestedW >= 200
+          ? rawRequestedW <= 560
+            ? 480
+            : rawRequestedW <= 860
+              ? 720
+              : rawRequestedW <= 1280
+                ? 1200
+                : 1500
+          : 0;
+
+      const vaultCacheGlobal = globalThis as any;
+      if (!vaultCacheGlobal.__frameVaultPreviewCache) {
+        vaultCacheGlobal.__frameVaultPreviewCache = new Map<string, { buf: Buffer; ts: number }>();
+      }
+      const vaultPreviewCache: Map<string, { buf: Buffer; ts: number }> = vaultCacheGlobal.__frameVaultPreviewCache;
+      const previewCacheKey = bucketPreviewW > 0 ? `${req.params.token}:${bucketPreviewW}` : '';
+
+      const sendPreviewBuffer = (buf: Buffer, contentType: string) => {
+        res.status(200);
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Content-Length', String(buf.length));
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+        res.setHeader('Content-Disposition', wantDownload ? `attachment; filename="${safeName}"` : 'inline');
+        return res.send(buf);
+      };
+
+      const storePreviewInCache = (key: string, buf: Buffer) => {
+        if (!key || buf.length > 450 * 1024) return;
+        vaultPreviewCache.set(key, { buf, ts: Date.now() });
+        while (vaultPreviewCache.size > 90) {
+          const oldestKey = vaultPreviewCache.keys().next().value;
+          if (!oldestKey) break;
+          vaultPreviewCache.delete(oldestKey);
+        }
+      };
+
+      if (previewCacheKey && vaultPreviewCache.has(previewCacheKey)) {
+        const cached = vaultPreviewCache.get(previewCacheKey)!;
+        // Touch LRU entry
+        vaultPreviewCache.delete(previewCacheKey);
+        vaultPreviewCache.set(previewCacheKey, cached);
+        return sendPreviewBuffer(cached.buf, 'image/webp');
+      }
+
       // Fast private internal read from Cloudflare R2 when URL matches our public CDN prefix
       const r2Prefix = String(process.env.R2_PUBLIC_URL_PREFIX || 'https://cdn.plus.framepro.click').replace(/\/+$/, '');
       if (realUrl.startsWith(r2Prefix + '/') && checkR2CredsAvailable()) {
@@ -3299,19 +3347,36 @@ async function startServer() {
           const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
           const r2Res = await client.send(new GetObjectCommand({ Bucket: bucketName, Key: r2Key }));
           if (r2Res.Body) {
-            res.status(200);
-            res.setHeader('Content-Type', r2Res.ContentType || 'image/jpeg');
-            if (r2Res.ContentLength) res.setHeader('Content-Length', String(r2Res.ContentLength));
-            res.setHeader('Cache-Control', 'private, max-age=300');
-            res.setHeader('X-Content-Type-Options', 'nosniff');
-            res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-            res.setHeader('Content-Disposition', wantDownload ? `attachment; filename="${safeName}"` : 'inline');
+            const ct = String(r2Res.ContentType || 'image/jpeg');
             const bodyStream = r2Res.Body as any;
-            if (typeof bodyStream.pipe === 'function') {
-              return bodyStream.pipe(res);
+
+            if (bucketPreviewW > 0 && ct.toLowerCase().startsWith('image/') && !ct.toLowerCase().includes('svg') && !ct.toLowerCase().includes('gif')) {
+              try {
+                const rawBytes = Buffer.from(await bodyStream.transformToByteArray());
+                const resizedBuf = await sharp(rawBytes)
+                  .rotate()
+                  .resize({ width: bucketPreviewW, height: bucketPreviewW, fit: 'inside', withoutEnlargement: true })
+                  .webp({ quality: 80 })
+                  .toBuffer();
+                storePreviewInCache(previewCacheKey, resizedBuf);
+                return sendPreviewBuffer(resizedBuf, 'image/webp');
+              } catch {
+                // Fall through to stream/original fetch if sharp cannot process this format
+              }
+            } else {
+              res.status(200);
+              res.setHeader('Content-Type', ct);
+              if (r2Res.ContentLength) res.setHeader('Content-Length', String(r2Res.ContentLength));
+              res.setHeader('Cache-Control', wantDownload ? 'private, no-store' : 'private, max-age=3600');
+              res.setHeader('X-Content-Type-Options', 'nosniff');
+              res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+              res.setHeader('Content-Disposition', wantDownload ? `attachment; filename="${safeName}"` : 'inline');
+              if (typeof bodyStream.pipe === 'function') {
+                return bodyStream.pipe(res);
+              }
+              const bytes = await bodyStream.transformToByteArray();
+              return res.send(Buffer.from(bytes));
             }
-            const bytes = await bodyStream.transformToByteArray();
-            return res.send(Buffer.from(bytes));
           }
         } catch {}
       }
@@ -3350,6 +3415,7 @@ async function startServer() {
 
         const fid = encodeURIComponent(origFid);
         const lowFid = lowResFid ? encodeURIComponent(lowResFid) : null;
+        const drivePreviewW = bucketPreviewW > 0 ? Math.min(bucketPreviewW, 1600) : 1600;
         const candidates = wantDownload
           ? [
               `https://drive.usercontent.google.com/download?id=${fid}&export=download&confirm=t`,
@@ -3358,13 +3424,13 @@ async function startServer() {
           : [
               ...(lowFid
                 ? [
-                    `https://lh3.googleusercontent.com/d/${lowFid}=w1600`,
+                    `https://lh3.googleusercontent.com/d/${lowFid}=w${drivePreviewW}`,
+                    `https://drive.google.com/thumbnail?id=${lowFid}&sz=w${drivePreviewW}`,
                     `https://drive.usercontent.google.com/download?id=${lowFid}&export=download&confirm=t`,
-                    `https://drive.google.com/thumbnail?id=${lowFid}&sz=w1600`,
                   ]
                 : []),
-              `https://drive.google.com/thumbnail?id=${fid}&sz=w1800`,
-              `https://lh3.googleusercontent.com/d/${fid}=w1800`,
+              `https://drive.google.com/thumbnail?id=${fid}&sz=w${drivePreviewW}`,
+              `https://lh3.googleusercontent.com/d/${fid}=w${drivePreviewW}`,
               `https://drive.usercontent.google.com/download?id=${fid}&export=download&confirm=t`,
               `https://drive.google.com/uc?export=download&confirm=t&id=${fid}`,
             ];
@@ -3423,11 +3489,28 @@ async function startServer() {
         return res.status(403).json({ error: 'Conteúdo inválido.' });
       }
 
+      // For non-Drive HTTP previews when ?w= is requested, downscale cleanly with sharp so mobile never decodes huge files
+      if (!driveMatch && bucketPreviewW > 0 && ct.toLowerCase().startsWith('image/') && !ct.toLowerCase().includes('svg') && !ct.toLowerCase().includes('gif')) {
+        try {
+          const rawBuf = Buffer.from(await upstream.arrayBuffer());
+          const resizedBuf = await sharp(rawBuf)
+            .rotate()
+            .resize({ width: bucketPreviewW, height: bucketPreviewW, fit: 'inside', withoutEnlargement: true })
+            .webp({ quality: 80 })
+            .toBuffer();
+          storePreviewInCache(previewCacheKey, resizedBuf);
+          return sendPreviewBuffer(resizedBuf, 'image/webp');
+        } catch {
+          // If sharp fails, return original
+          return res.status(502).json({ error: 'Falha ao processar preview da mídia.' });
+        }
+      }
+
       res.status(200);
       res.setHeader('Content-Type', ct);
       const cl = upstream.headers.get('content-length');
       if (cl) res.setHeader('Content-Length', cl);
-      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('Cache-Control', wantDownload ? 'private, no-store' : 'private, max-age=3600');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
       res.setHeader('Content-Disposition', wantDownload ? `attachment; filename="${safeName}"` : 'inline');

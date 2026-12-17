@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Eye,
   EyeOff,
   GitMerge,
+  Images,
   Loader2,
   RefreshCw,
   ScanFace,
@@ -13,15 +15,19 @@ import {
   X
 } from 'lucide-react';
 import {
+  FACE_INDEX_VERSION,
   FaceCluster,
   FaceScanProgress,
   GalleryFaceIndex,
+  PhotoFaceRecord,
   mergeFaceClusters,
   normalizePhotoKey,
+  removePhotoFromFaceCluster,
   renameFaceCluster,
   scanCollectionFaces,
   toggleHideFaceCluster
 } from '../lib/faceRecognition';
+import { EditorMediaThumb } from './EditorThumbTile';
 
 interface FaceIndexManagerPanelProps {
   collection: any;
@@ -47,6 +53,7 @@ export function FaceIndexManagerPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState('');
   const [mergeSourceId, setMergeSourceId] = useState<string | null>(null);
+  const [inspectClusterId, setInspectClusterId] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
 
@@ -235,6 +242,12 @@ export function FaceIndexManagerPanel({
     await persistFaceIndex(next, 'Pessoas mescladas com sucesso');
   };
 
+  const handleRemovePhotoFromPerson = async (photoUrl: string, clusterId: string) => {
+    if (!faceIndex || saving) return;
+    const next = removePhotoFromFaceCluster(faceIndex, photoUrl, clusterId);
+    await persistFaceIndex(next, 'Foto removida desta pessoa');
+  };
+
   const handleClearIndex = async () => {
     if (!collectionId) return;
     setSaving(true);
@@ -280,6 +293,24 @@ export function FaceIndexManagerPanel({
   const mergeSourceCluster: FaceCluster | undefined = mergeSourceId
     ? allClusters.find((c) => c.id === mergeSourceId)
     : undefined;
+
+  const isLegacyIndexVersion = Boolean(faceIndex && (faceIndex.version || 1) < FACE_INDEX_VERSION);
+
+  // Map normalized photoKey -> original media URL + optional driveFileId for inspecting cluster photos
+  const mediaByPhotoKey = useMemo(() => {
+    const map = new Map<string, { url: string; driveFileId?: string }>();
+    const metaByUrl = new Map<string, any>();
+    for (const m of mediaMetadata) {
+      if (m?.url) metaByUrl.set(m.url, m);
+    }
+    for (const url of mediaUrls) {
+      const pk = normalizePhotoKey(url);
+      if (pk && !map.has(pk)) {
+        map.set(pk, { url, driveFileId: metaByUrl.get(url)?.driveFileId });
+      }
+    }
+    return map;
+  }, [mediaUrls, mediaMetadata]);
 
   return (
     <div className="space-y-5">
@@ -479,6 +510,28 @@ export function FaceIndexManagerPanel({
         )}
       </div>
 
+      {/* Legacy Index Upgrade Notice */}
+      {isLegacyIndexVersion && !scanning && (
+        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="text-[11px] text-amber-900 leading-relaxed">
+              <strong className="block text-xs mb-0.5">Motor facial v3 de alta precisão disponível</strong>
+              Esta galeria foi indexada na versão anterior. Reindexe agora para eliminar fotos incorretas e separar cada rosto com verificação rigorosa.
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => handleStartScan(true)}
+            className="w-full py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Reindexar agora (v3)</span>
+          </button>
+        </div>
+      )}
+
       {/* Merge Mode Banner */}
       {mergeSourceCluster && (
         <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2.5">
@@ -542,6 +595,15 @@ export function FaceIndexManagerPanel({
               const isMergeSource = mergeSourceId === cluster.id;
               const isMergeCandidate = Boolean(mergeSourceId && mergeSourceId !== cluster.id);
 
+              const isInspecting = inspectClusterId === cluster.id;
+              const clusterPhotos =
+                isInspecting && faceIndex
+                  ? (Object.values(faceIndex.photos || {}) as PhotoFaceRecord[])
+                      .filter((rec) => (rec.clusterIds || []).includes(cluster.id))
+                      .map((rec) => mediaByPhotoKey.get(rec.photoKey))
+                      .filter((x): x is { url: string; driveFileId?: string } => Boolean(x))
+                  : [];
+
               return (
                 <div
                   key={cluster.id}
@@ -550,120 +612,175 @@ export function FaceIndexManagerPanel({
                       handleMergeClick(cluster.id);
                     }
                   }}
-                  className={`flex items-center gap-3 p-2.5 rounded-xl border bg-white transition-all ${
+                  className={`rounded-xl border bg-white transition-all overflow-hidden ${
                     isMergeSource
                       ? 'border-amber-500 bg-amber-50/40 ring-1 ring-amber-400'
                       : isMergeCandidate
                         ? 'border-dashed border-amber-400 hover:bg-amber-50/50 cursor-pointer'
                         : cluster.hidden
                           ? 'border-gray-200 opacity-60'
-                          : 'border-gray-200/90 hover:border-gray-300'
+                          : isInspecting
+                            ? 'border-[#D05634]/50 shadow-xs'
+                            : 'border-gray-200/90 hover:border-gray-300'
                   }`}
                 >
-                  <img
-                    src={cluster.avatarDataUrl}
-                    alt={cluster.name || 'Pessoa'}
-                    className="w-11 h-11 rounded-full object-cover shrink-0 border border-gray-200 bg-gray-100"
-                  />
+                  <div className="flex items-center gap-3 p-2.5">
+                    <img
+                      src={cluster.avatarDataUrl}
+                      alt={cluster.name || 'Pessoa'}
+                      className="w-11 h-11 rounded-full object-cover shrink-0 border border-gray-200 bg-gray-100"
+                    />
 
-                  <div className="flex-1 min-w-0">
-                    {isEditing ? (
-                      <div
-                        className="flex items-center gap-1.5"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <input
-                          type="text"
-                          autoFocus
-                          value={nameDraft}
-                          onChange={(e) => setNameDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleRenameCommit(cluster.id);
-                            } else if (e.key === 'Escape') {
-                              setEditingId(null);
-                            }
-                          }}
-                          placeholder="Nome (ex: Laura)"
-                          className="w-full px-2 py-1 text-xs border border-[#D05634] rounded-lg focus:outline-none bg-white text-gray-900"
-                        />
+                    <div className="flex-1 min-w-0">
+                      {isEditing ? (
+                        <div
+                          className="flex items-center gap-1.5"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <input
+                            type="text"
+                            autoFocus
+                            value={nameDraft}
+                            onChange={(e) => setNameDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleRenameCommit(cluster.id);
+                              } else if (e.key === 'Escape') {
+                                setEditingId(null);
+                              }
+                            }}
+                            placeholder="Nome (ex: Laura)"
+                            className="w-full px-2 py-1 text-xs border border-[#D05634] rounded-lg focus:outline-none bg-white text-gray-900"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleRenameCommit(cluster.id)}
+                            className="p-1.5 rounded-lg bg-[#D05634] text-white hover:bg-[#b84a2b] cursor-pointer shrink-0"
+                            title="Salvar nome"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
                         <button
                           type="button"
-                          onClick={() => handleRenameCommit(cluster.id)}
-                          className="p-1.5 rounded-lg bg-[#D05634] text-white hover:bg-[#b84a2b] cursor-pointer shrink-0"
-                          title="Salvar nome"
+                          onClick={(e) => {
+                            if (isMergeCandidate) return;
+                            e.stopPropagation();
+                            setEditingId(cluster.id);
+                            setNameDraft(cluster.name || '');
+                          }}
+                          className="text-left w-full group cursor-pointer"
+                          title="Clique para nomear"
                         >
-                          <Check className="w-3.5 h-3.5" />
+                          <div className="text-xs font-semibold text-gray-900 truncate group-hover:text-[#D05634] transition-colors">
+                            {cluster.name?.trim() || 'Adicionar nome...'}
+                          </div>
+                          <div className="text-[11px] text-gray-400 tabular-nums">
+                            {cluster.photoCount} {cluster.photoCount === 1 ? 'foto' : 'fotos'}
+                            {cluster.hidden ? ' · Oculta' : ''}
+                          </div>
                         </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          if (isMergeCandidate) return;
-                          e.stopPropagation();
-                          setEditingId(cluster.id);
-                          setNameDraft(cluster.name || '');
-                        }}
-                        className="text-left w-full group cursor-pointer"
-                        title="Clique para nomear"
+                      )}
+                    </div>
+
+                    {!isEditing && (
+                      <div
+                        className="flex items-center gap-1 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="text-xs font-semibold text-gray-900 truncate group-hover:text-[#D05634] transition-colors">
-                          {cluster.name?.trim() || 'Adicionar nome...'}
-                        </div>
-                        <div className="text-[11px] text-gray-400 tabular-nums">
-                          {cluster.photoCount} {cluster.photoCount === 1 ? 'foto' : 'fotos'}
-                          {cluster.hidden ? ' · Oculta' : ''}
-                        </div>
-                      </button>
+                        {isMergeCandidate ? (
+                          <span className="px-2 py-1 rounded-lg bg-amber-500 text-white text-[10px] font-bold uppercase tracking-wider">
+                            Unir aqui
+                          </span>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setInspectClusterId((prev) => (prev === cluster.id ? null : cluster.id))
+                              }
+                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                isInspecting
+                                  ? 'bg-[#FFF0EB] text-[#D05634]'
+                                  : 'text-gray-400 hover:text-gray-800 hover:bg-gray-100'
+                              }`}
+                              title="Ver fotos atribuídas a esta pessoa"
+                            >
+                              <Images className="w-3.5 h-3.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => handleMergeClick(cluster.id)}
+                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                isMergeSource
+                                  ? 'bg-amber-500 text-white'
+                                  : 'text-gray-400 hover:text-gray-800 hover:bg-gray-100'
+                              }`}
+                              title={
+                                isMergeSource
+                                  ? 'Cancelar mesclagem'
+                                  : 'Mesclar com outro rosto igual'
+                              }
+                            >
+                              <GitMerge className="w-3.5 h-3.5" />
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => handleToggleHide(cluster.id)}
+                              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-800 hover:bg-gray-100 transition-colors cursor-pointer"
+                              title={cluster.hidden ? 'Mostrar na galeria' : 'Ocultar na galeria'}
+                            >
+                              {cluster.hidden ? (
+                                <Eye className="w-3.5 h-3.5" />
+                              ) : (
+                                <EyeOff className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </>
+                        )}
+                      </div>
                     )}
                   </div>
 
-                  {!isEditing && (
+                  {/* Expandable photo audit grid so photographer can verify or remove any wrong photo */}
+                  {isInspecting && (
                     <div
-                      className="flex items-center gap-1 shrink-0"
+                      className="px-2.5 pb-2.5 pt-2 border-t border-gray-100 bg-gray-50/70 space-y-2"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {isMergeCandidate ? (
-                        <span className="px-2 py-1 rounded-lg bg-amber-500 text-white text-[10px] font-bold uppercase tracking-wider">
-                          Unir aqui
-                        </span>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            disabled={saving}
-                            onClick={() => handleMergeClick(cluster.id)}
-                            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                              isMergeSource
-                                ? 'bg-amber-500 text-white'
-                                : 'text-gray-400 hover:text-gray-800 hover:bg-gray-100'
-                            }`}
-                            title={
-                              isMergeSource
-                                ? 'Cancelar mesclagem'
-                                : 'Mesclar com outro rosto igual'
-                            }
+                      <div className="flex items-center justify-between text-[10px] text-gray-500">
+                        <span>Fotos desta pessoa ({clusterPhotos.length})</span>
+                        <span>Clique no × para remover</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5 max-h-52 overflow-y-auto pr-0.5">
+                        {clusterPhotos.map((item) => (
+                          <div
+                            key={item.url}
+                            className="relative aspect-square rounded-lg overflow-hidden bg-white border border-gray-200 group"
                           >
-                            <GitMerge className="w-3.5 h-3.5" />
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={saving}
-                            onClick={() => handleToggleHide(cluster.id)}
-                            className="p-1.5 rounded-lg text-gray-400 hover:text-gray-800 hover:bg-gray-100 transition-colors cursor-pointer"
-                            title={cluster.hidden ? 'Mostrar na galeria' : 'Ocultar na galeria'}
-                          >
-                            {cluster.hidden ? (
-                              <Eye className="w-3.5 h-3.5" />
-                            ) : (
-                              <EyeOff className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        </>
-                      )}
+                            <EditorMediaThumb
+                              originalUrl={item.url}
+                              driveFileId={item.driveFileId}
+                              className="w-full h-full object-cover pointer-events-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => handleRemovePhotoFromPerson(item.url, cluster.id)}
+                              title="Remover foto desta pessoa"
+                              className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 hover:bg-red-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>

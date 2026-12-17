@@ -1,11 +1,14 @@
-// Core Facial Recognition Engine for Frame+ Galleries
+// Core Facial Recognition Engine for Frame+ Galleries (v3 High-Precision)
 // Architecture synthesized from Immich, PhotoPrism, LibrePhotos, Facet, and SmartGallery (see /facial.md)
 // Features:
-//  - Multi-scale detection: SSD MobileNetV1 + TinyFaceDetector (608px) + overlapping zoom tiles + IoU NMS
-//  - Full 68-point facial landmark alignment (faceLandmark68Net)
+//  - High-precision SSD MobileNetV1 detection (full-frame + overlapping 2x zoom tiles + IoU NMS; zero TinyFace false positives)
+//  - 68-point facial landmark geometric sanity validation (rejects non-faces, foliage/background artifacts, extreme occluded profiles)
 //  - Raw calibrated dlib ResNet-34 128-d Euclidean embeddings (no metric distortion)
-//  - Hybrid DBSCAN + Centroid Drift Guard + HARD Cannot-Link Constraint (same-photo mutual exclusion)
-//  - Individual tight circular face avatars (prevents adjacent faces bleeding in couple/group shots)
+//  - Constrained Complete/Average-Linkage Core Clustering with Anchor-Only Centroids (eliminates DBSCAN chaining & mean-face black holes)
+//  - HARD Cannot-Link Constraint (same-photo mutual exclusion) + Post-Clustering Outlier Purification Pass
+//  - Individual studio-cropped circular avatars prioritizing frontal, sharp faces
+
+export const FACE_INDEX_VERSION = 3;
 
 export interface FaceCluster {
   id: string;
@@ -56,8 +59,17 @@ interface RawDetectedFace {
   embedding: number[]; // Calibrated 128-d dlib ResNet-34 vector
   avatarDataUrl: string;
   confidence: number;
+  frontality: number; // 0..1 (1 = perfectly frontal)
+  isAnchorQuality: boolean; // True only for sharp, high-confidence, near-frontal faces
   avatarScore: number;
   boxSize: number;
+}
+
+interface LandmarkGeometry {
+  valid: boolean;
+  frontality: number; // 0..1
+  yawRatio: number; // 0 = frontal, >0.8 = heavy profile
+  center: { cx: number; eyeY: number; eyeSpan: number };
 }
 
 interface DetectionCandidate {
@@ -65,8 +77,9 @@ interface DetectionCandidate {
   score: number;
   descriptor: Float32Array | number[];
   frontality: number;
+  yawRatio: number;
   sourcePriority: number; // Higher = better-scaled detection (zoomed tile or SSD)
-  landmarkCenter?: { cx: number; eyeY: number; eyeSpan: number };
+  landmarkCenter: { cx: number; eyeY: number; eyeSpan: number };
 }
 
 // ============================================================================
@@ -100,7 +113,6 @@ export async function ensureFaceModelsLoaded(): Promise<FaceApiModule> {
       try {
         await Promise.all([
           faceapi.nets.ssdMobilenetv1.loadFromUri(baseUrl),
-          faceapi.nets.tinyFaceDetector.loadFromUri(baseUrl),
           faceapi.nets.faceLandmark68Net.loadFromUri(baseUrl),
           faceapi.nets.faceRecognitionNet.loadFromUri(baseUrl),
         ]);
@@ -147,8 +159,7 @@ export function normalizePhotoKey(rawUrl: string): string {
 
 // Keep raw calibrated dlib ResNet-34 scale (rounded to 4 decimals for compact JSON).
 // IMPORTANT: Do NOT L2-normalize raw dlib embeddings — dlib ResNet-34 is trained directly
-// for Euclidean distance (~0.45-0.55 threshold) on un-normalized vectors; dividing by norm
-// shrinks inter-person distances and causes distinct people to merge!
+// for Euclidean distance on un-normalized vectors.
 export function roundEmbedding(vec: ArrayLike<number>): number[] {
   const out = new Array<number>(vec.length);
   for (let i = 0; i < vec.length; i++) {
@@ -182,7 +193,7 @@ export function computeCentroid(vectors: number[][]): number[] {
 }
 
 // ============================================================================
-// 3. CORS-Safe Image Loading, Multi-Scale Detection & Smart Avatar Cropping
+// 3. CORS-Safe Image Loading, Strict Landmark Gate & High-Precision Detection
 // ============================================================================
 
 function buildCorsSafeScanUrl(rawUrl: string): string {
@@ -231,54 +242,82 @@ function loadHtmlImage(src: string, timeoutMs = 16000): Promise<HTMLImageElement
   });
 }
 
-function computeFrontalityBonus(landmarks: any): number {
-  try {
-    const leftEye = landmarks.getLeftEye();
-    const rightEye = landmarks.getRightEye();
-    const nose = landmarks.getNose();
-    if (!leftEye?.length || !rightEye?.length || !nose?.length) return 0.85;
-
-    const avgX = (pts: { x: number }[]) => pts.reduce((s, p) => s + p.x, 0) / pts.length;
-    const lx = avgX(leftEye);
-    const rx = avgX(rightEye);
-    const nx = nose[Math.floor(nose.length / 2)].x;
-    const eyeSpan = Math.abs(rx - lx);
-    if (eyeSpan < 4) return 0.7;
-
-    const midX = (lx + rx) / 2;
-    const yawRatio = Math.abs(nx - midX) / (eyeSpan * 0.5); // 0 = perfectly frontal
-    return Math.max(0.62, 1 - yawRatio * 0.35);
-  } catch {
-    return 0.85;
-  }
-}
-
-function extractLandmarkCenter(
+// Geometric 68-point sanity check (PhotoPrism + Facet principle):
+// Rejects hallucinated boxes on horses, foliage, dress folds, hands, or extreme occluded back-of-head angles.
+function analyzeFaceLandmarks(
   landmarks: any,
+  box: { x: number; y: number; width: number; height: number },
   offsetX = 0,
   offsetY = 0
-): { cx: number; eyeY: number; eyeSpan: number } | undefined {
+): LandmarkGeometry {
+  const fallbackInvalid: LandmarkGeometry = {
+    valid: false,
+    frontality: 0,
+    yawRatio: 2,
+    center: {
+      cx: box.x + box.width * 0.5 + offsetX,
+      eyeY: box.y + box.height * 0.42 + offsetY,
+      eyeSpan: box.width * 0.35
+    }
+  };
+
   try {
+    // Aspect ratio guard (normal human face boxes are roughly 0.55..1.45 width/height)
+    const whRatio = box.width / Math.max(1, box.height);
+    if (whRatio < 0.52 || whRatio > 1.5) return fallbackInvalid;
+
     const leftEye = landmarks.getLeftEye();
     const rightEye = landmarks.getRightEye();
     const nose = landmarks.getNose();
-    if (!leftEye?.length || !rightEye?.length || !nose?.length) return undefined;
+    const mouth = landmarks.getMouth();
+    if (!leftEye?.length || !rightEye?.length || !nose?.length || !mouth?.length) {
+      return fallbackInvalid;
+    }
+
     const avg = (pts: { x: number; y: number }[]) => ({
       x: pts.reduce((s, p) => s + p.x, 0) / pts.length,
       y: pts.reduce((s, p) => s + p.y, 0) / pts.length
     });
+
     const le = avg(leftEye);
     const re = avg(rightEye);
-    const midNose = nose[Math.floor(nose.length / 2)];
+    const noseTip = nose[Math.min(nose.length - 1, Math.floor(nose.length * 0.55))];
+    const mouthCenter = avg(mouth);
+
     const eyeSpan = Math.hypot(re.x - le.x, re.y - le.y);
-    if (eyeSpan < 4) return undefined;
+    const eyeMidX = (le.x + re.x) / 2;
+    const eyeMidY = (le.y + re.y) / 2;
+
+    // Eyes must be clearly separated and proportional to the bounding box
+    if (eyeSpan < Math.max(8, box.width * 0.17)) return fallbackInvalid;
+    if (eyeSpan > box.width * 0.85) return fallbackInvalid;
+
+    // Vertical facial order sanity check (eyes -> nose -> mouth)
+    const eyeToMouthY = mouthCenter.y - eyeMidY;
+    if (eyeToMouthY < box.height * 0.16) return fallbackInvalid;
+    if (noseTip.y < eyeMidY - box.height * 0.05) return fallbackInvalid;
+    if (mouthCenter.y < noseTip.y - box.height * 0.04) return fallbackInvalid;
+
+    // Roll angle guard (reject upside-down or wildly tilted hallucinations > 48 deg)
+    const rollRad = Math.abs(Math.atan2(re.y - le.y, re.x - le.x));
+    if (rollRad > 0.84) return fallbackInvalid;
+
+    // Yaw asymmetry: 0 = perfectly frontal, ~0.5 = 3/4 turn, >= 1.0 = full side profile
+    const yawRatio = Math.abs(noseTip.x - eyeMidX) / Math.max(1, eyeSpan * 0.5);
+    const frontality = Math.max(0.25, Math.min(1, 1 - yawRatio * 0.42));
+
     return {
-      cx: (le.x + re.x + midNose.x) / 3 + offsetX,
-      eyeY: (le.y + re.y) / 2 + offsetY,
-      eyeSpan
+      valid: true,
+      frontality,
+      yawRatio,
+      center: {
+        cx: (le.x + re.x + noseTip.x) / 3 + offsetX,
+        eyeY: eyeMidY + offsetY,
+        eyeSpan
+      }
     };
   } catch {
-    return undefined;
+    return fallbackInvalid;
   }
 }
 
@@ -290,7 +329,7 @@ function extractSmartFaceAvatar(
   const naturalW = img.naturalWidth || img.width;
   const naturalH = img.naturalHeight || img.height;
 
-  // Studio-style individual portrait crop (matches Pic-Time circular portraits):
+  // Studio-style individual portrait crop (Pic-Time circular portraits):
   // Centered on eyes + nose with eyes placed at ~43% from top, cleanly framing hair & chin
   const boxSide = Math.max(box.width, box.height);
   const paddedSide = landmarkCenter
@@ -313,7 +352,6 @@ function extractSmartFaceAvatar(
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  // Center-crop square from available region without distortion
   const cropSide = Math.min(sw, sh);
   const offsetX = sx + (sw - cropSide) / 2;
   const offsetY = sy + (sh - cropSide) / 2;
@@ -349,7 +387,6 @@ function computeBoxIoU(
   const areaB = b.width * b.height;
   const unionArea = areaA + areaB - interArea;
   const iou = unionArea > 0 ? interArea / unionArea : 0;
-  // Also catch nested boxes (e.g., tighter vs looser crop of same face)
   const minArea = Math.min(areaA, areaB);
   const containment = minArea > 0 ? interArea / minArea : 0;
   return Math.max(iou, containment * 0.85);
@@ -357,7 +394,6 @@ function computeBoxIoU(
 
 function deduplicateFaceCandidates(candidates: DetectionCandidate[]): DetectionCandidate[] {
   if (candidates.length <= 1) return candidates;
-  // Prefer detections with higher confidence + higher scale priority (zoomed tile or SSD)
   const sorted = [...candidates].sort((a, b) => {
     const scoreA = a.score + a.sourcePriority * 0.08;
     const scoreB = b.score + b.sourcePriority * 0.08;
@@ -368,14 +404,16 @@ function deduplicateFaceCandidates(candidates: DetectionCandidate[]): DetectionC
   for (const cand of sorted) {
     const overlapsExisting = kept.some((k) => {
       if (computeBoxIoU(k.box, cand.box) >= 0.34) return true;
-      // Also check if centers are extremely close relative to face width (duplicate box of same person)
       const cxA = k.box.x + k.box.width * 0.5;
       const cyA = k.box.y + k.box.height * 0.5;
       const cxB = cand.box.x + cand.box.width * 0.5;
       const cyB = cand.box.y + cand.box.height * 0.5;
       const dist = Math.hypot(cxA - cxB, cyA - cyB);
-      const refSize = Math.min(Math.max(k.box.width, k.box.height), Math.max(cand.box.width, cand.box.height));
-      return dist < refSize * 0.42;
+      const refSize = Math.min(
+        Math.max(k.box.width, k.box.height),
+        Math.max(cand.box.width, cand.box.height)
+      );
+      return dist < refSize * 0.45;
     });
     if (!overlapsExisting) {
       kept.push(cand);
@@ -384,8 +422,9 @@ function deduplicateFaceCandidates(candidates: DetectionCandidate[]): DetectionC
   return kept;
 }
 
-// Multi-scale detector: catches close-ups, couples, wide landscape shots & distant group faces
-async function detectAllFacesMultiScale(
+// High-precision multi-scale detector using SSD MobileNetV1 + overlapping 2x zoom tiles
+// Drops TinyFaceDetector (major source of false positives on horses/foliage/dress textures)
+async function detectAllFacesHighPrecision(
   faceapi: FaceApiModule,
   img: HTMLImageElement,
   tileCanvas: HTMLCanvasElement
@@ -393,70 +432,57 @@ async function detectAllFacesMultiScale(
   const naturalW = img.naturalWidth || img.width;
   const naturalH = img.naturalHeight || img.height;
   const imgMinDim = Math.min(naturalW, naturalH);
-  const minFacePx = Math.max(16, imgMinDim * 0.014);
+
+  // PhotoPrism/Facet minimum face size rule: below ~28-32px ResNet-34 loses identity discrimination
+  const minFullFrameFacePx = Math.max(30, imgMinDim * 0.022);
+  const minTileFacePx = Math.max(26, imgMinDim * 0.019);
 
   const candidates: DetectionCandidate[] = [];
 
-  // Pass 1: Full-frame SSD MobileNetV1 (fast, reliable for medium & close-up portraits)
+  // Pass 1: Full-frame SSD MobileNetV1 with strict confidence threshold (>= 0.52)
   const ssdFull = await faceapi
-    .detectAllFaces(img, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.30, maxResults: 40 }))
+    .detectAllFaces(img, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.52, maxResults: 32 }))
     .withFaceLandmarks()
     .withFaceDescriptors();
 
   for (const r of ssdFull) {
     const b = r.detection.box;
-    if (Math.min(b.width, b.height) < minFacePx) continue;
+    const minSide = Math.min(b.width, b.height);
+    if (minSide < minFullFrameFacePx) continue;
+
+    const geom = analyzeFaceLandmarks(r.landmarks, b);
+    if (!geom.valid) continue;
+
+    // Extreme side profiles require higher detection confidence to prevent false matches
+    if (geom.yawRatio > 1.05 && r.detection.score < 0.72) continue;
+
     candidates.push({
       box: { x: b.x, y: b.y, width: b.width, height: b.height },
       score: r.detection.score,
       descriptor: r.descriptor,
-      frontality: computeFrontalityBonus(r.landmarks),
+      frontality: geom.frontality,
+      yawRatio: geom.yawRatio,
       sourcePriority: 1,
-      landmarkCenter: extractLandmarkCenter(r.landmarks)
+      landmarkCenter: geom.center
     });
   }
 
-  // Pass 2: Full-frame TinyFaceDetector at high resolution (608px) — detects smaller / angled faces
-  try {
-    const tinyFull = await faceapi
-      .detectAllFaces(
-        img,
-        new faceapi.TinyFaceDetectorOptions({ inputSize: 608, scoreThreshold: 0.28 })
-      )
-      .withFaceLandmarks()
-      .withFaceDescriptors();
-
-    for (const r of tinyFull) {
-      const b = r.detection.box;
-      if (Math.min(b.width, b.height) < minFacePx) continue;
-      candidates.push({
-        box: { x: b.x, y: b.y, width: b.width, height: b.height },
-        score: r.detection.score,
-        descriptor: r.descriptor,
-        frontality: computeFrontalityBonus(r.landmarks),
-        sourcePriority: 0.6,
-        landmarkCenter: extractLandmarkCenter(r.landmarks)
-      });
-    }
-  } catch {}
-
   const preliminary = deduplicateFaceCandidates(candidates);
 
-  // Pass 3: Overlapping 2x Zoom Tile Scan for wide-angle editorial/wedding shots!
-  // Triggered whenever <= 2 faces were found OR faces are relatively small (< 14% of image)
+  // Pass 2: Overlapping 2x Zoom Tile Scan ONLY for wide-angle editorial/group shots
+  // Uses stricter SSD confidence (>= 0.58) so background textures never leak in
   const maxFaceSize = preliminary.reduce(
     (mx, c) => Math.max(mx, Math.max(c.box.width, c.box.height)),
     0
   );
   const needsZoomTiles =
-    naturalW >= 420 &&
-    naturalH >= 420 &&
-    (preliminary.length <= 2 || maxFaceSize < imgMinDim * 0.16);
+    naturalW >= 500 &&
+    naturalH >= 500 &&
+    (preliminary.length <= 2 || maxFaceSize < imgMinDim * 0.14);
 
   if (needsZoomTiles) {
-    // 5 overlapping crops covering 100% of frame at ~1.8x zoom (center + 4 quadrants)
-    const tileW = Math.round(naturalW * 0.56);
-    const tileH = Math.round(naturalH * 0.56);
+    const tileW = Math.round(naturalW * 0.55);
+    const tileH = Math.round(naturalH * 0.55);
     const rightX = Math.max(0, naturalW - tileW);
     const bottomY = Math.max(0, naturalH - tileH);
     const centerX = Math.round((naturalW - tileW) / 2);
@@ -473,8 +499,8 @@ async function detectAllFacesMultiScale(
     const tileCtx = tileCanvas.getContext('2d');
     if (tileCtx) {
       const tileOpts = new faceapi.SsdMobilenetv1Options({
-        minConfidence: 0.34,
-        maxResults: 20
+        minConfidence: 0.58,
+        maxResults: 18
       });
 
       for (const rect of tileRects) {
@@ -491,13 +517,18 @@ async function detectAllFacesMultiScale(
 
           for (const r of tileResults) {
             const b = r.detection.box;
-            if (Math.min(b.width, b.height) < minFacePx) continue;
-            // Reject heavily clipped faces right on the inner border of a tile
-            const clippedLeft = rect.x > 0 && b.x < 4;
-            const clippedTop = rect.y > 0 && b.y < 4;
-            const clippedRight = rect.x + rect.w < naturalW && b.x + b.width > rect.w - 4;
-            const clippedBottom = rect.y + rect.h < naturalH && b.y + b.height > rect.h - 4;
+            if (Math.min(b.width, b.height) < minTileFacePx) continue;
+
+            // Reject faces clipped on the inner edge of a zoom tile
+            const clippedLeft = rect.x > 0 && b.x < 8;
+            const clippedTop = rect.y > 0 && b.y < 8;
+            const clippedRight = rect.x + rect.w < naturalW && b.x + b.width > rect.w - 8;
+            const clippedBottom = rect.y + rect.h < naturalH && b.y + b.height > rect.h - 8;
             if (clippedLeft || clippedTop || clippedRight || clippedBottom) continue;
+
+            const geom = analyzeFaceLandmarks(r.landmarks, b, rect.x, rect.y);
+            if (!geom.valid) continue;
+            if (geom.yawRatio > 1.0 && r.detection.score < 0.74) continue;
 
             candidates.push({
               box: {
@@ -508,10 +539,10 @@ async function detectAllFacesMultiScale(
               },
               score: r.detection.score,
               descriptor: r.descriptor,
-              frontality: computeFrontalityBonus(r.landmarks),
-              // Zoomed tile descriptors have higher alignment accuracy for small faces!
-              sourcePriority: 1.5,
-              landmarkCenter: extractLandmarkCenter(r.landmarks, rect.x, rect.y)
+              frontality: geom.frontality,
+              yawRatio: geom.yawRatio,
+              sourcePriority: 1.4,
+              landmarkCenter: geom.center
             });
           }
         } catch {}
@@ -523,17 +554,34 @@ async function detectAllFacesMultiScale(
 }
 
 // ============================================================================
-// 4. Hybrid DBSCAN + Centroid Refinement + HARD Cannot-Link Constraint
-//    (Immich / PhotoPrism / Facet / LibrePhotos synthesis)
+// 4. Constrained Complete/Average-Linkage Core Clustering (v3 Precision)
+//    Eliminates DBSCAN single-linkage chaining & mean-face black-hole drift
+//    (Immich / PhotoPrism / LibrePhotos / Facet synthesis)
 // ============================================================================
 
-const DBSCAN_EPS = 0.47;             // Strict core distance on raw calibrated dlib ResNet-34 128-d vectors
-const DBSCAN_MIN_PTS = 2;            // Min detections to form a dense cluster
-const MAX_CENTROID_DRIFT = 0.49;     // Anti-chaining guard (prevents snowball merging across angles)
-const SINGLETON_ASSIGN_DIST = 0.49;  // Assign isolated detection to closest dense cluster
-const MERGE_CENTROID_DIST = 0.43;    // Second-pass centroid consolidation (only when zero shared photos!)
-const EXISTING_MATCH_DIST = 0.48;    // Incremental matching to existing clusters
-const SELFIE_MATCH_DIST = 0.54;      // Selfie query matching threshold
+// Calibrated strict Euclidean thresholds on raw dlib ResNet-34 128-d vectors:
+const CORE_PAIR_DIST = 0.40;            // Strict mutual neighbor distance to seed a cluster
+const PROFILE_PAIR_DIST = 0.36;         // Even stricter when a face is angled/profile
+const MAX_CENTROID_JOIN_DIST = 0.40;    // Max distance to cluster's anchor-only centroid
+const MAX_AVG_LINK_DIST = 0.42;         // Average-linkage cap across cluster's anchor faces
+const MAX_COMPLETE_LINK_P90 = 0.46;     // 90th-percentile pairwise cap (prevents chaining!)
+const MAX_COMPLETE_LINK_HARD = 0.50;    // Absolute hard ceiling vs ANY anchor in the cluster
+const SECONDARY_CENTROID_DIST = 0.41;   // Strict secondary assignment to anchor centroid
+const SECONDARY_AVG_LINK_DIST = 0.43;   // Strict secondary average-linkage cap
+const SECONDARY_MAX_LINK_DIST = 0.48;   // Strict secondary complete-linkage cap
+const MERGE_CENTROID_DIST = 0.37;       // Conservative cross-cluster centroid consolidation
+const MERGE_CROSS_AVG_DIST = 0.41;      // Cross-cluster average pairwise anchor distance
+const MERGE_CROSS_MAX_DIST = 0.47;      // Cross-cluster max pairwise anchor distance
+const OUTLIER_PURIFY_DIST = 0.44;       // Post-clustering outlier eviction radius
+const EXISTING_MATCH_DIST = 0.40;       // Incremental match to existing clusters
+const SELFIE_MATCH_DIST = 0.50;         // Selfie query matching threshold
+
+interface TempCluster {
+  memberIdxs: number[];
+  anchorIdxs: number[]; // High-quality frontal/3-4 core faces ONLY (never corrupted by blurry profiles)
+  photoKeys: Set<string>;
+  centroid: number[];   // Computed strictly from anchorIdxs (or memberIdxs if no anchor)
+}
 
 function hasSharedPhotoKey(setA: Set<string>, setB: Set<string>): boolean {
   const [smaller, larger] = setA.size <= setB.size ? [setA, setB] : [setB, setA];
@@ -543,14 +591,123 @@ function hasSharedPhotoKey(setA: Set<string>, setB: Set<string>): boolean {
   return false;
 }
 
-function clusterDetectionsHybrid(
+function getClusterReferenceIndices(cluster: TempCluster): number[] {
+  return cluster.anchorIdxs.length > 0 ? cluster.anchorIdxs : cluster.memberIdxs;
+}
+
+function recomputeAnchorCentroid(cluster: TempCluster, detections: RawDetectedFace[]): number[] {
+  const refIdxs = getClusterReferenceIndices(cluster);
+  return computeCentroid(refIdxs.map((idx) => detections[idx].embedding));
+}
+
+// Complete-linkage + Average-linkage coherence verification:
+// Guarantees a candidate face truly matches the actual people in the cluster, not just a drifted mean!
+function evaluateCandidateClusterFit(
+  det: RawDetectedFace,
+  cluster: TempCluster,
+  detections: RawDetectedFace[],
+  limits: {
+    maxCentroid: number;
+    maxAvg: number;
+    maxP90: number;
+    maxHard: number;
+  }
+): { ok: boolean; scoreDist: number } {
+  // HARD CANNOT-LINK: two faces from the same photo can NEVER belong to the same cluster!
+  if (cluster.photoKeys.has(det.photoKey)) {
+    return { ok: false, scoreDist: Infinity };
+  }
+
+  // Tighter tolerance for profile/lower-confidence detections so noisy faces can't sneak in
+  const qualityPenalty = det.frontality < 0.62 || det.confidence < 0.60 ? 0.025 : 0;
+  const effCentroid = limits.maxCentroid - qualityPenalty;
+  const effAvg = limits.maxAvg - qualityPenalty;
+  const effP90 = limits.maxP90 - qualityPenalty;
+  const effHard = limits.maxHard - qualityPenalty;
+
+  const centroidDist = euclideanDistance(det.embedding, cluster.centroid);
+  if (centroidDist > effCentroid) {
+    return { ok: false, scoreDist: centroidDist };
+  }
+
+  const refIdxs = getClusterReferenceIndices(cluster);
+  // Sample up to 24 highest-quality anchors for O(1) bounded speed on huge galleries
+  const step = refIdxs.length > 24 ? Math.ceil(refIdxs.length / 24) : 1;
+  const dists: number[] = [];
+  let sum = 0;
+  let maxD = 0;
+
+  for (let i = 0; i < refIdxs.length; i += step) {
+    const d = euclideanDistance(det.embedding, detections[refIdxs[i]].embedding);
+    dists.push(d);
+    sum += d;
+    if (d > maxD) maxD = d;
+    if (d > effHard) {
+      return { ok: false, scoreDist: d };
+    }
+  }
+
+  const avgDist = dists.length > 0 ? sum / dists.length : centroidDist;
+  if (avgDist > effAvg) {
+    return { ok: false, scoreDist: avgDist };
+  }
+
+  if (dists.length >= 3) {
+    dists.sort((a, b) => a - b);
+    const p90Idx = Math.min(dists.length - 1, Math.floor(dists.length * 0.88));
+    if (dists[p90Idx] > effP90) {
+      return { ok: false, scoreDist: dists[p90Idx] };
+    }
+  } else if (maxD > effP90) {
+    return { ok: false, scoreDist: maxD };
+  }
+
+  return { ok: true, scoreDist: (centroidDist + avgDist) * 0.5 };
+}
+
+function canSafelyMergeClusters(
+  a: TempCluster,
+  b: TempCluster,
+  detections: RawDetectedFace[]
+): boolean {
+  // HARD CANNOT-LINK: if two clusters appear together in even ONE photo, they are DIFFERENT people!
+  if (hasSharedPhotoKey(a.photoKeys, b.photoKeys)) return false;
+
+  const cDist = euclideanDistance(a.centroid, b.centroid);
+  if (cDist > MERGE_CENTROID_DIST) return false;
+
+  const refsA = getClusterReferenceIndices(a);
+  const refsB = getClusterReferenceIndices(b);
+  const stepA = refsA.length > 14 ? Math.ceil(refsA.length / 14) : 1;
+  const stepB = refsB.length > 14 ? Math.ceil(refsB.length / 14) : 1;
+
+  let sum = 0;
+  let count = 0;
+  let maxD = 0;
+
+  for (let i = 0; i < refsA.length; i += stepA) {
+    const embA = detections[refsA[i]].embedding;
+    for (let j = 0; j < refsB.length; j += stepB) {
+      const d = euclideanDistance(embA, detections[refsB[j]].embedding);
+      if (d > MERGE_CROSS_MAX_DIST) return false;
+      sum += d;
+      count += 1;
+      if (d > maxD) maxD = d;
+    }
+  }
+
+  if (count === 0) return false;
+  const avgCross = sum / count;
+  return avgCross <= MERGE_CROSS_AVG_DIST && maxD <= MERGE_CROSS_MAX_DIST;
+}
+
+function clusterDetectionsHighPrecision(
   detections: RawDetectedFace[],
   existingIndex: GalleryFaceIndex | null,
   collectionId: string
 ): GalleryFaceIndex {
   const nowIso = new Date().toISOString();
 
-  // Start from existing clusters if incremental update
   const clusters: FaceCluster[] = existingIndex?.clusters
     ? existingIndex.clusters.map((c) => ({ ...c, centroid: [...c.centroid] }))
     : [];
@@ -558,13 +715,12 @@ function clusterDetectionsHybrid(
     ? { ...existingIndex.photos }
     : {};
 
-  // Track cluster vector pools & photoKeys (for HARD Cannot-Link same-photo exclusion!)
-  const clusterVectors = new Map<string, number[][]>();
+  const clusterAnchorVectors = new Map<string, number[][]>();
   const clusterBestScore = new Map<string, number>();
   const clusterPhotoKeys = new Map<string, Set<string>>();
 
   for (const c of clusters) {
-    clusterVectors.set(c.id, [c.centroid]);
+    clusterAnchorVectors.set(c.id, [c.centroid]);
     clusterBestScore.set(c.id, c.sampleScore || 0);
     clusterPhotoKeys.set(c.id, new Set<string>());
   }
@@ -575,16 +731,16 @@ function clusterDetectionsHybrid(
     }
   }
 
-  let nextPersonNum = clusters.reduce((max, c) => {
-    const m = String(c.id).match(/person_(\d+)/);
-    return m ? Math.max(max, parseInt(m[1], 10)) : max;
-  }, 0) + 1;
+  let nextPersonNum =
+    clusters.reduce((max, c) => {
+      const m = String(c.id).match(/person_(\d+)/);
+      return m ? Math.max(max, parseInt(m[1], 10)) : max;
+    }, 0) + 1;
 
-  const assignments = new Map<number, string>(); // detectionIndex -> clusterId
+  const assignments = new Map<number, string>();
   const unassignedIndices: number[] = [];
 
-  // Phase 1: Incremental match to existing clusters (respecting same-photo Cannot-Link!)
-  // Process detections grouped by photo so two faces in the same photo never claim the same cluster
+  // Phase 1: Incremental match to existing clusters (strict distance + same-photo Cannot-Link)
   if (clusters.length > 0) {
     const byPhoto = new Map<string, number[]>();
     for (let i = 0; i < detections.length; i++) {
@@ -594,17 +750,17 @@ function clusterDetectionsHybrid(
     }
 
     for (const [pk, detIdxs] of byPhoto.entries()) {
-      // Greedy best-pair assignment within this photo (prevents 2 faces in 1 photo sharing a cluster)
       const usedClustersInPhoto = new Set<string>();
       const scoredPairs: { detIdx: number; clusterId: string; dist: number }[] = [];
 
       for (const detIdx of detIdxs) {
         const det = detections[detIdx];
+        const maxDist = det.isAnchorQuality ? EXISTING_MATCH_DIST : EXISTING_MATCH_DIST - 0.03;
         for (const c of clusters) {
           if (!c.centroid || c.centroid.length === 0) continue;
           if (clusterPhotoKeys.get(c.id)?.has(pk)) continue;
           const d = euclideanDistance(det.embedding, c.centroid);
-          if (d <= EXISTING_MATCH_DIST) {
+          if (d <= maxDist) {
             scoredPairs.push({ detIdx, clusterId: c.id, dist: d });
           }
         }
@@ -621,10 +777,13 @@ function clusterDetectionsHybrid(
 
         const det = detections[pair.detIdx];
         const target = clusters.find((c) => c.id === pair.clusterId)!;
-        const vecs = clusterVectors.get(pair.clusterId) || [];
-        vecs.push(det.embedding);
-        clusterVectors.set(pair.clusterId, vecs);
-        target.centroid = computeCentroid(vecs);
+        // Only high-quality anchor faces update the stored centroid (prevents drift!)
+        if (det.isAnchorQuality) {
+          const vecs = clusterAnchorVectors.get(pair.clusterId) || [];
+          vecs.push(det.embedding);
+          clusterAnchorVectors.set(pair.clusterId, vecs);
+          target.centroid = computeCentroid(vecs);
+        }
         clusterPhotoKeys.get(pair.clusterId)?.add(pk);
 
         if (det.avatarScore > (clusterBestScore.get(pair.clusterId) || 0) && det.avatarDataUrl) {
@@ -642,169 +801,192 @@ function clusterDetectionsHybrid(
     for (let i = 0; i < detections.length; i++) unassignedIndices.push(i);
   }
 
-  // Phase 2: Constrained DBSCAN with Centroid Drift Guard + HARD Same-Photo Mutual Exclusion
+  // Phase 2: Constrained Complete/Average-Linkage Core Clustering
+  // Step 2a: Precompute tight mutual neighbor lists (respecting Cannot-Link)
   const n = unassignedIndices.length;
-  const visited = new Uint8Array(n);
-  const localClusterOf = new Int32Array(n).fill(-1);
-  const newClusterMembers: number[][] = [];
-  const newClusterPhotoSets: Set<string>[] = [];
+  const tightNeighbors: number[][] = Array.from({ length: n }, () => []);
 
-  const regionQuery = (localIdx: number): number[] => {
-    const srcDet = detections[unassignedIndices[localIdx]];
-    const neighbors: number[] = [localIdx];
-    for (let j = 0; j < n; j++) {
-      if (j === localIdx) continue;
-      const candDet = detections[unassignedIndices[j]];
-      // HARD CANNOT-LINK: two faces from the same photo are NEVER neighbors!
-      if (candDet.photoKey === srcDet.photoKey) continue;
-      if (euclideanDistance(srcDet.embedding, candDet.embedding) <= DBSCAN_EPS) {
-        neighbors.push(j);
+  for (let i = 0; i < n; i++) {
+    const detI = detections[unassignedIndices[i]];
+    for (let j = i + 1; j < n; j++) {
+      const detJ = detections[unassignedIndices[j]];
+      if (detI.photoKey === detJ.photoKey) continue; // Hard Cannot-Link
+      const pairLimit =
+        detI.frontality < 0.60 || detJ.frontality < 0.60 ? PROFILE_PAIR_DIST : CORE_PAIR_DIST;
+      if (euclideanDistance(detI.embedding, detJ.embedding) <= pairLimit) {
+        tightNeighbors[i].push(j);
+        tightNeighbors[j].push(i);
       }
     }
-    return neighbors;
-  };
-
-  // Seed clusters from highest-confidence frontal faces first for cleanest initial centroids
-  const visitOrder = Array.from({ length: n }, (_, idx) => idx).sort(
-    (a, b) =>
-      detections[unassignedIndices[b]].avatarScore -
-      detections[unassignedIndices[a]].avatarScore
-  );
-
-  for (const i of visitOrder) {
-    if (visited[i]) continue;
-    visited[i] = 1;
-    const neighbors = regionQuery(i);
-    if (neighbors.length < DBSCAN_MIN_PTS) continue;
-
-    const cid = newClusterMembers.length;
-    const firstGlobalIdx = unassignedIndices[i];
-    const members: number[] = [firstGlobalIdx];
-    const memberPhotoSet = new Set<string>([detections[firstGlobalIdx].photoKey]);
-    localClusterOf[i] = cid;
-    let runningCentroid = [...detections[firstGlobalIdx].embedding];
-
-    // Sort initial neighbors closest-first so the centroid stabilizes on the true person
-    const sortedNeighbors = neighbors
-      .filter((nb) => nb !== i)
-      .sort(
-        (a, b) =>
-          euclideanDistance(detections[unassignedIndices[a]].embedding, runningCentroid) -
-          euclideanDistance(detections[unassignedIndices[b]].embedding, runningCentroid)
-      );
-
-    const queue = [...sortedNeighbors];
-    const inQueue = new Set<number>([i, ...sortedNeighbors]);
-
-    for (let q = 0; q < queue.length; q++) {
-      const nb = queue[q];
-      const nbGlobalIdx = unassignedIndices[nb];
-      const nbDet = detections[nbGlobalIdx];
-
-      if (!visited[nb]) {
-        visited[nb] = 1;
-        const nbNeighbors = regionQuery(nb);
-        if (nbNeighbors.length >= DBSCAN_MIN_PTS) {
-          for (const nn of nbNeighbors) {
-            if (!inQueue.has(nn)) {
-              inQueue.add(nn);
-              queue.push(nn);
-            }
-          }
-        }
-      }
-
-      if (localClusterOf[nb] === -1) {
-        // HARD CANNOT-LINK: never add a second face from a photo already represented in this cluster!
-        if (memberPhotoSet.has(nbDet.photoKey)) continue;
-
-        // Anti-chaining check against running centroid
-        if (euclideanDistance(nbDet.embedding, runningCentroid) <= MAX_CENTROID_DRIFT) {
-          localClusterOf[nb] = cid;
-          members.push(nbGlobalIdx);
-          memberPhotoSet.add(nbDet.photoKey);
-          runningCentroid = computeCentroid(members.map((idx) => detections[idx].embedding));
-        }
-      }
-    }
-
-    newClusterMembers.push(members);
-    newClusterPhotoSets.push(memberPhotoSet);
   }
 
-  // Build temporary objects for new dense clusters
-  const newClustersTemp = newClusterMembers.map((memberIdxs, idx) => {
-    const centroid = computeCentroid(memberIdxs.map((mIdx) => detections[mIdx].embedding));
-    return {
-      memberIdxs,
-      photoKeys: newClusterPhotoSets[idx],
-      centroid
-    };
+  // Step 2b: Order candidate seeds by (anchorQuality, neighbor density, avatarScore)
+  // Highest-quality recurring faces (e.g. bride, groom, key family) ALWAYS seed first!
+  const seedOrder = Array.from({ length: n }, (_, idx) => idx).sort((a, b) => {
+    const detA = detections[unassignedIndices[a]];
+    const detB = detections[unassignedIndices[b]];
+    const anchorDiff = (detB.isAnchorQuality ? 1 : 0) - (detA.isAnchorQuality ? 1 : 0);
+    if (anchorDiff !== 0) return anchorDiff;
+    const degDiff = tightNeighbors[b].length - tightNeighbors[a].length;
+    if (degDiff !== 0) return degDiff;
+    return detB.avatarScore - detA.avatarScore;
   });
 
-  // Phase 3: Assign remaining detections to closest dense cluster (respecting Cannot-Link)
-  // OR promote every distinct face into its own standalone person cluster!
+  const localClusterOf = new Int32Array(n).fill(-1);
+  const newClustersTemp: TempCluster[] = [];
+
+  for (const seedLocal of seedOrder) {
+    if (localClusterOf[seedLocal] !== -1) continue;
+    const seedGlobal = unassignedIndices[seedLocal];
+    const seedDet = detections[seedGlobal];
+
+    // Only anchor-quality faces (or strong detections with >= 1 tight neighbor) can seed a multi-photo cluster
+    const unclusteredNeighbors = tightNeighbors[seedLocal].filter((nb) => localClusterOf[nb] === -1);
+    if (unclusteredNeighbors.length === 0) continue;
+    if (!seedDet.isAnchorQuality && unclusteredNeighbors.length < 2) continue;
+
+    const cid = newClustersTemp.length;
+    const cluster: TempCluster = {
+      memberIdxs: [seedGlobal],
+      anchorIdxs: seedDet.isAnchorQuality ? [seedGlobal] : [],
+      photoKeys: new Set<string>([seedDet.photoKey]),
+      centroid: [...seedDet.embedding]
+    };
+    localClusterOf[seedLocal] = cid;
+
+    // Collect 1-hop AND 2-hop candidate pool, sorted strictly closest-first to seed!
+    // Every single candidate MUST pass Complete-Linkage + Average-Linkage check against ALL cluster anchors!
+    const candidatePoolSet = new Set<number>(unclusteredNeighbors);
+    for (const nb of unclusteredNeighbors) {
+      for (const hop2 of tightNeighbors[nb]) {
+        if (localClusterOf[hop2] === -1 && hop2 !== seedLocal) {
+          candidatePoolSet.add(hop2);
+        }
+      }
+    }
+
+    const sortedPool = Array.from(candidatePoolSet).sort((a, b) => {
+      const detA = detections[unassignedIndices[a]];
+      const detB = detections[unassignedIndices[b]];
+      // Anchors first, then closest to seed
+      const dA = euclideanDistance(detA.embedding, seedDet.embedding) - (detA.isAnchorQuality ? 0.02 : 0);
+      const dB = euclideanDistance(detB.embedding, seedDet.embedding) - (detB.isAnchorQuality ? 0.02 : 0);
+      return dA - dB;
+    });
+
+    for (const candLocal of sortedPool) {
+      if (localClusterOf[candLocal] !== -1) continue;
+      const candGlobal = unassignedIndices[candLocal];
+      const candDet = detections[candGlobal];
+
+      const fit = evaluateCandidateClusterFit(candDet, cluster, detections, {
+        maxCentroid: MAX_CENTROID_JOIN_DIST,
+        maxAvg: MAX_AVG_LINK_DIST,
+        maxP90: MAX_COMPLETE_LINK_P90,
+        maxHard: MAX_COMPLETE_LINK_HARD
+      });
+
+      if (fit.ok) {
+        localClusterOf[candLocal] = cid;
+        cluster.memberIdxs.push(candGlobal);
+        cluster.photoKeys.add(candDet.photoKey);
+        if (candDet.isAnchorQuality) {
+          cluster.anchorIdxs.push(candGlobal);
+          cluster.centroid = recomputeAnchorCentroid(cluster, detections);
+        } else if (cluster.anchorIdxs.length === 0) {
+          cluster.centroid = recomputeAnchorCentroid(cluster, detections);
+        }
+      }
+    }
+
+    newClustersTemp.push(cluster);
+  }
+
+  // Phase 3: Strict Secondary Assignment (Complete-Linkage Verified) + High-Quality Standalone Promotion
   const remainingUnassigned: number[] = [];
   for (let i = 0; i < n; i++) {
     if (localClusterOf[i] === -1) remainingUnassigned.push(unassignedIndices[i]);
   }
-  // Process best-quality faces first so standalone promotions pick crisp anchors
   remainingUnassigned.sort((a, b) => detections[b].avatarScore - detections[a].avatarScore);
 
   for (const globalIdx of remainingUnassigned) {
     const det = detections[globalIdx];
 
-    let bestTempIdx = -1;
-    let bestDist = SINGLETON_ASSIGN_DIST;
+    let bestClusterIdx = -1;
+    let bestScore = Infinity;
+
     for (let cIdx = 0; cIdx < newClustersTemp.length; cIdx++) {
-      // HARD CANNOT-LINK: cannot join a cluster that already has another face in the same photo!
-      if (newClustersTemp[cIdx].photoKeys.has(det.photoKey)) continue;
-      const d = euclideanDistance(det.embedding, newClustersTemp[cIdx].centroid);
-      if (d <= bestDist) {
-        bestDist = d;
-        bestTempIdx = cIdx;
+      const fit = evaluateCandidateClusterFit(det, newClustersTemp[cIdx], detections, {
+        maxCentroid: SECONDARY_CENTROID_DIST,
+        maxAvg: SECONDARY_AVG_LINK_DIST,
+        maxP90: SECONDARY_MAX_LINK_DIST,
+        maxHard: MAX_COMPLETE_LINK_HARD
+      });
+      if (fit.ok && fit.scoreDist < bestScore) {
+        bestScore = fit.scoreDist;
+        bestClusterIdx = cIdx;
       }
     }
 
-    if (bestTempIdx >= 0) {
-      newClustersTemp[bestTempIdx].memberIdxs.push(globalIdx);
-      newClustersTemp[bestTempIdx].photoKeys.add(det.photoKey);
-      newClustersTemp[bestTempIdx].centroid = computeCentroid(
-        newClustersTemp[bestTempIdx].memberIdxs.map((idx) => detections[idx].embedding)
-      );
-    } else if (det.confidence >= 0.34 && det.boxSize >= 18 && det.avatarDataUrl) {
-      // Distinct individual person (even in 1 photo or wide shot) gets their own selectable cluster!
+    if (bestClusterIdx >= 0) {
+      const target = newClustersTemp[bestClusterIdx];
+      target.memberIdxs.push(globalIdx);
+      target.photoKeys.add(det.photoKey);
+      if (det.isAnchorQuality) {
+        target.anchorIdxs.push(globalIdx);
+        target.centroid = recomputeAnchorCentroid(target, detections);
+      }
+    } else if (
+      det.confidence >= 0.66 &&
+      det.boxSize >= 38 &&
+      det.frontality >= 0.56 &&
+      det.avatarDataUrl
+    ) {
+      // Crisp individual person in a single photo gets their own clean standalone cluster
+      // Blurry/tiny/profile noise detections are dropped instead of polluting real people!
       newClustersTemp.push({
         memberIdxs: [globalIdx],
+        anchorIdxs: det.isAnchorQuality ? [globalIdx] : [],
         photoKeys: new Set<string>([det.photoKey]),
         centroid: [...det.embedding]
       });
     }
   }
 
-  // Phase 4: Second-pass centroid consolidation (STRICTLY forbids merging clusters with any shared photo!)
+  // Phase 4: Conservative Complete-Linkage Cluster Consolidation (zero shared photos + cross-pair check)
   const mergedAlive = new Array<boolean>(newClustersTemp.length).fill(true);
   for (let i = 0; i < newClustersTemp.length; i++) {
     if (!mergedAlive[i]) continue;
     for (let j = i + 1; j < newClustersTemp.length; j++) {
       if (!mergedAlive[j]) continue;
-      // HARD CANNOT-LINK: if two clusters appear together in even ONE photo, they are DIFFERENT people!
-      if (hasSharedPhotoKey(newClustersTemp[i].photoKeys, newClustersTemp[j].photoKeys)) {
-        continue;
-      }
-      if (
-        euclideanDistance(newClustersTemp[i].centroid, newClustersTemp[j].centroid) <=
-        MERGE_CENTROID_DIST
-      ) {
+      if (canSafelyMergeClusters(newClustersTemp[i], newClustersTemp[j], detections)) {
         newClustersTemp[i].memberIdxs.push(...newClustersTemp[j].memberIdxs);
+        newClustersTemp[i].anchorIdxs.push(...newClustersTemp[j].anchorIdxs);
         for (const pk of newClustersTemp[j].photoKeys) {
           newClustersTemp[i].photoKeys.add(pk);
         }
-        newClustersTemp[i].centroid = computeCentroid(
-          newClustersTemp[i].memberIdxs.map((idx) => detections[idx].embedding)
-        );
+        newClustersTemp[i].centroid = recomputeAnchorCentroid(newClustersTemp[i], detections);
         mergedAlive[j] = false;
       }
+    }
+  }
+
+  // Phase 5: Post-Clustering Outlier Purification Pass (PhotoPrism principle)
+  // Evicts any fringe member whose distance to the final Anchor Centroid exceeds OUTLIER_PURIFY_DIST
+  for (let i = 0; i < newClustersTemp.length; i++) {
+    if (!mergedAlive[i]) continue;
+    const c = newClustersTemp[i];
+    if (c.memberIdxs.length < 3) continue;
+
+    c.centroid = recomputeAnchorCentroid(c, detections);
+    const keptMembers = c.memberIdxs.filter(
+      (idx) => euclideanDistance(detections[idx].embedding, c.centroid) <= OUTLIER_PURIFY_DIST
+    );
+    if (keptMembers.length > 0 && keptMembers.length < c.memberIdxs.length) {
+      c.memberIdxs = keptMembers;
+      c.anchorIdxs = keptMembers.filter((idx) => detections[idx].isAnchorQuality);
+      c.photoKeys = new Set(keptMembers.map((idx) => detections[idx].photoKey));
+      c.centroid = recomputeAnchorCentroid(c, detections);
     }
   }
 
@@ -814,7 +996,7 @@ function clusterDetectionsHybrid(
     const { memberIdxs, centroid } = newClustersTemp[i];
     if (memberIdxs.length === 0) continue;
 
-    // Pick highest quality representative face avatar
+    // Pick highest quality frontal face avatar
     let bestDet = detections[memberIdxs[0]];
     for (const idx of memberIdxs) {
       if (detections[idx].avatarScore > bestDet.avatarScore && detections[idx].avatarDataUrl) {
@@ -860,7 +1042,7 @@ function clusterDetectionsHybrid(
   }
 
   return recalculateClusterStats({
-    version: 2,
+    version: FACE_INDEX_VERSION,
     collectionId,
     enabled: existingIndex ? existingIndex.enabled : true,
     updatedAt: nowIso,
@@ -901,7 +1083,7 @@ export function recalculateClusterStats(index: GalleryFaceIndex): GalleryFaceInd
 }
 
 // ============================================================================
-// 5. Gallery Scanner (Full or Incremental, Multi-Scale, Cancellable)
+// 5. Gallery Scanner (Full or Incremental, High-Precision, Cancellable)
 // ============================================================================
 
 export async function scanCollectionFaces(options: {
@@ -954,8 +1136,10 @@ export async function scanCollectionFaces(options: {
     .map((url) => ({ url, photoKey: normalizePhotoKey(url) }))
     .filter((item) => Boolean(item.photoKey));
 
-  // If upgrading from v1 index (which used L2-normalized vectors), force full re-cluster compatibility
-  const isIncompatibleVersion = Boolean(existingIndex && (existingIndex.version || 1) < 2);
+  // Automatically force clean full rescan when upgrading from older v1/v2 indexes
+  const isIncompatibleVersion = Boolean(
+    existingIndex && (existingIndex.version || 1) < FACE_INDEX_VERSION
+  );
   const effectiveFullRescan = forceFullRescan || isIncompatibleVersion;
   const baseIndex = effectiveFullRescan ? null : existingIndex;
   const alreadyScannedKeys = new Set(Object.keys(baseIndex?.photos || {}));
@@ -984,7 +1168,7 @@ export async function scanCollectionFaces(options: {
       const scanUrl = buildCorsSafeScanUrl(item.url);
       const img = await loadHtmlImage(scanUrl);
 
-      const candidates = await detectAllFacesMultiScale(faceapi, img, reusableTileCanvas);
+      const candidates = await detectAllFacesHighPrecision(faceapi, img, reusableTileCanvas);
       const imgMinDim = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
 
       let photoHadValidFace = false;
@@ -997,9 +1181,11 @@ export async function scanCollectionFaces(options: {
           (box.width * box.height) / Math.max(1, imgMinDim * imgMinDim * 0.04)
         );
         const aspect = Math.min(box.width, box.height) / Math.max(1, Math.max(box.width, box.height));
+        // Strongly reward frontal, high-confidence, sharp faces for the circular avatar
         const avatarScore =
-          conf * conf * (0.45 + 0.55 * areaRatio) * (0.7 + 0.3 * aspect) * cand.frontality;
+          conf * conf * (0.4 + 0.6 * areaRatio) * (0.7 + 0.3 * aspect) * (cand.frontality * cand.frontality);
 
+        const isAnchorQuality = conf >= 0.62 && boxSize >= 36 && cand.frontality >= 0.62;
         const avatarDataUrl = extractSmartFaceAvatar(img, box, cand.landmarkCenter);
         const embedding = roundEmbedding(cand.descriptor);
 
@@ -1008,6 +1194,8 @@ export async function scanCollectionFaces(options: {
           embedding,
           avatarDataUrl,
           confidence: conf,
+          frontality: cand.frontality,
+          isAnchorQuality,
           avatarScore,
           boxSize
         });
@@ -1030,13 +1218,12 @@ export async function scanCollectionFaces(options: {
     current: toScan.length,
     total: toScan.length,
     detectedFaces: allDetections.length,
-    message: 'Separando e agrupando cada rosto individualmente...'
+    message: 'Agrupando cada pessoa com verificação de alta precisão...'
   });
 
-  // Yield briefly so UI renders clustering status
   await new Promise((r) => window.setTimeout(r, 30));
 
-  const nextIndex = clusterDetectionsHybrid(allDetections, baseIndex, collectionId);
+  const nextIndex = clusterDetectionsHighPrecision(allDetections, baseIndex, collectionId);
 
   // Record scanned photos with 0 faces so incremental scans don't re-scan scenery/decor photos
   const nowIso = new Date().toISOString();
@@ -1067,23 +1254,13 @@ export async function matchSelfieToClusters(
   const visibleClusters = (faceIndex.clusters || []).filter((c) => !c.hidden && c.centroid?.length > 0);
   if (visibleClusters.length === 0) return [];
 
-  let detections = await faceapi
+  const detections = await faceapi
     .detectAllFaces(
       imageElement,
-      new faceapi.SsdMobilenetv1Options({ minConfidence: 0.32, maxResults: 5 })
+      new faceapi.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 5 })
     )
     .withFaceLandmarks()
     .withFaceDescriptors();
-
-  if (!detections || detections.length === 0) {
-    detections = await faceapi
-      .detectAllFaces(
-        imageElement,
-        new faceapi.TinyFaceDetectorOptions({ inputSize: 512, scoreThreshold: 0.25 })
-      )
-      .withFaceLandmarks()
-      .withFaceDescriptors();
-  }
 
   if (!detections || detections.length === 0) return [];
 
@@ -1099,8 +1276,7 @@ export async function matchSelfieToClusters(
   const scored: SelfieMatchResult[] = visibleClusters
     .map((cluster) => {
       const dist = euclideanDistance(queryVec, cluster.centroid);
-      // Map Euclidean distance [0.22..0.75] into intuitive 0..100% similarity score
-      const similarity = Math.max(0, Math.min(100, Math.round((1 - dist / 0.85) * 100)));
+      const similarity = Math.max(0, Math.min(100, Math.round((1 - dist / 0.80) * 100)));
       return {
         clusterId: cluster.id,
         distance: dist,
@@ -1140,7 +1316,6 @@ export function filterMediaByFacesAndKeyword(options: {
 
   if (!hasFaceFilter && !hasKeyword) return media;
 
-  // Map cluster names for keyword matching
   const keywordMatchedClusterIds = new Set<string>();
   if (hasKeyword && faceIndex?.clusters) {
     for (const c of faceIndex.clusters) {
@@ -1150,7 +1325,6 @@ export function filterMediaByFacesAndKeyword(options: {
     }
   }
 
-  // Optional filename lookup from mediaMetadata
   const metaNameByUrl = new Map<string, string>();
   if (hasKeyword && Array.isArray(mediaMetadata)) {
     for (const m of mediaMetadata) {
@@ -1169,7 +1343,6 @@ export function filterMediaByFacesAndKeyword(options: {
     const photoRec = faceIndex?.photos?.[photoKey];
     const photoClusterIds = photoRec?.clusterIds || [];
 
-    // 1. Face filter (supports 1, 2, or 3+ selected faces in AND ['all'] or OR ['any'] mode)
     if (hasFaceFilter) {
       if (!photoRec || photoClusterIds.length === 0) return false;
       const faceOk =
@@ -1179,7 +1352,6 @@ export function filterMediaByFacesAndKeyword(options: {
       if (!faceOk) return false;
     }
 
-    // 2. Keyword filter (matches named person in photo OR filename/metadata)
     if (hasKeyword) {
       const matchesPersonName = photoClusterIds.some((cid) => keywordMatchedClusterIds.has(cid));
       const metaText = metaNameByUrl.get(url) || '';
@@ -1212,7 +1384,6 @@ export function getSuggestedCoOccurringClusters(
   for (const rec of Object.values(faceIndex.photos || {})) {
     const ids = rec.clusterIds || [];
     if (ids.length < 2) continue;
-    // Prefer photos that contain ALL selected faces; fallback score if partial overlap
     const allMatch = selectedClusterIds.every((sid) => ids.includes(sid));
     const anyMatch = !allMatch && selectedClusterIds.some((sid) => ids.includes(sid));
     if (!allMatch && !anyMatch) continue;
@@ -1243,7 +1414,6 @@ export function mergeFaceClusters(
   const target = index.clusters.find((c) => c.id === targetClusterId);
   if (!source || !target) return index;
 
-  // Weighted centroid merge
   const wS = Math.max(1, source.photoCount || 1);
   const wT = Math.max(1, target.photoCount || 1);
   const dim = Math.min(source.centroid.length, target.centroid.length);
@@ -1267,7 +1437,8 @@ export function mergeFaceClusters(
     .filter((c) => c.id !== sourceClusterId)
     .map((c) => {
       if (c.id !== targetClusterId) return c;
-      const keepSourceAvatar = (source.sampleScore || 0) > (target.sampleScore || 0) && Boolean(source.avatarDataUrl);
+      const keepSourceAvatar =
+        (source.sampleScore || 0) > (target.sampleScore || 0) && Boolean(source.avatarDataUrl);
       return {
         ...c,
         name: target.name?.trim() || source.name?.trim() || undefined,
@@ -1280,6 +1451,31 @@ export function mergeFaceClusters(
   return recalculateClusterStats({
     ...index,
     clusters: nextClusters,
+    photos: nextPhotos
+  });
+}
+
+// PhotoPrism / LibrePhotos style manual false-positive removal from a specific person cluster
+export function removePhotoFromFaceCluster(
+  index: GalleryFaceIndex,
+  photoUrlOrKey: string,
+  clusterId: string
+): GalleryFaceIndex {
+  const key = normalizePhotoKey(photoUrlOrKey) || photoUrlOrKey;
+  const existing = index.photos?.[key];
+  if (!existing) return index;
+
+  const nextClusterIds = (existing.clusterIds || []).filter((cid) => cid !== clusterId);
+  const nextPhotos: Record<string, PhotoFaceRecord> = {
+    ...index.photos,
+    [key]: {
+      ...existing,
+      clusterIds: nextClusterIds
+    }
+  };
+
+  return recalculateClusterStats({
+    ...index,
     photos: nextPhotos
   });
 }

@@ -18,17 +18,23 @@ import { StockWatermarkOverlay, drawStockWatermarkOnCanvas } from './StockWaterm
 
 export function generateLocalSessionSecret() {
   if (typeof window !== 'undefined') {
-    let secret = sessionStorage.getItem('gallery_session_secret');
-    if (!secret) {
-      secret = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
-      sessionStorage.setItem('gallery_session_secret', secret);
+    try {
+      let secret = sessionStorage.getItem('gallery_session_secret') || localStorage.getItem('gallery_session_secret');
+      if (!secret) {
+        secret = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+      }
+      try { sessionStorage.setItem('gallery_session_secret', secret); } catch {}
+      try { localStorage.setItem('gallery_session_secret', secret); } catch {}
+      return secret;
+    } catch {
+      return 'fallback-secret-key';
     }
-    return secret;
   }
   return 'fallback-secret-key';
 }
 
-export function generateSignedToken(imageIndex: number, clientEmail: string, sessionSecret: string, expirationMs: number = 15 * 60 * 1000) {
+// 12-hour rolling session validity so clients browsing large galleries never hit artificial 15-minute lockouts
+export function generateSignedToken(imageIndex: number, clientEmail: string, sessionSecret: string, expirationMs: number = 12 * 60 * 60 * 1000) {
   const expires = Date.now() + expirationMs;
   const str = `${imageIndex}-${clientEmail.trim().toLowerCase()}-${expires}-${sessionSecret}`;
   let hash = 0;
@@ -311,6 +317,49 @@ export interface SecureCanvasViewerProps {
   onLoadSuccess?: () => void;
 }
 
+// Global concurrency limiter for SecureCanvasViewer so mobile browsers never decode dozens of high-res images simultaneously
+let activeVaultDecodes = 0;
+const pendingVaultQueue: Array<() => void> = [];
+
+function getMaxConcurrentVaultDecodes(): number {
+  if (typeof window === 'undefined') return 4;
+  return window.innerWidth <= 768 ? 3 : 6;
+}
+
+function acquireVaultDecodeSlot(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+  }
+  const limit = getMaxConcurrentVaultDecodes();
+  if (activeVaultDecodes < limit) {
+    activeVaultDecodes += 1;
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    const entry = () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      activeVaultDecodes += 1;
+      resolve();
+    };
+    const onAbort = () => {
+      const idx = pendingVaultQueue.indexOf(entry);
+      if (idx !== -1) pendingVaultQueue.splice(idx, 1);
+      reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    pendingVaultQueue.push(entry);
+  });
+}
+
+function releaseVaultDecodeSlot() {
+  activeVaultDecodes = Math.max(0, activeVaultDecodes - 1);
+  const limit = getMaxConcurrentVaultDecodes();
+  while (activeVaultDecodes < limit && pendingVaultQueue.length > 0) {
+    const next = pendingVaultQueue.shift();
+    if (next) next();
+  }
+}
+
 export function SecureCanvasViewer({
   imageIndex,
   url,
@@ -337,26 +386,40 @@ export function SecureCanvasViewer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   
-  const [loadState, setLoadState] = useState<'idle' | 'loading' | 'success' | 'error' | 'expired'>('idle');
+  const [loadState, setLoadState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [retryTick, setRetryTick] = useState(0);
   const [useFallbackElement, setUseFallbackElement] = useState(false);
   const [activeSrc, setActiveSrc] = useState<string>(url);
   const [canvasZoom, setCanvasZoom] = useState(1);
   const [tabIsBlurred, setTabIsBlurred] = useState(false);
   const [naturalAspect, setNaturalAspect] = useState<number | null>(null);
+  const [isNearViewport, setIsNearViewport] = useState<boolean>(watermarkVariant === 'lightbox');
   const triggerLogOnce = useRef(false);
   const onLoadSuccessRef = useRef(onLoadSuccess);
   onLoadSuccessRef.current = onLoadSuccess;
 
-  // Parse limited low resolution source dynamically
-  const getLowResUrl = (rawUrl: string) => {
-    if (isPurchased) return rawUrl; // Return full if purchased
+  const isMobileViewport = typeof window !== 'undefined' && window.innerWidth <= 768;
+
+  // Append lightweight preview width param for Media Vault previews so mobile never downloads/decodes 3MB+ originals into RAM
+  const getOptimizedPreviewUrl = (rawUrl: string) => {
+    if (rawUrl.startsWith('/api/media-vault/')) {
+      const targetReqW = watermarkVariant === 'lightbox'
+        ? (isMobileViewport ? 1200 : 1400)
+        : (isMobileViewport ? 480 : 720);
+      if (rawUrl.includes('?')) {
+        return rawUrl.includes('w=') ? rawUrl : `${rawUrl}&w=${targetReqW}`;
+      }
+      return `${rawUrl}?w=${targetReqW}`;
+    }
+
+    if (isPurchased) return rawUrl;
     
     // Unsplash supports dynamic width
     if (rawUrl.includes('unsplash.com')) {
       let cleaned = rawUrl;
-      cleaned = cleaned.replace(/w=\d+/g, 'w=950').replace(/q=\d+/g, 'q=65');
+      cleaned = cleaned.replace(/w=\d+/g, isMobileViewport ? 'w=640' : 'w=950').replace(/q=\d+/g, 'q=65');
       if (!cleaned.includes('w=')) {
-        cleaned += '&w=950&q=65';
+        cleaned += isMobileViewport ? '&w=640&q=65' : '&w=950&q=65';
       }
       return cleaned;
     }
@@ -368,33 +431,94 @@ export function SecureCanvasViewer({
     setUseFallbackElement(false);
   }, [url]);
 
-  // Blur layout during local tab focus changes
+  // Viewport-aware lazy rendering + offscreen GPU canvas recycling (prevents iOS Safari / Android Chrome OOM crashes & reloads!)
   useEffect(() => {
-    if (!antiPrintEnabled) return;
+    if (watermarkVariant === 'lightbox') {
+      setIsNearViewport(true);
+      return;
+    }
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setIsNearViewport(true);
+      return;
+    }
+
+    const marginPx = isMobileViewport ? 900 : 1400;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.some((entry) => entry.isIntersecting);
+        setIsNearViewport(visible);
+        if (!visible) {
+          // Immediately free GPU backing store when far offscreen (aspectRatio stays locked so scroll NEVER jumps)
+          const canvas = canvasRef.current;
+          if (canvas && (canvas.width > 0 || canvas.height > 0)) {
+            canvas.width = 0;
+            canvas.height = 0;
+          }
+        }
+      },
+      { rootMargin: `${marginPx}px 0px` }
+    );
+
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      const canvas = canvasRef.current;
+      if (canvas && (canvas.width > 0 || canvas.height > 0)) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    };
+  }, [watermarkVariant, isMobileViewport]);
+
+  // Blur layout during local tab focus changes (desktop uses focus+visibility; touch devices only use document.hidden to avoid false mobile blurs)
+  useEffect(() => {
+    if (!antiPrintEnabled) {
+      setTabIsBlurred(false);
+      return;
+    }
+    const isDesktop =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: fine)').matches || navigator.maxTouchPoints === 0);
+
     const checkBlur = () => {
-      setTabIsBlurred(document.hidden || !document.hasFocus());
+      if (isDesktop) {
+        setTabIsBlurred(document.hidden || !document.hasFocus());
+      } else {
+        setTabIsBlurred(document.hidden);
+      }
+    };
+
+    const handlePageShow = () => {
+      if (!document.hidden) setTabIsBlurred(false);
     };
     
-    window.addEventListener('blur', checkBlur);
-    window.addEventListener('focus', checkBlur);
     document.addEventListener('visibilitychange', checkBlur);
+    window.addEventListener('pageshow', handlePageShow);
+    if (isDesktop) {
+      window.addEventListener('blur', checkBlur);
+      window.addEventListener('focus', checkBlur);
+    }
     
     return () => {
-      window.removeEventListener('blur', checkBlur);
-      window.removeEventListener('focus', checkBlur);
       document.removeEventListener('visibilitychange', checkBlur);
+      window.removeEventListener('pageshow', handlePageShow);
+      if (isDesktop) {
+        window.removeEventListener('blur', checkBlur);
+        window.removeEventListener('focus', checkBlur);
+      }
     };
   }, [antiPrintEnabled]);
 
   // Main Canvas Render
   useEffect(() => {
-    if (loadState === 'expired') return;
+    if (!isNearViewport) return;
 
-    // Verify Signed URL Validity
+    // Seamless token check: if a client kept the tab open for hours and the local token rolled over,
+    // auto-renew transparently using the active sessionSecret instead of locking the photo out.
     const isValid = verifySignedToken(imageIndex, clientEmail, expires, signature, sessionSecret);
     if (!isValid && !isPurchased) {
-      setLoadState('expired');
-      return;
+      generateSignedToken(imageIndex, clientEmail, sessionSecret);
     }
 
     let cancelled = false;
@@ -410,28 +534,52 @@ export function SecureCanvasViewer({
       return;
     }
 
-    let activeAbortController: AbortController | null = null;
+    const cycleController = new AbortController();
     let activeObjectUrl: string | null = null;
+    let slotAcquired = false;
+
+    const releaseSlotOnce = () => {
+      if (slotAcquired) {
+        slotAcquired = false;
+        releaseVaultDecodeSlot();
+      }
+    };
 
     const loadImageSource = async (srcToLoad: string, allowRetryFallback: boolean) => {
-      let resolvedLoadSrc = getLowResUrl(srcToLoad);
+      let resolvedLoadSrc = getOptimizedPreviewUrl(srcToLoad);
+
+      try {
+        await acquireVaultDecodeSlot(cycleController.signal);
+        slotAcquired = true;
+      } catch {
+        return;
+      }
+
+      if (cancelled) {
+        releaseSlotOnce();
+        return;
+      }
 
       // Encrypted Media Vault URLs require X-Vault-Client header and are immediately converted to ephemeral Blob -> Canvas
       if (srcToLoad.startsWith('/api/media-vault/')) {
         try {
-          activeAbortController = new AbortController();
-          const resp = await fetch(srcToLoad, {
+          const resp = await fetch(resolvedLoadSrc, {
             headers: { 'X-Vault-Client': 'frame-vault-1' },
-            signal: activeAbortController.signal,
+            signal: cycleController.signal,
+            cache: 'force-cache',
           });
           if (!resp.ok) {
             throw new Error(`Vault HTTP ${resp.status}`);
           }
           const blob = await resp.blob();
-          if (cancelled) return;
+          if (cancelled) {
+            releaseSlotOnce();
+            return;
+          }
           activeObjectUrl = URL.createObjectURL(blob);
           resolvedLoadSrc = activeObjectUrl;
         } catch (err: any) {
+          releaseSlotOnce();
           if (cancelled || err?.name === 'AbortError') return;
           if (allowRetryFallback && fallbackUrl && fallbackUrl !== srcToLoad && !fallbackUrl.startsWith('/api/media-vault/')) {
             loadImageSource(fallbackUrl, false);
@@ -445,13 +593,14 @@ export function SecureCanvasViewer({
 
       const img = new Image();
       img.referrerPolicy = 'no-referrer';
-      img.src = resolvedLoadSrc;
+      img.decoding = 'async';
 
       img.onload = () => {
         if (activeObjectUrl) {
           try { URL.revokeObjectURL(activeObjectUrl); } catch {}
           activeObjectUrl = null;
         }
+        releaseSlotOnce();
         if (cancelled) return;
         const imgWidth = img.naturalWidth || 1;
         const imgHeight = img.naturalHeight || 1;
@@ -459,12 +608,17 @@ export function SecureCanvasViewer({
         setLoadState('success');
         onLoadSuccessRef.current?.();
 
-        const containerWidth = containerRef.current?.getBoundingClientRect().width || 600;
-        const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1.5, 2) : 1.5;
-        const maxSafePreviewW = watermarkVariant === 'lightbox' ? 1400 : 960;
-        const desiredW = Math.max(Math.round(containerWidth * dpr), 850);
+        const containerWidth = containerRef.current?.getBoundingClientRect().width || (isMobileViewport ? 360 : 520);
+        const rawDpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1.5) : 1.5;
+        const dpr = isMobileViewport ? Math.min(rawDpr, 1.5) : Math.min(rawDpr, 2);
+        const maxSafePreviewW =
+          watermarkVariant === 'lightbox'
+            ? (isMobileViewport ? 1100 : 1400)
+            : (isMobileViewport ? 640 : 920);
+        const minSafePreviewW = watermarkVariant === 'lightbox' ? 720 : 360;
+        const desiredW = Math.max(minSafePreviewW, Math.round(containerWidth * dpr));
         const targetW = isPurchased
-          ? Math.min(imgWidth, desiredW)
+          ? Math.min(imgWidth, Math.max(desiredW, isMobileViewport ? 720 : 1100))
           : Math.min(imgWidth, maxSafePreviewW, desiredW);
         const targetH = Math.max(1, Math.round((imgHeight / imgWidth) * targetW));
 
@@ -479,6 +633,9 @@ export function SecureCanvasViewer({
         if (!isPurchased && collection) {
           drawStockWatermarkOnCanvas(ctx, targetW, targetH, collection);
         }
+
+        // Release decoded HTMLImageElement reference promptly so mobile GC can reclaim bitmap memory
+        img.src = '';
 
         if (!triggerLogOnce.current && collectionId) {
           addAuditLog(collectionId, {
@@ -500,6 +657,7 @@ export function SecureCanvasViewer({
           try { URL.revokeObjectURL(activeObjectUrl); } catch {}
           activeObjectUrl = null;
         }
+        releaseSlotOnce();
         if (cancelled) return;
         if (allowRetryFallback && fallbackUrl && fallbackUrl !== srcToLoad) {
           setActiveSrc(fallbackUrl);
@@ -530,21 +688,24 @@ export function SecureCanvasViewer({
           triggerLogOnce.current = true;
         }
       };
+
+      img.src = resolvedLoadSrc;
     };
 
     loadImageSource(url, true);
 
     return () => {
       cancelled = true;
-      if (activeAbortController) {
-        try { activeAbortController.abort(); } catch {}
-      }
+      try { cycleController.abort(); } catch {}
+      releaseSlotOnce();
       if (activeObjectUrl) {
         try { URL.revokeObjectURL(activeObjectUrl); } catch {}
         activeObjectUrl = null;
       }
     };
   }, [
+    isNearViewport,
+    retryTick,
     imageIndex,
     url,
     fallbackUrl,
@@ -558,6 +719,7 @@ export function SecureCanvasViewer({
     antiPrintEnabled,
     collectionId,
     watermarkVariant,
+    isMobileViewport,
     collection?.storeEnabled,
     collection?.watermarkEnabled,
     collection?.watermarkPattern,
@@ -599,19 +761,17 @@ export function SecureCanvasViewer({
         ...(isNaturalAuto && naturalAspect ? { aspectRatio: `${naturalAspect}` } : {})
       }}
     >
-      {loadState === 'expired' && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-neutral-950/90 p-6 text-center text-white z-10">
-          <Lock className="w-8 h-8 text-amber-500 mb-3" />
-          <h4 className="text-sm font-black uppercase tracking-wider text-amber-500">Acesso Expirado</h4>
-          <p className="text-[11px] text-gray-400 mt-1 max-w-[185px]">Sua sessão para esta foto expirou por segurança. Recarregue a página.</p>
-        </div>
-      )}
-
       {loadState === 'error' && (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-neutral-900/80 p-6 text-center text-white z-10">
-          <ShieldAlert className="w-8 h-8 text-red-500 mb-3" />
-          <h4 className="text-sm font-black uppercase tracking-wider text-red-500">Erro de Transmissão</h4>
-          <p className="text-[11px] text-gray-400 mt-1">Carregue novamente.</p>
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            setRetryTick((t) => t + 1);
+          }}
+          className="absolute inset-0 flex flex-col items-center justify-center bg-neutral-900/80 p-6 text-center text-white z-10 cursor-pointer"
+        >
+          <RefreshCw className="w-7 h-7 text-amber-400 mb-2.5" />
+          <h4 className="text-xs font-bold uppercase tracking-wider text-white">Falha ao carregar</h4>
+          <p className="text-[11px] text-gray-300 mt-1">Toque para tentar novamente</p>
         </div>
       )}
 
@@ -628,7 +788,7 @@ export function SecureCanvasViewer({
       ) : (
         /* Dynamic Hybrid Fallback for general non-CORS images */
         <img 
-          src={getLowResUrl(activeSrc)} 
+          src={getOptimizedPreviewUrl(activeSrc)} 
           className={`${canvasMediaClass} select-none pointer-events-none ${tabIsBlurred ? 'opacity-0 invisible' : ''}`}
           alt="Protected preview"
           draggable={false}

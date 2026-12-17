@@ -8807,9 +8807,18 @@ function GalleryGrid({
   onImageClick?: (index: number) => void,
   clientEmail?: string
 }) {
-  const INITIAL_BATCH = 32;
-  const LOAD_MORE_BATCH = 28;
-  const [visibleCount, setVisibleCount] = useState<number>(() => Math.min(media?.length || 0, INITIAL_BATCH));
+  const isMobileGrid = typeof window !== 'undefined' && window.innerWidth <= 768;
+  const INITIAL_BATCH = isMobileGrid ? 18 : 32;
+  const LOAD_MORE_BATCH = isMobileGrid ? 16 : 28;
+  const [visibleCount, setVisibleCount] = useState<number>(() => {
+    const total = media?.length || 0;
+    let saved = 0;
+    try {
+      const raw = sessionStorage.getItem(`gallery_visible_${collection?.id}`);
+      if (raw) saved = Number(raw) || 0;
+    } catch {}
+    return Math.min(total, Math.max(INITIAL_BATCH, saved));
+  });
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const masonryContainerRef = useRef<HTMLDivElement | null>(null);
   const prevCollectionIdRef = useRef<any>(collection?.id);
@@ -8817,11 +8826,24 @@ function GalleryGrid({
   const isFullWidth = collection?.gridWidth === 'full';
   const masonryColCount = useResponsiveMasonryColumns(isFullWidth, masonryContainerRef);
 
+  // Persist loaded batch count per gallery so mobile OS tab reload resumes where the client left off
+  useEffect(() => {
+    if (!collection?.id || visibleCount <= 0) return;
+    try {
+      sessionStorage.setItem(`gallery_visible_${collection.id}`, String(visibleCount));
+    } catch {}
+  }, [collection?.id, visibleCount]);
+
   // Reset batch count only when switching to a different gallery; otherwise preserve scroll & grow cleanly
   useEffect(() => {
     if (prevCollectionIdRef.current !== collection?.id) {
       prevCollectionIdRef.current = collection?.id;
-      setVisibleCount(Math.min(media?.length || 0, INITIAL_BATCH));
+      let saved = 0;
+      try {
+        const raw = sessionStorage.getItem(`gallery_visible_${collection?.id}`);
+        if (raw) saved = Number(raw) || 0;
+      } catch {}
+      setVisibleCount(Math.min(media?.length || 0, Math.max(INITIAL_BATCH, saved)));
     } else if (media && media.length > 0 && visibleCount < Math.min(media.length, INITIAL_BATCH)) {
       setVisibleCount(Math.min(media.length, INITIAL_BATCH));
     } else if (media && visibleCount > media.length) {
@@ -8848,14 +8870,14 @@ function GalleryGrid({
           }, 120);
         }
       },
-      { rootMargin: '900px 0px' }
+      { rootMargin: isMobileGrid ? '650px 0px' : '900px 0px' }
     );
     observer.observe(node);
     return () => {
       observer.disconnect();
       if (timerId !== null) window.clearTimeout(timerId);
     };
-  }, [media?.length, visibleCount]);
+  }, [media?.length, visibleCount, isMobileGrid, LOAD_MORE_BATCH]);
 
   // Precompute metadata map & purchased indices once per render (O(1) per card)
   const metaByUrl = useMemo(() => {
@@ -11925,6 +11947,15 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
   const [sessionSecret] = useState(() => generateLocalSessionSecret());
   const [devtoolsBlockActive, setDevtoolsBlockActive] = useState(false);
 
+  // Memoize a SINGLE signed token object for the active lightbox photo (avoids 1ms double-call mismatch & re-renders)
+  const lightboxSignedToken = useMemo(
+    () =>
+      lightboxIndex !== null
+        ? generateSignedToken(lightboxIndex, clientEmail || 'anon@anon.com', sessionSecret)
+        : null,
+    [lightboxIndex, clientEmail, sessionSecret]
+  );
+
   const [showIdentityModal, setShowIdentityModal] = useState(false);
   const [localInputEmail, setLocalInputEmail] = useState('');
   const [localInputName, setLocalInputName] = useState('');
@@ -11967,11 +11998,11 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
     const removeBlackout = () => {
       if (
         document.hidden ||
-        !document.hasFocus() ||
+        (isDesktopDevice && !document.hasFocus()) ||
         (modifierKeys.current.meta && modifierKeys.current.shift) ||
         (modifierKeys.current.ctrl && modifierKeys.current.shift)
       ) {
-        return; // Stay blacked out while hidden, unfocused, or screenshot modifiers held
+        return; // Stay blacked out while hidden, unfocused on desktop, or screenshot modifiers held
       }
       setIsBlackout(false);
     };
@@ -12031,12 +12062,14 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
     };
 
     const handleBlur = () => {
-      triggerBlackout();
+      if (isDesktopDevice) {
+        triggerBlackout();
+      }
     };
 
     const handleFocus = () => {
       clearRecoverTimer();
-      recoverTimer = window.setTimeout(removeBlackout, 900);
+      recoverTimer = window.setTimeout(removeBlackout, isDesktopDevice ? 900 : 150);
     };
 
     const handleVisibilityChange = () => {
@@ -12044,7 +12077,14 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
         triggerBlackout();
       } else {
         clearRecoverTimer();
-        recoverTimer = window.setTimeout(removeBlackout, 900);
+        recoverTimer = window.setTimeout(removeBlackout, isDesktopDevice ? 900 : 150);
+      }
+    };
+
+    const handlePageShow = () => {
+      if (!document.hidden) {
+        clearRecoverTimer();
+        setIsBlackout(false);
       }
     };
 
@@ -12070,10 +12110,11 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
     window.addEventListener('keydown', handleScreenshotKeyDown, { capture: true });
     window.addEventListener('keyup', handleScreenshotKeyUp, { capture: true });
     window.addEventListener('mousemove', handleMouseMove, { passive: true });
-    window.addEventListener('blur', handleBlur);
-    window.addEventListener('focus', handleFocus);
+    window.addEventListener('pageshow', handlePageShow);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     if (isDesktopDevice) {
+      window.addEventListener('blur', handleBlur);
+      window.addEventListener('focus', handleFocus);
       document.addEventListener('mouseleave', handleMouseLeave);
       document.documentElement.addEventListener('mouseleave', handleMouseLeave);
       document.addEventListener('mouseenter', handleMouseEnter);
@@ -12085,10 +12126,11 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
       window.removeEventListener('keydown', handleScreenshotKeyDown, { capture: true });
       window.removeEventListener('keyup', handleScreenshotKeyUp, { capture: true });
       window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('blur', handleBlur);
-      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('pageshow', handlePageShow);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (isDesktopDevice) {
+        window.removeEventListener('blur', handleBlur);
+        window.removeEventListener('focus', handleFocus);
         document.removeEventListener('mouseleave', handleMouseLeave);
         document.documentElement.removeEventListener('mouseleave', handleMouseLeave);
         document.removeEventListener('mouseenter', handleMouseEnter);
@@ -12174,26 +12216,31 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
     return () => observer.disconnect();
   }, [collection?.id, collection?.galleryCategories, collection?.categoryDisplayMode]);
 
-  // Try to load cached identification & remembered store/gallery access on mount
+  // Try to load cached identification & remembered store/gallery access on mount (checks both localStorage & sessionStorage)
   useEffect(() => {
     try {
       if (collection.storeEnabled) {
-        const savedStoreRaw = localStorage.getItem(`store_access_${collection.id}`);
+        const savedStoreRaw =
+          localStorage.getItem(`store_access_${collection.id}`) ||
+          sessionStorage.getItem(`store_access_${collection.id}`);
         if (savedStoreRaw) {
           const parsed = JSON.parse(savedStoreRaw);
           const expectedLogin = String(collection.storeLogin || '').trim();
           const expectedPass = String(collection.storePassword || '');
+          const savedLogin = String(parsed?.login || '').trim();
           if (
             parsed &&
-            String(parsed.login || '').trim() === expectedLogin &&
+            savedLogin.toLowerCase() === expectedLogin.toLowerCase() &&
             String(parsed.pass || '') === expectedPass
           ) {
-            setClientEmail(String(parsed.login || '').trim());
+            setClientEmail(expectedLogin || savedLogin);
             setIsClientAuthenticated(true);
           }
         }
       } else {
-        const cachedEmail = localStorage.getItem(`client_email_${collection.id}`);
+        const cachedEmail =
+          localStorage.getItem(`client_email_${collection.id}`) ||
+          sessionStorage.getItem(`client_email_${collection.id}`);
         if (cachedEmail) {
           setClientEmail(cachedEmail);
           setIsClientAuthenticated(true);
@@ -12201,7 +12248,9 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
       }
 
       if (collection.passwordEnabled) {
-        const savedGalleryRaw = localStorage.getItem(`gallery_pass_access_${collection.id}`);
+        const savedGalleryRaw =
+          localStorage.getItem(`gallery_pass_access_${collection.id}`) ||
+          sessionStorage.getItem(`gallery_pass_access_${collection.id}`);
         if (savedGalleryRaw) {
           const parsedPass = JSON.parse(savedGalleryRaw);
           if (parsedPass && String(parsedPass.pass || '') === String(collection.password || '')) {
@@ -12211,6 +12260,48 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
       }
     } catch (_) {}
   }, [collection.id, collection.storeEnabled, collection.storeLogin, collection.storePassword, collection.passwordEnabled, collection.password]);
+
+  // Persist & restore scroll position per gallery so if a mobile OS reloads a backgrounded tab, the client resumes right where she was
+  const restoredScrollRef = useRef<string | null>(null);
+  const canViewGalleryBody =
+    (!collection.storeEnabled || (isClientAuthenticated && (!collection.passwordEnabled || isAuthenticated))) &&
+    (!effectiveAntiPrint || Boolean(clientEmail));
+
+  useEffect(() => {
+    if (!collection?.id || !canViewGalleryBody) return;
+    const scrollKey = `gallery_scroll_${collection.id}`;
+
+    if (restoredScrollRef.current !== String(collection.id)) {
+      restoredScrollRef.current = String(collection.id);
+      try {
+        const savedY = Number(sessionStorage.getItem(scrollKey) || 0);
+        if (savedY > 120) {
+          window.requestAnimationFrame(() => {
+            window.setTimeout(() => {
+              window.scrollTo({ top: savedY, behavior: 'auto' });
+            }, 180);
+          });
+        }
+      } catch {}
+    }
+
+    let saveTimer: number | null = null;
+    const handleScrollSave = () => {
+      if (saveTimer !== null) return;
+      saveTimer = window.setTimeout(() => {
+        saveTimer = null;
+        try {
+          sessionStorage.setItem(scrollKey, String(Math.round(window.scrollY || 0)));
+        } catch {}
+      }, 250);
+    };
+
+    window.addEventListener('scroll', handleScrollSave, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScrollSave);
+      if (saveTimer !== null) window.clearTimeout(saveTimer);
+    };
+  }, [collection?.id, canViewGalleryBody]);
 
   const hydratedSelectionKeyRef = useRef<string | null>(null);
   const skipNextSelectionSyncRef = useRef<boolean>(false);
@@ -12615,18 +12706,21 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
               const handleStoreLoginSubmit = () => {
                 const expectedLogin = String(collection.storeLogin || '').trim();
                 const expectedPass = String(collection.storePassword || '');
-                if (clientEmail.trim() === expectedLogin && clientPassword === expectedPass) {
+                const typedLogin = clientEmail.trim();
+                if (typedLogin.toLowerCase() === expectedLogin.toLowerCase() && clientPassword === expectedPass) {
+                  const payload = JSON.stringify({ login: expectedLogin || typedLogin, pass: clientPassword, ts: Date.now() });
                   try {
+                    // Always keep in sessionStorage so a same-tab mobile refresh never kicks the client out
+                    sessionStorage.setItem(`store_access_${collection.id}`, payload);
+                    sessionStorage.setItem(`client_email_${collection.id}`, expectedLogin || typedLogin);
                     if (rememberStoreAccess) {
-                      localStorage.setItem(
-                        `store_access_${collection.id}`,
-                        JSON.stringify({ login: clientEmail.trim(), pass: clientPassword, ts: Date.now() })
-                      );
-                      localStorage.setItem(`client_email_${collection.id}`, clientEmail.trim());
+                      localStorage.setItem(`store_access_${collection.id}`, payload);
+                      localStorage.setItem(`client_email_${collection.id}`, expectedLogin || typedLogin);
                     } else {
                       localStorage.removeItem(`store_access_${collection.id}`);
                     }
                   } catch {}
+                  setClientEmail(expectedLogin || typedLogin);
                   setIsClientAuthenticated(true);
                   setClientError(false);
                 } else {
@@ -12733,12 +12827,11 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
     if (collection.passwordEnabled && !isAuthenticated) {
       const handleGalleryPassSubmit = () => {
         if (passwordInput === collection.password) {
+          const payload = JSON.stringify({ pass: passwordInput, ts: Date.now() });
           try {
+            sessionStorage.setItem(`gallery_pass_access_${collection.id}`, payload);
             if (rememberGalleryAccess) {
-              localStorage.setItem(
-                `gallery_pass_access_${collection.id}`,
-                JSON.stringify({ pass: passwordInput, ts: Date.now() })
-              );
+              localStorage.setItem(`gallery_pass_access_${collection.id}`, payload);
             } else {
               localStorage.removeItem(`gallery_pass_access_${collection.id}`);
             }
@@ -13146,6 +13239,11 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
                   try {
                     localStorage.removeItem(`client_email_${collection.id}`);
                     localStorage.removeItem(`client_name_${collection.id}`);
+                    localStorage.removeItem(`store_access_${collection.id}`);
+                    sessionStorage.removeItem(`client_email_${collection.id}`);
+                    sessionStorage.removeItem(`store_access_${collection.id}`);
+                    sessionStorage.removeItem(`gallery_scroll_${collection.id}`);
+                    sessionStorage.removeItem(`gallery_visible_${collection.id}`);
                   } catch (_) {}
                   setClientEmail('');
                   setIsClientAuthenticated(false);
@@ -13709,8 +13807,8 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
                   clientName={localStorage.getItem(`client_name_${collection.id}`) || clientEmail?.split('@')[0] || 'Cliente'}
                   sessionId={sessionId}
                   sessionSecret={sessionSecret}
-                  expires={generateSignedToken(lightboxIndex, clientEmail || 'anon@anon.com', sessionSecret).expires}
-                  signature={generateSignedToken(lightboxIndex, clientEmail || 'anon@anon.com', sessionSecret).signature}
+                  expires={lightboxSignedToken?.expires ?? Date.now() + 12 * 60 * 60 * 1000}
+                  signature={lightboxSignedToken?.signature ?? ''}
                   antiPrintEnabled={effectiveAntiPrint}
                   collectionId={collection.id}
                   isPurchased={downloadedIndices.includes(lightboxIndex)}
