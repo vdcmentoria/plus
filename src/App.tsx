@@ -80,7 +80,8 @@ import {
   FileText,
   CheckCircle2,
   ShieldCheck,
-  MessageCircle
+  MessageCircle,
+  ScanFace
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import JSZip from 'jszip';
@@ -132,6 +133,17 @@ import {
   generateLocalSessionSecret 
 } from './components/SecurePhotoProtection';
 import { StockWatermarkOverlay, isWatermarkEnabledForCollection } from './components/StockWatermarkOverlay';
+import { FaceIndexManagerPanel } from './components/FaceIndexManagerPanel';
+import {
+  GalleryFaceSearchBar,
+  GalleryFaceSearchDrawer,
+  GalleryFaceResultsHeader
+} from './components/GalleryFaceSearch';
+import {
+  GalleryFaceIndex,
+  FaceMatchMode,
+  filterMediaByFacesAndKeyword
+} from './lib/faceRecognition';
 
 function isGalleryPaymentConfigured(col: any, ownerProfile?: any): boolean {
   if (!col || !col.storeEnabled) return true;
@@ -4700,7 +4712,7 @@ function EditorView({
     setEditLinkName(initialLinkParts.name);
   }, [initialLinkParts.prefix, initialLinkParts.name]);
 
-  const [editorTab, setEditorTab] = useState<'midia' | 'design' | 'layout' | 'loja' | 'aparencia' | 'privacidade' | 'download' | 'album'>('midia');
+  const [editorTab, setEditorTab] = useState<'midia' | 'design' | 'layout' | 'loja' | 'aparencia' | 'privacidade' | 'download' | 'album' | 'rostos'>('midia');
   const [showPaymentWarningModal, setShowPaymentWarningModal] = useState(false);
   const [requestedLojaTab, setRequestedLojaTab] = useState<'geral' | 'marca' | 'escolhas' | 'historico' | 'config' | undefined>(undefined);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
@@ -6191,6 +6203,14 @@ function EditorView({
                 >
                   <BookOpen className="w-4 h-4 shrink-0" />
                   {!isSidebarCollapsed && <span>Álbum</span>}
+                </button>
+                <button 
+                  onClick={() => setEditorTab('rostos')}
+                  className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center p-3' : 'gap-3 px-3 py-2'} font-medium text-sm rounded transition-colors ${editorTab === 'rostos' ? 'bg-[#D05634] text-white' : 'text-gray-600 hover:bg-gray-50'}`}
+                  title={isSidebarCollapsed ? "Rostos (IA)" : undefined}
+                >
+                  <ScanFace className="w-4 h-4 shrink-0" />
+                  {!isSidebarCollapsed && <span>Rostos (IA)</span>}
                 </button>
               </div>
             </div>
@@ -7710,6 +7730,8 @@ function EditorView({
             </div>
           ) : editorTab === 'loja' ? (
             <LojaSidebar collection={collection} onUpdateCollection={onUpdateCollection} userProfile={userProfile} requestedTab={requestedLojaTab} />
+          ) : editorTab === 'rostos' ? (
+            <FaceIndexManagerPanel collection={collection} />
           ) : null}
         </div>
 
@@ -11698,6 +11720,36 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
     return () => window.removeEventListener('firestore-quota-exceeded', handleQuota);
   }, []);
 
+  // Facial recognition index & client filter state
+  const [faceIndex, setFaceIndex] = useState<GalleryFaceIndex | null>(null);
+  const [faceDrawerOpen, setFaceDrawerOpen] = useState(false);
+  const [selectedFaceIds, setSelectedFaceIds] = useState<string[]>([]);
+  const [faceSearchKeyword, setFaceSearchKeyword] = useState('');
+  const [faceMatchMode, setFaceMatchMode] = useState<FaceMatchMode>('all');
+
+  useEffect(() => {
+    const cid = collection?.id;
+    if (!cid) return;
+    let active = true;
+    setSelectedFaceIds([]);
+    setFaceSearchKeyword('');
+    setFaceMatchMode('all');
+
+    fetch(`/api/collections/${encodeURIComponent(String(cid))}/face-index`)
+      .then((res) => (res.ok ? res.json() : { faceIndex: null }))
+      .then((data) => {
+        if (!active) return;
+        setFaceIndex(data?.faceIndex || null);
+      })
+      .catch(() => {
+        if (active) setFaceIndex(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [collection?.id]);
+
   // Try to load cached identification & remembered store/gallery access on mount
   useEffect(() => {
     try {
@@ -12779,18 +12831,174 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
           </div>
         )}
           
-        <GalleryGrid 
-          collection={collection} 
-          media={activeGalleryTab === 'album' ? photobookSelection : (activeGalleryTab === 'all' ? (collection.media || []) : purchasedPhotosUrls)} 
-          photobookSelection={photobookSelection}
-          togglePhotobookSelection={togglePhotobookSelection}
-          clientEmail={clientEmail}
-          onImageClick={(index) => {
-            const mediaList = activeGalleryTab === 'album' ? photobookSelection : (activeGalleryTab === 'all' ? (collection.media || []) : purchasedPhotosUrls);
-            const originalIndex = collection.media.indexOf(mediaList[index]);
-            setLightboxIndex(originalIndex);
-          }}
-        />
+        {(() => {
+          const baseGalleryMedia: string[] =
+            activeGalleryTab === 'album'
+              ? photobookSelection
+              : activeGalleryTab === 'all'
+                ? collection.media || []
+                : purchasedPhotosUrls;
+
+          const hasVisibleFaces = Boolean(
+            faceIndex &&
+              faceIndex.enabled !== false &&
+              (faceIndex.clusters || []).some((c) => !c.hidden && c.avatarDataUrl)
+          );
+
+          const isFaceSearchActive =
+            selectedFaceIds.length > 0 || faceSearchKeyword.trim().length > 0;
+
+          const displayedGalleryMedia = isFaceSearchActive
+            ? filterMediaByFacesAndKeyword({
+                media: baseGalleryMedia,
+                faceIndex,
+                selectedClusterIds: selectedFaceIds,
+                matchMode: faceMatchMode,
+                keyword: faceSearchKeyword,
+                mediaMetadata: collection.mediaMetadata
+              })
+            : baseGalleryMedia;
+
+          const canSelectFiltered = Boolean(collection.storeEnabled || collection.albumEnabled);
+          const allResultsSelected =
+            displayedGalleryMedia.length > 0 &&
+            displayedGalleryMedia.every((u) => photobookSelection.includes(u));
+
+          const handleToggleSelectAllFiltered = () => {
+            if (!clientEmail) {
+              setPendingSelectionUrl(displayedGalleryMedia[0] || null);
+              setLocalInputEmail('');
+              setLocalInputName('');
+              setIdentityError('');
+              setShowIdentityModal(true);
+              return;
+            }
+            if (allResultsSelected) {
+              const removeSet = new Set(displayedGalleryMedia);
+              setPhotobookSelection((prev) => prev.filter((u) => !removeSet.has(u)));
+            } else {
+              setPhotobookSelection((prev) =>
+                Array.from(new Set([...prev, ...displayedGalleryMedia]))
+              );
+            }
+          };
+
+          return (
+            <>
+              {hasVisibleFaces && faceIndex && !isFaceSearchActive && (
+                <GalleryFaceSearchBar
+                  faceIndex={faceIndex}
+                  selectedClusterIds={selectedFaceIds}
+                  isDarkTheme={themeVars.isDark}
+                  onOpenDrawer={() => setFaceDrawerOpen(true)}
+                />
+              )}
+
+              {isFaceSearchActive && faceIndex && (
+                <GalleryFaceResultsHeader
+                  faceIndex={faceIndex}
+                  selectedClusterIds={selectedFaceIds}
+                  keyword={faceSearchKeyword}
+                  matchMode={faceMatchMode}
+                  resultCount={displayedGalleryMedia.length}
+                  isDarkTheme={themeVars.isDark}
+                  canSelectAll={canSelectFiltered}
+                  allResultsSelected={allResultsSelected}
+                  onClearAll={() => {
+                    setSelectedFaceIds([]);
+                    setFaceSearchKeyword('');
+                    setFaceMatchMode('all');
+                  }}
+                  onOpenDrawer={() => setFaceDrawerOpen(true)}
+                  onRemoveCluster={(cid) =>
+                    setSelectedFaceIds((prev) => prev.filter((id) => id !== cid))
+                  }
+                  onChangeKeyword={(val) => setFaceSearchKeyword(val)}
+                  onChangeMatchMode={(mode) => setFaceMatchMode(mode)}
+                  onToggleSelectAll={handleToggleSelectAllFiltered}
+                />
+              )}
+
+              {isFaceSearchActive && displayedGalleryMedia.length === 0 ? (
+                <div
+                  className={`py-20 px-6 text-center rounded-3xl border border-dashed my-4 ${
+                    themeVars.isDark
+                      ? 'border-white/15 bg-white/[0.03] text-white/80'
+                      : 'border-zinc-200 bg-zinc-50/70 text-zinc-700'
+                  }`}
+                >
+                  <ScanFace className="w-10 h-10 mx-auto mb-3 opacity-40" />
+                  <p className="text-base font-medium mb-1.5">
+                    Nenhuma foto encontrada com essa combinação
+                  </p>
+                  <p className="text-xs opacity-65 max-w-md mx-auto mb-6">
+                    {selectedFaceIds.length >= 2 && faceMatchMode === 'all'
+                      ? 'Não há fotos em que todas as pessoas selecionadas apareçam juntas no mesmo clique. Você pode alternar para "Qualquer uma" ou ajustar a seleção.'
+                      : 'Tente alterar os rostos selecionados ou limpar a palavra-chave.'}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    {selectedFaceIds.length >= 2 && faceMatchMode === 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => setFaceMatchMode('any')}
+                        className={`px-5 py-2.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
+                          themeVars.isDark
+                            ? 'bg-white text-zinc-900 hover:bg-zinc-200'
+                            : 'bg-zinc-900 text-white hover:bg-black'
+                        }`}
+                      >
+                        Mostrar fotos com qualquer uma delas
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setFaceDrawerOpen(true)}
+                      className={`px-5 py-2.5 rounded-full text-xs font-medium border cursor-pointer transition-colors ${
+                        themeVars.isDark
+                          ? 'border-white/25 text-white hover:bg-white/10'
+                          : 'border-zinc-300 text-zinc-700 hover:border-zinc-900'
+                      }`}
+                    >
+                      Editar busca
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <GalleryGrid 
+                  collection={collection} 
+                  media={displayedGalleryMedia} 
+                  photobookSelection={photobookSelection}
+                  togglePhotobookSelection={togglePhotobookSelection}
+                  clientEmail={clientEmail}
+                  onImageClick={(index) => {
+                    const targetUrl = displayedGalleryMedia[index];
+                    const originalIndex = (collection.media || []).indexOf(targetUrl);
+                    setLightboxIndex(originalIndex >= 0 ? originalIndex : index);
+                  }}
+                />
+              )}
+
+              {hasVisibleFaces && faceIndex && (
+                <GalleryFaceSearchDrawer
+                  isOpen={faceDrawerOpen}
+                  faceIndex={faceIndex}
+                  allMedia={baseGalleryMedia}
+                  mediaMetadata={collection.mediaMetadata}
+                  appliedClusterIds={selectedFaceIds}
+                  appliedKeyword={faceSearchKeyword}
+                  appliedMatchMode={faceMatchMode}
+                  onClose={() => setFaceDrawerOpen(false)}
+                  onApplySearch={({ clusterIds, keyword, matchMode }) => {
+                    setSelectedFaceIds(clusterIds);
+                    setFaceSearchKeyword(keyword);
+                    setFaceMatchMode(matchMode);
+                    setFaceDrawerOpen(false);
+                  }}
+                />
+              )}
+            </>
+          );
+        })()}
       </div>
 
       {lightboxIndex !== null && collection.media && (

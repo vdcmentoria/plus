@@ -74,6 +74,7 @@ async function startServer() {
   const tombstonesFile = path.join(dataDir, 'tombstones.json');
   const galleryLinksFile = path.join(dataDir, 'gallery_links.json');
   const storeOrdersFile = path.join(dataDir, 'store_orders.json');
+  const faceIndicesFile = path.join(dataDir, 'face_indices.json');
   const receiptsDir = path.join(dataDir, 'receipts');
 
   // Seeds (new accounts start with 0 galleries)
@@ -157,6 +158,7 @@ async function startServer() {
   });
   ensureInitFile(galleryLinksFile, {});
   ensureInitFile(storeOrdersFile, []);
+  ensureInitFile(faceIndicesFile, {});
 
   // In-memory authoritative store caches + Cloudflare R2 DB mirror queue
   let collectionsCache: any[] | null = null;
@@ -173,6 +175,7 @@ async function startServer() {
   let tombstonesCache: Record<string, Record<string, string>> | null = null;
   let galleryLinksCache: Record<string, { collectionId: string; ownerId?: string; prefix: string; name: string; fullLink: string; createdAt: string; updatedAt: string }> | null = null;
   let storeOrdersCache: any[] | null = null;
+  let faceIndicesCache: Record<string, any> | null = null;
 
   const RESERVED_GALLERY_PREFIXES = new Set([
     'folder',
@@ -759,6 +762,20 @@ async function startServer() {
     scheduleR2DbSync('store_orders', () => storeOrdersCache);
   }
 
+  function readFaceIndices(): Record<string, any> {
+    if (!faceIndicesCache) {
+      const parsed = safeReadJson<Record<string, any>>(faceIndicesFile, {});
+      faceIndicesCache = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    }
+    return faceIndicesCache;
+  }
+
+  function writeFaceIndices(data: Record<string, any>) {
+    faceIndicesCache = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+    atomicWriteJson(faceIndicesFile, faceIndicesCache);
+    scheduleR2DbSync('face_indices', () => faceIndicesCache);
+  }
+
   let dbHydrationComplete = false;
   async function hydrateDbFromR2(): Promise<void> {
     if (dbHydrationComplete) return;
@@ -804,7 +821,8 @@ async function startServer() {
         rCrmPipelines,
         rBannedIps,
         rGalleryLinks,
-        rStoreOrders
+        rStoreOrders,
+        rFaceIndices
       ] = await Promise.all([
         pullDbSnapshotFromR2<any[]>('collections'),
         pullDbSnapshotFromR2<Record<string, any>>('users'),
@@ -818,7 +836,8 @@ async function startServer() {
         pullDbSnapshotFromR2<Record<string, any[]>>('crm_pipelines'),
         pullDbSnapshotFromR2<Record<string, any>>('banned_ips'),
         pullDbSnapshotFromR2<Record<string, any>>('gallery_links'),
-        pullDbSnapshotFromR2<any[]>('store_orders')
+        pullDbSnapshotFromR2<any[]>('store_orders'),
+        pullDbSnapshotFromR2<Record<string, any>>('face_indices')
       ]);
 
       // Merge users
@@ -984,6 +1003,25 @@ async function startServer() {
         atomicWriteJson(storeOrdersFile, mergedOrders);
       } else if (localStoreOrders.length > 0) {
         scheduleR2DbSync('store_orders', () => storeOrdersCache);
+      }
+
+      // Merge facial recognition indices by newest updatedAt
+      const localFaceIndices = readFaceIndices();
+      if (rFaceIndices && typeof rFaceIndices === 'object' && !Array.isArray(rFaceIndices)) {
+        const mergedFaces: Record<string, any> = { ...localFaceIndices };
+        for (const [colId, remIdx] of Object.entries(rFaceIndices)) {
+          if (!remIdx || typeof remIdx !== 'object') continue;
+          const locIdx = mergedFaces[colId];
+          const remMs = remIdx.updatedAt ? Date.parse(remIdx.updatedAt) : 0;
+          const locMs = locIdx?.updatedAt ? Date.parse(locIdx.updatedAt) : 0;
+          if (!locIdx || remMs >= locMs) {
+            mergedFaces[colId] = remIdx;
+          }
+        }
+        faceIndicesCache = mergedFaces;
+        atomicWriteJson(faceIndicesFile, mergedFaces);
+      } else if (Object.keys(localFaceIndices).length > 0) {
+        scheduleR2DbSync('face_indices', () => faceIndicesCache);
       }
 
       console.log(
@@ -1692,10 +1730,123 @@ async function startServer() {
   });
 
   // Small compressed cover thumbnail endpoint for persistent browser IndexedDB caching ("Suas Coleções")
+  // Serve pre-trained @vladmandic/face-api model weights from node_modules with 1-year immutable cache
+  app.get('/api/face-models/:filename', (req, res) => {
+    try {
+      const rawName = path.basename(String(req.params.filename || '').trim());
+      if (!rawName || !/^[a-z0-9_.-]+\.(json|bin)$/i.test(rawName)) {
+        return res.status(400).json({ error: 'Arquivo de modelo inválido.' });
+      }
+      const modelDir = path.resolve(process.cwd(), 'node_modules', '@vladmandic', 'face-api', 'model');
+      const fullPath = path.resolve(modelDir, rawName);
+      if (!fullPath.startsWith(modelDir + path.sep) || !fs.existsSync(fullPath)) {
+        return res.status(404).json({ error: 'Modelo facial não encontrado.' });
+      }
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader(
+        'Content-Type',
+        rawName.endsWith('.json') ? 'application/json; charset=utf-8' : 'application/octet-stream'
+      );
+      return res.sendFile(fullPath);
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao servir modelo facial.' });
+    }
+  });
+
+  // Facial Recognition Index CRUD (persisted locally + Cloudflare R2 sync)
+  app.get('/api/collections/:id/face-index', (req, res) => {
+    try {
+      const colId = String(req.params.id || '').trim();
+      if (!colId) return res.status(400).json({ error: 'ID da coleção obrigatório.' });
+      const all = readFaceIndices();
+      const idx = all[colId] || null;
+      return res.json({ faceIndex: idx });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao carregar índice facial.' });
+    }
+  });
+
+  app.post('/api/collections/:id/face-index', async (req, res) => {
+    try {
+      const colId = String(req.params.id || '').trim();
+      if (!colId) return res.status(400).json({ error: 'ID da coleção obrigatório.' });
+      const incoming = req.body?.faceIndex || req.body;
+      if (!incoming || typeof incoming !== 'object' || !Array.isArray(incoming.clusters)) {
+        return res.status(400).json({ error: 'Payload de índice facial inválido.' });
+      }
+
+      // Sanitize & cap clusters/photos safely
+      const safeClusters = incoming.clusters.slice(0, 400).map((c: any) => ({
+        id: String(c.id || '').slice(0, 64),
+        ...(typeof c.name === 'string' && c.name.trim() ? { name: c.name.trim().slice(0, 80) } : {}),
+        avatarDataUrl: typeof c.avatarDataUrl === 'string' && c.avatarDataUrl.startsWith('data:image/')
+          ? c.avatarDataUrl.slice(0, 45000)
+          : '',
+        centroid: Array.isArray(c.centroid)
+          ? c.centroid.slice(0, 128).map((v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0))
+          : [],
+        photoCount: Math.max(0, Number(c.photoCount) || 0),
+        sampleScore: Number.isFinite(Number(c.sampleScore)) ? Number(c.sampleScore) : 0,
+        hidden: Boolean(c.hidden),
+      })).filter((c: any) => Boolean(c.id));
+
+      const safePhotos: Record<string, any> = {};
+      if (incoming.photos && typeof incoming.photos === 'object' && !Array.isArray(incoming.photos)) {
+        for (const [k, rec] of Object.entries<any>(incoming.photos)) {
+          if (!k || !rec || typeof rec !== 'object') continue;
+          safePhotos[String(k).slice(0, 512)] = {
+            photoKey: String(rec.photoKey || k).slice(0, 512),
+            clusterIds: Array.isArray(rec.clusterIds)
+              ? Array.from(new Set(rec.clusterIds.map((x: any) => String(x)).filter(Boolean))).slice(0, 50)
+              : [],
+            faceCount: Math.max(0, Number(rec.faceCount) || 0),
+            scannedAt: typeof rec.scannedAt === 'string' ? rec.scannedAt : new Date().toISOString(),
+          };
+        }
+      }
+
+      const savedRecord = {
+        version: 1,
+        collectionId: colId,
+        enabled: incoming.enabled !== false,
+        updatedAt: new Date().toISOString(),
+        scannedPhotoCount: Object.keys(safePhotos).length,
+        totalFaceCount: Object.values(safePhotos).reduce((s: number, p: any) => s + (p.faceCount || 0), 0),
+        clusters: safeClusters,
+        photos: safePhotos,
+      };
+
+      const all = readFaceIndices();
+      all[colId] = savedRecord;
+      writeFaceIndices(all);
+      await flushDbSyncNow('face_indices', () => faceIndicesCache);
+
+      return res.json({ success: true, faceIndex: savedRecord });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao salvar índice facial.' });
+    }
+  });
+
+  app.delete('/api/collections/:id/face-index', async (req, res) => {
+    try {
+      const colId = String(req.params.id || '').trim();
+      if (!colId) return res.status(400).json({ error: 'ID da coleção obrigatório.' });
+      const all = readFaceIndices();
+      if (all[colId]) {
+        delete all[colId];
+        writeFaceIndices(all);
+        await flushDbSyncNow('face_indices', () => faceIndicesCache);
+      }
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao remover índice facial.' });
+    }
+  });
+
   app.get('/api/thumb-small', async (req, res) => {
     try {
       const rawUrl = String(req.query.url || '').trim();
-      const targetW = Math.min(640, Math.max(160, parseInt(String(req.query.w || '480'), 10) || 480));
+      const targetW = Math.min(1024, Math.max(160, parseInt(String(req.query.w || '480'), 10) || 480));
       if (!rawUrl || rawUrl.length > 2048) {
         return res.status(400).json({ error: 'URL inválida.' });
       }
