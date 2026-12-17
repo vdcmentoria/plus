@@ -155,8 +155,10 @@ import {
 import {
   GalleryCategory,
   GalleryCategoryDisplayMode,
+  GalleryCategoryBanner,
   GalleryCategoryBar,
   EditorCategoryRibbon,
+  CategoryBannerModal,
   CategoryAssignMenu,
   getCategoryPhotoKey,
   getCategoriesForPhoto,
@@ -5373,6 +5375,7 @@ function EditorView({
 
   // Gallery Categories Management (Mídia tab)
   const [editorCategoryFilter, setEditorCategoryFilter] = useState<string>('__all__');
+  const [editingBannerCategoryId, setEditingBannerCategoryId] = useState<string | null>(null);
   const [categoryFeedbackToast, setCategoryFeedbackToast] = useState<string | null>(null);
   const lastSelectedMediaIndexRef = useRef<number | null>(null);
 
@@ -5465,6 +5468,40 @@ function EditorView({
       c.id === categoryId ? { ...c, name: cleanName } : c
     );
     persistCategories(next, `Categoria renomeada para "${cleanName}"`);
+  };
+
+  const handleUpdateCategoryBanner = (categoryId: string, updates: Partial<GalleryCategory>) => {
+    const target = galleryCategories.find((c) => c.id === categoryId);
+    const next = galleryCategories.map((c) => {
+      if (c.id !== categoryId) return c;
+      const merged: GalleryCategory = { ...c, ...updates };
+      if (!merged.bannerImage) {
+        delete merged.bannerImage;
+        delete merged.bannerPositionY;
+        delete merged.bannerOverlayOpacity;
+        delete merged.bannerGrayscale;
+        delete merged.bannerHeight;
+        delete merged.bannerShowTitle;
+        delete merged.bannerFontStyle;
+      }
+      return merged;
+    });
+    persistCategories(
+      next,
+      updates.bannerImage
+        ? `Capa da categoria "${target?.name || ''}" atualizada`
+        : `Capa da categoria "${target?.name || ''}" removida`
+    );
+  };
+
+  const handleUploadCategoryBannerFile = async (file: File): Promise<string> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    const uploaded = await uploadFileWithProgress('/api/upload', formData);
+    if (!uploaded?.url) {
+      throw new Error('Não foi possível obter a URL da imagem enviada.');
+    }
+    return uploaded.url;
   };
 
   const handleDeleteCategory = (categoryId: string) => {
@@ -6850,6 +6887,7 @@ function EditorView({
                   onDeleteCategory={handleDeleteCategory}
                   onMoveCategory={handleMoveCategory}
                   onChangeDisplayMode={handleChangeCategoryDisplayMode}
+                  onEditCategoryBanner={(cat) => setEditingBannerCategoryId(cat.id)}
                 />
               )}
             </div>
@@ -8781,6 +8819,21 @@ function EditorView({
           </div>
         ) : null}
       </div>
+
+      {editingBannerCategoryId && (() => {
+        const targetCat = galleryCategories.find((c) => c.id === editingBannerCategoryId);
+        if (!targetCat) return null;
+        return (
+          <CategoryBannerModal
+            category={targetCat}
+            allMedia={media}
+            mediaMetadata={collection?.mediaMetadata}
+            onUploadFile={handleUploadCategoryBannerFile}
+            onSave={(updates) => handleUpdateCategoryBanner(targetCat.id, updates)}
+            onClose={() => setEditingBannerCategoryId(null)}
+          />
+        );
+      })()}
 
       {editorLightboxIndex !== null && media[editorLightboxIndex] && (
         <div className="fixed inset-0 z-[1000] bg-black/95 animate-in fade-in duration-300 flex items-center justify-center p-4">
@@ -14061,14 +14114,18 @@ function PublicGalleryView({
                       data-category-id={cat.id}
                       className="scroll-mt-24"
                     >
-                      <div className="flex items-center justify-between gap-4 mb-5 sm:mb-7 pb-3 border-b border-current/10">
-                        <h3 className="text-sm sm:text-base font-medium tracking-[0.18em] uppercase opacity-90">
-                          {cat.name}
-                        </h3>
-                        <span className="text-[11px] opacity-45 tabular-nums whitespace-nowrap">
-                          {catMedia.length} {catMedia.length === 1 ? 'foto' : 'fotos'}
-                        </span>
-                      </div>
+                      {cat.bannerImage ? (
+                        <GalleryCategoryBanner category={cat} className="mb-5 sm:mb-7" />
+                      ) : (
+                        <div className="flex items-center justify-between gap-4 mb-5 sm:mb-7 pb-3 border-b border-current/10">
+                          <h3 className="text-sm sm:text-base font-medium tracking-[0.18em] uppercase opacity-90">
+                            {cat.name}
+                          </h3>
+                          <span className="text-[11px] opacity-45 tabular-nums whitespace-nowrap">
+                            {catMedia.length} {catMedia.length === 1 ? 'foto' : 'fotos'}
+                          </span>
+                        </div>
+                      )}
                       <GalleryGrid
                         collection={collection}
                         media={catMedia}
@@ -14104,16 +14161,31 @@ function PublicGalleryView({
                     </section>
                   )}
                 </div>
-              ) : (
-                <GalleryGrid 
-                  collection={collection} 
-                  media={displayedGalleryMedia} 
-                  photobookSelection={photobookSelection}
-                  togglePhotobookSelection={togglePhotobookSelection}
-                  clientEmail={clientEmail}
-                  onImageClick={(index) => openLightboxForUrl(displayedGalleryMedia[index], index)}
-                />
-              )}
+              ) : (() => {
+                const activeFilteredCategory =
+                  !isFaceSearchActive &&
+                  hasPublicCategories &&
+                  publicCategoryMode === 'filter' &&
+                  effectiveSectionActiveId
+                    ? populatedCategories.find((p) => p.cat.id === effectiveSectionActiveId)?.cat || null
+                    : null;
+
+                return (
+                  <>
+                    {activeFilteredCategory?.bannerImage && (
+                      <GalleryCategoryBanner category={activeFilteredCategory} className="mb-5 sm:mb-7" />
+                    )}
+                    <GalleryGrid 
+                      collection={collection} 
+                      media={displayedGalleryMedia} 
+                      photobookSelection={photobookSelection}
+                      togglePhotobookSelection={togglePhotobookSelection}
+                      clientEmail={clientEmail}
+                      onImageClick={(index) => openLightboxForUrl(displayedGalleryMedia[index], index)}
+                    />
+                  </>
+                );
+              })()}
 
               {hasVisibleFaces && faceIndex && (
                 <GalleryFaceSearchDrawer

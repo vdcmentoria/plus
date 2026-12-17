@@ -4,20 +4,35 @@ import {
   ChevronLeft,
   ChevronRight,
   FolderPlus,
+  Image as ImageIcon,
   Layers,
+  Loader2,
+  MoveVertical,
   Pencil,
   Plus,
   SlidersHorizontal,
   Tag,
   Trash2,
+  Upload,
   X
 } from 'lucide-react';
 import { normalizePhotoKey } from '../lib/faceRecognition';
+import { EditorMediaThumb } from './EditorThumbTile';
+
+export type GalleryCategoryBannerHeight = 'compact' | 'medium' | 'tall';
+export type GalleryCategoryBannerFontStyle = 'editorial' | 'modern';
 
 export interface GalleryCategory {
   id: string;
   name: string;
   photoKeys: string[];
+  bannerImage?: string;
+  bannerPositionY?: number;
+  bannerOverlayOpacity?: number;
+  bannerGrayscale?: boolean;
+  bannerHeight?: GalleryCategoryBannerHeight;
+  bannerShowTitle?: boolean;
+  bannerFontStyle?: GalleryCategoryBannerFontStyle;
 }
 
 export type GalleryCategoryDisplayMode = 'sections' | 'filter';
@@ -54,6 +69,89 @@ export function getUncategorizedMedia(
     for (const k of cat.photoKeys || []) assigned.add(k);
   }
   return media.filter((url) => !assigned.has(getCategoryPhotoKey(url)));
+}
+
+function resolveCategoryBannerHeightClass(height?: GalleryCategoryBannerHeight): string {
+  if (height === 'compact') return 'h-[96px] sm:h-[124px] md:h-[140px]';
+  if (height === 'tall') return 'h-[168px] sm:h-[220px] md:h-[260px]';
+  return 'h-[124px] sm:h-[164px] md:h-[192px]';
+}
+
+// ============================================================================
+// 0. Public Gallery Category Hero Banner Strip (Editorial Pic-Time Style)
+// ============================================================================
+
+export function GalleryCategoryBanner({
+  category,
+  className = 'mb-6 sm:mb-8',
+}: {
+  category: GalleryCategory;
+  className?: string;
+}) {
+  if (!category?.bannerImage) return null;
+
+  const posY =
+    typeof category.bannerPositionY === 'number'
+      ? Math.min(100, Math.max(0, category.bannerPositionY))
+      : 50;
+  const overlayPct =
+    typeof category.bannerOverlayOpacity === 'number'
+      ? Math.min(85, Math.max(0, category.bannerOverlayOpacity))
+      : 45;
+  const showTitle = category.bannerShowTitle !== false;
+  const isGrayscale = Boolean(category.bannerGrayscale);
+  const fontStyle: GalleryCategoryBannerFontStyle =
+    category.bannerFontStyle === 'modern' ? 'modern' : 'editorial';
+  const heightClass = resolveCategoryBannerHeightClass(category.bannerHeight);
+
+  return (
+    <div
+      className={`relative w-full overflow-hidden select-none bg-zinc-900 ${heightClass} ${className}`}
+    >
+      <img
+        src={category.bannerImage}
+        alt={category.name}
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        draggable={false}
+        className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+        style={{
+          objectPosition: `50% ${posY}%`,
+          filter: isGrayscale ? 'grayscale(100%) contrast(1.06)' : undefined,
+        }}
+      />
+
+      {overlayPct > 0 && (
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background: `linear-gradient(180deg, rgba(0,0,0,${(overlayPct * 0.85 / 100).toFixed(3)}) 0%, rgba(0,0,0,${(overlayPct / 100).toFixed(3)}) 50%, rgba(0,0,0,${(Math.min(92, overlayPct * 1.1) / 100).toFixed(3)}) 100%)`,
+          }}
+        />
+      )}
+
+      {showTitle && (
+        <div className="relative z-10 w-full h-full flex items-center justify-center px-5 sm:px-10 text-center">
+          <h3
+            className={`text-white uppercase leading-snug drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)] ${
+              fontStyle === 'editorial'
+                ? 'text-sm sm:text-xl md:text-2xl font-normal tracking-[0.38em] sm:tracking-[0.52em] pl-[0.38em] sm:pl-[0.52em]'
+                : 'text-xs sm:text-base md:text-lg font-semibold tracking-[0.26em] sm:tracking-[0.36em] pl-[0.26em] sm:pl-[0.36em]'
+            }`}
+            style={{
+              fontFamily:
+                fontStyle === 'editorial'
+                  ? "'Cormorant Garamond', 'Playfair Display', Georgia, 'Times New Roman', serif"
+                  : "'Montserrat', 'Inter', system-ui, sans-serif",
+            }}
+          >
+            {category.name}
+          </h3>
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ============================================================================
@@ -144,7 +242,8 @@ export function EditorCategoryRibbon({
   onRenameCategory,
   onDeleteCategory,
   onMoveCategory,
-  onChangeDisplayMode
+  onChangeDisplayMode,
+  onEditCategoryBanner
 }: {
   categories: GalleryCategory[];
   displayMode: GalleryCategoryDisplayMode;
@@ -159,12 +258,12 @@ export function EditorCategoryRibbon({
   onDeleteCategory: (categoryId: string) => void;
   onMoveCategory: (categoryId: string, direction: 'left' | 'right') => void;
   onChangeDisplayMode: (mode: GalleryCategoryDisplayMode) => void;
+  onEditCategoryBanner?: (category: GalleryCategory) => void;
 }) {
   const [isCreating, setIsCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
-  const [showModeInfo, setShowModeInfo] = useState(false);
   const createInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -246,6 +345,7 @@ export function EditorCategoryRibbon({
             const isActive = activeFilter === cat.id;
             const count = categoryCounts[cat.id] || 0;
             const isEditing = editingId === cat.id;
+            const hasBanner = Boolean(cat.bannerImage);
 
             if (isEditing) {
               return (
@@ -289,25 +389,72 @@ export function EditorCategoryRibbon({
             }
 
             return (
-              <button
+              <div
                 key={cat.id}
-                type="button"
-                onClick={() => onSelectFilter(cat.id)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 border ${
+                className={`inline-flex items-center rounded-lg border transition-colors ${
                   isActive
                     ? 'bg-[#D05634] text-white border-[#D05634] shadow-xs'
-                    : 'bg-white text-gray-700 border-gray-200 hover:border-[#D05634]/50 hover:text-[#D05634] dark:bg-zinc-800 dark:text-zinc-200 dark:border-zinc-700'
+                    : 'bg-white text-gray-700 border-gray-200 hover:border-[#D05634]/50 dark:bg-zinc-800 dark:text-zinc-200 dark:border-zinc-700'
                 }`}
               >
-                <span>{cat.name}</span>
-                <span
-                  className={`text-[10px] tabular-nums ${
-                    isActive ? 'text-white/85' : 'text-gray-400'
+                <button
+                  type="button"
+                  onClick={() => onSelectFilter(cat.id)}
+                  className={`pl-2.5 pr-1.5 py-1 text-xs font-semibold cursor-pointer flex items-center gap-1.5 ${
+                    isActive ? 'text-white' : 'hover:text-[#D05634]'
                   }`}
                 >
-                  {count}
-                </span>
-              </button>
+                  {hasBanner && (
+                    <span
+                      className={`w-4 h-3 rounded-[3px] overflow-hidden border shrink-0 ${
+                        isActive ? 'border-white/60' : 'border-gray-300'
+                      }`}
+                    >
+                      <img
+                        src={cat.bannerImage}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                        style={{
+                          objectPosition: `50% ${cat.bannerPositionY ?? 50}%`,
+                          filter: cat.bannerGrayscale ? 'grayscale(100%)' : undefined,
+                        }}
+                      />
+                    </span>
+                  )}
+                  <span>{cat.name}</span>
+                  <span
+                    className={`text-[10px] tabular-nums ${
+                      isActive ? 'text-white/85' : 'text-gray-400'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+                {onEditCategoryBanner && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onEditCategoryBanner(cat);
+                    }}
+                    title={
+                      hasBanner
+                        ? `Editar capa da categoria "${cat.name}"`
+                        : `Adicionar foto de capa (faixa hero) em "${cat.name}"`
+                    }
+                    className={`pr-2 pl-1 py-1 cursor-pointer transition-colors border-l ${
+                      isActive
+                        ? 'border-white/25 text-white/85 hover:text-white'
+                        : hasBanner
+                          ? 'border-gray-200 text-[#D05634] hover:text-[#b84a2b]'
+                          : 'border-gray-100 text-gray-400 hover:text-[#D05634]'
+                    }`}
+                  >
+                    <ImageIcon className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
             );
           })}
 
@@ -392,7 +539,7 @@ export function EditorCategoryRibbon({
         </div>
       </div>
 
-      {/* Active Category Management Sub-bar (rename / reorder / delete) */}
+      {/* Active Category Management Sub-bar (banner / rename / reorder / delete) */}
       {activeCategoryObj && (
         <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="text-gray-500">
@@ -400,7 +547,21 @@ export function EditorCategoryRibbon({
             {(categoryCounts[activeCategoryObj.id] || 0) === 1 ? 'foto' : 'fotos'})
           </span>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onEditCategoryBanner && (
+              <button
+                type="button"
+                onClick={() => onEditCategoryBanner(activeCategoryObj)}
+                className={`px-2.5 py-1 rounded-lg border flex items-center gap-1.5 cursor-pointer font-semibold transition-colors ${
+                  activeCategoryObj.bannerImage
+                    ? 'border-[#D05634]/40 bg-[#FFF0EB] text-[#D05634] hover:bg-[#ffe3d9]'
+                    : 'border-gray-200 bg-white text-gray-700 hover:border-[#D05634]/50 hover:text-[#D05634]'
+                }`}
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                <span>{activeCategoryObj.bannerImage ? 'Editar capa da categoria' : 'Adicionar capa (faixa hero)'}</span>
+              </button>
+            )}
             {categories.length > 1 && (
               <>
                 <button
@@ -445,6 +606,465 @@ export function EditorCategoryRibbon({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// ============================================================================
+// 2B. Category Hero Banner Customization Modal (Upload or Pick from Gallery)
+// ============================================================================
+
+export function CategoryBannerModal({
+  category,
+  allMedia,
+  mediaMetadata,
+  onUploadFile,
+  onSave,
+  onClose,
+}: {
+  category: GalleryCategory;
+  allMedia: string[];
+  mediaMetadata?: any[];
+  onUploadFile: (file: File) => Promise<string>;
+  onSave: (updates: Partial<GalleryCategory>) => void;
+  onClose: () => void;
+}) {
+  const [bannerImage, setBannerImage] = useState<string>(category.bannerImage || '');
+  const [bannerPositionY, setBannerPositionY] = useState<number>(
+    typeof category.bannerPositionY === 'number' ? category.bannerPositionY : 50
+  );
+  const [bannerOverlayOpacity, setBannerOverlayOpacity] = useState<number>(
+    typeof category.bannerOverlayOpacity === 'number' ? category.bannerOverlayOpacity : 45
+  );
+  const [bannerGrayscale, setBannerGrayscale] = useState<boolean>(Boolean(category.bannerGrayscale));
+  const [bannerHeight, setBannerHeight] = useState<GalleryCategoryBannerHeight>(
+    category.bannerHeight || 'medium'
+  );
+  const [bannerShowTitle, setBannerShowTitle] = useState<boolean>(
+    category.bannerShowTitle !== false
+  );
+  const [bannerFontStyle, setBannerFontStyle] = useState<GalleryCategoryBannerFontStyle>(
+    category.bannerFontStyle === 'modern' ? 'modern' : 'editorial'
+  );
+  const [photoSourceTab, setPhotoSourceTab] = useState<'category' | 'all'>('category');
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragStartRef = useRef<{ y: number; startPos: number } | null>(null);
+
+  const isVideoEntry = (url: string) => {
+    const clean = String(url || '').toLowerCase();
+    if (/\.(mp4|mov|webm|m4v|avi|mkv)(\?|$)/i.test(clean)) return true;
+    if (Array.isArray(mediaMetadata)) {
+      const m = mediaMetadata.find((item: any) => item?.url === url);
+      if (m?.type === 'video' || String(m?.mimeType || '').startsWith('video/')) return true;
+    }
+    return false;
+  };
+
+  const categoryPhotos = useMemo(() => {
+    const inCat = getMediaForCategory(allMedia, category).filter((u) => !isVideoEntry(u));
+    return inCat;
+  }, [allMedia, category, mediaMetadata]);
+
+  const galleryPhotos = useMemo(
+    () => (allMedia || []).filter((u) => !isVideoEntry(u)),
+    [allMedia, mediaMetadata]
+  );
+
+  useEffect(() => {
+    if (categoryPhotos.length === 0 && galleryPhotos.length > 0) {
+      setPhotoSourceTab('all');
+    }
+  }, [categoryPhotos.length, galleryPhotos.length]);
+
+  const pickerPhotos = photoSourceTab === 'category' ? categoryPhotos : galleryPhotos;
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadError(null);
+    setUploading(true);
+    try {
+      const uploadedUrl = await onUploadFile(file);
+      if (uploadedUrl) {
+        setBannerImage(uploadedUrl);
+      }
+    } catch (err: any) {
+      setUploadError(err?.message || 'Não foi possível enviar a imagem.');
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handlePreviewPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!bannerImage) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStartRef.current = { y: e.clientY, startPos: bannerPositionY };
+  };
+
+  const handlePreviewPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStartRef.current) return;
+    const deltaY = e.clientY - dragStartRef.current.y;
+    const next = Math.min(100, Math.max(0, Math.round(dragStartRef.current.startPos - deltaY * 0.45)));
+    setBannerPositionY(next);
+  };
+
+  const handlePreviewPointerUp = () => {
+    dragStartRef.current = null;
+  };
+
+  const previewCategory: GalleryCategory = {
+    ...category,
+    bannerImage,
+    bannerPositionY,
+    bannerOverlayOpacity,
+    bannerGrayscale,
+    bannerHeight,
+    bannerShowTitle,
+    bannerFontStyle,
+  };
+
+  const handleSaveClick = () => {
+    onSave({
+      bannerImage: bannerImage || undefined,
+      bannerPositionY,
+      bannerOverlayOpacity,
+      bannerGrayscale,
+      bannerHeight,
+      bannerShowTitle,
+      bannerFontStyle,
+    });
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[1050] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-3xl max-h-[92vh] bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-zinc-800 flex flex-col overflow-hidden"
+      >
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-gray-100 dark:border-zinc-800 flex items-center justify-between gap-4 shrink-0">
+          <div>
+            <h3 className="text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
+              <ImageIcon className="w-4 h-4 text-[#D05634]" />
+              <span>Capa da Categoria — {category.name}</span>
+            </h3>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Crie uma faixa editorial personalizada que aparece no topo desta categoria na galeria pública.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-lg text-gray-400 hover:text-gray-700 hover:bg-gray-100 dark:hover:bg-zinc-800 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 min-h-0 overflow-y-auto p-6 space-y-6">
+          {/* Live Strip Preview */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-gray-700 dark:text-zinc-200">
+                Pré-visualização da faixa
+              </span>
+              {bannerImage && (
+                <span className="text-[11px] text-gray-400 flex items-center gap-1">
+                  <MoveVertical className="w-3 h-3" />
+                  Arraste para cima ou baixo para ajustar o recorte
+                </span>
+              )}
+            </div>
+
+            {bannerImage ? (
+              <div
+                onPointerDown={handlePreviewPointerDown}
+                onPointerMove={handlePreviewPointerMove}
+                onPointerUp={handlePreviewPointerUp}
+                onPointerCancel={handlePreviewPointerUp}
+                className="rounded-xl overflow-hidden border border-gray-200 dark:border-zinc-700 cursor-ns-resize touch-none shadow-xs"
+              >
+                <GalleryCategoryBanner category={previewCategory} className="mb-0" />
+              </div>
+            ) : (
+              <div className="h-[136px] rounded-xl border-2 border-dashed border-gray-200 dark:border-zinc-700 bg-gray-50/70 dark:bg-zinc-800/40 flex flex-col items-center justify-center text-center px-6">
+                <ImageIcon className="w-6 h-6 text-gray-300 mb-2" />
+                <p className="text-xs font-medium text-gray-600 dark:text-zinc-300">
+                  Nenhuma foto definida para esta categoria
+                </p>
+                <p className="text-[11px] text-gray-400 mt-0.5">
+                  Envie uma imagem customizada ou selecione uma foto da galeria abaixo.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Image Source Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleFileChange}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                className="px-3.5 py-2 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-2 cursor-pointer transition-colors"
+              >
+                {uploading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Upload className="w-3.5 h-3.5" />
+                )}
+                <span>{uploading ? 'Enviando foto...' : 'Enviar foto customizada'}</span>
+              </button>
+
+              {bannerImage && (
+                <button
+                  type="button"
+                  onClick={() => setBannerImage('')}
+                  className="px-3 py-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Remover capa</span>
+                </button>
+              )}
+            </div>
+
+            {uploadError && (
+              <span className="text-xs text-red-600 font-medium">{uploadError}</span>
+            )}
+          </div>
+
+          {/* Visual Controls (shown when an image is selected) */}
+          {bannerImage && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-200/80 dark:border-zinc-700/80">
+              {/* Focal Point Y */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-gray-700 dark:text-zinc-200">
+                    Enquadramento vertical
+                  </span>
+                  <span className="text-[11px] text-gray-500 tabular-nums">{bannerPositionY}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={bannerPositionY}
+                  onChange={(e) => setBannerPositionY(Number(e.target.value))}
+                  className="w-full accent-[#D05634] cursor-pointer"
+                />
+              </div>
+
+              {/* Overlay Opacity */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-semibold text-gray-700 dark:text-zinc-200">
+                    Escurecimento (contraste)
+                  </span>
+                  <span className="text-[11px] text-gray-500 tabular-nums">{bannerOverlayOpacity}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={80}
+                  value={bannerOverlayOpacity}
+                  onChange={(e) => setBannerOverlayOpacity(Number(e.target.value))}
+                  className="w-full accent-[#D05634] cursor-pointer"
+                />
+              </div>
+
+              {/* Strip Height */}
+              <div className="space-y-1.5">
+                <span className="block text-xs font-semibold text-gray-700 dark:text-zinc-200">
+                  Altura da faixa
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'compact', label: 'Compacta' },
+                      { id: 'medium', label: 'Padrão' },
+                      { id: 'tall', label: 'Alta' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setBannerHeight(opt.id)}
+                      className={`py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                        bannerHeight === opt.id
+                          ? 'bg-[#D05634] text-white border-[#D05634]'
+                          : 'bg-white dark:bg-zinc-900 text-gray-600 dark:text-zinc-300 border-gray-200 dark:border-zinc-700 hover:border-gray-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Typography & Style */}
+              <div className="space-y-1.5">
+                <span className="block text-xs font-semibold text-gray-700 dark:text-zinc-200">
+                  Estilo do título
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setBannerFontStyle('editorial')}
+                    className={`py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      bannerFontStyle === 'editorial'
+                        ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-white dark:text-zinc-900'
+                        : 'bg-white dark:bg-zinc-900 text-gray-600 dark:text-zinc-300 border-gray-200 dark:border-zinc-700'
+                    }`}
+                  >
+                    Editorial (Serifa)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBannerFontStyle('modern')}
+                    className={`py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      bannerFontStyle === 'modern'
+                        ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-white dark:text-zinc-900'
+                        : 'bg-white dark:bg-zinc-900 text-gray-600 dark:text-zinc-300 border-gray-200 dark:border-zinc-700'
+                    }`}
+                  >
+                    Moderno (Limpo)
+                  </button>
+                </div>
+              </div>
+
+              {/* Toggles Row */}
+              <div className="sm:col-span-2 flex flex-wrap items-center gap-5 pt-1 border-t border-gray-200/70 dark:border-zinc-700/70">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-gray-700 dark:text-zinc-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={bannerGrayscale}
+                    onChange={(e) => setBannerGrayscale(e.target.checked)}
+                    className="w-4 h-4 accent-[#D05634] rounded cursor-pointer"
+                  />
+                  <span>Filtro Preto &amp; Branco (P&amp;B)</span>
+                </label>
+
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-gray-700 dark:text-zinc-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={bannerShowTitle}
+                    onChange={(e) => setBannerShowTitle(e.target.checked)}
+                    className="w-4 h-4 accent-[#D05634] rounded cursor-pointer"
+                  />
+                  <span>Exibir nome da categoria sobre a foto</span>
+                </label>
+              </div>
+            </div>
+          )}
+
+          {/* Pick from Gallery Photos */}
+          {galleryPhotos.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-gray-700 dark:text-zinc-200">
+                  Ou escolher uma foto da galeria
+                </span>
+                <div className="inline-flex items-center bg-gray-100 dark:bg-zinc-800 p-0.5 rounded-lg border border-gray-200/70 dark:border-zinc-700 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setPhotoSourceTab('category')}
+                    className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+                      photoSourceTab === 'category'
+                        ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs'
+                        : 'text-gray-500 hover:text-gray-800'
+                    }`}
+                  >
+                    Desta categoria ({categoryPhotos.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPhotoSourceTab('all')}
+                    className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+                      photoSourceTab === 'all'
+                        ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs'
+                        : 'text-gray-500 hover:text-gray-800'
+                    }`}
+                  >
+                    Todas da galeria ({galleryPhotos.length})
+                  </button>
+                </div>
+              </div>
+
+              {pickerPhotos.length === 0 ? (
+                <p className="text-xs text-gray-400 py-4 text-center border border-dashed border-gray-200 rounded-xl">
+                  Nenhuma foto nesta categoria ainda. Alterne para &quot;Todas da galeria&quot; ou envie uma imagem customizada.
+                </p>
+              ) : (
+                <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 max-h-56 overflow-y-auto pr-1">
+                  {pickerPhotos.map((url, idx) => {
+                    const isSelected = bannerImage === url;
+                    const driveId = Array.isArray(mediaMetadata)
+                      ? mediaMetadata.find((m: any) => m?.url === url)?.driveFileId
+                      : undefined;
+                    return (
+                      <button
+                        key={`${url}_${idx}`}
+                        type="button"
+                        onClick={() => setBannerImage(url)}
+                        className={`relative aspect-[4/3] rounded-lg overflow-hidden border-2 transition-all cursor-pointer bg-gray-100 ${
+                          isSelected
+                            ? 'border-[#D05634] ring-2 ring-[#D05634]/30'
+                            : 'border-transparent hover:border-gray-300'
+                        }`}
+                      >
+                        <EditorMediaThumb
+                          originalUrl={url}
+                          driveFileId={driveId}
+                          className="w-full h-full object-cover pointer-events-none"
+                        />
+                        {isSelected && (
+                          <div className="absolute top-1 right-1 w-5 h-5 rounded-full bg-[#D05634] text-white flex items-center justify-center shadow-sm">
+                            <Check className="w-3 h-3" strokeWidth={3} />
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-6 py-3.5 border-t border-gray-100 dark:border-zinc-800 bg-gray-50/70 dark:bg-zinc-900/90 flex items-center justify-end gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-xl border border-gray-200 dark:border-zinc-700 text-xs font-semibold text-gray-600 dark:text-zinc-300 hover:bg-gray-100 dark:hover:bg-zinc-800 cursor-pointer"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            onClick={handleSaveClick}
+            className="px-5 py-2 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-semibold cursor-pointer shadow-xs transition-colors"
+          >
+            Salvar capa da categoria
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -591,7 +1211,7 @@ export function CategoryAssignMenu({
                 }}
                 className="w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-medium text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer"
               >
-                Remover de "{activeCategoryObj.name}"
+                Remover de &quot;{activeCategoryObj.name}&quot;
               </button>
             )}
             <button
