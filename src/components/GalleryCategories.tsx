@@ -138,6 +138,7 @@ export function EditorCategoryRibbon({
   totalMediaCount,
   uncategorizedCount,
   categoryCounts,
+  selectedCount = 0,
   onSelectFilter,
   onCreateCategory,
   onRenameCategory,
@@ -151,6 +152,7 @@ export function EditorCategoryRibbon({
   totalMediaCount: number;
   uncategorizedCount: number;
   categoryCounts: Record<string, number>;
+  selectedCount?: number;
   onSelectFilter: (filterId: string) => void;
   onCreateCategory: (name: string) => void;
   onRenameCategory: (categoryId: string, newName: string) => void;
@@ -366,9 +368,9 @@ export function EditorCategoryRibbon({
             />
             <button
               type="submit"
-              className="px-2 py-0.5 rounded bg-[#D05634] text-white text-[11px] font-semibold hover:bg-[#b84a2b] cursor-pointer"
+              className="px-2 py-0.5 rounded bg-[#D05634] text-white text-[11px] font-semibold hover:bg-[#b84a2b] cursor-pointer whitespace-nowrap"
             >
-              Criar
+              {selectedCount > 0 ? `Criar (+${selectedCount})` : 'Criar'}
             </button>
             <button
               type="button"
@@ -388,7 +390,9 @@ export function EditorCategoryRibbon({
             className="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#D05634] bg-[#FFF0EB] hover:bg-[#ffe3d9] border border-[#D05634]/20 transition-colors cursor-pointer flex items-center gap-1.5"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Nova categoria</span>
+            <span>
+              {selectedCount > 0 ? `Nova categoria (+${selectedCount})` : 'Nova categoria'}
+            </span>
           </button>
         )}
       </div>

@@ -3047,6 +3047,434 @@ async function startServer() {
   });
 
   // ============================================================================
+  // BACKGROUND CLOUDFLARE R2 ULTRA-LIGHT EDITOR THUMBNAILS (Max 300px WebP)
+  // ============================================================================
+  interface EditorThumbJob {
+    collectionId: string;
+    status: 'queued' | 'running' | 'completed' | 'error';
+    total: number;
+    completed: number;
+    failed: number;
+    items: { mediaUrl: string; driveFileId: string | null }[];
+    generatedMap: Record<string, string>;
+    accessToken?: string | null;
+    startedAt: string;
+    updatedAt: string;
+    finishedAt?: string;
+    avgBytes?: number;
+    totalBytes: number;
+    error?: string;
+  }
+
+  const editorThumbJobs = new Map<string, EditorThumbJob>();
+  const editorThumbQueue: string[] = [];
+  let editorThumbWorkerRunning = false;
+
+  function extractDriveFileIdServer(rawUrl: string): string | null {
+    const clean = String(rawUrl || '').trim();
+    const m =
+      clean.match(/^\/api\/drive-media\/([a-zA-Z0-9_-]{10,120})(?:\?|$)/) ||
+      clean.match(/drive\.google\.com\/.*?[?&]id=([a-zA-Z0-9_-]{10,120})/) ||
+      clean.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{10,120})/) ||
+      clean.match(/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{10,120})/);
+    return m?.[1] || null;
+  }
+
+  function isVideoUrlServer(url: string, meta?: any): boolean {
+    if (meta && (meta.isVideo || meta.type === 'video' || String(meta.type || '').startsWith('video/'))) {
+      return true;
+    }
+    const lower = String(url || '').toLowerCase().split('?')[0];
+    return /\.(mp4|mov|webm|m4v|mkv|avi)$/.test(lower);
+  }
+
+  function serializeEditorThumbJob(job: EditorThumbJob) {
+    return {
+      collectionId: job.collectionId,
+      status: job.status,
+      total: job.total,
+      completed: job.completed,
+      failed: job.failed,
+      avgBytes: job.completed > 0 ? Math.round(job.totalBytes / job.completed) : 0,
+      startedAt: job.startedAt,
+      updatedAt: job.updatedAt,
+      finishedAt: job.finishedAt,
+      error: job.error,
+    };
+  }
+
+  function persistEditorThumbnailsToCollection(
+    collectionId: string,
+    patch: Record<string, string>
+  ) {
+    if (!patch || Object.keys(patch).length === 0) return;
+    try {
+      const cols = readCollections();
+      const idx = cols.findIndex((c: any) => String(c.id) === String(collectionId));
+      if (idx === -1) return;
+      const existing =
+        cols[idx].editorThumbnails && typeof cols[idx].editorThumbnails === 'object'
+          ? cols[idx].editorThumbnails
+          : {};
+      cols[idx] = {
+        ...cols[idx],
+        editorThumbnails: { ...existing, ...patch },
+      };
+      writeCollections(cols);
+    } catch (err: any) {
+      console.warn('[EditorThumbs] Erro ao persistir miniaturas na coleção:', err?.message || err);
+    }
+  }
+
+  async function fetchSourceThumbBufferForEditor(
+    mediaUrl: string,
+    driveFileId: string | null,
+    accessToken?: string | null
+  ): Promise<Buffer | null> {
+    if (driveFileId) {
+      const fid = encodeURIComponent(driveFileId);
+      const candidates = [
+        `https://drive.google.com/thumbnail?id=${fid}&sz=w360`,
+        `https://lh3.googleusercontent.com/d/${fid}=w360`,
+      ];
+      for (const cand of candidates) {
+        try {
+          const resp = await fetch(cand, {
+            headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FramePlusEditorThumb/1.0)' },
+            redirect: 'follow',
+          });
+          const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+          if (resp.ok && ctype.startsWith('image/')) {
+            const ab = await resp.arrayBuffer();
+            if (ab.byteLength > 0) return Buffer.from(ab);
+          }
+        } catch {}
+      }
+      if (accessToken) {
+        try {
+          const resp = await fetch(
+            `https://www.googleapis.com/drive/v3/files/${fid}?alt=media&supportsAllDrives=true`,
+            { headers: { Authorization: `Bearer ${accessToken}` } }
+          );
+          const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+          if (resp.ok && ctype.startsWith('image/')) {
+            const ab = await resp.arrayBuffer();
+            if (ab.byteLength > 0 && ab.byteLength <= 35 * 1024 * 1024) {
+              return Buffer.from(ab);
+            }
+          }
+        } catch {}
+      }
+      return null;
+    }
+
+    // Direct R2 or safe external HTTPS URL
+    const r2Prefix = String(process.env.R2_PUBLIC_URL_PREFIX || 'https://cdn.plus.framepro.click').replace(/\/+$/, '');
+    if (mediaUrl.startsWith(r2Prefix + '/') && checkR2CredsAvailable()) {
+      try {
+        const parsedR2 = new URL(mediaUrl);
+        const r2Key = decodeURIComponent(parsedR2.pathname.replace(/^\/+/, ''));
+        const client = getS3Client();
+        const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
+        const r2Res = await client.send(new GetObjectCommand({ Bucket: bucketName, Key: r2Key }));
+        if (r2Res.Body) {
+          const bytes = await (r2Res.Body as any).transformToByteArray();
+          return Buffer.from(bytes);
+        }
+      } catch {}
+    }
+
+    if (mediaUrl.startsWith('/uploads/')) {
+      const localPath = path.join(publicUploadsDir, path.basename(mediaUrl.split('?')[0]));
+      if (fs.existsSync(localPath)) {
+        return fs.readFileSync(localPath);
+      }
+    }
+
+    try {
+      const parsed = new URL(mediaUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      const hostLower = parsed.hostname.toLowerCase();
+      if (
+        hostLower === 'localhost' ||
+        hostLower.endsWith('.local') ||
+        hostLower.endsWith('.internal') ||
+        isPrivateOrLoopbackIp(hostLower)
+      ) {
+        return null;
+      }
+      const resp = await fetch(parsed.toString(), {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FramePlusEditorThumb/1.0)' },
+        redirect: 'follow',
+      });
+      const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+      if (resp.ok && ctype.startsWith('image/')) {
+        const ab = await resp.arrayBuffer();
+        if (ab.byteLength > 0 && ab.byteLength <= 25 * 1024 * 1024) {
+          return Buffer.from(ab);
+        }
+      }
+    } catch {}
+    return null;
+  }
+
+  async function uploadUltraLightEditorThumb(
+    collectionId: string,
+    mediaUrl: string,
+    webpBuf: Buffer
+  ): Promise<string> {
+    const safeCol = String(collectionId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+    const hash = crypto.createHash('sha1').update(mediaUrl).digest('hex').slice(0, 16);
+    const key = `editor-thumbs/${safeCol}/${hash}.webp`;
+
+    if (checkR2CredsAvailable()) {
+      const client = getS3Client();
+      const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
+      const publicPrefix = String(process.env.R2_PUBLIC_URL_PREFIX || 'https://cdn.plus.framepro.click').replace(/\/+$/, '');
+      await client.send(
+        new PutObjectCommand({
+          Bucket: bucketName,
+          Key: key,
+          Body: webpBuf,
+          ContentType: 'image/webp',
+          CacheControl: 'public, max-age=31536000, immutable',
+        })
+      );
+      return `${publicPrefix}/${key}`;
+    }
+
+    // Local static fallback when R2 is not configured
+    const localDir = path.join(publicUploadsDir, 'editor-thumbs', safeCol);
+    if (!fs.existsSync(localDir)) {
+      fs.mkdirSync(localDir, { recursive: true });
+    }
+    const outPath = path.join(localDir, `${hash}.webp`);
+    fs.writeFileSync(outPath, webpBuf);
+    return `/uploads/editor-thumbs/${safeCol}/${hash}.webp`;
+  }
+
+  async function processEditorThumbQueue() {
+    if (editorThumbWorkerRunning) return;
+    editorThumbWorkerRunning = true;
+    try {
+      while (editorThumbQueue.length > 0) {
+        const colId = editorThumbQueue.shift()!;
+        const job = editorThumbJobs.get(colId);
+        if (!job) continue;
+
+        job.status = 'running';
+        job.updatedAt = new Date().toISOString();
+        let pendingBatch: Record<string, string> = {};
+        let batchCount = 0;
+
+        try {
+          for (const item of job.items) {
+            try {
+              const srcBuf = await fetchSourceThumbBufferForEditor(
+                item.mediaUrl,
+                item.driveFileId,
+                job.accessToken
+              );
+              if (!srcBuf || srcBuf.length === 0) {
+                job.failed += 1;
+                job.updatedAt = new Date().toISOString();
+                await new Promise((r) => setTimeout(r, 150));
+                continue;
+              }
+
+              const cpuStart = Date.now();
+              // Ultra-compact preview thumbnail: max 300px on longest edge, low-weight WebP (~2-6 KB)
+              const webpBuf = await sharp(srcBuf)
+                .rotate()
+                .resize(300, 300, { fit: 'inside', withoutEnlargement: true })
+                .webp({
+                  quality: 40,
+                  effort: 4,
+                  smartSubsample: true,
+                })
+                .toBuffer();
+              const procMs = Math.max(15, Date.now() - cpuStart);
+
+              const hostedUrl = await uploadUltraLightEditorThumb(
+                job.collectionId,
+                item.mediaUrl,
+                webpBuf
+              );
+
+              job.generatedMap[item.mediaUrl] = hostedUrl;
+              pendingBatch[item.mediaUrl] = hostedUrl;
+              batchCount += 1;
+              job.completed += 1;
+              job.totalBytes += webpBuf.length;
+              job.updatedAt = new Date().toISOString();
+
+              if (batchCount >= 8) {
+                persistEditorThumbnailsToCollection(job.collectionId, pendingBatch);
+                pendingBatch = {};
+                batchCount = 0;
+              }
+
+              // Gentle throttle so Drive never rate-limits us & VPS stays <= 10-15% CPU
+              const cooldownMs = Math.max(110, Math.min(1200, Math.round(procMs * 4)));
+              await new Promise((r) => setTimeout(r, cooldownMs));
+            } catch (itemErr: any) {
+              job.failed += 1;
+              job.updatedAt = new Date().toISOString();
+              console.warn('[EditorThumbs] Falha ao otimizar miniatura:', itemErr?.message || itemErr);
+              await new Promise((r) => setTimeout(r, 250));
+            }
+          }
+
+          if (Object.keys(pendingBatch).length > 0) {
+            persistEditorThumbnailsToCollection(job.collectionId, pendingBatch);
+          }
+
+          job.status = 'completed';
+          job.finishedAt = new Date().toISOString();
+          job.updatedAt = job.finishedAt;
+          flushDbSyncNow('collections', readCollections).catch(() => {});
+        } catch (err: any) {
+          job.status = 'error';
+          job.error = err?.message || 'Erro ao gerar miniaturas leves';
+          job.finishedAt = new Date().toISOString();
+          job.updatedAt = job.finishedAt;
+        } finally {
+          job.accessToken = null;
+        }
+      }
+    } finally {
+      editorThumbWorkerRunning = false;
+    }
+  }
+
+  app.post('/api/collections/:id/editor-thumbs/start', (req, res) => {
+    try {
+      const collectionId = String(req.params.id || '').trim();
+      if (!collectionId || collectionId.length > 160) {
+        return res.status(400).json({ error: 'ID de coleção inválido.' });
+      }
+
+      const authHeader = String(req.headers.authorization || '').trim();
+      const accessToken = authHeader.toLowerCase().startsWith('bearer ')
+        ? authHeader.slice(7).trim()
+        : null;
+
+      const existingJob = editorThumbJobs.get(collectionId);
+      if (existingJob && (existingJob.status === 'running' || existingJob.status === 'queued')) {
+        return res.json({
+          job: serializeEditorThumbJob(existingJob),
+          editorThumbnails: existingJob.generatedMap,
+        });
+      }
+
+      const cols = readCollections();
+      const col = cols.find((c: any) => String(c.id) === collectionId);
+      const existingThumbs: Record<string, string> =
+        col?.editorThumbnails && typeof col.editorThumbnails === 'object'
+          ? { ...col.editorThumbnails }
+          : {};
+
+      const requestedUrls: string[] = Array.isArray(req.body?.mediaUrls)
+        ? req.body.mediaUrls.filter((u: any) => typeof u === 'string' && u.trim().length > 0)
+        : Array.isArray(col?.media)
+          ? col.media
+          : [];
+
+      const metaArr: any[] = Array.isArray(col?.mediaMetadata) ? col.mediaMetadata : [];
+      const metaByUrl = new Map<string, any>();
+      for (const m of metaArr) {
+        if (m?.url) metaByUrl.set(m.url, m);
+      }
+
+      const items: { mediaUrl: string; driveFileId: string | null }[] = [];
+      const seen = new Set<string>();
+      for (const rawUrl of requestedUrls) {
+        const cleanUrl = String(rawUrl).trim();
+        if (!cleanUrl || seen.has(cleanUrl)) continue;
+        seen.add(cleanUrl);
+        if (cleanUrl.startsWith('data:') || cleanUrl.startsWith('blob:') || cleanUrl.startsWith('/api/media-vault/')) {
+          continue;
+        }
+        const meta = metaByUrl.get(cleanUrl);
+        if (isVideoUrlServer(cleanUrl, meta)) continue;
+
+        // Skip if already hosted as ultra-light editor thumbnail on R2 or local /uploads/editor-thumbs/
+        const already = existingThumbs[cleanUrl];
+        if (typeof already === 'string' && already.includes('/editor-thumbs/')) continue;
+
+        const driveFileId = extractDriveFileIdServer(cleanUrl) || (meta?.driveFileId ? String(meta.driveFileId) : null);
+        // Prioritize Drive photos & any external/R2 full-res photos
+        if (driveFileId || cleanUrl.startsWith('http://') || cleanUrl.startsWith('https://')) {
+          items.push({ mediaUrl: cleanUrl, driveFileId });
+        }
+      }
+
+      if (items.length === 0) {
+        return res.json({
+          job: {
+            collectionId,
+            status: 'completed',
+            total: 0,
+            completed: 0,
+            failed: 0,
+            avgBytes: 0,
+            startedAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            finishedAt: new Date().toISOString(),
+          },
+          editorThumbnails: existingThumbs,
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const job: EditorThumbJob = {
+        collectionId,
+        status: 'queued',
+        total: items.length,
+        completed: 0,
+        failed: 0,
+        items,
+        generatedMap: { ...existingThumbs },
+        accessToken,
+        startedAt: nowIso,
+        updatedAt: nowIso,
+        totalBytes: 0,
+      };
+      editorThumbJobs.set(collectionId, job);
+      if (!editorThumbQueue.includes(collectionId)) {
+        editorThumbQueue.push(collectionId);
+      }
+      processEditorThumbQueue().catch((err) =>
+        console.error('[EditorThumbs] Worker error:', err)
+      );
+
+      return res.json({
+        job: serializeEditorThumbJob(job),
+        editorThumbnails: job.generatedMap,
+      });
+    } catch (err: any) {
+      console.error('[EditorThumbs] Start error:', err);
+      return res.status(500).json({ error: err?.message || 'Erro ao iniciar miniaturas leves.' });
+    }
+  });
+
+  app.get('/api/collections/:id/editor-thumbs/status', (req, res) => {
+    const collectionId = String(req.params.id || '').trim();
+    const job = editorThumbJobs.get(collectionId);
+    const cols = readCollections();
+    const col = cols.find((c: any) => String(c.id) === collectionId);
+    const savedThumbs: Record<string, string> =
+      col?.editorThumbnails && typeof col.editorThumbnails === 'object'
+        ? col.editorThumbnails
+        : {};
+
+    return res.json({
+      job: job ? serializeEditorThumbJob(job) : null,
+      editorThumbnails: job ? { ...savedThumbs, ...job.generatedMap } : savedThumbs,
+    });
+  });
+
+  // ============================================================================
   // ENCRYPTED MEDIA VAULT (Hides real CDN/Drive URLs from DevTools & DOM)
   // ============================================================================
   let cachedMediaVaultKey: Buffer | null = null;

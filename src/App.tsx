@@ -81,7 +81,8 @@ import {
   CheckCircle2,
   ShieldCheck,
   MessageCircle,
-  ScanFace
+  ScanFace,
+  Tag
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import JSZip from 'jszip';
@@ -155,6 +156,12 @@ import {
   getMediaForCategory,
   getUncategorizedMedia
 } from './components/GalleryCategories';
+import {
+  EditorMediaThumb,
+  EditorThumbJobStatus,
+  startEditorThumbsBackgroundJob,
+  fetchEditorThumbsStatus
+} from './components/EditorThumbTile';
 
 function isGalleryPaymentConfigured(col: any, ownerProfile?: any): boolean {
   if (!col || !col.storeEnabled) return true;
@@ -2762,6 +2769,18 @@ function CollectionsView({
           setCurrentCollectionId(savedDoc.id);
           setActiveTab('editor');
           resetNewGalleryModal();
+          if (
+            savedDoc?.id &&
+            Array.isArray(savedDoc?.media) &&
+            savedDoc.media.length > 0 &&
+            (savedDoc.storageProvider === 'google_drive' || extraFields?.storageProvider === 'google_drive')
+          ) {
+            startEditorThumbsBackgroundJob(
+              String(savedDoc.id),
+              savedDoc.media,
+              getDriveAccessToken()
+            ).catch(() => {});
+          }
         } else {
           const errPayload = await response.json().catch(() => ({}));
           if (response.status === 409 || response.status === 400) {
@@ -5060,6 +5079,7 @@ function EditorView({
   const floatingSelectionMenuRef = useRef<HTMLDivElement | null>(null);
   const [isToolbarOutOfView, setIsToolbarOutOfView] = useState(false);
   const [isFloatingSelectionMenuOpen, setIsFloatingSelectionMenuOpen] = useState(false);
+  const [floatingNewCategoryName, setFloatingNewCategoryName] = useState('');
   const prevSelectionCountRef = useRef(0);
 
   useEffect(() => {
@@ -5117,6 +5137,100 @@ function EditorView({
       }
     }
   }, [media, isUploading]);
+
+  // Ultra-light Cloudflare R2 Editor Preview Thumbnails (max 300px WebP, background sync)
+  const [editorThumbsMap, setEditorThumbsMap] = useState<Record<string, string>>(
+    () => (collection?.editorThumbnails && typeof collection.editorThumbnails === 'object' ? collection.editorThumbnails : {})
+  );
+  const [editorThumbJob, setEditorThumbJob] = useState<EditorThumbJobStatus | null>(null);
+  const syncedEditorThumbsCountRef = useRef<number>(Object.keys(collection?.editorThumbnails || {}).length);
+
+  useEffect(() => {
+    const fromCol =
+      collection?.editorThumbnails && typeof collection.editorThumbnails === 'object'
+        ? collection.editorThumbnails
+        : {};
+    if (Object.keys(fromCol).length > 0) {
+      setEditorThumbsMap((prev) => ({ ...fromCol, ...prev }));
+    }
+  }, [collection?.id, collection?.editorThumbnails]);
+
+  useEffect(() => {
+    if (!collection?.id || media.length === 0) return;
+    let active = true;
+    const savedThumbs: Record<string, string> = {
+      ...(collection?.editorThumbnails || {}),
+      ...editorThumbsMap
+    };
+
+    const needsBackgroundThumbs = media.some((u) => {
+      if (!u || u.startsWith('data:') || u.startsWith('blob:') || u.startsWith('/api/media-vault/')) {
+        return false;
+      }
+      if (isVideoUrl(u, collection?.mediaMetadata)) return false;
+      const existing = savedThumbs[u];
+      return !(typeof existing === 'string' && existing.includes('/editor-thumbs/'));
+    });
+
+    if (!needsBackgroundThumbs) {
+      fetchEditorThumbsStatus(String(collection.id))
+        .then(({ job, editorThumbnails }) => {
+          if (!active) return;
+          if (editorThumbnails && Object.keys(editorThumbnails).length > 0) {
+            setEditorThumbsMap((prev) => ({ ...prev, ...editorThumbnails }));
+          }
+          setEditorThumbJob(job);
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
+    }
+
+    startEditorThumbsBackgroundJob(String(collection.id), media, getDriveAccessToken())
+      .then(({ job, editorThumbnails }) => {
+        if (!active) return;
+        if (editorThumbnails && Object.keys(editorThumbnails).length > 0) {
+          setEditorThumbsMap((prev) => ({ ...prev, ...editorThumbnails }));
+        }
+        setEditorThumbJob(job);
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, [collection?.id, media.length]);
+
+  useEffect(() => {
+    if (!collection?.id) return;
+    const isRunning = editorThumbJob?.status === 'running' || editorThumbJob?.status === 'queued';
+    if (!isRunning) return;
+
+    let active = true;
+    const timer = window.setInterval(() => {
+      fetchEditorThumbsStatus(String(collection.id))
+        .then(({ job, editorThumbnails }) => {
+          if (!active) return;
+          if (editorThumbnails && Object.keys(editorThumbnails).length > 0) {
+            setEditorThumbsMap((prev) => ({ ...prev, ...editorThumbnails }));
+            const nextCount = Object.keys(editorThumbnails).length;
+            const isFinished = job?.status === 'completed' || job?.status === 'error';
+            if (isFinished || nextCount - syncedEditorThumbsCountRef.current >= 25) {
+              syncedEditorThumbsCountRef.current = nextCount;
+              onUpdateCollection(collection.id, { editorThumbnails });
+            }
+          }
+          setEditorThumbJob(job);
+        })
+        .catch(() => {});
+    }, 2500);
+
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [collection?.id, editorThumbJob?.status]);
 
   // Gallery Categories Management (Mídia tab)
   const [editorCategoryFilter, setEditorCategoryFilter] = useState<string>('__all__');
@@ -5193,6 +5307,10 @@ function EditorView({
   const handleCreateCategory = (name: string) => {
     const cleanName = name.trim();
     if (!cleanName) return;
+    if (selectedMediaIndices.length > 0) {
+      handleCreateAndAssignSelection(cleanName);
+      return;
+    }
     const newCat: GalleryCategory = {
       id: `cat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: cleanName,
@@ -6617,6 +6735,7 @@ function EditorView({
                 totalMediaCount={media.length}
                 uncategorizedCount={uncategorizedCount}
                 categoryCounts={categoryCounts}
+                selectedCount={selectedMediaIndices.length}
                 onSelectFilter={(fid) => {
                   setEditorCategoryFilter(fid);
                   setSelectedMediaIndices([]);
@@ -6636,6 +6755,45 @@ function EditorView({
                 <span>{categoryFeedbackToast}</span>
               </div>
             )}
+
+            {editorThumbJob &&
+              (editorThumbJob.status === 'running' || editorThumbJob.status === 'queued') &&
+              editorThumbJob.total > 0 && (
+                <div className="mb-4 px-4 py-2.5 rounded-xl bg-[#FFF8F5] dark:bg-zinc-900 border border-[#D05634]/20 flex flex-col gap-1.5 shrink-0">
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <span className="font-medium text-gray-700 dark:text-zinc-200 flex items-center gap-2">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D05634] shrink-0" />
+                      <span>
+                        Gerando miniaturas ultra-leves no Cloudflare em segundo plano (
+                        {editorThumbJob.completed}/{editorThumbJob.total})
+                        {editorThumbJob.avgBytes
+                          ? ` · ~${(editorThumbJob.avgBytes / 1024).toFixed(1)} KB/foto`
+                          : ''}
+                      </span>
+                    </span>
+                    <span className="text-[11px] font-bold text-[#D05634] tabular-nums shrink-0">
+                      {Math.min(
+                        100,
+                        Math.round((editorThumbJob.completed / Math.max(1, editorThumbJob.total)) * 100)
+                      )}
+                      %
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 bg-white dark:bg-zinc-800 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-[#D05634] rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            (editorThumbJob.completed / Math.max(1, editorThumbJob.total)) * 100
+                          )
+                        )}%`
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
 
             {media.length === 0 ? (
               <div 
@@ -6720,7 +6878,10 @@ function EditorView({
                         />
                       ) : (
                         <>
-                          <img src={url} className="max-h-full max-w-full object-contain pointer-events-none" />
+                          <EditorMediaThumb
+                            originalUrl={url}
+                            r2ThumbUrl={editorThumbsMap[url]}
+                          />
                           <button
                             type="button"
                             onClick={(e) => {
@@ -6762,9 +6923,62 @@ function EditorView({
                 className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[120] flex flex-col items-center animate-in fade-in slide-in-from-bottom-4 duration-200"
               >
                 {isFloatingSelectionMenuOpen && (
-                  <div className="mb-2.5 w-64 bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-zinc-700 py-2 overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-150">
+                  <div className="mb-2.5 w-72 bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-zinc-700 py-2 overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-150">
                     <div className="px-4 py-2 border-b border-gray-100 dark:border-zinc-800 text-[11px] font-bold uppercase tracking-wider text-gray-400 dark:text-zinc-500">
                       Ações da Seleção ({selectedMediaIndices.length})
+                    </div>
+
+                    {/* Categorias existentes + Criar nova categoria */}
+                    <div className="py-1.5 border-b border-gray-100 dark:border-zinc-800">
+                      <div className="px-4 py-1 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-zinc-500">
+                        <Tag className="w-3 h-3 text-[#D05634]" />
+                        <span>Mover para categoria</span>
+                      </div>
+
+                      {galleryCategories.length > 0 && (
+                        <div className="max-h-40 overflow-y-auto py-0.5">
+                          {galleryCategories.map((cat) => (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              onClick={() => handleAssignSelectionToCategory(cat.id, true)}
+                              className="w-full flex items-center justify-between gap-2 px-4 py-2 text-xs font-medium text-gray-800 dark:text-zinc-100 hover:bg-[#FFF0EB] dark:hover:bg-zinc-800 hover:text-[#D05634] transition-colors cursor-pointer text-left"
+                            >
+                              <span className="truncate">{cat.name}</span>
+                              <span className="text-[10px] text-gray-400 tabular-nums shrink-0">
+                                {cat.photoKeys?.length || 0}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const trimmed = floatingNewCategoryName.trim();
+                          if (!trimmed) return;
+                          handleCreateAndAssignSelection(trimmed);
+                          setFloatingNewCategoryName('');
+                        }}
+                        className="px-3 pt-1.5 pb-1 flex items-center gap-1.5"
+                      >
+                        <input
+                          type="text"
+                          value={floatingNewCategoryName}
+                          onChange={(e) => setFloatingNewCategoryName(e.target.value)}
+                          placeholder="+ Criar nova categoria..."
+                          className="flex-1 min-w-0 px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-800 text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:border-[#D05634]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={!floatingNewCategoryName.trim()}
+                          title="Criar categoria e mover selecionadas"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] disabled:opacity-40 text-white text-xs font-semibold cursor-pointer shrink-0 flex items-center gap-1"
+                        >
+                          <FolderPlus className="w-3.5 h-3.5" />
+                        </button>
+                      </form>
                     </div>
 
                     {selectedMediaIndices.length === 1 && (
