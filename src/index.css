@@ -196,3 +196,12 @@ html.dark,
   opacity: 0 !important;
   visibility: hidden !important;
 }
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

@@ -43,51 +43,51 @@ export function GalleryFaceSearchBar({
   if (topFaces.length === 0) return null;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 mb-6 sm:mb-8">
-      <div className="flex flex-wrap items-center gap-4">
-        <button
-          type="button"
-          onClick={onOpenDrawer}
-          className={`group inline-flex items-center justify-between gap-4 pl-4 pr-2 py-1.5 rounded-full transition-all duration-200 cursor-pointer border ${
-            isDarkTheme
-              ? 'bg-white/10 hover:bg-white/15 border-white/15 text-white/90'
-              : 'bg-[#F5F5F5] hover:bg-[#ECECEC] border-black/[0.06] text-zinc-700'
-          }`}
-          aria-label="Buscar fotos por rosto na galeria"
-        >
-          <span className="inline-flex items-center gap-2.5 text-[13px] font-normal tracking-tight whitespace-nowrap">
-            <Search className="w-4 h-4 opacity-60 group-hover:opacity-90 transition-opacity" />
-            <span>
-              {selectedClusterIds.length > 0
-                ? `${selectedClusterIds.length} ${selectedClusterIds.length === 1 ? 'rosto selecionado' : 'rostos selecionados'}`
-                : 'Buscar na galeria'}
-            </span>
+    <div className="flex flex-col sm:flex-row sm:items-center gap-3.5 sm:gap-5 mb-6 sm:mb-8 w-full min-w-0">
+      <button
+        type="button"
+        onClick={onOpenDrawer}
+        className={`group inline-flex items-center justify-between gap-4 pl-4 pr-2 py-1.5 rounded-full transition-all duration-200 cursor-pointer border shrink-0 self-start sm:self-auto ${
+          isDarkTheme
+            ? 'bg-white/10 hover:bg-white/15 border-white/15 text-white/90'
+            : 'bg-[#F5F5F5] hover:bg-[#ECECEC] border-black/[0.06] text-zinc-700'
+        }`}
+        aria-label="Buscar fotos por rosto na galeria"
+      >
+        <span className="inline-flex items-center gap-2.5 text-[13px] font-normal tracking-tight whitespace-nowrap">
+          <Search className="w-4 h-4 opacity-60 group-hover:opacity-90 transition-opacity" />
+          <span>
+            {selectedClusterIds.length > 0
+              ? `${selectedClusterIds.length} ${selectedClusterIds.length === 1 ? 'rosto selecionado' : 'rostos selecionados'}`
+              : 'Buscar na galeria'}
           </span>
+        </span>
 
-          <span className="flex items-center -space-x-2 pl-2">
-            {topFaces.map((face) => (
-              <img
-                key={face.id}
-                src={face.avatarDataUrl}
-                alt={face.name || 'Pessoa detectada'}
-                className={`w-7 h-7 rounded-full object-cover ring-2 transition-transform duration-200 group-hover:scale-105 ${
-                  isDarkTheme ? 'ring-zinc-900' : 'ring-white'
-                }`}
-              />
-            ))}
-          </span>
-        </button>
+        <span className="flex items-center -space-x-2 pl-2">
+          {topFaces.map((face) => (
+            <img
+              key={face.id}
+              src={face.avatarDataUrl}
+              alt={face.name || 'Pessoa detectada'}
+              className={`w-7 h-7 rounded-full object-cover ring-2 transition-transform duration-200 group-hover:scale-105 ${
+                isDarkTheme ? 'ring-zinc-900' : 'ring-white'
+              }`}
+            />
+          ))}
+        </span>
+      </button>
 
-        {extraRightContent && (
+      {extraRightContent && (
+        <>
           <div
-            className={`hidden sm:block h-5 w-px ${
+            className={`hidden sm:block h-5 w-px shrink-0 ${
               isDarkTheme ? 'bg-white/15' : 'bg-zinc-200'
             }`}
             aria-hidden="true"
           />
-        )}
-        {extraRightContent}
-      </div>
+          <div className="min-w-0 flex-1">{extraRightContent}</div>
+        </>
+      )}
     </div>
   );
 }

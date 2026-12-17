@@ -144,6 +144,17 @@ import {
   FaceMatchMode,
   filterMediaByFacesAndKeyword
 } from './lib/faceRecognition';
+import {
+  GalleryCategory,
+  GalleryCategoryDisplayMode,
+  GalleryCategoryBar,
+  EditorCategoryRibbon,
+  CategoryAssignMenu,
+  getCategoryPhotoKey,
+  getCategoriesForPhoto,
+  getMediaForCategory,
+  getUncategorizedMedia
+} from './components/GalleryCategories';
 
 function isGalleryPaymentConfigured(col: any, ownerProfile?: any): boolean {
   if (!col || !col.storeEnabled) return true;
@@ -5107,7 +5118,242 @@ function EditorView({
     }
   }, [media, isUploading]);
 
-  const toggleMediaSelection = (index: number) => {
+  // Gallery Categories Management (Mídia tab)
+  const [editorCategoryFilter, setEditorCategoryFilter] = useState<string>('__all__');
+  const [categoryFeedbackToast, setCategoryFeedbackToast] = useState<string | null>(null);
+  const lastSelectedMediaIndexRef = useRef<number | null>(null);
+
+  const galleryCategories: GalleryCategory[] = useMemo(
+    () => (Array.isArray(collection?.galleryCategories) ? collection.galleryCategories : []),
+    [collection?.galleryCategories]
+  );
+
+  const categoryDisplayMode: GalleryCategoryDisplayMode =
+    collection?.categoryDisplayMode === 'filter' ? 'filter' : 'sections';
+
+  const { categoryCounts, uncategorizedCount, visibleEditorMediaItems } = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const assignedKeys = new Set<string>();
+    const mediaKeys = media.map((u) => getCategoryPhotoKey(u));
+    const mediaKeySet = new Set(mediaKeys);
+
+    for (const cat of galleryCategories) {
+      let c = 0;
+      const catKeySet = new Set(cat.photoKeys || []);
+      for (const mk of mediaKeys) {
+        if (catKeySet.has(mk)) c += 1;
+      }
+      counts[cat.id] = c;
+      for (const k of cat.photoKeys || []) {
+        if (mediaKeySet.has(k)) assignedKeys.add(k);
+      }
+    }
+
+    let uncat = 0;
+    const allItems = media.map((url, originalIndex) => ({
+      url,
+      originalIndex,
+      photoKey: mediaKeys[originalIndex]
+    }));
+    for (const item of allItems) {
+      if (!assignedKeys.has(item.photoKey)) uncat += 1;
+    }
+
+    let visible = allItems;
+    if (editorCategoryFilter === '__uncategorized__') {
+      visible = allItems.filter((item) => !assignedKeys.has(item.photoKey));
+    } else if (editorCategoryFilter !== '__all__') {
+      const targetCat = galleryCategories.find((c) => c.id === editorCategoryFilter);
+      if (targetCat) {
+        const keySet = new Set(targetCat.photoKeys || []);
+        visible = allItems.filter((item) => keySet.has(item.photoKey));
+      }
+    }
+
+    return {
+      categoryCounts: counts,
+      uncategorizedCount: uncat,
+      visibleEditorMediaItems: visible
+    };
+  }, [media, galleryCategories, editorCategoryFilter]);
+
+  const showCategoryToast = (msg: string) => {
+    setCategoryFeedbackToast(msg);
+    setTimeout(() => {
+      setCategoryFeedbackToast((prev) => (prev === msg ? null : prev));
+    }, 2800);
+  };
+
+  const persistCategories = (nextCategories: GalleryCategory[], toastMsg?: string) => {
+    if (!collection?.id) return;
+    onUpdateCollection(collection.id, { galleryCategories: nextCategories });
+    if (toastMsg) showCategoryToast(toastMsg);
+  };
+
+  const handleCreateCategory = (name: string) => {
+    const cleanName = name.trim();
+    if (!cleanName) return;
+    const newCat: GalleryCategory = {
+      id: `cat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      photoKeys: []
+    };
+    persistCategories([...galleryCategories, newCat], `Categoria "${cleanName}" criada`);
+  };
+
+  const handleRenameCategory = (categoryId: string, newName: string) => {
+    const cleanName = newName.trim();
+    if (!cleanName) return;
+    const next = galleryCategories.map((c) =>
+      c.id === categoryId ? { ...c, name: cleanName } : c
+    );
+    persistCategories(next, `Categoria renomeada para "${cleanName}"`);
+  };
+
+  const handleDeleteCategory = (categoryId: string) => {
+    const target = galleryCategories.find((c) => c.id === categoryId);
+    const next = galleryCategories.filter((c) => c.id !== categoryId);
+    if (editorCategoryFilter === categoryId) {
+      setEditorCategoryFilter('__all__');
+    }
+    persistCategories(next, target ? `Categoria "${target.name}" excluída` : 'Categoria excluída');
+  };
+
+  const handleMoveCategory = (categoryId: string, direction: 'left' | 'right') => {
+    const idx = galleryCategories.findIndex((c) => c.id === categoryId);
+    if (idx < 0) return;
+    const swapIdx = direction === 'left' ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= galleryCategories.length) return;
+    const next = [...galleryCategories];
+    [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
+    persistCategories(next);
+  };
+
+  const handleChangeCategoryDisplayMode = (mode: GalleryCategoryDisplayMode) => {
+    if (!collection?.id) return;
+    onUpdateCollection(collection.id, { categoryDisplayMode: mode });
+    showCategoryToast(
+      mode === 'sections'
+        ? 'Modo alterado: clicar rola até a seção da categoria'
+        : 'Modo alterado: clicar mostra somente a categoria na tela'
+    );
+  };
+
+  const handleAssignSelectionToCategory = (categoryId: string, replaceExisting: boolean) => {
+    const selectedKeys = selectedMediaIndices
+      .map((idx) => media[idx])
+      .filter(Boolean)
+      .map((u) => getCategoryPhotoKey(u));
+    if (selectedKeys.length === 0) return;
+
+    const selectedKeySet = new Set(selectedKeys);
+    const targetCat = galleryCategories.find((c) => c.id === categoryId);
+    if (!targetCat) return;
+
+    const next = galleryCategories.map((cat) => {
+      if (cat.id === categoryId) {
+        const merged = Array.from(new Set([...(cat.photoKeys || []), ...selectedKeys]));
+        return { ...cat, photoKeys: merged };
+      }
+      if (replaceExisting) {
+        return {
+          ...cat,
+          photoKeys: (cat.photoKeys || []).filter((k) => !selectedKeySet.has(k))
+        };
+      }
+      return cat;
+    });
+
+    persistCategories(
+      next,
+      `${selectedKeys.length} ${selectedKeys.length === 1 ? 'foto atribuída' : 'fotos atribuídas'} em "${targetCat.name}"`
+    );
+    setSelectedMediaIndices([]);
+    setIsFloatingSelectionMenuOpen(false);
+  };
+
+  const handleCreateAndAssignSelection = (name: string) => {
+    const cleanName = name.trim();
+    if (!cleanName) return;
+    const selectedKeys: string[] = selectedMediaIndices
+      .map((idx) => media[idx])
+      .filter((u): u is string => Boolean(u))
+      .map((u) => getCategoryPhotoKey(u));
+
+    const selectedKeySet = new Set<string>(selectedKeys);
+    const newCat: GalleryCategory = {
+      id: `cat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      photoKeys: Array.from(selectedKeySet)
+    };
+    const cleanedExisting = galleryCategories.map((cat) => ({
+      ...cat,
+      photoKeys: (cat.photoKeys || []).filter((k) => !selectedKeySet.has(k))
+    }));
+
+    persistCategories(
+      [...cleanedExisting, newCat],
+      `${selectedKeys.length} ${selectedKeys.length === 1 ? 'foto movida' : 'fotos movidas'} para "${cleanName}"`
+    );
+    setSelectedMediaIndices([]);
+    setIsFloatingSelectionMenuOpen(false);
+  };
+
+  const handleRemoveSelectionFromCategory = (categoryId: string) => {
+    const selectedKeySet = new Set(
+      selectedMediaIndices
+        .map((idx) => media[idx])
+        .filter(Boolean)
+        .map((u) => getCategoryPhotoKey(u))
+    );
+    if (selectedKeySet.size === 0) return;
+
+    const targetCat = galleryCategories.find((c) => c.id === categoryId);
+    const next = galleryCategories.map((cat) =>
+      cat.id === categoryId
+        ? { ...cat, photoKeys: (cat.photoKeys || []).filter((k) => !selectedKeySet.has(k)) }
+        : cat
+    );
+    persistCategories(
+      next,
+      targetCat ? `Fotos removidas de "${targetCat.name}"` : 'Fotos removidas da categoria'
+    );
+    setSelectedMediaIndices([]);
+    setIsFloatingSelectionMenuOpen(false);
+  };
+
+  const handleClearCategoriesFromSelection = () => {
+    const selectedKeySet = new Set(
+      selectedMediaIndices
+        .map((idx) => media[idx])
+        .filter(Boolean)
+        .map((u) => getCategoryPhotoKey(u))
+    );
+    if (selectedKeySet.size === 0) return;
+
+    const next = galleryCategories.map((cat) => ({
+      ...cat,
+      photoKeys: (cat.photoKeys || []).filter((k) => !selectedKeySet.has(k))
+    }));
+    persistCategories(next, 'Fotos retiradas de todas as categorias');
+    setSelectedMediaIndices([]);
+    setIsFloatingSelectionMenuOpen(false);
+  };
+
+  const toggleMediaSelection = (index: number, shiftKey = false) => {
+    if (shiftKey && lastSelectedMediaIndexRef.current !== null) {
+      const visibleOrder = visibleEditorMediaItems.map((item) => item.originalIndex);
+      const startPos = visibleOrder.indexOf(lastSelectedMediaIndexRef.current);
+      const endPos = visibleOrder.indexOf(index);
+      if (startPos !== -1 && endPos !== -1) {
+        const [from, to] = startPos <= endPos ? [startPos, endPos] : [endPos, startPos];
+        const rangeIndices = visibleOrder.slice(from, to + 1);
+        setSelectedMediaIndices((prev) => Array.from(new Set([...prev, ...rangeIndices])));
+        lastSelectedMediaIndexRef.current = index;
+        return;
+      }
+    }
+    lastSelectedMediaIndexRef.current = index;
     setSelectedMediaIndices(prev => 
       prev.includes(index) ? prev.filter(i => i !== index) : [...prev, index]
     );
@@ -6221,15 +6467,25 @@ function EditorView({
         {editorTab === 'midia' ? (
           <div className="flex-1 bg-[#fcfcfc] dark:bg-[#121212] flex flex-col p-8 min-w-0 overflow-y-auto">
             {/* Toolbar */}
-            <div ref={mediaToolbarRef} className="flex items-center justify-between mb-8 pb-4 border-b border-gray-200 dark:border-zinc-800 shrink-0">
+            <div ref={mediaToolbarRef} className="flex flex-wrap items-center justify-between gap-4 mb-5 pb-4 border-b border-gray-200 dark:border-zinc-800 shrink-0">
               {selectedMediaIndices.length > 0 ? (
-                <div className="flex items-center gap-4">
+                <div className="flex flex-wrap items-center gap-3">
                   <label className="flex items-center gap-2 cursor-pointer group" onClick={() => setSelectedMediaIndices([])}>
                     <div className="w-4 h-4 rounded-full border border-[#D05634] flex items-center justify-center transition-colors bg-white">
                       <div className="w-2 h-2 rounded-full bg-[#D05634]"></div>
                     </div>
-                    <span className="text-sm font-medium text-gray-900">{selectedMediaIndices.length} selecionadas</span>
+                    <span className="text-sm font-medium text-gray-900 dark:text-white">{selectedMediaIndices.length} selecionadas</span>
                   </label>
+
+                  <CategoryAssignMenu
+                    categories={galleryCategories}
+                    selectedCount={selectedMediaIndices.length}
+                    activeCategoryFilter={editorCategoryFilter}
+                    onAssignToCategory={handleAssignSelectionToCategory}
+                    onCreateAndAssign={handleCreateAndAssignSelection}
+                    onRemoveFromCategory={handleRemoveSelectionFromCategory}
+                    onClearCategoriesFromSelection={handleClearCategoriesFromSelection}
+                  />
                   
                   {selectedMediaIndices.length === 1 && (
                     <button 
@@ -6250,9 +6506,16 @@ function EditorView({
                   </button>
                 </div>
               ) : (
-                <label className="flex items-center gap-2 cursor-pointer group" onClick={() => setSelectedMediaIndices(media.map((_, i) => i))}>
+                <label
+                  className="flex items-center gap-2 cursor-pointer group"
+                  onClick={() => setSelectedMediaIndices(visibleEditorMediaItems.map((item) => item.originalIndex))}
+                >
                   <div className="w-4 h-4 rounded-full border border-gray-300 group-hover:border-[#D05634] flex items-center justify-center transition-colors"></div>
-                  <span className="text-sm text-gray-700 group-hover:text-gray-900">Selecionar tudo</span>
+                  <span className="text-sm text-gray-700 group-hover:text-gray-900">
+                    {editorCategoryFilter === '__all__'
+                      ? 'Selecionar tudo'
+                      : `Selecionar todas visíveis (${visibleEditorMediaItems.length})`}
+                  </span>
                 </label>
               )}
               
@@ -6346,6 +6609,34 @@ function EditorView({
               </div>
             )}
 
+            {media.length > 0 && (
+              <EditorCategoryRibbon
+                categories={galleryCategories}
+                displayMode={categoryDisplayMode}
+                activeFilter={editorCategoryFilter}
+                totalMediaCount={media.length}
+                uncategorizedCount={uncategorizedCount}
+                categoryCounts={categoryCounts}
+                onSelectFilter={(fid) => {
+                  setEditorCategoryFilter(fid);
+                  setSelectedMediaIndices([]);
+                  lastSelectedMediaIndexRef.current = null;
+                }}
+                onCreateCategory={handleCreateCategory}
+                onRenameCategory={handleRenameCategory}
+                onDeleteCategory={handleDeleteCategory}
+                onMoveCategory={handleMoveCategory}
+                onChangeDisplayMode={handleChangeCategoryDisplayMode}
+              />
+            )}
+
+            {categoryFeedbackToast && (
+              <div className="mb-4 px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2 shrink-0">
+                <Check className="w-4 h-4 shrink-0" />
+                <span>{categoryFeedbackToast}</span>
+              </div>
+            )}
+
             {media.length === 0 ? (
               <div 
                 onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
@@ -6373,6 +6664,20 @@ function EditorView({
                   Procurar arquivos
                 </button>
               </div>
+            ) : visibleEditorMediaItems.length === 0 ? (
+              <div className="flex-1 min-h-[280px] border-2 border-dashed border-gray-200 rounded-2xl flex flex-col items-center justify-center text-center p-8 bg-white">
+                <p className="text-sm font-semibold text-gray-700 mb-1">Nenhuma foto nesta categoria ainda</p>
+                <p className="text-xs text-gray-500 max-w-sm mb-4">
+                  Volte para <strong>Todas</strong> ou <strong>Sem categoria</strong>, selecione uma ou várias fotos (use Shift + clique) e clique em <strong>Categoria</strong> para movê-las para cá.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setEditorCategoryFilter('__all__')}
+                  className="px-4 py-2 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Ver todas as fotos
+                </button>
+              </div>
             ) : (
               <div 
                 onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
@@ -6387,20 +6692,21 @@ function EditorView({
                 className="grid gap-[2px] content-start min-h-[400px]"
                 style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${200 * (100 / editorZoom)}px, 1fr))` }}
               >
-                {media.map((url, i) => {
+                {visibleEditorMediaItems.map(({ url, originalIndex: i }) => {
                   const itemIsVideo = isVideoUrl(url, collection?.mediaMetadata);
                   const posterUrl = itemIsVideo ? getMediaThumbnailUrl(url, collection) : null;
                   const duration = itemIsVideo ? getMediaDuration(url, collection) : null;
+                  const photoCats = getCategoriesForPhoto(url, galleryCategories);
                   return (
                     <div 
                       key={url + i} 
-                      draggable
+                      draggable={editorCategoryFilter === '__all__'}
                       onDragStart={(e) => handleMediaDragStart(e, i)}
                       onDragOver={handleMediaDragOver}
                       onDrop={(e) => handleMediaDrop(e, i)}
                       onDragEnd={handleMediaDragEnd}
-                      onClick={() => toggleMediaSelection(i)}
-                      className={`aspect-[4/3] sm:aspect-square border relative group cursor-grab active:cursor-grabbing transition-all duration-200 ${draggedMediaIndex === i ? 'opacity-30 border-dashed border-[#D05634] scale-95' : selectedMediaIndices.includes(i) ? 'border-[#D05634] ring-1 ring-[#D05634]' : 'border-gray-200 hover:border-[#D05634]'} bg-white shadow-sm hover:shadow-md flex items-center justify-center p-1 overflow-hidden`}
+                      onClick={(e) => toggleMediaSelection(i, e.shiftKey)}
+                      className={`aspect-[4/3] sm:aspect-square border relative group cursor-pointer transition-all duration-200 select-none ${draggedMediaIndex === i ? 'opacity-30 border-dashed border-[#D05634] scale-95' : selectedMediaIndices.includes(i) ? 'border-[#D05634] ring-2 ring-[#D05634]' : 'border-gray-200 hover:border-[#D05634]'} bg-white shadow-sm hover:shadow-md flex items-center justify-center p-1 overflow-hidden`}
                     >
                       {itemIsVideo ? (
                         <GalleryVideoThumbnail
@@ -6414,7 +6720,7 @@ function EditorView({
                         />
                       ) : (
                         <>
-                          <img src={url} className="max-h-full max-w-full object-contain" />
+                          <img src={url} className="max-h-full max-w-full object-contain pointer-events-none" />
                           <button
                             type="button"
                             onClick={(e) => {
@@ -6427,6 +6733,18 @@ function EditorView({
                             <Maximize className="w-3.5 h-3.5" />
                           </button>
                         </>
+                      )}
+                      {photoCats.length > 0 && (
+                        <div className="absolute bottom-2 left-2 z-20 flex flex-wrap gap-1 max-w-[75%] pointer-events-none">
+                          {photoCats.slice(0, 2).map((pc) => (
+                            <span
+                              key={pc.id}
+                              className="px-1.5 py-0.5 rounded bg-black/65 backdrop-blur-xs text-white text-[10px] font-medium truncate max-w-[110px]"
+                            >
+                              {pc.name}
+                            </span>
+                          ))}
+                        </div>
                       )}
                       <div className={`absolute top-3 left-3 z-20 w-5 h-5 rounded-full border ${selectedMediaIndices.includes(i) ? 'border-[#D05634] bg-[#D05634] text-white' : 'border-gray-300 bg-white/90 opacity-0 group-hover:opacity-100'} transition-opacity flex items-center justify-center shadow-sm pointer-events-none`}>
                         {selectedMediaIndices.includes(i) && <Check className="w-3 h-3" strokeWidth={3} />}
@@ -6507,6 +6825,17 @@ function EditorView({
                     {selectedMediaIndices.length}{' '}
                     {selectedMediaIndices.length === 1 ? 'selecionada' : 'selecionadas'}
                   </span>
+
+                  <CategoryAssignMenu
+                    categories={galleryCategories}
+                    selectedCount={selectedMediaIndices.length}
+                    activeCategoryFilter={editorCategoryFilter}
+                    alignUp
+                    onAssignToCategory={handleAssignSelectionToCategory}
+                    onCreateAndAssign={handleCreateAndAssignSelection}
+                    onRemoveFromCategory={handleRemoveSelectionFromCategory}
+                    onClearCategoriesFromSelection={handleClearCategoriesFromSelection}
+                  />
 
                   <button
                     type="button"
@@ -11726,6 +12055,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
   const [selectedFaceIds, setSelectedFaceIds] = useState<string[]>([]);
   const [faceSearchKeyword, setFaceSearchKeyword] = useState('');
   const [faceMatchMode, setFaceMatchMode] = useState<FaceMatchMode>('all');
+  const [activePublicCategoryId, setActivePublicCategoryId] = useState<string | null>(null);
 
   useEffect(() => {
     const cid = collection?.id;
@@ -11734,6 +12064,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
     setSelectedFaceIds([]);
     setFaceSearchKeyword('');
     setFaceMatchMode('all');
+    setActivePublicCategoryId(null);
 
     fetch(`/api/collections/${encodeURIComponent(String(cid))}/face-index`)
       .then((res) => (res.ok ? res.json() : { faceIndex: null }))
@@ -11749,6 +12080,37 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
       active = false;
     };
   }, [collection?.id]);
+
+  // Track visible category section while scrolling when categoryDisplayMode === 'sections'
+  useEffect(() => {
+    const cats: GalleryCategory[] = Array.isArray(collection?.galleryCategories)
+      ? collection.galleryCategories
+      : [];
+    const mode: GalleryCategoryDisplayMode =
+      collection?.categoryDisplayMode === 'filter' ? 'filter' : 'sections';
+    if (mode !== 'sections' || cats.length === 0) return;
+
+    const elements = cats
+      .map((c) => ({ id: c.id, el: document.getElementById(`gallery-cat-${c.id}`) }))
+      .filter((entry): entry is { id: string; el: HTMLElement } => Boolean(entry.el));
+    if (elements.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length > 0) {
+          const hitId = visible[0].target.getAttribute('data-category-id');
+          if (hitId) setActivePublicCategoryId(hitId);
+        }
+      },
+      { rootMargin: '-18% 0px -65% 0px', threshold: 0.01 }
+    );
+
+    for (const item of elements) observer.observe(item.el);
+    return () => observer.disconnect();
+  }, [collection?.id, collection?.galleryCategories, collection?.categoryDisplayMode]);
 
   // Try to load cached identification & remembered store/gallery access on mount
   useEffect(() => {
@@ -12848,6 +13210,43 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
           const isFaceSearchActive =
             selectedFaceIds.length > 0 || faceSearchKeyword.trim().length > 0;
 
+          const publicCategories: GalleryCategory[] = Array.isArray(collection?.galleryCategories)
+            ? collection.galleryCategories
+            : [];
+          const publicCategoryMode: GalleryCategoryDisplayMode =
+            collection?.categoryDisplayMode === 'filter' ? 'filter' : 'sections';
+
+          const populatedCategories = publicCategories
+            .map((cat) => ({
+              cat,
+              media: getMediaForCategory(baseGalleryMedia, cat)
+            }))
+            .filter((entry) => entry.media.length > 0);
+
+          const uncategorizedPublicMedia =
+            populatedCategories.length > 0
+              ? getUncategorizedMedia(baseGalleryMedia, publicCategories)
+              : [];
+
+          const hasPublicCategories = populatedCategories.length > 0;
+          const effectiveSectionActiveId =
+            publicCategoryMode === 'sections'
+              ? activePublicCategoryId && populatedCategories.some((p) => p.cat.id === activePublicCategoryId)
+                ? activePublicCategoryId
+                : populatedCategories[0]?.cat.id || null
+              : activePublicCategoryId && populatedCategories.some((p) => p.cat.id === activePublicCategoryId)
+                ? activePublicCategoryId
+                : null;
+
+          const categoryFilteredMedia =
+            !isFaceSearchActive &&
+            hasPublicCategories &&
+            publicCategoryMode === 'filter' &&
+            effectiveSectionActiveId
+              ? populatedCategories.find((p) => p.cat.id === effectiveSectionActiveId)?.media ||
+                baseGalleryMedia
+              : baseGalleryMedia;
+
           const displayedGalleryMedia = isFaceSearchActive
             ? filterMediaByFacesAndKeyword({
                 media: baseGalleryMedia,
@@ -12857,7 +13256,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
                 keyword: faceSearchKeyword,
                 mediaMetadata: collection.mediaMetadata
               })
-            : baseGalleryMedia;
+            : categoryFilteredMedia;
 
           const canSelectFiltered = Boolean(collection.storeEnabled || collection.albumEnabled);
           const allResultsSelected =
@@ -12883,16 +13282,49 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
             }
           };
 
+          const handleSelectPublicCategory = (categoryId: string | null) => {
+            setActivePublicCategoryId(categoryId);
+            if (publicCategoryMode === 'sections' && categoryId) {
+              const targetEl = document.getElementById(`gallery-cat-${categoryId}`);
+              if (targetEl) {
+                targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }
+            }
+          };
+
+          const categoryNavElement = hasPublicCategories ? (
+            <GalleryCategoryBar
+              categories={populatedCategories.map((p) => ({
+                id: p.cat.id,
+                name: p.cat.name,
+                count: p.media.length
+              }))}
+              activeCategoryId={effectiveSectionActiveId}
+              displayMode={publicCategoryMode}
+              isDarkTheme={themeVars.isDark}
+              standalone={!hasVisibleFaces}
+              onSelectCategory={handleSelectPublicCategory}
+            />
+          ) : null;
+
+          const openLightboxForUrl = (targetUrl: string, fallbackIndex: number) => {
+            const originalIndex = (collection.media || []).indexOf(targetUrl);
+            setLightboxIndex(originalIndex >= 0 ? originalIndex : fallbackIndex);
+          };
+
           return (
             <>
-              {hasVisibleFaces && faceIndex && !isFaceSearchActive && (
+              {!isFaceSearchActive && hasVisibleFaces && faceIndex ? (
                 <GalleryFaceSearchBar
                   faceIndex={faceIndex}
                   selectedClusterIds={selectedFaceIds}
                   isDarkTheme={themeVars.isDark}
                   onOpenDrawer={() => setFaceDrawerOpen(true)}
+                  extraRightContent={categoryNavElement}
                 />
-              )}
+              ) : !isFaceSearchActive && categoryNavElement ? (
+                categoryNavElement
+              ) : null}
 
               {isFaceSearchActive && faceIndex && (
                 <GalleryFaceResultsHeader
@@ -12963,6 +13395,58 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
                     </button>
                   </div>
                 </div>
+              ) : !isFaceSearchActive && hasPublicCategories && publicCategoryMode === 'sections' ? (
+                <div className="space-y-14 sm:space-y-20">
+                  {populatedCategories.map(({ cat, media: catMedia }) => (
+                    <section
+                      key={cat.id}
+                      id={`gallery-cat-${cat.id}`}
+                      data-category-id={cat.id}
+                      className="scroll-mt-24"
+                    >
+                      <div className="flex items-center justify-between gap-4 mb-5 sm:mb-7 pb-3 border-b border-current/10">
+                        <h3 className="text-sm sm:text-base font-medium tracking-[0.18em] uppercase opacity-90">
+                          {cat.name}
+                        </h3>
+                        <span className="text-[11px] opacity-45 tabular-nums whitespace-nowrap">
+                          {catMedia.length} {catMedia.length === 1 ? 'foto' : 'fotos'}
+                        </span>
+                      </div>
+                      <GalleryGrid
+                        collection={collection}
+                        media={catMedia}
+                        photobookSelection={photobookSelection}
+                        togglePhotobookSelection={togglePhotobookSelection}
+                        clientEmail={clientEmail}
+                        onImageClick={(index) => openLightboxForUrl(catMedia[index], index)}
+                      />
+                    </section>
+                  ))}
+
+                  {uncategorizedPublicMedia.length > 0 && (
+                    <section className="scroll-mt-24">
+                      <div className="flex items-center justify-between gap-4 mb-5 sm:mb-7 pb-3 border-b border-current/10">
+                        <h3 className="text-sm sm:text-base font-medium tracking-[0.18em] uppercase opacity-75">
+                          Outras fotos
+                        </h3>
+                        <span className="text-[11px] opacity-45 tabular-nums whitespace-nowrap">
+                          {uncategorizedPublicMedia.length}{' '}
+                          {uncategorizedPublicMedia.length === 1 ? 'foto' : 'fotos'}
+                        </span>
+                      </div>
+                      <GalleryGrid
+                        collection={collection}
+                        media={uncategorizedPublicMedia}
+                        photobookSelection={photobookSelection}
+                        togglePhotobookSelection={togglePhotobookSelection}
+                        clientEmail={clientEmail}
+                        onImageClick={(index) =>
+                          openLightboxForUrl(uncategorizedPublicMedia[index], index)
+                        }
+                      />
+                    </section>
+                  )}
+                </div>
               ) : (
                 <GalleryGrid 
                   collection={collection} 
@@ -12970,11 +13454,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
                   photobookSelection={photobookSelection}
                   togglePhotobookSelection={togglePhotobookSelection}
                   clientEmail={clientEmail}
-                  onImageClick={(index) => {
-                    const targetUrl = displayedGalleryMedia[index];
-                    const originalIndex = (collection.media || []).indexOf(targetUrl);
-                    setLightboxIndex(originalIndex >= 0 ? originalIndex : index);
-                  }}
+                  onImageClick={(index) => openLightboxForUrl(displayedGalleryMedia[index], index)}
                 />
               )}
 
