@@ -127,6 +127,9 @@ import { OFFICIAL_ASSOCIATION_SEALS, getAssociationSealLogoUrl } from './compone
 import { 
   SecureCanvasViewer,
   VaultSafeThumb,
+  Blur50RevealLayer,
+  isBlur50EnabledForCollection,
+  getEffectiveBlur50Orientation,
   useSecurityEnforcer, 
   SecureAuditLogsDashboard, 
   addAuditLog, 
@@ -7805,7 +7808,72 @@ function EditorView({
                 </div>
               </div>
 
+              <div className="border border-gray-200 rounded-xl p-4 shadow-sm bg-white mt-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-4">
+                    <div className="w-10 h-10 rounded-full bg-amber-50 flex items-center justify-center text-amber-600 shrink-0">
+                      <EyeOff className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="text-sm font-semibold text-gray-900">Desfoque 50%</div>
+                      <p className="text-xs text-gray-500 mt-0.5 max-w-[180px]">
+                        Desfoca 50% de cada prévia; a área nítida acompanha o dedo ou o mouse.
+                      </p>
+                    </div>
+                  </div>
+                  <div
+                    onClick={() =>
+                      onUpdateCollection(collection.id, {
+                        blur50Enabled: !(collection?.blur50Enabled ?? false),
+                        blur50Orientation: collection?.blur50Orientation || 'horizontal',
+                      })
+                    }
+                    className={`w-10 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection?.blur50Enabled ? 'bg-[#D05634]' : 'bg-gray-200'}`}
+                  >
+                    <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection?.blur50Enabled ? 'translate-x-4' : 'translate-x-0'}`}></div>
+                  </div>
+                </div>
 
+                {collection?.blur50Enabled && (
+                  <div className="mt-3.5 pt-3.5 border-t border-gray-100">
+                    <div className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider mb-2">
+                      Direção do desfoque
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCollection(collection.id, { blur50Orientation: 'horizontal' })}
+                        className={`flex items-center justify-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
+                          (collection?.blur50Orientation || 'horizontal') === 'horizontal'
+                            ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
+                            : 'border-gray-200 bg-gray-50/70 text-gray-600 hover:bg-gray-100'
+                        }`}
+                      >
+                        <span className="w-4 h-4 rounded-[3px] border border-current overflow-hidden flex flex-col shrink-0">
+                          <span className="h-1/2 w-full bg-transparent" />
+                          <span className="h-1/2 w-full bg-current opacity-45" />
+                        </span>
+                        <span>Horizontal</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCollection(collection.id, { blur50Orientation: 'vertical' })}
+                        className={`flex items-center justify-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
+                          collection?.blur50Orientation === 'vertical'
+                            ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
+                            : 'border-gray-200 bg-gray-50/70 text-gray-600 hover:bg-gray-100'
+                        }`}
+                      >
+                        <span className="w-4 h-4 rounded-[3px] border border-current overflow-hidden flex flex-row shrink-0">
+                          <span className="w-1/2 h-full bg-transparent" />
+                          <span className="w-1/2 h-full bg-current opacity-45" />
+                        </span>
+                        <span>Vertical</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
 
               <div className={`border rounded-xl p-4 shadow-sm bg-white transition-all ${!collection.storeEnabled ? 'opacity-50 grayscale' : 'border-gray-200'}`}>
                 <div className="flex items-center justify-between mb-4">
@@ -8606,6 +8674,9 @@ const ImageWrap = React.memo(function ImageWrap({
 
   const placeholderBg = collection?.theme === 'dark' ? 'bg-white/[0.04]' : 'bg-black/[0.04]';
 
+  const isBlur50GridActive = !isPurchased && !itemIsVideo && isBlur50EnabledForCollection(collection);
+  const blur50Orientation = getEffectiveBlur50Orientation(collection);
+
   return (
     <div
       className={`protected-photo-surface relative group w-full h-full cursor-pointer ${roundingClass} overflow-hidden ${
@@ -8614,7 +8685,7 @@ const ImageWrap = React.memo(function ImageWrap({
       style={aspectRatio ? { aspectRatio: `${aspectRatio}` } : undefined}
       onClick={onClick}
       onContextMenu={(e) => {
-        if (useSecureCanvas || (!isPurchased && isWatermarkEnabledForCollection(collection))) {
+        if (useSecureCanvas || isBlur50GridActive || (!isPurchased && isWatermarkEnabledForCollection(collection))) {
           e.preventDefault();
           e.stopPropagation();
         }
@@ -8662,31 +8733,39 @@ const ImageWrap = React.memo(function ImageWrap({
           onLoadSuccess={() => setIsLoaded(true)}
         />
       ) : (
-        <img
-          ref={imgRef}
-          src={resolvedSrc}
-          className={`${imgClassName || ''} block transition-[opacity,transform] duration-300 ease-out will-change-[opacity,transform] ${
-            isLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1.5'
-          }`}
-          loading={isPriority ? 'eager' : 'lazy'}
-          decoding="async"
-          fetchPriority={isPriority ? 'high' : 'auto'}
-          onLoad={() => setIsLoaded(true)}
-          onError={(e) => {
-            if (resolvedSrc !== url) {
-              (e.currentTarget as HTMLImageElement).src = url;
-            } else {
-              setIsLoaded(true);
-            }
-          }}
-          referrerPolicy="no-referrer"
-          draggable={false}
-          style={{
-            userSelect: 'none',
-            WebkitUserSelect: 'none',
-            transitionDelay: isLoaded ? `${Math.min(140, staggerMs)}ms` : '0ms',
-          }}
-        />
+        <Blur50RevealLayer
+          enabled={isBlur50GridActive}
+          orientation={blur50Orientation}
+          variant="grid"
+          className="w-full h-full"
+        >
+          <img
+            ref={imgRef}
+            src={resolvedSrc}
+            className={`${imgClassName || ''} block transition-[opacity,transform] duration-300 ease-out will-change-[opacity,transform] ${
+              isLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1.5'
+            }`}
+            loading={isPriority ? 'eager' : 'lazy'}
+            decoding="async"
+            fetchPriority={isPriority ? 'high' : 'auto'}
+            onLoad={() => setIsLoaded(true)}
+            onError={(e) => {
+              if (resolvedSrc !== url) {
+                (e.currentTarget as HTMLImageElement).src = url;
+              } else {
+                setIsLoaded(true);
+              }
+            }}
+            referrerPolicy="no-referrer"
+            draggable={false}
+            style={{
+              userSelect: 'none',
+              WebkitUserSelect: 'none',
+              transitionDelay: isLoaded ? `${Math.min(140, staggerMs)}ms` : '0ms',
+            }}
+          />
+          <StockWatermarkOverlay collection={collection} isPurchased={isPurchased} variant="grid" />
+        </Blur50RevealLayer>
       )}
       
       {isPurchased && (
@@ -8696,10 +8775,6 @@ const ImageWrap = React.memo(function ImageWrap({
             Adquirida
           </div>
         </div>
-      )}
-      
-      {!(useSecureCanvas && signedToken) && (
-        <StockWatermarkOverlay collection={collection} isPurchased={isPurchased} variant="grid" />
       )}
 
       {isPurchased && collection?.storeEnabled && (
@@ -13826,10 +13901,13 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
                 />
               </div>
             ) : (
-              <div
+              <Blur50RevealLayer
+                enabled={!downloadedIndices.includes(lightboxIndex) && isBlur50EnabledForCollection(collection)}
+                orientation={getEffectiveBlur50Orientation(collection)}
+                variant="lightbox"
                 onClick={(e) => e.stopPropagation()}
                 onContextMenu={(e) => {
-                  if (!downloadedIndices.includes(lightboxIndex) && isWatermarkEnabledForCollection(collection)) {
+                  if (!downloadedIndices.includes(lightboxIndex) && (isWatermarkEnabledForCollection(collection) || isBlur50EnabledForCollection(collection))) {
                     e.preventDefault();
                   }
                 }}
@@ -13850,7 +13928,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
                   isPurchased={downloadedIndices.includes(lightboxIndex)}
                   variant="lightbox"
                 />
-              </div>
+              </Blur50RevealLayer>
             )}
           </div>
 

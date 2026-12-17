@@ -289,6 +289,283 @@ export function useSecurityEnforcer({
   }, [activeInspectGuard, onDevtoolsDetected]);
 }
 
+// ==========================================
+// 3B. INTERACTIVE 50% GAUSSIAN BLUR REVEAL LAYER
+// ==========================================
+
+export type Blur50Orientation = 'horizontal' | 'vertical';
+
+export function isBlur50EnabledForCollection(collection: any): boolean {
+  return Boolean(collection?.blur50Enabled);
+}
+
+export function getEffectiveBlur50Orientation(collection: any): Blur50Orientation {
+  return collection?.blur50Orientation === 'vertical' ? 'vertical' : 'horizontal';
+}
+
+export interface Blur50RevealLayerProps {
+  enabled: boolean;
+  orientation: Blur50Orientation;
+  variant?: 'grid' | 'lightbox';
+  className?: string;
+  style?: React.CSSProperties;
+  onClick?: (e: React.MouseEvent<HTMLDivElement>) => void;
+  onDoubleClick?: (e: React.MouseEvent<HTMLDivElement>) => void;
+  onContextMenu?: (e: React.MouseEvent<HTMLDivElement>) => void;
+  children: React.ReactNode;
+}
+
+export function Blur50RevealLayer({
+  enabled,
+  orientation,
+  variant = 'grid',
+  className = '',
+  style,
+  onClick,
+  onDoubleClick,
+  onContextMenu,
+  children,
+}: Blur50RevealLayerProps) {
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const firstCurtainRef = useRef<HTMLDivElement | null>(null);
+  const secondCurtainRef = useRef<HTMLDivElement | null>(null);
+  const hintRef = useRef<HTMLDivElement | null>(null);
+  const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const lastDragAtRef = useRef<number>(0);
+
+  const applyRevealPosition = (clientX: number, clientY: number) => {
+    const el = frameRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const norm =
+      orientation === 'vertical'
+        ? (clientX - rect.left) / rect.width
+        : (clientY - rect.top) / rect.height;
+    const clampedNorm = Math.max(0, Math.min(1, norm));
+    // Strictly 50% clear window centered on pointer/finger, leaving strictly 50% intensely blurred
+    const startPct = Math.max(0, Math.min(50, (clampedNorm - 0.25) * 100));
+    const endPct = startPct + 50;
+    const secondSizePct = Math.max(0, 100 - endPct);
+
+    const firstEl = firstCurtainRef.current;
+    const secondEl = secondCurtainRef.current;
+
+    if (orientation === 'vertical') {
+      if (firstEl) {
+        firstEl.style.width = `${startPct}%`;
+        firstEl.style.borderRightWidth = startPct > 0.4 ? '1px' : '0px';
+      }
+      if (secondEl) {
+        secondEl.style.left = `${endPct}%`;
+        secondEl.style.width = `${secondSizePct}%`;
+        secondEl.style.borderLeftWidth = secondSizePct > 0.4 ? '1px' : '0px';
+      }
+    } else {
+      if (firstEl) {
+        firstEl.style.height = `${startPct}%`;
+        firstEl.style.borderBottomWidth = startPct > 0.4 ? '1px' : '0px';
+      }
+      if (secondEl) {
+        secondEl.style.top = `${endPct}%`;
+        secondEl.style.height = `${secondSizePct}%`;
+        secondEl.style.borderTopWidth = secondSizePct > 0.4 ? '1px' : '0px';
+      }
+    }
+
+    if (hintRef.current && hintRef.current.style.opacity !== '0') {
+      hintRef.current.style.opacity = '0';
+    }
+  };
+
+  // Reset curtains to clean initial 50% state whenever orientation toggles
+  useEffect(() => {
+    if (!enabled) return;
+    const firstEl = firstCurtainRef.current;
+    const secondEl = secondCurtainRef.current;
+    if (orientation === 'vertical') {
+      if (firstEl) {
+        firstEl.style.top = '0';
+        firstEl.style.bottom = '0';
+        firstEl.style.left = '0';
+        firstEl.style.right = 'auto';
+        firstEl.style.height = '100%';
+        firstEl.style.width = '0%';
+        firstEl.style.borderWidth = '0px';
+      }
+      if (secondEl) {
+        secondEl.style.top = '0';
+        secondEl.style.bottom = '0';
+        secondEl.style.left = '50%';
+        secondEl.style.right = '0';
+        secondEl.style.height = '100%';
+        secondEl.style.width = '50%';
+        secondEl.style.borderWidth = '0px';
+        secondEl.style.borderLeftWidth = '1px';
+      }
+    } else {
+      if (firstEl) {
+        firstEl.style.left = '0';
+        firstEl.style.right = '0';
+        firstEl.style.top = '0';
+        firstEl.style.bottom = 'auto';
+        firstEl.style.width = '100%';
+        firstEl.style.height = '0%';
+        firstEl.style.borderWidth = '0px';
+      }
+      if (secondEl) {
+        secondEl.style.left = '0';
+        secondEl.style.right = '0';
+        secondEl.style.top = '50%';
+        secondEl.style.bottom = '0';
+        secondEl.style.width = '100%';
+        secondEl.style.height = '50%';
+        secondEl.style.borderWidth = '0px';
+        secondEl.style.borderTopWidth = '1px';
+      }
+    }
+    if (hintRef.current) {
+      hintRef.current.style.opacity = '1';
+    }
+  }, [enabled, orientation]);
+
+  if (!enabled) {
+    return (
+      <div
+        className={className}
+        style={style}
+        onClick={onClick}
+        onDoubleClick={onDoubleClick}
+        onContextMenu={onContextMenu}
+      >
+        {children}
+      </div>
+    );
+  }
+
+  const blurCurtainBaseStyle: React.CSSProperties = {
+    position: 'absolute',
+    pointerEvents: 'none',
+    zIndex: 6,
+    backdropFilter: 'blur(42px) saturate(0.72) contrast(0.92)',
+    WebkitBackdropFilter: 'blur(42px) saturate(0.72) contrast(0.92)',
+    backgroundColor: 'rgba(12, 12, 16, 0.30)',
+    borderStyle: 'solid',
+    borderColor: 'rgba(255, 255, 255, 0.38)',
+    transform: 'translate3d(0, 0, 0)',
+    willChange: orientation === 'vertical' ? 'width, left' : 'height, top',
+  };
+
+  return (
+    <div
+      ref={frameRef}
+      className={`relative overflow-hidden ${className}`}
+      style={{
+        ...style,
+        isolation: 'isolate',
+        touchAction: variant === 'lightbox' ? 'none' : 'pan-y',
+        WebkitTouchCallout: 'none',
+        WebkitUserSelect: 'none',
+        userSelect: 'none',
+      }}
+      onMouseMove={(e) => {
+        applyRevealPosition(e.clientX, e.clientY);
+      }}
+      onTouchStart={(e) => {
+        const touch = e.touches[0];
+        if (!touch) return;
+        touchOriginRef.current = { x: touch.clientX, y: touch.clientY };
+        applyRevealPosition(touch.clientX, touch.clientY);
+      }}
+      onTouchMove={(e) => {
+        const touch = e.touches[0];
+        if (!touch) return;
+        if (touchOriginRef.current) {
+          const dx = Math.abs(touch.clientX - touchOriginRef.current.x);
+          const dy = Math.abs(touch.clientY - touchOriginRef.current.y);
+          if (dx > 10 || dy > 10) {
+            lastDragAtRef.current = Date.now();
+          }
+        }
+        applyRevealPosition(touch.clientX, touch.clientY);
+      }}
+      onTouchEnd={() => {
+        touchOriginRef.current = null;
+      }}
+      onClick={(e) => {
+        if (Date.now() - lastDragAtRef.current < 320) {
+          e.stopPropagation();
+          return;
+        }
+        onClick?.(e);
+      }}
+      onDoubleClick={onDoubleClick}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onContextMenu?.(e);
+      }}
+    >
+      {children}
+
+      {/* Curtain 1: Top (horizontal) or Left (vertical) intense Gaussian blur */}
+      <div
+        ref={firstCurtainRef}
+        aria-hidden="true"
+        style={
+          orientation === 'vertical'
+            ? { ...blurCurtainBaseStyle, top: 0, bottom: 0, left: 0, width: '0%', borderWidth: 0 }
+            : { ...blurCurtainBaseStyle, left: 0, right: 0, top: 0, height: '0%', borderWidth: 0 }
+        }
+      />
+
+      {/* Curtain 2: Bottom (horizontal) or Right (vertical) intense Gaussian blur */}
+      <div
+        ref={secondCurtainRef}
+        aria-hidden="true"
+        style={
+          orientation === 'vertical'
+            ? {
+                ...blurCurtainBaseStyle,
+                top: 0,
+                bottom: 0,
+                left: '50%',
+                width: '50%',
+                borderWidth: 0,
+                borderLeftWidth: 1,
+              }
+            : {
+                ...blurCurtainBaseStyle,
+                left: 0,
+                right: 0,
+                top: '50%',
+                height: '50%',
+                borderWidth: 0,
+                borderTopWidth: 1,
+              }
+        }
+      />
+
+      {/* Subtle initial reveal cue inside the blurred half (fades smoothly on first hover/touch) */}
+      <div
+        ref={hintRef}
+        aria-hidden="true"
+        className={`pointer-events-none select-none absolute z-[7] transition-opacity duration-300 flex items-center justify-center ${
+          orientation === 'vertical'
+            ? 'top-0 bottom-0 left-1/2 right-0'
+            : 'left-0 right-0 top-1/2 bottom-0'
+        }`}
+      >
+        <div className="px-2.5 py-1 rounded-full bg-black/50 backdrop-blur-md border border-white/20 text-white/90 text-[10px] font-semibold tracking-wide flex items-center gap-1.5 shadow-sm">
+          <Eye className="w-3 h-3 shrink-0" />
+          <span>{variant === 'lightbox' ? 'Deslize para revelar' : 'Deslize'}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 
 // ==========================================
 // 4. SECURE CANVAS IMAGE VIEW & WATERMARK
@@ -770,26 +1047,11 @@ export function SecureCanvasViewer({
         ? 'w-full h-auto block cursor-zoom-in transition-transform duration-300'
         : 'w-full h-full object-cover block cursor-zoom-in transition-transform duration-300';
 
-  return (
-    <div 
-      ref={containerRef}
-      onDoubleClick={handleDoubleTap}
-      onClick={onDirectClick}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-      }}
-      className={`protected-photo-surface relative select-none overflow-hidden ${aspectRatioClass} ${imageRounding} ${
-        fillMode === 'contain' ? 'flex items-center justify-center' : 'block w-full'
-      } transition-colors ${tabIsBlurred ? 'bg-black' : ''}`}
-      style={{
-        touchAction: fillMode === 'contain' ? 'none' : 'pan-y',
-        WebkitUserSelect: 'none',
-        WebkitTouchCallout: 'none',
-        userSelect: 'none',
-        ...(isNaturalAuto && naturalAspect ? { aspectRatio: `${naturalAspect}` } : {})
-      }}
-    >
+  const isBlur50Active = !isPurchased && isBlur50EnabledForCollection(collection);
+  const blur50Orientation = getEffectiveBlur50Orientation(collection);
+
+  const mediaElement = (
+    <>
       {/* Primary Canvas Drawing Element */}
       {!useFallbackElement ? (
         <canvas 
@@ -821,6 +1083,47 @@ export function SecureCanvasViewer({
 
       {useFallbackElement && collection && !tabIsBlurred && (
         <StockWatermarkOverlay collection={collection} isPurchased={isPurchased} variant={watermarkVariant} />
+      )}
+    </>
+  );
+
+  return (
+    <div 
+      ref={containerRef}
+      onDoubleClick={isBlur50Active ? undefined : handleDoubleTap}
+      onClick={isBlur50Active ? undefined : onDirectClick}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      className={`protected-photo-surface relative select-none overflow-hidden ${aspectRatioClass} ${imageRounding} ${
+        fillMode === 'contain' ? 'flex items-center justify-center' : 'block w-full'
+      } transition-colors ${tabIsBlurred ? 'bg-black' : ''}`}
+      style={{
+        touchAction: fillMode === 'contain' ? 'none' : 'pan-y',
+        WebkitUserSelect: 'none',
+        WebkitTouchCallout: 'none',
+        userSelect: 'none',
+        ...(isNaturalAuto && naturalAspect ? { aspectRatio: `${naturalAspect}` } : {})
+      }}
+    >
+      {isBlur50Active ? (
+        <Blur50RevealLayer
+          enabled={true}
+          orientation={blur50Orientation}
+          variant={watermarkVariant}
+          onClick={onDirectClick ? () => onDirectClick() : undefined}
+          onDoubleClick={handleDoubleTap}
+          className={
+            fillMode === 'contain'
+              ? 'inline-flex items-center justify-center max-w-full max-h-full'
+              : 'w-full h-full'
+          }
+        >
+          {mediaElement}
+        </Blur50RevealLayer>
+      ) : (
+        mediaElement
       )}
     </div>
   );
