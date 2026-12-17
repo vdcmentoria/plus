@@ -6941,7 +6941,7 @@ function EditorView({
                     handleFileSelect({ target: { files: e.dataTransfer.files } } as any);
                   }
                 }}
-                className="grid gap-[2px] content-start min-h-[400px]"
+                className="grid gap-[2px] content-start min-h-[400px] shrink-0 pb-8"
                 style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${200 * (100 / editorZoom)}px, 1fr))` }}
               >
                 {visibleEditorMediaItems.map(({ url, originalIndex: i }) => {
