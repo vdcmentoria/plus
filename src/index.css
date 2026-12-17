@@ -181,6 +181,16 @@ html.dark,
   }
 }
 
+/* Block mobile long-press save sheet & selection on protected photo surfaces */
+.protected-photo-surface,
+.protected-photo-surface canvas,
+.protected-photo-surface img {
+  -webkit-touch-callout: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-user-drag: none !important;
+}
+
 /* Instant image-only blackout on mouse-leave / screenshot attempt (no modal message) */
 .anti-print-photos-blackout .protected-photo-surface,
 .anti-print-photos-blackout .protected-photo-cover {

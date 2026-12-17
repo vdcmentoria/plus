@@ -12062,14 +12062,19 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
     };
 
     const handleBlur = () => {
-      if (isDesktopDevice) {
-        triggerBlackout();
-      }
+      triggerBlackout();
     };
 
     const handleFocus = () => {
       clearRecoverTimer();
-      recoverTimer = window.setTimeout(removeBlackout, isDesktopDevice ? 900 : 150);
+      recoverTimer = window.setTimeout(removeBlackout, isDesktopDevice ? 900 : 120);
+    };
+
+    const handleTouchRecover = () => {
+      if (!document.hidden) {
+        clearRecoverTimer();
+        setIsBlackout(false);
+      }
     };
 
     const handleVisibilityChange = () => {
@@ -12077,7 +12082,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
         triggerBlackout();
       } else {
         clearRecoverTimer();
-        recoverTimer = window.setTimeout(removeBlackout, isDesktopDevice ? 900 : 150);
+        recoverTimer = window.setTimeout(removeBlackout, isDesktopDevice ? 900 : 120);
       }
     };
 
@@ -12110,11 +12115,12 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
     window.addEventListener('keydown', handleScreenshotKeyDown, { capture: true });
     window.addEventListener('keyup', handleScreenshotKeyUp, { capture: true });
     window.addEventListener('mousemove', handleMouseMove, { passive: true });
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleFocus);
     window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('touchstart', handleTouchRecover, { passive: true });
     document.addEventListener('visibilitychange', handleVisibilityChange);
     if (isDesktopDevice) {
-      window.addEventListener('blur', handleBlur);
-      window.addEventListener('focus', handleFocus);
       document.addEventListener('mouseleave', handleMouseLeave);
       document.documentElement.addEventListener('mouseleave', handleMouseLeave);
       document.addEventListener('mouseenter', handleMouseEnter);
@@ -12126,11 +12132,12 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
       window.removeEventListener('keydown', handleScreenshotKeyDown, { capture: true });
       window.removeEventListener('keyup', handleScreenshotKeyUp, { capture: true });
       window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleFocus);
       window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('touchstart', handleTouchRecover);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (isDesktopDevice) {
-        window.removeEventListener('blur', handleBlur);
-        window.removeEventListener('focus', handleFocus);
         document.removeEventListener('mouseleave', handleMouseLeave);
         document.documentElement.removeEventListener('mouseleave', handleMouseLeave);
         document.removeEventListener('mouseenter', handleMouseEnter);

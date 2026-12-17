@@ -386,8 +386,6 @@ export function SecureCanvasViewer({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   
-  const [loadState, setLoadState] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
-  const [retryTick, setRetryTick] = useState(0);
   const [useFallbackElement, setUseFallbackElement] = useState(false);
   const [activeSrc, setActiveSrc] = useState<string>(url);
   const [canvasZoom, setCanvasZoom] = useState(1);
@@ -395,14 +393,16 @@ export function SecureCanvasViewer({
   const [naturalAspect, setNaturalAspect] = useState<number | null>(null);
   const [isNearViewport, setIsNearViewport] = useState<boolean>(watermarkVariant === 'lightbox');
   const triggerLogOnce = useRef(false);
+  const hasDrawnRef = useRef(false);
   const onLoadSuccessRef = useRef(onLoadSuccess);
   onLoadSuccessRef.current = onLoadSuccess;
 
   const isMobileViewport = typeof window !== 'undefined' && window.innerWidth <= 768;
 
   // Append lightweight preview width param for Media Vault previews so mobile never downloads/decodes 3MB+ originals into RAM
-  const getOptimizedPreviewUrl = (rawUrl: string) => {
+  const getOptimizedPreviewUrl = (rawUrl: string, allowResizeParam = true) => {
     if (rawUrl.startsWith('/api/media-vault/')) {
+      if (!allowResizeParam) return rawUrl;
       const targetReqW = watermarkVariant === 'lightbox'
         ? (isMobileViewport ? 1200 : 1400)
         : (isMobileViewport ? 480 : 720);
@@ -429,6 +429,7 @@ export function SecureCanvasViewer({
   useEffect(() => {
     setActiveSrc(url);
     setUseFallbackElement(false);
+    hasDrawnRef.current = false;
   }, [url]);
 
   // Viewport-aware lazy rendering + offscreen GPU canvas recycling (prevents iOS Safari / Android Chrome OOM crashes & reloads!)
@@ -454,6 +455,7 @@ export function SecureCanvasViewer({
           if (canvas && (canvas.width > 0 || canvas.height > 0)) {
             canvas.width = 0;
             canvas.height = 0;
+            hasDrawnRef.current = false;
           }
         }
       },
@@ -467,76 +469,73 @@ export function SecureCanvasViewer({
       if (canvas && (canvas.width > 0 || canvas.height > 0)) {
         canvas.width = 0;
         canvas.height = 0;
+        hasDrawnRef.current = false;
       }
     };
   }, [watermarkVariant, isMobileViewport]);
 
-  // Blur layout during local tab focus changes (desktop uses focus+visibility; touch devices only use document.hidden to avoid false mobile blurs)
+  // Blur/blackout photos during tab switch, App Switcher, or Control Center / Screen Recording (with instant touch/focus recovery)
   useEffect(() => {
     if (!antiPrintEnabled) {
       setTabIsBlurred(false);
       return;
     }
-    const isDesktop =
-      typeof window !== 'undefined' &&
-      (window.matchMedia?.('(pointer: fine)').matches || navigator.maxTouchPoints === 0);
 
-    const checkBlur = () => {
-      if (isDesktop) {
-        setTabIsBlurred(document.hidden || !document.hasFocus());
-      } else {
-        setTabIsBlurred(document.hidden);
+    const handleBlur = () => {
+      setTabIsBlurred(true);
+    };
+
+    const handleRecover = () => {
+      if (!document.hidden) {
+        setTabIsBlurred(false);
       }
     };
 
-    const handlePageShow = () => {
-      if (!document.hidden) setTabIsBlurred(false);
+    const handleVisibility = () => {
+      setTabIsBlurred(document.hidden);
     };
     
-    document.addEventListener('visibilitychange', checkBlur);
-    window.addEventListener('pageshow', handlePageShow);
-    if (isDesktop) {
-      window.addEventListener('blur', checkBlur);
-      window.addEventListener('focus', checkBlur);
-    }
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleRecover);
+    window.addEventListener('pageshow', handleRecover);
+    window.addEventListener('touchstart', handleRecover, { passive: true });
     
     return () => {
-      document.removeEventListener('visibilitychange', checkBlur);
-      window.removeEventListener('pageshow', handlePageShow);
-      if (isDesktop) {
-        window.removeEventListener('blur', checkBlur);
-        window.removeEventListener('focus', checkBlur);
-      }
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleRecover);
+      window.removeEventListener('pageshow', handleRecover);
+      window.removeEventListener('touchstart', handleRecover);
     };
   }, [antiPrintEnabled]);
 
-  // Main Canvas Render
+  // Main Canvas Render (never expires; silently auto-retries on transient network hiccups; never shows "Falha ao carregar")
   useEffect(() => {
     if (!isNearViewport) return;
 
-    // Seamless token check: if a client kept the tab open for hours and the local token rolled over,
-    // auto-renew transparently using the active sessionSecret instead of locking the photo out.
-    const isValid = verifySignedToken(imageIndex, clientEmail, expires, signature, sessionSecret);
-    if (!isValid && !isPurchased) {
-      generateSignedToken(imageIndex, clientEmail, sessionSecret);
-    }
-
     let cancelled = false;
-    setLoadState('loading');
     const canvas = canvasRef.current;
     if (!canvas) return;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      setLoadState('error');
       setUseFallbackElement(true);
       onLoadSuccessRef.current?.();
       return;
     }
 
-    const cycleController = new AbortController();
+    let cycleController = new AbortController();
     let activeObjectUrl: string | null = null;
     let slotAcquired = false;
+    let retryTimer: number | null = null;
+
+    const clearRetryTimer = () => {
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
 
     const releaseSlotOnce = () => {
       if (slotAcquired) {
@@ -545,8 +544,14 @@ export function SecureCanvasViewer({
       }
     };
 
-    const loadImageSource = async (srcToLoad: string, allowRetryFallback: boolean) => {
-      let resolvedLoadSrc = getOptimizedPreviewUrl(srcToLoad);
+    const loadImageSource = async (
+      srcToLoad: string,
+      allowRetryFallback: boolean,
+      allowResizeParam = true,
+      attempt = 0
+    ) => {
+      if (cancelled) return;
+      const resolvedLoadSrc = getOptimizedPreviewUrl(srcToLoad, allowResizeParam);
 
       try {
         await acquireVaultDecodeSlot(cycleController.signal);
@@ -560,13 +565,15 @@ export function SecureCanvasViewer({
         return;
       }
 
+      let imageSrcForTag = resolvedLoadSrc;
+
       // Encrypted Media Vault URLs require X-Vault-Client header and are immediately converted to ephemeral Blob -> Canvas
       if (srcToLoad.startsWith('/api/media-vault/')) {
         try {
           const resp = await fetch(resolvedLoadSrc, {
             headers: { 'X-Vault-Client': 'frame-vault-1' },
             signal: cycleController.signal,
-            cache: 'force-cache',
+            cache: attempt > 0 ? 'reload' : 'default',
           });
           if (!resp.ok) {
             throw new Error(`Vault HTTP ${resp.status}`);
@@ -577,15 +584,30 @@ export function SecureCanvasViewer({
             return;
           }
           activeObjectUrl = URL.createObjectURL(blob);
-          resolvedLoadSrc = activeObjectUrl;
+          imageSrcForTag = activeObjectUrl;
         } catch (err: any) {
           releaseSlotOnce();
           if (cancelled || err?.name === 'AbortError') return;
-          if (allowRetryFallback && fallbackUrl && fallbackUrl !== srcToLoad && !fallbackUrl.startsWith('/api/media-vault/')) {
-            loadImageSource(fallbackUrl, false);
+          // If resized preview failed, immediately try un-resized vault URL once
+          if (allowResizeParam && srcToLoad.startsWith('/api/media-vault/')) {
+            loadImageSource(srcToLoad, allowRetryFallback, false, attempt);
             return;
           }
-          setLoadState('error');
+          if (allowRetryFallback && fallbackUrl && fallbackUrl !== srcToLoad && !fallbackUrl.startsWith('/api/media-vault/')) {
+            loadImageSource(fallbackUrl, false, false, 0);
+            return;
+          }
+          // Silent background retry with exponential backoff (never displays error card)
+          if (attempt < 4 && !cancelled) {
+            const delayMs = Math.min(4000, 650 * Math.pow(2, attempt));
+            clearRetryTimer();
+            retryTimer = window.setTimeout(() => {
+              if (!cancelled) {
+                loadImageSource(srcToLoad, allowRetryFallback, false, attempt + 1);
+              }
+            }, delayMs);
+            return;
+          }
           onLoadSuccessRef.current?.();
           return;
         }
@@ -595,7 +617,13 @@ export function SecureCanvasViewer({
       img.referrerPolicy = 'no-referrer';
       img.decoding = 'async';
 
+      const detachHandlers = () => {
+        img.onload = null;
+        img.onerror = null;
+      };
+
       img.onload = () => {
+        detachHandlers();
         if (activeObjectUrl) {
           try { URL.revokeObjectURL(activeObjectUrl); } catch {}
           activeObjectUrl = null;
@@ -605,7 +633,6 @@ export function SecureCanvasViewer({
         const imgWidth = img.naturalWidth || 1;
         const imgHeight = img.naturalHeight || 1;
         setNaturalAspect(imgWidth / imgHeight);
-        setLoadState('success');
         onLoadSuccessRef.current?.();
 
         const containerWidth = containerRef.current?.getBoundingClientRect().width || (isMobileViewport ? 360 : 520);
@@ -634,8 +661,7 @@ export function SecureCanvasViewer({
           drawStockWatermarkOnCanvas(ctx, targetW, targetH, collection);
         }
 
-        // Release decoded HTMLImageElement reference promptly so mobile GC can reclaim bitmap memory
-        img.src = '';
+        hasDrawnRef.current = true;
 
         if (!triggerLogOnce.current && collectionId) {
           addAuditLog(collectionId, {
@@ -653,49 +679,59 @@ export function SecureCanvasViewer({
       };
 
       img.onerror = () => {
+        detachHandlers();
         if (activeObjectUrl) {
           try { URL.revokeObjectURL(activeObjectUrl); } catch {}
           activeObjectUrl = null;
         }
         releaseSlotOnce();
-        if (cancelled) return;
-        if (allowRetryFallback && fallbackUrl && fallbackUrl !== srcToLoad) {
-          setActiveSrc(fallbackUrl);
-          loadImageSource(fallbackUrl, false);
+        if (cancelled || hasDrawnRef.current) return;
+        if (allowResizeParam && srcToLoad.startsWith('/api/media-vault/')) {
+          loadImageSource(srcToLoad, allowRetryFallback, false, attempt);
           return;
         }
-        // Never leak raw encrypted vault URLs into an HTML <img> fallback
+        if (allowRetryFallback && fallbackUrl && fallbackUrl !== srcToLoad) {
+          setActiveSrc(fallbackUrl);
+          loadImageSource(fallbackUrl, false, false, 0);
+          return;
+        }
+        // Never leak raw encrypted vault URLs into an HTML <img> fallback; silently retry in background
         if (srcToLoad.startsWith('/api/media-vault/')) {
-          setLoadState('error');
+          if (attempt < 4 && !cancelled) {
+            const delayMs = Math.min(4000, 650 * Math.pow(2, attempt));
+            clearRetryTimer();
+            retryTimer = window.setTimeout(() => {
+              if (!cancelled) {
+                loadImageSource(srcToLoad, allowRetryFallback, false, attempt + 1);
+              }
+            }, delayMs);
+            return;
+          }
           onLoadSuccessRef.current?.();
           return;
         }
-        console.warn("CORS/Fetch error on canvas block. Proceeding with hybrid layout overlay.");
-        setLoadState('success');
         setUseFallbackElement(true);
         onLoadSuccessRef.current?.();
-
-        if (!triggerLogOnce.current && collectionId) {
-          addAuditLog(collectionId, {
-            clientEmail,
-            clientName,
-            sessionId,
-            action: 'view_image',
-            imageIndex,
-            severity: 'info',
-            details: `Foto #${imageIndex + 1} renderizada com sucesso em elemento hídrico pós-CORS.`
-          });
-          triggerLogOnce.current = true;
-        }
       };
 
-      img.src = resolvedLoadSrc;
+      img.src = imageSrcForTag;
     };
 
-    loadImageSource(url, true);
+    loadImageSource(url, true, true, 0);
+
+    const handleOnlineRetry = () => {
+      if (!cancelled && !hasDrawnRef.current) {
+        try { cycleController.abort(); } catch {}
+        cycleController = new AbortController();
+        loadImageSource(url, true, true, 0);
+      }
+    };
+    window.addEventListener('online', handleOnlineRetry);
 
     return () => {
       cancelled = true;
+      clearRetryTimer();
+      window.removeEventListener('online', handleOnlineRetry);
       try { cycleController.abort(); } catch {}
       releaseSlotOnce();
       if (activeObjectUrl) {
@@ -705,18 +741,10 @@ export function SecureCanvasViewer({
     };
   }, [
     isNearViewport,
-    retryTick,
     imageIndex,
     url,
     fallbackUrl,
-    clientEmail,
-    clientName,
-    sessionId,
-    sessionSecret,
-    expires,
-    signature,
     isPurchased,
-    antiPrintEnabled,
     collectionId,
     watermarkVariant,
     isMobileViewport,
@@ -757,24 +785,11 @@ export function SecureCanvasViewer({
       style={{
         touchAction: fillMode === 'contain' ? 'none' : 'pan-y',
         WebkitUserSelect: 'none',
+        WebkitTouchCallout: 'none',
         userSelect: 'none',
         ...(isNaturalAuto && naturalAspect ? { aspectRatio: `${naturalAspect}` } : {})
       }}
     >
-      {loadState === 'error' && (
-        <div
-          onClick={(e) => {
-            e.stopPropagation();
-            setRetryTick((t) => t + 1);
-          }}
-          className="absolute inset-0 flex flex-col items-center justify-center bg-neutral-900/80 p-6 text-center text-white z-10 cursor-pointer"
-        >
-          <RefreshCw className="w-7 h-7 text-amber-400 mb-2.5" />
-          <h4 className="text-xs font-bold uppercase tracking-wider text-white">Falha ao carregar</h4>
-          <p className="text-[11px] text-gray-300 mt-1">Toque para tentar novamente</p>
-        </div>
-      )}
-
       {/* Primary Canvas Drawing Element */}
       {!useFallbackElement ? (
         <canvas 
@@ -782,6 +797,7 @@ export function SecureCanvasViewer({
           className={`${canvasMediaClass} ${tabIsBlurred ? 'opacity-0 invisible' : ''}`}
           style={{ 
             pointerEvents: 'none',
+            WebkitTouchCallout: 'none',
             transform: canvasZoom !== 1 ? `scale(${canvasZoom})` : undefined
           }}
         />
@@ -797,6 +813,7 @@ export function SecureCanvasViewer({
           style={{ 
             userSelect: 'none', 
             WebkitUserSelect: 'none',
+            WebkitTouchCallout: 'none',
             transform: canvasZoom !== 1 ? `scale(${canvasZoom})` : undefined
           }}
         />
