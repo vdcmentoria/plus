@@ -4860,8 +4860,68 @@ function EditorView({
   const [showPaymentWarningModal, setShowPaymentWarningModal] = useState(false);
   const [requestedLojaTab, setRequestedLojaTab] = useState<'geral' | 'marca' | 'escolhas' | 'historico' | 'config' | undefined>(undefined);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
-  const previewScrollRef = useRef<HTMLDivElement | null>(null);
+  const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const previewStageRef = useRef<HTMLDivElement | null>(null);
+  const [previewStageSize, setPreviewStageSize] = useState<{ width: number; height: number }>({ width: 960, height: 760 });
+  const [previewIframeReady, setPreviewIframeReady] = useState(false);
+  const [livePreviewFaceIndex, setLivePreviewFaceIndex] = useState<GalleryFaceIndex | null | undefined>(undefined);
   const coverVideoInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Measure the right preview stage so Desktop replica fits 1280px PC viewport crisply and flush to bottom
+  useEffect(() => {
+    const el = previewStageRef.current;
+    if (!el) return;
+    const update = () => {
+      setPreviewStageSize({ width: el.clientWidth || 960, height: el.clientHeight || 760 });
+    };
+    update();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(update);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', update, { passive: true });
+    return () => window.removeEventListener('resize', update);
+  }, [editorTab, previewDevice]);
+
+  const sendLivePreviewPayload = useCallback(() => {
+    const win = previewIframeRef.current?.contentWindow;
+    if (!win || !collection) return;
+    try {
+      win.postMessage(
+        {
+          type: 'FRAMEPLUS_PREVIEW_SYNC',
+          collection: { ...collection, media },
+          ownerProfile: userProfile || null,
+          faceIndexOverride: livePreviewFaceIndex,
+        },
+        window.location.origin
+      );
+    } catch {}
+  }, [collection, media, userProfile, livePreviewFaceIndex]);
+
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin) return;
+      if (e.data?.type === 'FRAMEPLUS_PREVIEW_READY') {
+        setPreviewIframeReady(true);
+        sendLivePreviewPayload();
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [sendLivePreviewPayload]);
+
+  useEffect(() => {
+    if (previewIframeReady) {
+      sendLivePreviewPayload();
+    }
+  }, [previewIframeReady, sendLivePreviewPayload]);
+
+  // Reset faceIndexOverride when switching to a different collection
+  useEffect(() => {
+    setLivePreviewFaceIndex(undefined);
+  }, [collection?.id]);
   const [coverVideoUploading, setCoverVideoUploading] = useState(false);
   const [coverVideoUploadProgress, setCoverVideoUploadProgress] = useState(0);
   const [coverVideoError, setCoverVideoError] = useState<string | null>(null);
@@ -8633,13 +8693,16 @@ function EditorView({
           ) : editorTab === 'loja' ? (
             <LojaSidebar collection={collection} onUpdateCollection={onUpdateCollection} userProfile={userProfile} requestedTab={requestedLojaTab} />
           ) : editorTab === 'rostos' ? (
-            <FaceIndexManagerPanel collection={collection} />
+            <FaceIndexManagerPanel
+              collection={collection}
+              onFaceIndexUpdated={(idx) => setLivePreviewFaceIndex(idx)}
+            />
           ) : null}
         </div>
 
-        {/* Design Preview — pinned flush to viewport bottom; only internal preview scrollbar scrolls */}
-        <div className="flex-1 min-h-0 h-full overflow-hidden px-4 sm:px-8 pt-4 sm:pt-5 pb-0 relative flex flex-col items-center">
-              <div className="shrink-0 mb-4 flex items-center gap-1 bg-white dark:bg-zinc-900 p-1 rounded-full shadow-sm border border-gray-200 dark:border-zinc-700 text-sm font-medium z-20">
+        {/* Live Replica Preview — exact PublicGalleryView rendered inside true Mobile (390px) or PC Desktop (1280px) viewport, pinned flush to bottom */}
+        <div className="flex-1 min-h-0 h-full overflow-hidden px-4 sm:px-6 pt-3 sm:pt-4 pb-0 relative flex flex-col items-center">
+              <div className="shrink-0 mb-3 flex items-center gap-1 bg-white dark:bg-zinc-900 p-1 rounded-full shadow-sm border border-gray-200 dark:border-zinc-700 text-sm font-medium z-20">
                 <button
                   type="button"
                   onClick={() => setPreviewDevice('mobile')}
@@ -8665,225 +8728,54 @@ function EditorView({
               </div>
 
               <div
-                ref={previewScrollRef}
-                className={`${
-                  previewDevice === 'mobile'
-                    ? 'w-[390px] max-w-full rounded-t-[32px] border-[6px] border-b-0 border-gray-800 dark:border-zinc-700'
-                    : 'w-full max-w-4xl rounded-t-2xl border border-b-0 border-gray-200 dark:border-zinc-800'
-                } flex-1 min-h-0 shadow-xl overflow-y-auto flex flex-col [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:bg-gray-200 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-transparent transition-all duration-300`}
-                style={{ backgroundColor: previewTheme.bg }}
+                ref={previewStageRef}
+                className="flex-1 min-h-0 w-full flex justify-center items-stretch overflow-hidden"
               >
                 {(() => {
-                  const previewHasVideo = collection?.coverMediaType === 'video' && Boolean(collection?.coverVideoUrl);
-                  const previewHasCover = Boolean(collection?.image) || previewHasVideo;
-                  const isPreviewFullScreen = Boolean(collection?.coverFullScreen);
+                  const isMobileFrame = previewDevice === 'mobile';
+                  const desktopTargetWidth = 1280;
+                  const availW = Math.max(320, previewStageSize.width - 2);
+                  const availH = Math.max(320, previewStageSize.height - 1);
+                  const desktopScale = !isMobileFrame && availW < desktopTargetWidth ? availW / desktopTargetWidth : 1;
+                  const useScaledDesktop = !isMobileFrame && desktopScale < 0.995;
+
                   return (
-                <CoverHeroMedia
-                  imageUrl={collection?.image}
-                  videoUrl={collection?.coverVideoUrl}
-                  mediaType={collection?.coverMediaType === 'video' ? 'video' : 'image'}
-                  fullScreen={isPreviewFullScreen}
-                  showScrollCue={collection?.coverFullScreenShowScrollCue !== false}
-                  scrollCueLabel={collection?.coverFullScreenCueLabel ?? 'Ver Galeria'}
-                  allowAudioToggle={collection?.coverVideoAllowAudio !== false}
-                  onScrollToGallery={() => {
-                    const el = previewScrollRef.current;
-                    if (el) el.scrollTo({ top: el.clientHeight, behavior: 'smooth' });
-                  }}
-                  alt={collection?.title || 'Capa da galeria'}
-                  posX={collection?.coverPositionX ?? 50}
-                  posY={collection?.coverPositionY ?? 50}
-                  effect={(collection?.coverEffect as CoverHeroEffectId) || 'none'}
-                  intensity={collection?.coverEffectIntensity || 'medio'}
-                  overlayOpacity={collection?.coverOverlayOpacity ?? 30}
-                  scrollContainerRef={previewScrollRef}
-                  className={`bg-gray-100 shrink-0 ${
-                    isPreviewFullScreen
-                      ? 'h-full min-h-full'
-                      : previewDevice === 'mobile'
-                      ? 'aspect-[4/5] min-h-[340px]'
-                      : 'aspect-[896/500]'
-                  }`}
-                >
-                  {!previewHasCover && (
-                    <div className="w-full h-full flex flex-col items-center justify-center text-gray-400 px-6 text-center">
-                      {collection?.coverMediaType === 'video' ? (
-                        <>
-                          <Video className="w-14 h-14 mb-3 opacity-20" />
-                          <p className="text-sm">Envie ou cole um vídeo para a capa em tela cheia</p>
-                        </>
-                      ) : (
-                        <>
-                          <ImageIcon className="w-14 h-14 mb-3 opacity-20" />
-                          <p className="text-sm">Adicione uma imagem de capa selecionando uma mídia</p>
-                        </>
-                      )}
-                    </div>
-                  )}
-                  {previewHasCover && (
                     <div
-                      className={`absolute inset-0 flex flex-col ${
-                        collection.coverLayout === 'left-aligned'
-                          ? previewDevice === 'mobile'
-                            ? 'items-start justify-center px-6'
-                            : 'items-start justify-center px-16'
-                          : collection.coverLayout === 'novela'
-                          ? previewDevice === 'mobile'
-                            ? 'items-center justify-end pb-10 px-5'
-                            : 'items-center justify-end pb-16 px-8'
-                          : collection.coverLayout === 'diario'
-                          ? previewDevice === 'mobile'
-                            ? 'items-start justify-end p-5'
-                            : 'items-start justify-end p-8'
-                          : collection.coverLayout === 'selo'
-                          ? previewDevice === 'mobile'
-                            ? 'items-end justify-start p-5'
-                            : 'items-end justify-start p-8'
-                          : 'items-center justify-center px-5'
-                      }`}
+                      className={`${
+                        isMobileFrame
+                          ? 'w-[390px] max-w-full rounded-t-[32px] border-[6px] border-b-0 border-gray-800 dark:border-zinc-700'
+                          : 'w-full max-w-[1280px] rounded-t-2xl border border-b-0 border-gray-200 dark:border-zinc-800'
+                      } h-full shadow-xl overflow-hidden relative transition-[width,border-radius] duration-200`}
+                      style={{ backgroundColor: previewTheme.bg }}
                     >
-                      <div
-                        className={`flex flex-col max-w-full ${
-                          collection.coverLayout === 'left-aligned'
-                            ? 'items-start text-left'
-                            : collection.coverLayout === 'novela'
-                            ? 'items-center text-center space-y-1'
-                            : collection.coverLayout === 'moldura'
-                            ? previewDevice === 'mobile'
-                              ? 'border-2 border-white/40 px-4 py-5 backdrop-blur-sm items-center text-center'
-                              : 'border-2 border-white/40 p-6 md:p-10 backdrop-blur-sm items-center text-center'
-                            : collection.coverLayout === 'faixa'
-                            ? previewDevice === 'mobile'
-                              ? 'w-full bg-black/35 py-5 px-4 backdrop-blur-md items-center text-center'
-                              : 'w-full bg-black/30 py-8 px-6 backdrop-blur-md items-center text-center'
-                            : collection.coverLayout === 'divisor'
-                            ? 'items-center text-center'
-                            : collection.coverLayout === 'selo'
-                            ? 'bg-white/10 backdrop-blur-md p-4 border border-white/20 items-end text-right'
-                            : collection.coverLayout === 'diario'
-                            ? 'items-start text-left'
-                            : 'items-center text-center'
-                        }`}
-                      >
-                        {collection.coverLayout === 'divisor' && <div className="w-10 h-0.5 bg-white mb-4 opacity-60"></div>}
-
-                        {collection.showTitleOnCover !== false && (
-                          <h1
-                            style={{
-                              fontFamily: resolveCoverFontStack(resolvedTitleFont),
-                              fontSize: `${previewDevice === 'mobile' ? resolvedTitleSizeMobile : resolvedTitleSizeDesktop}px`,
-                            }}
-                            className={`font-bold text-white tracking-tight leading-[1.12] break-words [text-wrap:balance] ${
-                              collection.coverLayout === 'left-aligned'
-                                ? 'text-left max-w-xl'
-                                : collection.coverLayout === 'novela'
-                                ? 'uppercase text-center'
-                                : collection.coverLayout === 'diario'
-                                ? 'font-light text-left'
-                                : collection.coverLayout === 'contorno'
-                                ? 'text-transparent [-webkit-text-stroke:1px_white] text-center'
-                                : 'text-center max-w-xl'
-                            }`}
-                          >
-                            {(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
-                          </h1>
-                        )}
-
-                        {collection.showDateOnCover !== false && ((collection.coverDateText && collection.coverDateText.trim()) || collection.date) && (
-                          <p
-                            style={{
-                              fontFamily: resolveCoverFontStack(resolvedDateFont),
-                              fontSize: `${previewDevice === 'mobile' ? resolvedDateSizeMobile : resolvedDateSizeDesktop}px`,
-                            }}
-                            className={`text-white/90 font-medium leading-snug break-words ${
-                              collection.coverLayout === 'novela'
-                                ? 'tracking-[0.15em] uppercase mt-2.5'
-                                : collection.coverLayout === 'vintage'
-                                ? 'mt-2.5 border-t border-b border-white/30 py-1 px-4 italic'
-                                : collection.coverLayout === 'diario'
-                                ? 'mt-1 opacity-75 font-mono'
-                                : 'mt-2.5'
-                            }`}
-                          >
-                            {(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
-                          </p>
-                        )}
-
-                        {coverExtraTexts.map((extra) =>
-                          extra.text?.trim() ? (
-                            <p
-                              key={extra.id}
-                              style={{
-                                fontFamily: resolveCoverFontStack(extra.fontFamily || resolvedCoverFont),
-                                fontSize: `${previewDevice === 'mobile' ? extra.sizeMobile : extra.sizeDesktop}px`,
-                              }}
-                              className={`text-white/95 leading-snug break-words mt-2 ${
-                                extra.weight === 'bold'
-                                  ? 'font-bold'
-                                  : extra.weight === 'semibold'
-                                  ? 'font-semibold'
-                                  : extra.weight === 'light'
-                                  ? 'font-light'
-                                  : 'font-normal'
-                              } ${extra.uppercase ? 'uppercase tracking-wider' : ''} ${extra.italic ? 'italic' : ''}`}
-                            >
-                              {extra.text}
-                            </p>
-                          ) : null
-                        )}
-
-                        {collection.coverLayout === 'divisor' && <div className="w-10 h-0.5 bg-white mt-4 opacity-60"></div>}
-
-                        {/* Overlaid Association Seals on Cover */}
-                        {collection?.associationSeals && collection.associationSeals.length > 0 && (
-                          <div className="flex flex-wrap items-center justify-center gap-2 mt-4 z-20">
-                            {collection.associationSeals.map((seal: any, idx: number) => {
-                              const resolvedLogo = getAssociationSealLogoUrl(seal.id || seal.name, seal.iconUrl);
-                              return (
-                                <div
-                                  key={seal.id || idx}
-                                  className="px-3 py-1.5 rounded-full bg-black/40 backdrop-blur-md border border-white/25 text-white flex items-center gap-2 shadow-lg"
-                                >
-                                  {resolvedLogo ? (
-                                    <img src={resolvedLogo} alt={seal.name} className="w-5 h-5 rounded object-contain shrink-0" />
-                                  ) : (
-                                    <Award className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                                  )}
-                                  <span className="text-[11px] font-bold tracking-tight">{seal.name}</span>
-                                  {seal.badgeText && (
-                                    <span className="text-[9px] uppercase tracking-wider text-[#FF9E80] font-extrabold ml-0.5">· {seal.badgeText}</span>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
+                      <iframe
+                        ref={previewIframeRef}
+                        src="/?preview-gallery=1"
+                        title={isMobileFrame ? 'Preview Mobile da Galeria' : 'Preview Desktop da Galeria'}
+                        onLoad={() => {
+                          setPreviewIframeReady(true);
+                          sendLivePreviewPayload();
+                        }}
+                        className="border-0 block"
+                        style={
+                          useScaledDesktop
+                            ? {
+                                width: `${desktopTargetWidth}px`,
+                                height: `${Math.ceil(availH / desktopScale)}px`,
+                                transform: `scale(${desktopScale})`,
+                                transformOrigin: 'top left',
+                                backgroundColor: previewTheme.bg,
+                              }
+                            : {
+                                width: '100%',
+                                height: '100%',
+                                backgroundColor: previewTheme.bg,
+                              }
+                        }
+                      />
                     </div>
-                  )}
-                </CoverHeroMedia>
                   );
                 })()}
-
-                <div className={`${previewDevice === 'mobile' ? 'px-2.5 pt-4 pb-16' : collection?.gridWidth === 'full' ? 'px-1.5 sm:px-2 pt-6 pb-20' : 'p-6 sm:p-8 pt-6 pb-20'} flex flex-col min-h-screen`}>
-                  <div
-                    className="flex items-center justify-center gap-6 mb-6 w-full sticky top-0 z-10 py-3.5 shadow-sm border-b border-gray-50 transition-colors duration-300"
-                    style={{ backgroundColor: previewTheme.bg, color: previewTheme.text, borderColor: previewTheme.bg === '#FFFFFF' ? '#F9FAFB' : `${previewTheme.text}10` }}
-                  >
-                    <ImageIcon className="w-5 h-5 cursor-pointer hover:opacity-70" />
-                    {collection?.allowDownload !== false && (
-                      <Download className="w-5 h-5 cursor-pointer hover:opacity-70" />
-                    )}
-                  </div>
-
-                  <div className={previewDevice === 'mobile' || collection?.gridWidth === 'full' ? 'w-full px-0.5' : 'w-full max-w-4xl mx-auto px-4'}>
-                    <GalleryGrid
-                      collection={collection}
-                      media={media}
-                      onImageClick={(index) => setEditorLightboxIndex(index)}
-                    />
-                  </div>
-                </div>
               </div>
             </div>
           </div>
@@ -9155,7 +9047,7 @@ const ImageWrap = React.memo(function ImageWrap({
   return (
     <div
       className={`protected-photo-surface relative group w-full h-full cursor-pointer ${roundingClass} overflow-hidden ${
-        !isLoaded && !itemIsVideo ? `${placeholderBg} ${aspectRatio ? '' : 'min-h-[220px]'}` : ''
+        !isLoaded && !itemIsVideo ? `${placeholderBg} ${aspectRatio ? '' : 'min-h-[140px] sm:min-h-[220px]'}` : ''
       }`}
       style={aspectRatio ? { aspectRatio: `${aspectRatio}` } : undefined}
       onClick={onClick}
@@ -9299,11 +9191,14 @@ const ImageWrap = React.memo(function ImageWrap({
   );
 });
 
-function useResponsiveMasonryColumns(isFullWidth: boolean, containerRef: React.RefObject<HTMLDivElement | null>) {
+function useResponsiveMasonryColumns(
+  isFullWidth: boolean,
+  containerRef: React.RefObject<HTMLDivElement | null>,
+  layoutKey?: string
+) {
   const computeCols = useCallback(
     (width: number) => {
-      if (width < 520) return 1;
-      if (width < 768) return 2;
+      if (width < 680) return 2;
       if (width < 1024) return 3;
       if (isFullWidth && width >= 1480) return 5;
       return 4;
@@ -9337,7 +9232,7 @@ function useResponsiveMasonryColumns(isFullWidth: boolean, containerRef: React.R
     onResize();
     window.addEventListener('resize', onResize, { passive: true });
     return () => window.removeEventListener('resize', onResize);
-  }, [computeCols, containerRef]);
+  }, [computeCols, containerRef, layoutKey]);
 
   return cols;
 }
@@ -9374,7 +9269,7 @@ function GalleryGrid({
   const prevCollectionIdRef = useRef<any>(collection?.id);
 
   const isFullWidth = collection?.gridWidth === 'full';
-  const masonryColCount = useResponsiveMasonryColumns(isFullWidth, masonryContainerRef);
+  const masonryColCount = useResponsiveMasonryColumns(isFullWidth, masonryContainerRef, collection?.layoutStyle || 'mosaico');
 
   // Persist loaded batch count per gallery so mobile OS tab reload resumes where the client left off
   useEffect(() => {
@@ -9517,8 +9412,8 @@ function GalleryGrid({
 
   if (layout === 'vertical') {
     const gridColsClass = isFullWidth
-      ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5'
-      : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4';
+      ? 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5'
+      : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-4';
     return (
       <>
         <div className={`grid ${gridColsClass}`} style={{ gap: `${gapValue}px` }}>
@@ -9535,8 +9430,8 @@ function GalleryGrid({
 
   if (layout === 'horizontal') {
     const gridColsClass = isFullWidth
-      ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4'
-      : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3';
+      ? 'grid-cols-2 md:grid-cols-3 xl:grid-cols-4'
+      : 'grid-cols-2 md:grid-cols-3';
     return (
       <>
         <div className={`grid ${gridColsClass}`} style={{ gap: `${gapValue}px` }}>
@@ -9610,7 +9505,7 @@ function GalleryGrid({
       <>
         <div className="flex flex-wrap" style={{ gap: `${gapValue}px` }}>
           {visibleMedia.map((url: string, i: number) => (
-            <div key={`${url}_${i}`} className="flex-auto h-64 md:h-80" style={{ width: i % 3 === 0 ? '40%' : i % 2 === 0 ? '30%' : '20%' }}>
+            <div key={`${url}_${i}`} className="flex-auto h-36 sm:h-56 md:h-80" style={{ width: i % 3 === 0 ? '40%' : i % 2 === 0 ? '30%' : '20%' }}>
               <ImageWrap {...getItemProps(url, i, 4, i % 3 === 0)} aspectRatio={undefined} imgClassName={`w-full h-full object-cover ${roundingClass}`} />
             </div>
           ))}
@@ -12469,14 +12364,28 @@ async function downloadMediaToDevice({
   return { status: 'downloaded' };
 }
 
-function PublicGalleryView({ collection, parentFolder, onUpdateCollection, ownerProfile }: { collection: any, parentFolder?: any, onUpdateCollection?: (id: any, updates: any) => void, ownerProfile?: any }) {
+function PublicGalleryView({
+  collection,
+  parentFolder,
+  onUpdateCollection,
+  ownerProfile,
+  isEditorPreview = false,
+  previewFaceIndex,
+}: {
+  collection: any;
+  parentFolder?: any;
+  onUpdateCollection?: (id: any, updates: any) => void;
+  ownerProfile?: any;
+  isEditorPreview?: boolean;
+  previewFaceIndex?: GalleryFaceIndex | null;
+}) {
   const [photobookSelection, setPhotobookSelection] = useState<string[]>([]);
   const [showPhotobook, setShowPhotobook] = useState(false);
   const [showCart, setShowCart] = useState(false);
   const [cartIsAlbum, setCartIsAlbum] = useState(false);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [isClientAuthenticated, setIsClientAuthenticated] = useState(false);
-  const [clientEmail, setClientEmail] = useState('');
+  const [isAuthenticated, setIsAuthenticated] = useState(Boolean(isEditorPreview));
+  const [isClientAuthenticated, setIsClientAuthenticated] = useState(Boolean(isEditorPreview));
+  const [clientEmail, setClientEmail] = useState(isEditorPreview ? (ownerProfile?.email || 'preview@galeria.local') : '');
   const [clientPassword, setClientPassword] = useState('');
   const [rememberStoreAccess, setRememberStoreAccess] = useState(true);
   const [showStorePass, setShowStorePass] = useState(false);
@@ -12512,14 +12421,15 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
   const [identityError, setIdentityError] = useState('');
 
   const effectiveAntiPrint =
-    collection?.antiPrintEnabled !== undefined
+    !isEditorPreview &&
+    (collection?.antiPrintEnabled !== undefined
       ? Boolean(collection.antiPrintEnabled)
-      : Boolean(collection?.storeEnabled);
+      : Boolean(collection?.storeEnabled));
 
   useSecurityEnforcer({
     collectionId: collection?.id,
     antiPrintEnabled: effectiveAntiPrint,
-    blockInspect: Boolean(effectiveAntiPrint || collection?.storeEnabled),
+    blockInspect: !isEditorPreview && Boolean(effectiveAntiPrint || collection?.storeEnabled),
     clientEmail: clientEmail || 'anon@anon.com',
     clientName: localStorage.getItem(`client_name_${collection?.id}`) || clientEmail?.split('@')[0] || 'Cliente',
     sessionId,
@@ -12720,6 +12630,10 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
   const [activePublicCategoryId, setActivePublicCategoryId] = useState<string | null>(null);
 
   useEffect(() => {
+    if (previewFaceIndex !== undefined) {
+      setFaceIndex(previewFaceIndex);
+      return;
+    }
     const cid = collection?.id;
     if (!cid) return;
     let active = true;
@@ -12741,7 +12655,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
     return () => {
       active = false;
     };
-  }, [collection?.id]);
+  }, [collection?.id, previewFaceIndex]);
 
   // Track visible category section while scrolling when categoryDisplayMode === 'sections'
   useEffect(() => {
@@ -12776,6 +12690,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
 
   // Try to load cached identification & remembered store/gallery access on mount (checks both localStorage & sessionStorage)
   useEffect(() => {
+    if (isEditorPreview) return;
     try {
       if (collection.storeEnabled) {
         const savedStoreRaw =
@@ -12817,16 +12732,17 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
         }
       }
     } catch (_) {}
-  }, [collection.id, collection.storeEnabled, collection.storeLogin, collection.storePassword, collection.passwordEnabled, collection.password]);
+  }, [isEditorPreview, collection.id, collection.storeEnabled, collection.storeLogin, collection.storePassword, collection.passwordEnabled, collection.password]);
 
   // Persist & restore scroll position per gallery so if a mobile OS reloads a backgrounded tab, the client resumes right where she was
   const restoredScrollRef = useRef<string | null>(null);
   const canViewGalleryBody =
-    (!collection.storeEnabled || (isClientAuthenticated && (!collection.passwordEnabled || isAuthenticated))) &&
-    (!effectiveAntiPrint || Boolean(clientEmail));
+    isEditorPreview ||
+    ((!collection.storeEnabled || (isClientAuthenticated && (!collection.passwordEnabled || isAuthenticated))) &&
+    (!effectiveAntiPrint || Boolean(clientEmail)));
 
   useEffect(() => {
-    if (!collection?.id || !canViewGalleryBody) return;
+    if (isEditorPreview || !collection?.id || !canViewGalleryBody) return;
     const scrollKey = `gallery_scroll_${collection.id}`;
 
     if (restoredScrollRef.current !== String(collection.id)) {
@@ -13218,8 +13134,8 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
     </div>
   ) : null;
 
-  // Payment configuration gate when Store is enabled
-  if (collection.storeEnabled && !isGalleryPaymentConfigured(collection, ownerProfile)) {
+  // Payment configuration gate when Store is enabled (bypassed inside editor live preview)
+  if (!isEditorPreview && collection.storeEnabled && !isGalleryPaymentConfigured(collection, ownerProfile)) {
     return (
       <div className="min-h-screen flex flex-col bg-gray-50" style={{ backgroundColor: themeVars.bg, color: themeVars.text }}>
         {QuotaWarning}
@@ -13243,8 +13159,8 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
     );
   }
 
-  // Authentication Gates
-  if (collection.storeEnabled) {
+  // Authentication Gates (bypassed inside editor live preview)
+  if (!isEditorPreview && collection.storeEnabled) {
     // 1. Mandatory Store Identification/Login
     if (!isClientAuthenticated) {
       return (
@@ -13469,7 +13385,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
     }
   }
 
-  if (effectiveAntiPrint && !clientEmail) {
+  if (!isEditorPreview && effectiveAntiPrint && !clientEmail) {
     return (
       <div className="min-h-screen flex flex-col bg-gray-50 dark:bg-neutral-950" style={{ backgroundColor: themeVars.bg, color: themeVars.text }}>
         {QuotaWarning}
@@ -13645,8 +13561,14 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
           </div>
           <div className={`absolute inset-0 flex flex-col ${
             collection.coverLayout === 'left-aligned' ? 'items-start justify-center px-6 sm:px-16 lg:px-32' :
-            collection.coverLayout === 'novela' ? 'items-center justify-end pb-10 sm:pb-24 px-5' :
-            collection.coverLayout === 'diario' ? 'items-start justify-end p-6 sm:p-12' :
+            collection.coverLayout === 'novela'
+              ? (isPublicFullScreen && collection?.coverFullScreenShowScrollCue !== false
+                ? 'items-center justify-end pb-24 sm:pb-28 px-5'
+                : 'items-center justify-end pb-10 sm:pb-24 px-5') :
+            collection.coverLayout === 'diario'
+              ? (isPublicFullScreen && collection?.coverFullScreenShowScrollCue !== false
+                ? 'items-start justify-end px-6 pt-6 pb-24 sm:px-12 sm:pt-12 sm:pb-28'
+                : 'items-start justify-end p-6 sm:p-12') :
             collection.coverLayout === 'selo' ? 'items-end justify-start pt-16 p-6 sm:p-12' :
             'items-center justify-center px-5 sm:px-8'
           }`}>
@@ -13757,7 +13679,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
 
       <div
         ref={galleryContentStartRef}
-        className={`${collection.gridWidth === 'full' ? 'w-full max-w-none px-1.5 sm:px-2 md:px-3' : 'max-w-7xl mx-auto px-4 sm:px-8'} ${(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) ? 'py-0 pb-16' : 'py-16'}`}
+        className={`${collection.gridWidth === 'full' ? 'w-full max-w-none px-1.5 sm:px-2 md:px-3' : 'max-w-7xl mx-auto px-2 sm:px-8'} ${(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) ? 'py-0 pb-16' : 'py-16'}`}
       >
         {!(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) && (
           <div className="text-center mb-16">
@@ -16760,7 +16682,62 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
   );
 }
 
+function EditorLiveGalleryPreviewShell() {
+  const [payload, setPayload] = useState<{
+    collection: any;
+    ownerProfile?: any;
+    faceIndexOverride?: GalleryFaceIndex | null;
+  } | null>(null);
+
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin) return;
+      if (e.data?.type === 'FRAMEPLUS_PREVIEW_SYNC' && e.data?.collection) {
+        setPayload({
+          collection: e.data.collection,
+          ownerProfile: e.data.ownerProfile || null,
+          faceIndexOverride: e.data.faceIndexOverride,
+        });
+      }
+    };
+    window.addEventListener('message', onMessage);
+    try {
+      window.parent?.postMessage({ type: 'FRAMEPLUS_PREVIEW_READY' }, window.location.origin);
+    } catch {}
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
+
+  if (!payload?.collection) {
+    return (
+      <div className="min-h-screen w-full flex items-center justify-center bg-white">
+        <div className="w-6 h-6 rounded-full border-2 border-[#D05634]/25 border-t-[#D05634] animate-spin" />
+      </div>
+    );
+  }
+
+  return (
+    <PublicGalleryView
+      collection={payload.collection}
+      ownerProfile={payload.ownerProfile}
+      isEditorPreview={true}
+      previewFaceIndex={payload.faceIndexOverride}
+    />
+  );
+}
+
 export default function App() {
+  const isLiveGalleryPreview =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('preview-gallery') === '1';
+
+  if (isLiveGalleryPreview) {
+    return <EditorLiveGalleryPreviewShell />;
+  }
+
+  return <MainApp />;
+}
+
+function MainApp() {
   const initialRoute = useMemo(() => parseAppRouteFromLocation(), []);
   const [activeTab, setActiveTab] = useState<string>(initialRoute.tab);
   const [collectionsState, setCollectionsState] = useState<any[] | null>(null);
