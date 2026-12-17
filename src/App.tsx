@@ -82,7 +82,11 @@ import {
   ShieldCheck,
   MessageCircle,
   ScanFace,
-  Tag
+  Tag,
+  Video,
+  Volume2,
+  VolumeX,
+  Maximize2
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import JSZip from 'jszip';
@@ -631,7 +635,7 @@ function Navbar({
   const visibleTabs = allTabs.filter((tab) => !(hiddenNavMenus || []).includes(tab.id));
 
   return (
-    <nav className="flex items-center justify-between px-3 sm:px-6 md:px-8 py-3 sm:py-4 border-b border-gray-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 sticky top-0 z-[9990]">
+    <nav className="shrink-0 flex items-center justify-between px-3 sm:px-6 md:px-8 py-3 sm:py-4 border-b border-gray-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 sticky top-0 z-[9990]">
       <div className="flex items-center gap-2 cursor-pointer shrink-0" onClick={() => setActiveTab('inicio')}>
         <img 
           src="https://cdn.plus.framepro.click/uploads/m30bw01epp9ab69/1778538221316-logo%20frame%20plus.png" 
@@ -4437,8 +4441,43 @@ const COVER_HERO_EFFECT_OPTIONS: Array<{
 const FILM_GRAIN_SVG_URI =
   "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E\")";
 
+function resolveCoverVideoEmbed(rawUrl?: string | null): { type: 'iframe' | 'video'; src: string } | null {
+  const clean = String(rawUrl || '').trim();
+  if (!clean) return null;
+
+  // YouTube watch / short / embed links -> autoplay muted looping background embed
+  const ytMatch =
+    clean.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/shorts\/)([a-zA-Z0-9_-]{6,20})/) ||
+    null;
+  if (ytMatch?.[1]) {
+    const id = ytMatch[1];
+    return {
+      type: 'iframe',
+      src: `https://www.youtube.com/embed/${id}?autoplay=1&mute=1&loop=1&playlist=${id}&controls=0&showinfo=0&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3`,
+    };
+  }
+
+  // Vimeo links -> background autoplay muted loop embed
+  const vimeoMatch = clean.match(/vimeo\.com\/(?:video\/)?(\d{5,15})/);
+  if (vimeoMatch?.[1]) {
+    return {
+      type: 'iframe',
+      src: `https://player.vimeo.com/video/${vimeoMatch[1]}?background=1&autoplay=1&loop=1&muted=1&byline=0&title=0&portrait=0`,
+    };
+  }
+
+  return { type: 'video', src: clean };
+}
+
 function CoverHeroMedia({
   imageUrl,
+  videoUrl,
+  mediaType = 'image',
+  fullScreen = false,
+  showScrollCue = true,
+  scrollCueLabel = 'Ver Galeria',
+  allowAudioToggle = true,
+  onScrollToGallery,
   alt,
   posX,
   posY,
@@ -4450,6 +4489,13 @@ function CoverHeroMedia({
   children,
 }: {
   imageUrl?: string | null;
+  videoUrl?: string | null;
+  mediaType?: 'image' | 'video';
+  fullScreen?: boolean;
+  showScrollCue?: boolean;
+  scrollCueLabel?: string;
+  allowAudioToggle?: boolean;
+  onScrollToGallery?: () => void;
   alt: string;
   posX: number;
   posY: number;
@@ -4461,8 +4507,13 @@ function CoverHeroMedia({
   children?: React.ReactNode;
 }) {
   const heroRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [isHovered, setIsHovered] = useState(false);
+  const [isVideoMuted, setIsVideoMuted] = useState(true);
+
+  const resolvedVideo = mediaType === 'video' ? resolveCoverVideoEmbed(videoUrl) : null;
+  const hasMedia = Boolean(resolvedVideo) || Boolean(imageUrl);
 
   const isScrollEffect =
     effect === 'parallax' ||
@@ -4470,6 +4521,20 @@ function CoverHeroMedia({
     effect === 'bw_to_color' ||
     effect === 'curtain_reveal' ||
     effect === 'blur_focus';
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !resolvedVideo || resolvedVideo.type !== 'video') return;
+    v.muted = isVideoMuted;
+    const playPromise = v.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        v.muted = true;
+        setIsVideoMuted(true);
+        v.play().catch(() => {});
+      });
+    }
+  }, [resolvedVideo?.src, resolvedVideo?.type, isVideoMuted]);
 
   useEffect(() => {
     if (!isScrollEffect) {
@@ -4515,7 +4580,7 @@ function CoverHeroMedia({
   const factor = intensity === 'suave' ? 0.65 : intensity === 'intenso' ? 1.45 : 1;
   const p = scrollProgress;
 
-  // Compute GPU-composited image styles per selected effect
+  // Compute GPU-composited media styles per selected effect
   const imgStyle: React.CSSProperties = {
     objectPosition: `${posX}% ${posY}%`,
   };
@@ -4557,7 +4622,7 @@ function CoverHeroMedia({
 
   // Curtain reveal clips outer frame gently and opens edge-to-edge on scroll
   const wrapperStyle: React.CSSProperties = {};
-  if (effect === 'curtain_reveal' && imageUrl) {
+  if (effect === 'curtain_reveal' && hasMedia) {
     const insetPct = Math.max(0, (1 - p * 1.65) * 4.5 * factor);
     const radiusPx = Math.max(0, (1 - p * 1.65) * 22 * factor);
     wrapperStyle.clipPath = `inset(${insetPct.toFixed(2)}% ${insetPct.toFixed(2)}% round ${radiusPx.toFixed(1)}px)`;
@@ -4577,15 +4642,43 @@ function CoverHeroMedia({
       className={`protected-photo-cover relative w-full overflow-hidden ${className}`}
       style={wrapperStyle}
     >
-      {imageUrl ? (
+      {hasMedia ? (
         <>
-          <img
-            src={imageUrl}
-            alt={alt}
-            className={`protected-photo-surface w-full h-full object-cover ${imgExtraClass}`}
-            style={imgStyle}
-            referrerPolicy="no-referrer"
-          />
+          {resolvedVideo ? (
+            resolvedVideo.type === 'iframe' ? (
+              <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none bg-black">
+                <iframe
+                  src={resolvedVideo.src}
+                  title={alt}
+                  allow="autoplay; fullscreen; picture-in-picture"
+                  className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 min-w-full min-h-full w-[177.78vh] h-[56.25vw] pointer-events-none border-0"
+                  style={imgStyle.filter ? { filter: imgStyle.filter } : undefined}
+                />
+              </div>
+            ) : (
+              <video
+                ref={videoRef}
+                key={resolvedVideo.src}
+                src={resolvedVideo.src}
+                poster={imageUrl || undefined}
+                autoPlay
+                loop
+                muted={isVideoMuted}
+                playsInline
+                preload="auto"
+                className={`protected-photo-surface w-full h-full object-cover ${imgExtraClass}`}
+                style={imgStyle}
+              />
+            )
+          ) : imageUrl ? (
+            <img
+              src={imageUrl}
+              alt={alt}
+              className={`protected-photo-surface w-full h-full object-cover ${imgExtraClass}`}
+              style={imgStyle}
+              referrerPolicy="no-referrer"
+            />
+          ) : null}
 
           {/* Customizable dark gradient scrim for reliable text contrast */}
           <div
@@ -4615,7 +4708,42 @@ function CoverHeroMedia({
           )}
         </>
       ) : null}
+
       {children}
+
+      {/* Discrete Audio Mute/Unmute Toggle for Direct HTML5 Video Covers */}
+      {resolvedVideo?.type === 'video' && allowAudioToggle && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsVideoMuted((prev) => !prev);
+          }}
+          title={isVideoMuted ? 'Ativar som do vídeo' : 'Silenciar vídeo'}
+          className="absolute bottom-4 right-4 sm:bottom-6 sm:right-6 z-40 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-black/40 hover:bg-black/60 text-white backdrop-blur-md border border-white/25 flex items-center justify-center transition-all cursor-pointer shadow-lg"
+        >
+          {isVideoMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+        </button>
+      )}
+
+      {/* Full Screen Scroll-to-Gallery Presentation Cue */}
+      {fullScreen && showScrollCue && hasMedia && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onScrollToGallery?.();
+          }}
+          className="absolute bottom-6 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 text-white/90 hover:text-white group cursor-pointer transition-all"
+        >
+          {scrollCueLabel?.trim() && (
+            <span className="px-4 py-1.5 rounded-full bg-black/30 group-hover:bg-black/50 backdrop-blur-md border border-white/25 text-[11px] font-semibold uppercase tracking-[0.2em] shadow-md transition-colors">
+              {scrollCueLabel.trim()}
+            </span>
+          )}
+          <ChevronDown className="w-5 h-5 opacity-85 animate-bounce" />
+        </button>
+      )}
     </div>
   );
 }
@@ -4733,9 +4861,68 @@ function EditorView({
   const [requestedLojaTab, setRequestedLojaTab] = useState<'geral' | 'marca' | 'escolhas' | 'historico' | 'config' | undefined>(undefined);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
-  const [openDesignSections, setOpenDesignSections] = useState<Record<string, boolean>>({});
+  const coverVideoInputRef = useRef<HTMLInputElement | null>(null);
+  const [coverVideoUploading, setCoverVideoUploading] = useState(false);
+  const [coverVideoUploadProgress, setCoverVideoUploadProgress] = useState(0);
+  const [coverVideoError, setCoverVideoError] = useState<string | null>(null);
+  const [openDesignSections, setOpenDesignSections] = useState<Record<string, boolean>>({ cover_image: true });
   const toggleDesignSection = (sectionKey: string) => {
     setOpenDesignSections((prev) => ({ ...prev, [sectionKey]: !prev[sectionKey] }));
+  };
+
+  const collectionVideoItems = useMemo(() => {
+    const meta = Array.isArray(collection?.mediaMetadata) ? collection.mediaMetadata : [];
+    return (media || []).filter((u) => isVideoUrl(u, meta));
+  }, [media, collection?.mediaMetadata]);
+
+  const handleCoverVideoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !collection?.id) return;
+    setCoverVideoError(null);
+    setCoverVideoUploading(true);
+    setCoverVideoUploadProgress(2);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const uploaded = await uploadFileWithProgress('/api/upload', formData, (pct) => {
+        setCoverVideoUploadProgress(pct);
+      });
+      const uploadedUrl = uploaded?.url;
+      if (!uploadedUrl) {
+        throw new Error('Não foi possível obter a URL do vídeo enviado.');
+      }
+
+      // Extract a clean poster frame if the collection does not yet have a cover image
+      let extractedPosterUrl: string | undefined;
+      if (!collection?.image) {
+        try {
+          const thumbInfo = await extractVideoThumbnail(file);
+          if (thumbInfo.thumbnailFile) {
+            const posterForm = new FormData();
+            posterForm.append('file', thumbInfo.thumbnailFile);
+            const posterRes = await uploadFileWithProgress('/api/upload', posterForm);
+            if (posterRes?.url) extractedPosterUrl = posterRes.url;
+          }
+        } catch {}
+      }
+
+      onUpdateCollection(collection.id, {
+        coverMediaType: 'video',
+        coverVideoUrl: uploadedUrl,
+        ...(extractedPosterUrl ? { image: extractedPosterUrl } : {}),
+      });
+      setToastMessage('Vídeo de capa enviado com sucesso');
+      setShowToast(true);
+      setTimeout(() => setShowToast(false), 3000);
+    } catch (err: any) {
+      if (err?.message !== 'UPLOAD_CANCELLED') {
+        setCoverVideoError(err?.message || 'Erro ao enviar vídeo de capa.');
+      }
+    } finally {
+      setCoverVideoUploading(false);
+      setCoverVideoUploadProgress(0);
+      if (coverVideoInputRef.current) coverVideoInputRef.current.value = '';
+    }
   };
 
   const coverDefaults = getDefaultCoverFontSizes(collection?.coverLayout);
@@ -6120,7 +6307,7 @@ function EditorView({
   };
 
   return (
-    <div className="flex flex-col min-h-[calc(100vh-73px)] border-t border-gray-200 dark:border-zinc-800 bg-[#FAFAFA] dark:bg-[#121212] relative">
+    <div className="flex flex-col flex-1 min-h-0 h-full overflow-hidden border-t border-gray-200 dark:border-zinc-800 bg-[#FAFAFA] dark:bg-[#121212] relative">
       {/* Toast Notification */}
       {showToast && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[1100] bg-white border border-gray-200 shadow-lg rounded-xl px-4 py-3 flex items-center gap-3 animate-in fade-in slide-in-from-top-4 duration-300">
@@ -6365,9 +6552,9 @@ function EditorView({
         onClose={() => setEditorPermissionModal(null)}
       />
 
-      <div className="flex flex-1">
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* Sidebar */}
-        <div className={`${isSidebarCollapsed ? 'w-20' : 'w-64'} bg-white border-r border-gray-200 flex flex-col py-4 shrink-0 shadow-sm z-0 transition-all duration-300 overflow-x-hidden`}>
+        <div className={`${isSidebarCollapsed ? 'w-20' : 'w-64'} bg-white border-r border-gray-200 flex flex-col py-4 shrink-0 shadow-sm z-0 transition-all duration-300 overflow-x-hidden overflow-y-auto min-h-0`}>
           <div className="flex flex-col space-y-6">
             <div>
               <div className={`flex items-center ${isSidebarCollapsed ? 'justify-center mx-auto' : 'justify-between px-6'} mb-4`}>
@@ -6469,7 +6656,7 @@ function EditorView({
 
         {/* Main Editor Area */}
         {editorTab === 'midia' ? (
-          <div className="flex-1 bg-[#fcfcfc] dark:bg-[#121212] flex flex-col p-8 min-w-0 overflow-y-auto">
+          <div className="flex-1 bg-[#fcfcfc] dark:bg-[#121212] flex flex-col p-8 min-w-0 min-h-0 overflow-y-auto">
             {/* Toolbar */}
             <div ref={mediaToolbarRef} className="flex flex-col gap-3 mb-5 pb-3.5 border-b border-gray-200 dark:border-zinc-800 shrink-0">
               <div className="flex flex-wrap items-center justify-between gap-4">
@@ -6931,110 +7118,366 @@ function EditorView({
             )}
           </div>
         ) : editorTab === 'design' || editorTab === 'layout' || editorTab === 'privacidade' || editorTab === 'download' || editorTab === 'aparencia' || editorTab === 'loja' || editorTab === 'album' || editorTab === 'rostos' ? (
-          <div className="flex-1 flex overflow-hidden bg-[#fafafa] dark:bg-zinc-950">
+          <div className="flex-1 flex min-h-0 overflow-hidden bg-[#fafafa] dark:bg-zinc-950">
             {/* Sidebar */}
-            <div className={`${editorTab === 'rostos' ? 'w-96' : 'w-80'} border-r border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-y-auto shrink-0 ${editorTab === 'design' ? 'p-4 space-y-3' : 'p-6 space-y-8'}`}>
+            <div className={`${editorTab === 'rostos' ? 'w-96' : 'w-80'} border-r border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-y-auto min-h-0 h-full shrink-0 ${editorTab === 'design' ? 'p-4 space-y-3' : 'p-6 space-y-8'}`}>
               {editorTab === 'design' ? (
                 <>
-                  {/* 1. Imagem de Capa + Barras de Posição (X e Y) nas laterais */}
+                  {/* Hidden file input dedicated to cover video upload */}
+                  <input
+                    ref={coverVideoInputRef}
+                    type="file"
+                    accept="video/*,.mp4,.mov,.webm,.m4v"
+                    className="hidden"
+                    onChange={handleCoverVideoFileUpload}
+                  />
+
+                  {/* 1. Capa & Apresentação (Full Screen + Imagem ou Vídeo) */}
                   <EditorAccordionSection
-                    title="Imagem de Capa"
-                    icon={<ImageIcon className="w-4 h-4" />}
-                    summary={collection?.image ? `Posição X: ${collection?.coverPositionX ?? 50}% · Y: ${collection?.coverPositionY ?? 50}%` : 'Sem imagem selecionada'}
+                    title="Capa & Apresentação"
+                    icon={collection?.coverFullScreen ? <Maximize2 className="w-4 h-4" /> : collection?.coverMediaType === 'video' ? <Video className="w-4 h-4" /> : <ImageIcon className="w-4 h-4" />}
+                    summary={`${collection?.coverFullScreen ? 'Tela Cheia (Full Screen)' : 'Banner Padrão'} · ${collection?.coverMediaType === 'video' ? 'Vídeo' : 'Imagem'}`}
                     isOpen={Boolean(openDesignSections['cover_image'])}
                     onToggle={() => toggleDesignSection('cover_image')}
                   >
-                    <div className="space-y-3">
-                      <div className="flex items-stretch gap-2">
-                        {/* Lateral Esquerda: Controle Vertical (Y) */}
-                        <div className="flex flex-col items-center justify-between py-0.5 w-7 shrink-0">
-                          <span className="text-[9px] font-bold text-gray-400 dark:text-zinc-500 uppercase leading-none">Y</span>
-                          <div className="flex-1 flex items-center justify-center relative w-6 min-h-[116px] overflow-visible">
-                            <input
-                              type="range"
-                              min="0"
-                              max="100"
-                              value={collection?.coverPositionY ?? 50}
-                              onChange={(e) => onUpdateCollection(collection.id, { coverPositionY: Number(e.target.value) })}
-                              title={`Posição vertical (Y): ${collection?.coverPositionY ?? 50}%`}
-                              className="absolute w-24 rotate-90 appearance-none bg-gray-200 dark:bg-zinc-700 h-1.5 rounded-lg accent-[#D05634] cursor-pointer"
-                            />
-                          </div>
-                          <span className="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 tabular-nums leading-none">
-                            {collection?.coverPositionY ?? 50}%
-                          </span>
-                        </div>
-
-                        {/* Miniatura da Capa + Barra Horizontal (X) logo abaixo */}
-                        <div className="flex-1 min-w-0 flex flex-col gap-2">
-                          <div className="aspect-[896/500] rounded-lg bg-gray-100 dark:bg-zinc-800 overflow-hidden border border-gray-200 dark:border-zinc-700">
-                            {collection?.image ? (
-                              <img
-                                src={collection.image}
-                                alt={collection?.title || 'Capa'}
-                                className="w-full h-full object-cover"
-                                style={{ objectPosition: `${collection?.coverPositionX ?? 50}% ${collection?.coverPositionY ?? 50}%` }}
-                                referrerPolicy="no-referrer"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex flex-col items-center justify-center text-gray-400 gap-2">
-                                <ImageIcon className="w-6 h-6 opacity-50" />
-                                <span className="text-xs">Sem Capa</span>
-                              </div>
-                            )}
-                          </div>
-
-                          {/* Lateral Inferior: Controle Horizontal (X) */}
-                          <div className="flex items-center gap-2">
-                            <span className="text-[9px] font-bold text-gray-400 dark:text-zinc-500 uppercase shrink-0">X</span>
-                            <input
-                              type="range"
-                              min="0"
-                              max="100"
-                              value={collection?.coverPositionX ?? 50}
-                              onChange={(e) => onUpdateCollection(collection.id, { coverPositionX: Number(e.target.value) })}
-                              title={`Posição horizontal (X): ${collection?.coverPositionX ?? 50}%`}
-                              className="flex-1 accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
-                            />
-                            <span className="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 tabular-nums shrink-0 w-7 text-right">
-                              {collection?.coverPositionX ?? 50}%
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-[11px] text-gray-400 dark:text-zinc-500 leading-snug">
-                          Arraste as barras laterais para enquadrar a capa.
-                        </p>
-                        {((collection?.coverPositionX ?? 50) !== 50 || (collection?.coverPositionY ?? 50) !== 50) && (
+                    <div className="space-y-4">
+                      {/* Modo de Apresentação: Banner Padrão vs Tela Cheia (Full Screen) */}
+                      <div>
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-2">
+                          Formato da Capa
+                        </label>
+                        <div className="grid grid-cols-2 gap-2">
                           <button
                             type="button"
-                            onClick={() => onUpdateCollection(collection.id, { coverPositionX: 50, coverPositionY: 50 })}
-                            className="text-[11px] font-semibold text-[#D05634] hover:underline shrink-0 cursor-pointer"
+                            onClick={() => onUpdateCollection(collection.id, { coverFullScreen: false })}
+                            className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1.5 ${
+                              !collection?.coverFullScreen
+                                ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]'
+                                : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                            }`}
                           >
-                            Centralizar
+                            <div className="w-full h-7 rounded border border-current/40 flex flex-col overflow-hidden">
+                              <div className="h-4 bg-current/25 w-full" />
+                              <div className="flex-1 bg-transparent grid grid-cols-3 gap-0.5 p-0.5">
+                                <div className="bg-current/20 rounded-[1px]" />
+                                <div className="bg-current/20 rounded-[1px]" />
+                                <div className="bg-current/20 rounded-[1px]" />
+                              </div>
+                            </div>
+                            <span className="text-xs font-bold leading-tight">Banner Padrão</span>
                           </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onUpdateCollection(collection.id, { coverFullScreen: true })}
+                            className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1.5 ${
+                              collection?.coverFullScreen
+                                ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]'
+                                : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                            }`}
+                          >
+                            <div className="w-full h-7 rounded border border-current/40 bg-current/25 flex items-center justify-center relative">
+                              <Maximize2 className="w-3.5 h-3.5 opacity-80" />
+                            </div>
+                            <span className="text-xs font-bold leading-tight">Tela Cheia (Full Screen)</span>
+                          </button>
+                        </div>
+
+                        {collection?.coverFullScreen && (
+                          <div className="mt-2.5 p-2.5 rounded-xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-200/80 dark:border-zinc-700 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-gray-700 dark:text-zinc-200">
+                                Botão “Ver Galeria” na base
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateCollection(collection.id, {
+                                    coverFullScreenShowScrollCue: collection?.coverFullScreenShowScrollCue === false,
+                                  })
+                                }
+                                className={`w-9 h-5 rounded-full flex items-center px-0.5 transition-colors cursor-pointer ${
+                                  collection?.coverFullScreenShowScrollCue !== false ? 'bg-[#D05634]' : 'bg-gray-300 dark:bg-zinc-600'
+                                }`}
+                              >
+                                <span
+                                  className={`w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${
+                                    collection?.coverFullScreenShowScrollCue !== false ? 'translate-x-4' : 'translate-x-0'
+                                  }`}
+                                />
+                              </button>
+                            </div>
+                            {collection?.coverFullScreenShowScrollCue !== false && (
+                              <input
+                                type="text"
+                                value={collection?.coverFullScreenCueLabel ?? 'Ver Galeria'}
+                                onChange={(e) => onUpdateCollection(collection.id, { coverFullScreenCueLabel: e.target.value })}
+                                placeholder="Ex: Ver Galeria"
+                                className="w-full border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 rounded-lg px-2.5 py-1.5 text-xs text-gray-800 dark:text-zinc-100 focus:outline-none focus:border-[#D05634]"
+                              />
+                            )}
+                          </div>
                         )}
                       </div>
 
-                      <div className="flex gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => setEditorTab('midia')}
-                          className="flex-1 flex items-center justify-center gap-2 py-2 text-sm font-medium border border-gray-200 dark:border-zinc-700 rounded-lg text-gray-700 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-                        >
-                          <Upload className="w-4 h-4" />
-                          Trocar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onUpdateCollection(collection.id, { image: null })}
-                          className="p-2 bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-500/20 rounded-lg transition-colors border border-red-100 dark:border-red-500/20 cursor-pointer"
-                          title="Remover Capa"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
+                      {/* Tipo de Mídia da Capa: Imagem vs Vídeo */}
+                      <div className="pt-2 border-t border-gray-100 dark:border-zinc-800">
+                        <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-2">
+                          Mídia da Capa
+                        </label>
+                        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-gray-100 dark:bg-zinc-800">
+                          <button
+                            type="button"
+                            onClick={() => onUpdateCollection(collection.id, { coverMediaType: 'image' })}
+                            className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                              (collection?.coverMediaType || 'image') === 'image'
+                                ? 'bg-white dark:bg-zinc-900 text-[#D05634] shadow-xs'
+                                : 'text-gray-600 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-200'
+                            }`}
+                          >
+                            <ImageIcon className="w-3.5 h-3.5" />
+                            <span>Imagem</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onUpdateCollection(collection.id, { coverMediaType: 'video' })}
+                            className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                              collection?.coverMediaType === 'video'
+                                ? 'bg-white dark:bg-zinc-900 text-[#D05634] shadow-xs'
+                                : 'text-gray-600 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-200'
+                            }`}
+                          >
+                            <Video className="w-3.5 h-3.5" />
+                            <span>Vídeo</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Enquadramento X/Y + Miniatura (Imagem ou Vídeo) */}
+                      <div className="space-y-3">
+                        <div className="flex items-stretch gap-2">
+                          {/* Lateral Esquerda: Controle Vertical (Y) */}
+                          <div className="flex flex-col items-center justify-between py-0.5 w-7 shrink-0">
+                            <span className="text-[9px] font-bold text-gray-400 dark:text-zinc-500 uppercase leading-none">Y</span>
+                            <div className="flex-1 flex items-center justify-center relative w-6 min-h-[116px] overflow-visible">
+                              <input
+                                type="range"
+                                min="0"
+                                max="100"
+                                value={collection?.coverPositionY ?? 50}
+                                onChange={(e) => onUpdateCollection(collection.id, { coverPositionY: Number(e.target.value) })}
+                                title={`Posição vertical (Y): ${collection?.coverPositionY ?? 50}%`}
+                                className="absolute w-24 rotate-90 appearance-none bg-gray-200 dark:bg-zinc-700 h-1.5 rounded-lg accent-[#D05634] cursor-pointer"
+                              />
+                            </div>
+                            <span className="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 tabular-nums leading-none">
+                              {collection?.coverPositionY ?? 50}%
+                            </span>
+                          </div>
+
+                          {/* Miniatura da Capa + Barra Horizontal (X) logo abaixo */}
+                          <div className="flex-1 min-w-0 flex flex-col gap-2">
+                            <div className="aspect-[896/500] rounded-lg bg-gray-100 dark:bg-zinc-800 overflow-hidden border border-gray-200 dark:border-zinc-700 relative">
+                              {collection?.coverMediaType === 'video' && collection?.coverVideoUrl ? (
+                                (() => {
+                                  const resolved = resolveCoverVideoEmbed(collection.coverVideoUrl);
+                                  if (resolved?.type === 'iframe') {
+                                    return (
+                                      <div className="w-full h-full bg-zinc-900 flex flex-col items-center justify-center text-white/90 gap-1 px-2 text-center">
+                                        <Video className="w-6 h-6 text-[#D05634]" />
+                                        <span className="text-[11px] font-semibold">Vídeo externo conectado</span>
+                                      </div>
+                                    );
+                                  }
+                                  return (
+                                    <video
+                                      key={collection.coverVideoUrl}
+                                      src={collection.coverVideoUrl}
+                                      poster={collection?.image || undefined}
+                                      autoPlay
+                                      muted
+                                      loop
+                                      playsInline
+                                      className="w-full h-full object-cover"
+                                      style={{ objectPosition: `${collection?.coverPositionX ?? 50}% ${collection?.coverPositionY ?? 50}%` }}
+                                    />
+                                  );
+                                })()
+                              ) : collection?.coverMediaType === 'video' ? (
+                                <div className="w-full h-full flex flex-col items-center justify-center text-gray-400 gap-1.5 px-3 text-center">
+                                  <Video className="w-6 h-6 opacity-50" />
+                                  <span className="text-[11px]">Envie ou escolha um vídeo abaixo</span>
+                                </div>
+                              ) : collection?.image ? (
+                                <img
+                                  src={collection.image}
+                                  alt={collection?.title || 'Capa'}
+                                  className="w-full h-full object-cover"
+                                  style={{ objectPosition: `${collection?.coverPositionX ?? 50}% ${collection?.coverPositionY ?? 50}%` }}
+                                  referrerPolicy="no-referrer"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex flex-col items-center justify-center text-gray-400 gap-2">
+                                  <ImageIcon className="w-6 h-6 opacity-50" />
+                                  <span className="text-xs">Sem Capa</span>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Lateral Inferior: Controle Horizontal (X) */}
+                            <div className="flex items-center gap-2">
+                              <span className="text-[9px] font-bold text-gray-400 dark:text-zinc-500 uppercase shrink-0">X</span>
+                              <input
+                                type="range"
+                                min="0"
+                                max="100"
+                                value={collection?.coverPositionX ?? 50}
+                                onChange={(e) => onUpdateCollection(collection.id, { coverPositionX: Number(e.target.value) })}
+                                title={`Posição horizontal (X): ${collection?.coverPositionX ?? 50}%`}
+                                className="flex-1 accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
+                              />
+                              <span className="text-[9px] font-semibold text-gray-500 dark:text-zinc-400 tabular-nums shrink-0 w-7 text-right">
+                                {collection?.coverPositionX ?? 50}%
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[11px] text-gray-400 dark:text-zinc-500 leading-snug">
+                            Arraste as barras laterais para enquadrar a capa.
+                          </p>
+                          {((collection?.coverPositionX ?? 50) !== 50 || (collection?.coverPositionY ?? 50) !== 50) && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdateCollection(collection.id, { coverPositionX: 50, coverPositionY: 50 })}
+                              className="text-[11px] font-semibold text-[#D05634] hover:underline shrink-0 cursor-pointer"
+                            >
+                              Centralizar
+                            </button>
+                          )}
+                        </div>
+
+                        {collection?.coverMediaType === 'video' ? (
+                          <div className="space-y-2.5 pt-1">
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                disabled={coverVideoUploading}
+                                onClick={() => coverVideoInputRef.current?.click()}
+                                className="flex-1 flex items-center justify-center gap-2 py-2 px-3 text-xs font-bold rounded-lg bg-[#D05634] hover:bg-[#b84a2b] text-white transition-colors cursor-pointer disabled:opacity-60"
+                              >
+                                {coverVideoUploading ? (
+                                  <>
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    <span>Enviando ({coverVideoUploadProgress}%)...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Upload className="w-3.5 h-3.5" />
+                                    <span>{collection?.coverVideoUrl ? 'Trocar Vídeo' : 'Enviar Vídeo'}</span>
+                                  </>
+                                )}
+                              </button>
+                              {collection?.coverVideoUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => onUpdateCollection(collection.id, { coverVideoUrl: null })}
+                                  className="p-2 bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-500/20 rounded-lg transition-colors border border-red-100 dark:border-red-500/20 cursor-pointer"
+                                  title="Remover Vídeo da Capa"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              )}
+                            </div>
+
+                            {coverVideoError && (
+                              <p className="text-[11px] text-red-600 dark:text-red-400 leading-snug">{coverVideoError}</p>
+                            )}
+
+                            {/* Escolher vídeo já existente na galeria */}
+                            {collectionVideoItems.length > 0 && (
+                              <div>
+                                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-1">
+                                  Ou usar vídeo desta galeria
+                                </label>
+                                <select
+                                  value={collectionVideoItems.includes(collection?.coverVideoUrl || '') ? collection.coverVideoUrl : ''}
+                                  onChange={(e) => {
+                                    if (e.target.value) {
+                                      onUpdateCollection(collection.id, { coverMediaType: 'video', coverVideoUrl: e.target.value });
+                                    }
+                                  }}
+                                  className="w-full border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 rounded-lg px-2.5 py-1.5 text-xs text-gray-700 dark:text-zinc-200 focus:outline-none focus:border-[#D05634]"
+                                >
+                                  <option value="">Selecionar vídeo da galeria...</option>
+                                  {collectionVideoItems.map((vidUrl, idx) => (
+                                    <option key={vidUrl} value={vidUrl}>
+                                      {getFilenameFromUrl(vidUrl, 'video', idx)}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+
+                            {/* Link direto de vídeo (MP4 / WebM / YouTube / Vimeo) */}
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-1">
+                                Ou colar link do vídeo (MP4, YouTube ou Vimeo)
+                              </label>
+                              <input
+                                type="url"
+                                value={collection?.coverVideoUrl || ''}
+                                onChange={(e) => onUpdateCollection(collection.id, { coverVideoUrl: e.target.value.trim() || null })}
+                                placeholder="https://..."
+                                className="w-full border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 rounded-lg px-2.5 py-1.5 text-xs text-gray-800 dark:text-zinc-100 focus:outline-none focus:border-[#D05634]"
+                              />
+                            </div>
+
+                            {/* Controle do botão de áudio no vídeo */}
+                            <div className="flex items-center justify-between gap-2 pt-1">
+                              <span className="text-[11px] font-medium text-gray-600 dark:text-zinc-400">
+                                Permitir botão de som na capa
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateCollection(collection.id, {
+                                    coverVideoAllowAudio: collection?.coverVideoAllowAudio === false,
+                                  })
+                                }
+                                className={`w-9 h-5 rounded-full flex items-center px-0.5 transition-colors cursor-pointer ${
+                                  collection?.coverVideoAllowAudio !== false ? 'bg-[#D05634]' : 'bg-gray-300 dark:bg-zinc-600'
+                                }`}
+                              >
+                                <span
+                                  className={`w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${
+                                    collection?.coverVideoAllowAudio !== false ? 'translate-x-4' : 'translate-x-0'
+                                  }`}
+                                />
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setEditorTab('midia')}
+                              className="flex-1 flex items-center justify-center gap-2 py-2 text-sm font-medium border border-gray-200 dark:border-zinc-700 rounded-lg text-gray-700 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                            >
+                              <Upload className="w-4 h-4" />
+                              Trocar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateCollection(collection.id, { image: null })}
+                              className="p-2 bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-500/20 rounded-lg transition-colors border border-red-100 dark:border-red-500/20 cursor-pointer"
+                              title="Remover Capa"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </EditorAccordionSection>
@@ -8194,9 +8637,9 @@ function EditorView({
           ) : null}
         </div>
 
-        {/* Design Preview */}
-        <div className="flex-1 overflow-y-auto p-6 sm:p-8 relative flex flex-col items-center">
-              <div className="sticky top-0 mb-5 flex items-center gap-1 bg-white dark:bg-zinc-900 p-1 rounded-full shadow-sm border border-gray-200 dark:border-zinc-700 text-sm font-medium z-20">
+        {/* Design Preview — pinned flush to viewport bottom; only internal preview scrollbar scrolls */}
+        <div className="flex-1 min-h-0 h-full overflow-hidden px-4 sm:px-8 pt-4 sm:pt-5 pb-0 relative flex flex-col items-center">
+              <div className="shrink-0 mb-4 flex items-center gap-1 bg-white dark:bg-zinc-900 p-1 rounded-full shadow-sm border border-gray-200 dark:border-zinc-700 text-sm font-medium z-20">
                 <button
                   type="button"
                   onClick={() => setPreviewDevice('mobile')}
@@ -8225,13 +8668,28 @@ function EditorView({
                 ref={previewScrollRef}
                 className={`${
                   previewDevice === 'mobile'
-                    ? 'w-[390px] max-w-full rounded-[32px] border-[6px] border-gray-800 dark:border-zinc-700 h-[760px]'
-                    : 'w-full max-w-4xl rounded-t-2xl border border-gray-200 dark:border-zinc-800 h-[800px]'
-                } shadow-xl overflow-y-auto flex flex-col [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:bg-gray-200 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-transparent transition-all duration-300`}
+                    ? 'w-[390px] max-w-full rounded-t-[32px] border-[6px] border-b-0 border-gray-800 dark:border-zinc-700'
+                    : 'w-full max-w-4xl rounded-t-2xl border border-b-0 border-gray-200 dark:border-zinc-800'
+                } flex-1 min-h-0 shadow-xl overflow-y-auto flex flex-col [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:bg-gray-200 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-track]:bg-transparent transition-all duration-300`}
                 style={{ backgroundColor: previewTheme.bg }}
               >
+                {(() => {
+                  const previewHasVideo = collection?.coverMediaType === 'video' && Boolean(collection?.coverVideoUrl);
+                  const previewHasCover = Boolean(collection?.image) || previewHasVideo;
+                  const isPreviewFullScreen = Boolean(collection?.coverFullScreen);
+                  return (
                 <CoverHeroMedia
                   imageUrl={collection?.image}
+                  videoUrl={collection?.coverVideoUrl}
+                  mediaType={collection?.coverMediaType === 'video' ? 'video' : 'image'}
+                  fullScreen={isPreviewFullScreen}
+                  showScrollCue={collection?.coverFullScreenShowScrollCue !== false}
+                  scrollCueLabel={collection?.coverFullScreenCueLabel ?? 'Ver Galeria'}
+                  allowAudioToggle={collection?.coverVideoAllowAudio !== false}
+                  onScrollToGallery={() => {
+                    const el = previewScrollRef.current;
+                    if (el) el.scrollTo({ top: el.clientHeight, behavior: 'smooth' });
+                  }}
                   alt={collection?.title || 'Capa da galeria'}
                   posX={collection?.coverPositionX ?? 50}
                   posY={collection?.coverPositionY ?? 50}
@@ -8239,15 +8697,30 @@ function EditorView({
                   intensity={collection?.coverEffectIntensity || 'medio'}
                   overlayOpacity={collection?.coverOverlayOpacity ?? 30}
                   scrollContainerRef={previewScrollRef}
-                  className={`bg-gray-100 shrink-0 ${previewDevice === 'mobile' ? 'aspect-[4/5] min-h-[340px]' : 'aspect-[896/500]'}`}
+                  className={`bg-gray-100 shrink-0 ${
+                    isPreviewFullScreen
+                      ? 'h-full min-h-full'
+                      : previewDevice === 'mobile'
+                      ? 'aspect-[4/5] min-h-[340px]'
+                      : 'aspect-[896/500]'
+                  }`}
                 >
-                  {!collection?.image && (
+                  {!previewHasCover && (
                     <div className="w-full h-full flex flex-col items-center justify-center text-gray-400 px-6 text-center">
-                      <ImageIcon className="w-14 h-14 mb-3 opacity-20" />
-                      <p className="text-sm">Adicione uma imagem de capa selecionando uma mídia</p>
+                      {collection?.coverMediaType === 'video' ? (
+                        <>
+                          <Video className="w-14 h-14 mb-3 opacity-20" />
+                          <p className="text-sm">Envie ou cole um vídeo para a capa em tela cheia</p>
+                        </>
+                      ) : (
+                        <>
+                          <ImageIcon className="w-14 h-14 mb-3 opacity-20" />
+                          <p className="text-sm">Adicione uma imagem de capa selecionando uma mídia</p>
+                        </>
+                      )}
                     </div>
                   )}
-                  {collection?.image && (
+                  {previewHasCover && (
                     <div
                       className={`absolute inset-0 flex flex-col ${
                         collection.coverLayout === 'left-aligned'
@@ -8389,6 +8862,8 @@ function EditorView({
                     </div>
                   )}
                 </CoverHeroMedia>
+                  );
+                })()}
 
                 <div className={`${previewDevice === 'mobile' ? 'px-2.5 pt-4 pb-16' : collection?.gridWidth === 'full' ? 'px-1.5 sm:px-2 pt-6 pb-20' : 'p-6 sm:p-8 pt-6 pb-20'} flex flex-col min-h-screen`}>
                   <div
@@ -12236,6 +12711,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
   }, []);
 
   // Facial recognition index & client filter state
+  const galleryContentStartRef = useRef<HTMLDivElement | null>(null);
   const [faceIndex, setFaceIndex] = useState<GalleryFaceIndex | null>(null);
   const [faceDrawerOpen, setFaceDrawerOpen] = useState(false);
   const [selectedFaceIds, setSelectedFaceIds] = useState<string[]>([]);
@@ -13093,7 +13569,7 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
         </div>
       )}
       {/* Intro */}
-      {collection.image && (() => {
+      {(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) && (() => {
         const pubDefaults = getDefaultCoverFontSizes(collection?.coverLayout);
         const pubBaseFont = collection?.coverFontFamily || 'Poppins';
         const pubTitleFont = resolveCoverFontStack(collection?.coverTitleFont || pubBaseFont);
@@ -13103,17 +13579,31 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
         const pubDateDesk = typeof collection?.coverDateSizeDesktop === 'number' ? collection.coverDateSizeDesktop : pubDefaults.dateDesktop;
         const pubDateMob = typeof collection?.coverDateSizeMobile === 'number' ? collection.coverDateSizeMobile : pubDefaults.dateMobile;
         const pubExtraTexts: CoverExtraTextItem[] = Array.isArray(collection?.coverExtraTexts) ? collection.coverExtraTexts : [];
+        const isPublicFullScreen = Boolean(collection?.coverFullScreen);
 
         return (
         <CoverHeroMedia
           imageUrl={collection.image}
+          videoUrl={collection.coverVideoUrl}
+          mediaType={collection?.coverMediaType === 'video' ? 'video' : 'image'}
+          fullScreen={isPublicFullScreen}
+          showScrollCue={collection?.coverFullScreenShowScrollCue !== false}
+          scrollCueLabel={collection?.coverFullScreenCueLabel ?? 'Ver Galeria'}
+          allowAudioToggle={collection?.coverVideoAllowAudio !== false}
+          onScrollToGallery={() => {
+            galleryContentStartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }}
           alt={collection.title || 'Capa da galeria'}
           posX={collection?.coverPositionX ?? 50}
           posY={collection?.coverPositionY ?? 50}
           effect={(collection?.coverEffect as CoverHeroEffectId) || 'none'}
           intensity={collection?.coverEffectIntensity || 'medio'}
           overlayOpacity={collection?.coverOverlayOpacity ?? 30}
-          className="aspect-[4/5] min-h-[360px] sm:min-h-0 sm:aspect-[896/500] max-h-[85vh] mb-10 sm:mb-16 shadow-lg"
+          className={
+            isPublicFullScreen
+              ? 'h-[100dvh] min-h-[100svh] mb-10 sm:mb-16 shadow-lg'
+              : 'aspect-[4/5] min-h-[360px] sm:min-h-0 sm:aspect-[896/500] max-h-[85vh] mb-10 sm:mb-16 shadow-lg'
+          }
         >
           {/* Cover Action Buttons */}
           <div className="absolute top-3 right-3 sm:top-6 sm:right-6 flex flex-wrap justify-end items-center gap-1.5 sm:gap-2.5 z-40">
@@ -13265,8 +13755,11 @@ function PublicGalleryView({ collection, parentFolder, onUpdateCollection, owner
         );
       })()}
 
-      <div className={`${collection.gridWidth === 'full' ? 'w-full max-w-none px-1.5 sm:px-2 md:px-3' : 'max-w-7xl mx-auto px-4 sm:px-8'} ${collection.image ? 'py-0 pb-16' : 'py-16'}`}>
-        {!collection.image && (
+      <div
+        ref={galleryContentStartRef}
+        className={`${collection.gridWidth === 'full' ? 'w-full max-w-none px-1.5 sm:px-2 md:px-3' : 'max-w-7xl mx-auto px-4 sm:px-8'} ${(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) ? 'py-0 pb-16' : 'py-16'}`}
+      >
+        {!(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) && (
           <div className="text-center mb-16">
               <h1 className="text-4xl md:text-5xl font-bold mb-4 tracking-tight" style={{ color: themeVars.text }}>{collection.title}</h1>
               {collection.date && <p className="font-medium opacity-70" style={{ color: themeVars.text }}>{collection.date}</p>}
@@ -18009,7 +18502,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#121212] dark:text-zinc-100 font-sans selection:bg-[#FFF0EB] selection:text-[#D05634]">
+    <div className={`${activeTab === 'editor' ? 'h-screen flex flex-col overflow-hidden' : 'min-h-screen'} bg-[#FAFAFA] dark:bg-[#121212] dark:text-zinc-100 font-sans selection:bg-[#FFF0EB] selection:text-[#D05634]`}>
       {!isPublicView && (
         <DriveLowResTopBar
           jobs={lowResJobs}
@@ -18018,7 +18511,7 @@ export default function App() {
         />
       )}
       {quotaExceeded && (
-        <div className="bg-red-600 py-3 px-4 flex items-center justify-center gap-3 text-white text-xs font-black uppercase tracking-widest animate-pulse sticky top-0 z-[9999] shadow-lg">
+        <div className="bg-red-600 py-3 px-4 flex items-center justify-center gap-3 text-white text-xs font-black uppercase tracking-widest animate-pulse sticky top-0 z-[9999] shadow-lg shrink-0">
           <AlertTriangle className="w-5 h-5" />
           <span>⚠️ Atenção: Cota do Firebase esgotada. Suas alterações serão salvas apenas localmente neste navegador até a renovação da cota (diária).</span>
         </div>
@@ -18038,7 +18531,7 @@ export default function App() {
         />
       )}
       
-      <main>
+      <main className={activeTab === 'editor' ? 'flex-1 min-h-0 flex flex-col overflow-hidden' : undefined}>
         {!isFirestoreAvailable && isInitialized && (
           <div className="bg-[#FFF0EB] border-b border-[#D0563410] py-2 px-4 flex items-center justify-center gap-2 text-[#D05634] text-xs font-bold animate-in slide-in-from-top duration-500">
             <Globe className="w-3.5 h-3.5 animate-pulse" />

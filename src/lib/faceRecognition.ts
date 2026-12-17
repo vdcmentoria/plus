@@ -560,20 +560,20 @@ async function detectAllFacesHighPrecision(
 // ============================================================================
 
 // Calibrated strict Euclidean thresholds on raw dlib ResNet-34 128-d vectors:
-const CORE_PAIR_DIST = 0.40;            // Strict mutual neighbor distance to seed a cluster
-const PROFILE_PAIR_DIST = 0.36;         // Even stricter when a face is angled/profile
-const MAX_CENTROID_JOIN_DIST = 0.40;    // Max distance to cluster's anchor-only centroid
-const MAX_AVG_LINK_DIST = 0.42;         // Average-linkage cap across cluster's anchor faces
-const MAX_COMPLETE_LINK_P90 = 0.46;     // 90th-percentile pairwise cap (prevents chaining!)
-const MAX_COMPLETE_LINK_HARD = 0.50;    // Absolute hard ceiling vs ANY anchor in the cluster
-const SECONDARY_CENTROID_DIST = 0.41;   // Strict secondary assignment to anchor centroid
-const SECONDARY_AVG_LINK_DIST = 0.43;   // Strict secondary average-linkage cap
-const SECONDARY_MAX_LINK_DIST = 0.48;   // Strict secondary complete-linkage cap
-const MERGE_CENTROID_DIST = 0.37;       // Conservative cross-cluster centroid consolidation
-const MERGE_CROSS_AVG_DIST = 0.41;      // Cross-cluster average pairwise anchor distance
-const MERGE_CROSS_MAX_DIST = 0.47;      // Cross-cluster max pairwise anchor distance
-const OUTLIER_PURIFY_DIST = 0.44;       // Post-clustering outlier eviction radius
-const EXISTING_MATCH_DIST = 0.40;       // Incremental match to existing clusters
+const CORE_PAIR_DIST = 0.39;            // Strict mutual neighbor distance to seed a cluster
+const PROFILE_PAIR_DIST = 0.35;         // Even stricter when a face is angled/profile
+const MAX_CENTROID_JOIN_DIST = 0.39;    // Max distance to cluster's anchor-only centroid
+const MAX_AVG_LINK_DIST = 0.41;         // Average-linkage cap across cluster's anchor faces
+const MAX_COMPLETE_LINK_P90 = 0.45;     // 90th-percentile pairwise cap (prevents chaining!)
+const MAX_COMPLETE_LINK_HARD = 0.48;    // Absolute hard ceiling vs ANY anchor in the cluster
+const SECONDARY_CENTROID_DIST = 0.40;   // Strict secondary assignment to anchor centroid
+const SECONDARY_AVG_LINK_DIST = 0.42;   // Strict secondary average-linkage cap
+const SECONDARY_MAX_LINK_DIST = 0.46;   // Strict secondary complete-linkage cap
+const MERGE_CENTROID_DIST = 0.36;       // Conservative cross-cluster centroid consolidation
+const MERGE_CROSS_AVG_DIST = 0.40;      // Cross-cluster average pairwise anchor distance
+const MERGE_CROSS_MAX_DIST = 0.45;      // Cross-cluster max pairwise anchor distance
+const OUTLIER_PURIFY_DIST = 0.42;       // Post-clustering outlier eviction radius
+const EXISTING_MATCH_DIST = 0.39;       // Incremental match to existing clusters
 const SELFIE_MATCH_DIST = 0.50;         // Selfie query matching threshold
 
 interface TempCluster {

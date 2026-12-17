@@ -392,7 +392,10 @@ export function Blur50RevealLayer({
         firstEl.style.right = 'auto';
         firstEl.style.height = '100%';
         firstEl.style.width = '0%';
-        firstEl.style.borderWidth = '0px';
+        firstEl.style.borderTopWidth = '0px';
+        firstEl.style.borderRightWidth = '0px';
+        firstEl.style.borderBottomWidth = '0px';
+        firstEl.style.borderLeftWidth = '0px';
       }
       if (secondEl) {
         secondEl.style.top = '0';
@@ -401,7 +404,9 @@ export function Blur50RevealLayer({
         secondEl.style.right = '0';
         secondEl.style.height = '100%';
         secondEl.style.width = '50%';
-        secondEl.style.borderWidth = '0px';
+        secondEl.style.borderTopWidth = '0px';
+        secondEl.style.borderRightWidth = '0px';
+        secondEl.style.borderBottomWidth = '0px';
         secondEl.style.borderLeftWidth = '1px';
       }
     } else {
@@ -412,7 +417,10 @@ export function Blur50RevealLayer({
         firstEl.style.bottom = 'auto';
         firstEl.style.width = '100%';
         firstEl.style.height = '0%';
-        firstEl.style.borderWidth = '0px';
+        firstEl.style.borderTopWidth = '0px';
+        firstEl.style.borderRightWidth = '0px';
+        firstEl.style.borderBottomWidth = '0px';
+        firstEl.style.borderLeftWidth = '0px';
       }
       if (secondEl) {
         secondEl.style.left = '0';
@@ -421,8 +429,10 @@ export function Blur50RevealLayer({
         secondEl.style.bottom = '0';
         secondEl.style.width = '100%';
         secondEl.style.height = '50%';
-        secondEl.style.borderWidth = '0px';
         secondEl.style.borderTopWidth = '1px';
+        secondEl.style.borderRightWidth = '0px';
+        secondEl.style.borderBottomWidth = '0px';
+        secondEl.style.borderLeftWidth = '0px';
       }
     }
     if (hintRef.current) {
@@ -453,6 +463,10 @@ export function Blur50RevealLayer({
     backgroundColor: 'rgba(12, 12, 16, 0.30)',
     borderStyle: 'solid',
     borderColor: 'rgba(255, 255, 255, 0.38)',
+    borderTopWidth: 0,
+    borderRightWidth: 0,
+    borderBottomWidth: 0,
+    borderLeftWidth: 0,
     transform: 'translate3d(0, 0, 0)',
     willChange: orientation === 'vertical' ? 'width, left' : 'height, top',
   };
@@ -515,8 +529,8 @@ export function Blur50RevealLayer({
         aria-hidden="true"
         style={
           orientation === 'vertical'
-            ? { ...blurCurtainBaseStyle, top: 0, bottom: 0, left: 0, width: '0%', borderWidth: 0 }
-            : { ...blurCurtainBaseStyle, left: 0, right: 0, top: 0, height: '0%', borderWidth: 0 }
+            ? { ...blurCurtainBaseStyle, top: 0, bottom: 0, left: 0, width: '0%' }
+            : { ...blurCurtainBaseStyle, left: 0, right: 0, top: 0, height: '0%' }
         }
       />
 
@@ -532,7 +546,6 @@ export function Blur50RevealLayer({
                 bottom: 0,
                 left: '50%',
                 width: '50%',
-                borderWidth: 0,
                 borderLeftWidth: 1,
               }
             : {
@@ -541,7 +554,6 @@ export function Blur50RevealLayer({
                 right: 0,
                 top: '50%',
                 height: '50%',
-                borderWidth: 0,
                 borderTopWidth: 1,
               }
         }

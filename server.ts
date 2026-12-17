@@ -1800,7 +1800,7 @@ async function startServer() {
       }
 
       const savedRecord = {
-        version: 1,
+        version: Math.max(1, Number(incoming.version) || 1),
         collectionId: colId,
         enabled: incoming.enabled !== false,
         updatedAt: new Date().toISOString(),
