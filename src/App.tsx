@@ -5927,12 +5927,6 @@ function EditorView({
 
       if (uploadCancelledRef.current) break;
 
-      const maxFileBytes = 500 * 1024 * 1024;
-      if (fileToUpload.size > maxFileBytes) {
-        failedFiles.push(`${rawFile.name} (excede 500MB)`);
-        continue;
-      }
-
       // Check FramePlus Cloudflare storage quota only for non-Drive galleries
       if (!uploadToDrive && storageInfo && (storageInfo.totalBytes + totalBytesAdded + fileToUpload.size) > (storageInfo.limitMB * 1024 * 1024)) {
         setUploadErrorMessage(
@@ -6474,7 +6468,8 @@ function EditorView({
         {editorTab === 'midia' ? (
           <div className="flex-1 bg-[#fcfcfc] dark:bg-[#121212] flex flex-col p-8 min-w-0 overflow-y-auto">
             {/* Toolbar */}
-            <div ref={mediaToolbarRef} className="flex flex-wrap items-center justify-between gap-4 mb-5 pb-4 border-b border-gray-200 dark:border-zinc-800 shrink-0">
+            <div ref={mediaToolbarRef} className="flex flex-col gap-3 mb-5 pb-3.5 border-b border-gray-200 dark:border-zinc-800 shrink-0">
+              <div className="flex flex-wrap items-center justify-between gap-4">
               {selectedMediaIndices.length > 0 ? (
                 <div className="flex flex-wrap items-center gap-3">
                   <label className="flex items-center gap-2 cursor-pointer group" onClick={() => setSelectedMediaIndices([])}>
@@ -6583,9 +6578,30 @@ function EditorView({
                   </button>
                   <span className="text-sm text-gray-500 font-medium w-10 text-right">{editorZoom}%</span>
                 </div>
-                
-                <span className="text-xs text-gray-400 whitespace-nowrap">Máx. 500MB/arquivo</span>
               </div>
+              </div>
+
+              {media.length > 0 && (
+                <EditorCategoryRibbon
+                  categories={galleryCategories}
+                  displayMode={categoryDisplayMode}
+                  activeFilter={editorCategoryFilter}
+                  totalMediaCount={media.length}
+                  uncategorizedCount={uncategorizedCount}
+                  categoryCounts={categoryCounts}
+                  selectedCount={selectedMediaIndices.length}
+                  onSelectFilter={(fid) => {
+                    setEditorCategoryFilter(fid);
+                    setSelectedMediaIndices([]);
+                    lastSelectedMediaIndexRef.current = null;
+                  }}
+                  onCreateCategory={handleCreateCategory}
+                  onRenameCategory={handleRenameCategory}
+                  onDeleteCategory={handleDeleteCategory}
+                  onMoveCategory={handleMoveCategory}
+                  onChangeDisplayMode={handleChangeCategoryDisplayMode}
+                />
+              )}
             </div>
 
             {uploadErrorMessage && (
@@ -6610,32 +6626,10 @@ function EditorView({
                 <div className="flex gap-3 items-start">
                   <div className="px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 font-bold shrink-0">Info</div>
                   <div className="flex-1 text-orange-800 leading-relaxed">
-                    <strong>Armazenamento local ativo:</strong> suas fotos e vídeos (até 500MB) estão sendo salvos diretamente no servidor. Se quiser também usar CDN Cloudflare R2, configure <code>R2_ACCOUNT_ID</code>, <code>R2_ACCESS_KEY_ID</code> e <code>R2_SECRET_ACCESS_KEY</code> nas configurações.
+                    <strong>Armazenamento local ativo:</strong> suas fotos e vídeos estão sendo salvos diretamente no servidor. Se quiser também usar CDN Cloudflare R2, configure <code>R2_ACCOUNT_ID</code>, <code>R2_ACCESS_KEY_ID</code> e <code>R2_SECRET_ACCESS_KEY</code> nas configurações.
                   </div>
                 </div>
               </div>
-            )}
-
-            {media.length > 0 && (
-              <EditorCategoryRibbon
-                categories={galleryCategories}
-                displayMode={categoryDisplayMode}
-                activeFilter={editorCategoryFilter}
-                totalMediaCount={media.length}
-                uncategorizedCount={uncategorizedCount}
-                categoryCounts={categoryCounts}
-                selectedCount={selectedMediaIndices.length}
-                onSelectFilter={(fid) => {
-                  setEditorCategoryFilter(fid);
-                  setSelectedMediaIndices([]);
-                  lastSelectedMediaIndexRef.current = null;
-                }}
-                onCreateCategory={handleCreateCategory}
-                onRenameCategory={handleRenameCategory}
-                onDeleteCategory={handleDeleteCategory}
-                onMoveCategory={handleMoveCategory}
-                onChangeDisplayMode={handleChangeCategoryDisplayMode}
-              />
             )}
 
             {categoryFeedbackToast && (
@@ -6663,7 +6657,7 @@ function EditorView({
                 </div>
                 <h3 className="text-lg font-bold text-gray-900 mb-2 pointer-events-none">Nenhuma mídia ainda</h3>
                 <p className="text-gray-500 mb-6 max-w-sm text-center text-sm leading-relaxed pointer-events-none">
-                  Arraste imagens ou vídeos (MP4, MOV, WebM) para cá ou clique no botão abaixo para fazer upload. (Máx. 500MB por arquivo)
+                  Arraste imagens ou vídeos (MP4, MOV, WebM) para cá ou clique no botão abaixo para fazer upload.
                 </p>
                 <button 
                   onClick={() => fileInputRef.current?.click()}

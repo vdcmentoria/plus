@@ -1,19 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
-import { createStore, get, set, del, keys } from 'idb-keyval';
+import { createStore, get, set } from 'idb-keyval';
 
 /**
  * Lightweight Browser Cache for Editor Thumbnails (Google Drive native thumbs + small WebP)
  * - ZERO server background jobs or Cloudflare R2 uploads
  * - L1 Memory cache: 0ms instant hits during session
- * - L2 IndexedDB persistent cache: bounded LRU (max 900 thumbs & 18 MB total) so browser stays fast and light
+ * - L2 IndexedDB persistent cache: keeps thumbnails saved locally with no artificial item/MB cap
  * - Concurrency-capped fetch queue (max 6 in-flight) so fast scrolling never triggers Google Drive rate limits
  */
 
 const EDITOR_THUMB_STORE = createStore('frameplus-editor-thumbs-db', 'thumbs');
 const CACHE_VERSION = 'v1';
-const MAX_CACHE_ENTRIES = 900;
-const MAX_CACHE_BYTES = 18 * 1024 * 1024; // 18 MB ceiling
 const MAX_CONCURRENT_FETCHES = 6;
 const TARGET_THUMB_W = 360;
 
@@ -27,8 +25,6 @@ const memoryThumbMap = new Map<string, string>();
 const inFlightMap = new Map<string, Promise<string | null>>();
 
 let activeFetches = 0;
-let writesSincePrune = 0;
-let pruningRunning = false;
 
 interface QueueTask {
   cacheKey: string;
@@ -78,61 +74,6 @@ function buildThumbFetchUrl(originalUrl: string, driveFileId?: string | null): s
   return `/api/thumb-small?url=${encodeURIComponent(clean)}&w=${TARGET_THUMB_W}&fast=1`;
 }
 
-function schedulePruneIfNeeded() {
-  writesSincePrune += 1;
-  if (writesSincePrune < 25 || pruningRunning) return;
-  writesSincePrune = 0;
-
-  const runPrune = async () => {
-    if (pruningRunning) return;
-    pruningRunning = true;
-    try {
-      const allKeys = await keys(EDITOR_THUMB_STORE);
-      if (allKeys.length === 0) return;
-
-      const entries: Array<{ key: IDBValidKey; savedAt: number; bytes: number }> = [];
-      let totalBytes = 0;
-      for (const k of allKeys) {
-        const rec = await get<StoredEditorThumb>(k, EDITOR_THUMB_STORE).catch(() => undefined);
-        const bytes = rec?.bytes || rec?.blob?.size || 0;
-        totalBytes += bytes;
-        entries.push({ key: k, savedAt: rec?.savedAt || 0, bytes });
-      }
-
-      if (entries.length <= MAX_CACHE_ENTRIES && totalBytes <= MAX_CACHE_BYTES) return;
-
-      // Evict oldest first until comfortably below 80% of both limits
-      entries.sort((a, b) => a.savedAt - b.savedAt);
-      const targetCount = Math.floor(MAX_CACHE_ENTRIES * 0.8);
-      const targetBytes = Math.floor(MAX_CACHE_BYTES * 0.8);
-
-      let remainingCount = entries.length;
-      let remainingBytes = totalBytes;
-      const keysToDelete: IDBValidKey[] = [];
-
-      for (const item of entries) {
-        if (remainingCount <= targetCount && remainingBytes <= targetBytes) break;
-        keysToDelete.push(item.key);
-        remainingCount -= 1;
-        remainingBytes -= item.bytes;
-      }
-
-      if (keysToDelete.length > 0) {
-        await Promise.all(keysToDelete.map((k) => del(k, EDITOR_THUMB_STORE).catch(() => {})));
-      }
-    } catch {
-    } finally {
-      pruningRunning = false;
-    }
-  };
-
-  if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
-    (window as any).requestIdleCallback(() => void runPrune(), { timeout: 4000 });
-  } else {
-    globalThis.setTimeout(() => void runPrune(), 1200);
-  }
-}
-
 function pumpFetchQueue() {
   while (activeFetches < MAX_CONCURRENT_FETCHES && fetchQueue.length > 0) {
     const task = fetchQueue.shift()!;
@@ -155,15 +96,13 @@ function pumpFetchQueue() {
         const objUrl = URL.createObjectURL(blob);
         memoryThumbMap.set(task.cacheKey, objUrl);
 
-        // Persist compact thumbnail (<= 140 KB) asynchronously in IndexedDB
-        if (blob.size <= 140 * 1024) {
+        // Persist compact thumbnail asynchronously in IndexedDB
+        if (blob.size <= 250 * 1024) {
           set(
             task.cacheKey,
             { blob, bytes: blob.size, savedAt: Date.now() } satisfies StoredEditorThumb,
             EDITOR_THUMB_STORE
-          )
-            .then(() => schedulePruneIfNeeded())
-            .catch(() => {});
+          ).catch(() => {});
         }
         return objUrl;
       } catch {

@@ -1087,7 +1087,7 @@ async function startServer() {
     limits: { fileSize: 100 * 1024 * 1024 },
   });
 
-  // Set up disk-backed multer for gallery photos & videos (Max file size: 500MB)
+  // Set up disk-backed multer for gallery photos & videos (no per-file size cap)
   const tempUploadDir = path.join(os.tmpdir(), 'frameplus-upload-tmp');
   try {
     fs.mkdirSync(tempUploadDir, { recursive: true });
@@ -1106,7 +1106,6 @@ async function startServer() {
         cb(null, `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`);
       }
     }),
-    limits: { fileSize: 500 * 1024 * 1024 },
   });
 
   const mimeToExtension = (mimetype?: string): string => {
@@ -1450,15 +1449,10 @@ async function startServer() {
     }
   }
 
-  // Cloudflare R2 Upload Endpoint with automatic Local Disk fallback when R2 is not configured (supports photos & videos up to 500MB)
+  // Cloudflare R2 Upload Endpoint with automatic Local Disk fallback when R2 is not configured
   app.post('/api/upload', (req, res) => {
     mediaUpload.single('file')(req, res, async (multerErr: any) => {
       if (multerErr) {
-        if (multerErr.code === 'LIMIT_FILE_SIZE') {
-          return res.status(413).json({
-            error: 'O arquivo excede o limite máximo de 500MB por envio.',
-          });
-        }
         return res.status(400).json({
           error: multerErr.message || 'Falha ao processar o arquivo enviado.',
         });

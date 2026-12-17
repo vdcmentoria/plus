@@ -203,203 +203,198 @@ export function EditorCategoryRibbon({
     : -1;
 
   return (
-    <div className="mb-6 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-2xl p-4 shadow-xs space-y-3 shrink-0">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Tag className="w-4 h-4 text-[#D05634]" />
-          <span className="text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-zinc-200">
-            Categorias da Galeria
+    <div className="pt-2.5 border-t border-gray-100 dark:border-zinc-800/80 space-y-2 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        {/* Horizontal category chips + New Category button */}
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <span
+            title="Categorias da galeria — dica: segure Shift + clique para selecionar várias fotos de uma vez"
+            className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-[#FFF0EB] text-[#D05634] shrink-0 mr-0.5"
+          >
+            <Tag className="w-3.5 h-3.5" />
           </span>
-          <span className="hidden sm:inline text-[11px] text-gray-400">
-            · Dica: segure <kbd className="px-1.5 py-0.5 bg-gray-100 dark:bg-zinc-800 rounded text-[10px] font-semibold text-gray-600 dark:text-zinc-300">Shift</kbd> + clique para selecionar várias fotos de uma vez
-          </span>
-        </div>
 
-        {/* Display mode switch (only meaningful when there is at least 1 category) */}
-        <div className="flex items-center gap-2">
-          <div className="inline-flex items-center bg-gray-100 dark:bg-zinc-800 p-0.5 rounded-lg border border-gray-200/70 dark:border-zinc-700">
-            <button
-              type="button"
-              onClick={() => onChangeDisplayMode('sections')}
-              title="Exibe todas as categorias em seções na página; clicar rola suavemente até a seção"
-              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-                displayMode === 'sections'
-                  ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs'
-                  : 'text-gray-500 hover:text-gray-800 dark:text-zinc-400'
-              }`}
-            >
-              <Layers className="w-3 h-3" />
-              <span>Rolar até seção</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeDisplayMode('filter')}
-              title="Ao clicar na categoria, mostra somente as fotos daquela categoria na tela"
-              className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer flex items-center gap-1.5 ${
-                displayMode === 'filter'
-                  ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs'
-                  : 'text-gray-500 hover:text-gray-800 dark:text-zinc-400'
-              }`}
-            >
-              <SlidersHorizontal className="w-3 h-3" />
-              <span>Somente categoria</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Horizontal category tabs + New Category button */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => onSelectFilter('__all__')}
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 border ${
-            activeFilter === '__all__'
-              ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-white dark:text-zinc-900 dark:border-white'
-              : 'bg-gray-50 text-gray-700 border-gray-200 hover:border-gray-300 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-700'
-          }`}
-        >
-          <span>Todas</span>
-          <span className="text-[10px] opacity-70 tabular-nums">{totalMediaCount}</span>
-        </button>
-
-        {categories.length > 0 && uncategorizedCount > 0 && (
           <button
             type="button"
-            onClick={() => onSelectFilter('__uncategorized__')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 border ${
-              activeFilter === '__uncategorized__'
-                ? 'bg-amber-600 text-white border-amber-600'
-                : 'bg-amber-50/70 text-amber-800 border-amber-200/80 hover:border-amber-300'
+            onClick={() => onSelectFilter('__all__')}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 border ${
+              activeFilter === '__all__'
+                ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-white dark:text-zinc-900 dark:border-white'
+                : 'bg-gray-50 text-gray-700 border-gray-200 hover:border-gray-300 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-700'
             }`}
           >
-            <span>Sem categoria</span>
-            <span className="text-[10px] opacity-80 tabular-nums">{uncategorizedCount}</span>
+            <span>Todas</span>
+            <span className="text-[10px] opacity-70 tabular-nums">{totalMediaCount}</span>
           </button>
-        )}
 
-        {categories.map((cat) => {
-          const isActive = activeFilter === cat.id;
-          const count = categoryCounts[cat.id] || 0;
-          const isEditing = editingId === cat.id;
-
-          if (isEditing) {
-            return (
-              <div
-                key={cat.id}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#D05634] bg-[#FFF8F5]"
-              >
-                <input
-                  type="text"
-                  autoFocus
-                  value={editDraft}
-                  onChange={(e) => setEditDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleRenameSubmit(cat.id);
-                    } else if (e.key === 'Escape') {
-                      setEditingId(null);
-                    }
-                  }}
-                  className="w-32 text-xs bg-transparent text-gray-900 focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => handleRenameSubmit(cat.id)}
-                  className="p-0.5 text-[#D05634] hover:text-[#b84a2b] cursor-pointer"
-                  title="Salvar nome"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingId(null)}
-                  className="p-0.5 text-gray-400 hover:text-gray-700 cursor-pointer"
-                  title="Cancelar"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            );
-          }
-
-          return (
+          {categories.length > 0 && uncategorizedCount > 0 && (
             <button
-              key={cat.id}
               type="button"
-              onClick={() => onSelectFilter(cat.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 border ${
-                isActive
-                  ? 'bg-[#D05634] text-white border-[#D05634] shadow-xs'
-                  : 'bg-white text-gray-700 border-gray-200 hover:border-[#D05634]/50 hover:text-[#D05634] dark:bg-zinc-800 dark:text-zinc-200 dark:border-zinc-700'
+              onClick={() => onSelectFilter('__uncategorized__')}
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 border ${
+                activeFilter === '__uncategorized__'
+                  ? 'bg-amber-600 text-white border-amber-600'
+                  : 'bg-amber-50/70 text-amber-800 border-amber-200/80 hover:border-amber-300'
               }`}
             >
-              <span>{cat.name}</span>
-              <span
-                className={`text-[10px] tabular-nums ${
-                  isActive ? 'text-white/85' : 'text-gray-400'
+              <span>Sem categoria</span>
+              <span className="text-[10px] opacity-80 tabular-nums">{uncategorizedCount}</span>
+            </button>
+          )}
+
+          {categories.map((cat) => {
+            const isActive = activeFilter === cat.id;
+            const count = categoryCounts[cat.id] || 0;
+            const isEditing = editingId === cat.id;
+
+            if (isEditing) {
+              return (
+                <div
+                  key={cat.id}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-[#D05634] bg-[#FFF8F5]"
+                >
+                  <input
+                    type="text"
+                    autoFocus
+                    value={editDraft}
+                    onChange={(e) => setEditDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleRenameSubmit(cat.id);
+                      } else if (e.key === 'Escape') {
+                        setEditingId(null);
+                      }
+                    }}
+                    className="w-28 text-xs bg-transparent text-gray-900 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRenameSubmit(cat.id)}
+                    className="p-0.5 text-[#D05634] hover:text-[#b84a2b] cursor-pointer"
+                    title="Salvar nome"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingId(null)}
+                    className="p-0.5 text-gray-400 hover:text-gray-700 cursor-pointer"
+                    title="Cancelar"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            }
+
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => onSelectFilter(cat.id)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 border ${
+                  isActive
+                    ? 'bg-[#D05634] text-white border-[#D05634] shadow-xs'
+                    : 'bg-white text-gray-700 border-gray-200 hover:border-[#D05634]/50 hover:text-[#D05634] dark:bg-zinc-800 dark:text-zinc-200 dark:border-zinc-700'
                 }`}
               >
-                {count}
-              </span>
-            </button>
-          );
-        })}
+                <span>{cat.name}</span>
+                <span
+                  className={`text-[10px] tabular-nums ${
+                    isActive ? 'text-white/85' : 'text-gray-400'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
 
-        {isCreating ? (
-          <form
-            onSubmit={handleCreateSubmit}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#D05634] bg-[#FFF8F5]"
-          >
-            <input
-              ref={createInputRef}
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
+          {isCreating ? (
+            <form
+              onSubmit={handleCreateSubmit}
+              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-[#D05634] bg-[#FFF8F5]"
+            >
+              <input
+                ref={createInputRef}
+                type="text"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setIsCreating(false);
+                    setNewName('');
+                  }
+                }}
+                placeholder="Ex: Cerimônia"
+                className="w-32 text-xs bg-transparent text-gray-900 placeholder:text-gray-400 focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="px-2 py-0.5 rounded bg-[#D05634] text-white text-[11px] font-semibold hover:bg-[#b84a2b] cursor-pointer whitespace-nowrap"
+              >
+                {selectedCount > 0 ? `Criar (+${selectedCount})` : 'Criar'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   setIsCreating(false);
                   setNewName('');
-                }
-              }}
-              placeholder="Ex: Cerimônia"
-              className="w-36 text-xs bg-transparent text-gray-900 placeholder:text-gray-400 focus:outline-none"
-            />
-            <button
-              type="submit"
-              className="px-2 py-0.5 rounded bg-[#D05634] text-white text-[11px] font-semibold hover:bg-[#b84a2b] cursor-pointer whitespace-nowrap"
-            >
-              {selectedCount > 0 ? `Criar (+${selectedCount})` : 'Criar'}
-            </button>
+                }}
+                className="p-0.5 text-gray-400 hover:text-gray-700 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          ) : (
             <button
               type="button"
-              onClick={() => {
-                setIsCreating(false);
-                setNewName('');
-              }}
-              className="p-0.5 text-gray-400 hover:text-gray-700 cursor-pointer"
+              onClick={() => setIsCreating(true)}
+              className="px-2.5 py-1 rounded-lg text-xs font-semibold text-[#D05634] bg-[#FFF0EB] hover:bg-[#ffe3d9] border border-[#D05634]/20 transition-colors cursor-pointer flex items-center gap-1"
             >
-              <X className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5" />
+              <span>
+                {selectedCount > 0 ? `Nova categoria (+${selectedCount})` : 'Nova categoria'}
+              </span>
             </button>
-          </form>
-        ) : (
+          )}
+        </div>
+
+        {/* Display mode switch */}
+        <div className="inline-flex items-center bg-gray-100 dark:bg-zinc-800 p-0.5 rounded-lg border border-gray-200/70 dark:border-zinc-700 shrink-0">
           <button
             type="button"
-            onClick={() => setIsCreating(true)}
-            className="px-3 py-1.5 rounded-lg text-xs font-semibold text-[#D05634] bg-[#FFF0EB] hover:bg-[#ffe3d9] border border-[#D05634]/20 transition-colors cursor-pointer flex items-center gap-1.5"
+            onClick={() => onChangeDisplayMode('sections')}
+            title="Exibe todas as categorias em seções na página; clicar rola suavemente até a seção"
+            className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer flex items-center gap-1 ${
+              displayMode === 'sections'
+                ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs'
+                : 'text-gray-500 hover:text-gray-800 dark:text-zinc-400'
+            }`}
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>
-              {selectedCount > 0 ? `Nova categoria (+${selectedCount})` : 'Nova categoria'}
-            </span>
+            <Layers className="w-3 h-3" />
+            <span>Rolar até seção</span>
           </button>
-        )}
+          <button
+            type="button"
+            onClick={() => onChangeDisplayMode('filter')}
+            title="Ao clicar na categoria, mostra somente as fotos daquela categoria na tela"
+            className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-all cursor-pointer flex items-center gap-1 ${
+              displayMode === 'filter'
+                ? 'bg-white dark:bg-zinc-900 text-gray-900 dark:text-white shadow-xs'
+                : 'text-gray-500 hover:text-gray-800 dark:text-zinc-400'
+            }`}
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            <span>Somente categoria</span>
+          </button>
+        </div>
       </div>
 
       {/* Active Category Management Sub-bar (rename / reorder / delete) */}
       {activeCategoryObj && (
-        <div className="pt-2.5 border-t border-gray-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="text-gray-500">
             Visualizando <strong className="text-gray-900 dark:text-white">{activeCategoryObj.name}</strong> ({categoryCounts[activeCategoryObj.id] || 0}{' '}
             {(categoryCounts[activeCategoryObj.id] || 0) === 1 ? 'foto' : 'fotos'})
@@ -412,7 +407,7 @@ export function EditorCategoryRibbon({
                   type="button"
                   disabled={activeCatIndex <= 0}
                   onClick={() => onMoveCategory(activeCategoryObj.id, 'left')}
-                  className="p-1.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-35 cursor-pointer"
+                  className="p-1 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-35 cursor-pointer"
                   title="Mover categoria para esquerda"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" />
@@ -421,7 +416,7 @@ export function EditorCategoryRibbon({
                   type="button"
                   disabled={activeCatIndex >= categories.length - 1}
                   onClick={() => onMoveCategory(activeCategoryObj.id, 'right')}
-                  className="p-1.5 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-35 cursor-pointer"
+                  className="p-1 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-35 cursor-pointer"
                   title="Mover categoria para direita"
                 >
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -434,7 +429,7 @@ export function EditorCategoryRibbon({
                 setEditingId(activeCategoryObj.id);
                 setEditDraft(activeCategoryObj.name);
               }}
-              className="px-2.5 py-1 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 flex items-center gap-1 cursor-pointer font-medium"
+              className="px-2 py-1 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 flex items-center gap-1 cursor-pointer font-medium"
             >
               <Pencil className="w-3 h-3" />
               <span>Renomear</span>
@@ -442,7 +437,7 @@ export function EditorCategoryRibbon({
             <button
               type="button"
               onClick={() => onDeleteCategory(activeCategoryObj.id)}
-              className="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 flex items-center gap-1 cursor-pointer font-medium"
+              className="px-2 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 flex items-center gap-1 cursor-pointer font-medium"
             >
               <Trash2 className="w-3 h-3" />
               <span>Excluir categoria</span>
