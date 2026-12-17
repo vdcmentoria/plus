@@ -156,12 +156,7 @@ import {
   getMediaForCategory,
   getUncategorizedMedia
 } from './components/GalleryCategories';
-import {
-  EditorMediaThumb,
-  EditorThumbJobStatus,
-  startEditorThumbsBackgroundJob,
-  fetchEditorThumbsStatus
-} from './components/EditorThumbTile';
+import { EditorMediaThumb } from './components/EditorThumbTile';
 
 function isGalleryPaymentConfigured(col: any, ownerProfile?: any): boolean {
   if (!col || !col.storeEnabled) return true;
@@ -2769,18 +2764,6 @@ function CollectionsView({
           setCurrentCollectionId(savedDoc.id);
           setActiveTab('editor');
           resetNewGalleryModal();
-          if (
-            savedDoc?.id &&
-            Array.isArray(savedDoc?.media) &&
-            savedDoc.media.length > 0 &&
-            (savedDoc.storageProvider === 'google_drive' || extraFields?.storageProvider === 'google_drive')
-          ) {
-            startEditorThumbsBackgroundJob(
-              String(savedDoc.id),
-              savedDoc.media,
-              getDriveAccessToken()
-            ).catch(() => {});
-          }
         } else {
           const errPayload = await response.json().catch(() => ({}));
           if (response.status === 409 || response.status === 400) {
@@ -5138,100 +5121,6 @@ function EditorView({
     }
   }, [media, isUploading]);
 
-  // Ultra-light Cloudflare R2 Editor Preview Thumbnails (max 300px WebP, background sync)
-  const [editorThumbsMap, setEditorThumbsMap] = useState<Record<string, string>>(
-    () => (collection?.editorThumbnails && typeof collection.editorThumbnails === 'object' ? collection.editorThumbnails : {})
-  );
-  const [editorThumbJob, setEditorThumbJob] = useState<EditorThumbJobStatus | null>(null);
-  const syncedEditorThumbsCountRef = useRef<number>(Object.keys(collection?.editorThumbnails || {}).length);
-
-  useEffect(() => {
-    const fromCol =
-      collection?.editorThumbnails && typeof collection.editorThumbnails === 'object'
-        ? collection.editorThumbnails
-        : {};
-    if (Object.keys(fromCol).length > 0) {
-      setEditorThumbsMap((prev) => ({ ...fromCol, ...prev }));
-    }
-  }, [collection?.id, collection?.editorThumbnails]);
-
-  useEffect(() => {
-    if (!collection?.id || media.length === 0) return;
-    let active = true;
-    const savedThumbs: Record<string, string> = {
-      ...(collection?.editorThumbnails || {}),
-      ...editorThumbsMap
-    };
-
-    const needsBackgroundThumbs = media.some((u) => {
-      if (!u || u.startsWith('data:') || u.startsWith('blob:') || u.startsWith('/api/media-vault/')) {
-        return false;
-      }
-      if (isVideoUrl(u, collection?.mediaMetadata)) return false;
-      const existing = savedThumbs[u];
-      return !(typeof existing === 'string' && existing.includes('/editor-thumbs/'));
-    });
-
-    if (!needsBackgroundThumbs) {
-      fetchEditorThumbsStatus(String(collection.id))
-        .then(({ job, editorThumbnails }) => {
-          if (!active) return;
-          if (editorThumbnails && Object.keys(editorThumbnails).length > 0) {
-            setEditorThumbsMap((prev) => ({ ...prev, ...editorThumbnails }));
-          }
-          setEditorThumbJob(job);
-        })
-        .catch(() => {});
-      return () => {
-        active = false;
-      };
-    }
-
-    startEditorThumbsBackgroundJob(String(collection.id), media, getDriveAccessToken())
-      .then(({ job, editorThumbnails }) => {
-        if (!active) return;
-        if (editorThumbnails && Object.keys(editorThumbnails).length > 0) {
-          setEditorThumbsMap((prev) => ({ ...prev, ...editorThumbnails }));
-        }
-        setEditorThumbJob(job);
-      })
-      .catch(() => {});
-
-    return () => {
-      active = false;
-    };
-  }, [collection?.id, media.length]);
-
-  useEffect(() => {
-    if (!collection?.id) return;
-    const isRunning = editorThumbJob?.status === 'running' || editorThumbJob?.status === 'queued';
-    if (!isRunning) return;
-
-    let active = true;
-    const timer = window.setInterval(() => {
-      fetchEditorThumbsStatus(String(collection.id))
-        .then(({ job, editorThumbnails }) => {
-          if (!active) return;
-          if (editorThumbnails && Object.keys(editorThumbnails).length > 0) {
-            setEditorThumbsMap((prev) => ({ ...prev, ...editorThumbnails }));
-            const nextCount = Object.keys(editorThumbnails).length;
-            const isFinished = job?.status === 'completed' || job?.status === 'error';
-            if (isFinished || nextCount - syncedEditorThumbsCountRef.current >= 25) {
-              syncedEditorThumbsCountRef.current = nextCount;
-              onUpdateCollection(collection.id, { editorThumbnails });
-            }
-          }
-          setEditorThumbJob(job);
-        })
-        .catch(() => {});
-    }, 2500);
-
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [collection?.id, editorThumbJob?.status]);
-
   // Gallery Categories Management (Mídia tab)
   const [editorCategoryFilter, setEditorCategoryFilter] = useState<string>('__all__');
   const [categoryFeedbackToast, setCategoryFeedbackToast] = useState<string | null>(null);
@@ -6756,45 +6645,6 @@ function EditorView({
               </div>
             )}
 
-            {editorThumbJob &&
-              (editorThumbJob.status === 'running' || editorThumbJob.status === 'queued') &&
-              editorThumbJob.total > 0 && (
-                <div className="mb-4 px-4 py-2.5 rounded-xl bg-[#FFF8F5] dark:bg-zinc-900 border border-[#D05634]/20 flex flex-col gap-1.5 shrink-0">
-                  <div className="flex items-center justify-between gap-3 text-xs">
-                    <span className="font-medium text-gray-700 dark:text-zinc-200 flex items-center gap-2">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D05634] shrink-0" />
-                      <span>
-                        Gerando miniaturas ultra-leves no Cloudflare em segundo plano (
-                        {editorThumbJob.completed}/{editorThumbJob.total})
-                        {editorThumbJob.avgBytes
-                          ? ` · ~${(editorThumbJob.avgBytes / 1024).toFixed(1)} KB/foto`
-                          : ''}
-                      </span>
-                    </span>
-                    <span className="text-[11px] font-bold text-[#D05634] tabular-nums shrink-0">
-                      {Math.min(
-                        100,
-                        Math.round((editorThumbJob.completed / Math.max(1, editorThumbJob.total)) * 100)
-                      )}
-                      %
-                    </span>
-                  </div>
-                  <div className="w-full h-1.5 bg-white dark:bg-zinc-800 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-[#D05634] rounded-full transition-all duration-300"
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          Math.round(
-                            (editorThumbJob.completed / Math.max(1, editorThumbJob.total)) * 100
-                          )
-                        )}%`
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
             {media.length === 0 ? (
               <div 
                 onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); }}
@@ -6880,7 +6730,11 @@ function EditorView({
                         <>
                           <EditorMediaThumb
                             originalUrl={url}
-                            r2ThumbUrl={editorThumbsMap[url]}
+                            driveFileId={
+                              Array.isArray(collection?.mediaMetadata)
+                                ? collection.mediaMetadata.find((m: any) => m?.url === url)?.driveFileId
+                                : undefined
+                            }
                           />
                           <button
                             type="button"
