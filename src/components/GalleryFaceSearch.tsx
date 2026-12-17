@@ -475,11 +475,11 @@ export function GalleryFaceSearchDrawer({
         role="dialog"
         aria-modal="true"
         aria-label="Buscar por reconhecimento facial"
-        className="fixed inset-y-0 left-0 z-[140] w-full max-w-[360px] bg-white text-zinc-900 shadow-2xl flex flex-col animate-in slide-in-from-left duration-200"
+        className="fixed inset-y-0 left-0 z-[140] w-full max-w-[380px] bg-white text-zinc-900 shadow-2xl flex flex-col animate-in slide-in-from-left duration-200"
       >
         {/* Header */}
         <div className="flex items-center justify-between px-6 pt-5 pb-4 shrink-0">
-          <h2 className="text-[19px] font-normal tracking-tight text-zinc-900">Buscar</h2>
+          <h2 className="text-[20px] font-normal tracking-tight text-zinc-900">Buscar</h2>
           <button
             type="button"
             onClick={onClose}
@@ -491,9 +491,9 @@ export function GalleryFaceSearchDrawer({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-6 pb-6 space-y-6">
+        <div className="flex-1 overflow-y-auto px-6 pb-6 space-y-5">
           {/* Keyword Search */}
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             <div className="relative">
               <Search className="w-4 h-4 text-zinc-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -520,7 +520,7 @@ export function GalleryFaceSearchDrawer({
                       key={person.id}
                       type="button"
                       onClick={() => toggleFace(person.id)}
-                      className={`px-2.5 py-1 rounded-full text-[11.5px] transition-colors cursor-pointer ${
+                      className={`px-3 py-1 rounded-full text-[11.5px] transition-colors cursor-pointer ${
                         draftIds.includes(person.id)
                           ? 'bg-zinc-900 text-white'
                           : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-700'
@@ -534,18 +534,15 @@ export function GalleryFaceSearchDrawer({
             )}
           </div>
 
-          {/* Faces Grid */}
-          <div className="space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-[14px] font-normal text-zinc-800">
-                Encontre você e outras pessoas
-              </h3>
-              <span className="text-[11px] text-zinc-400 tabular-nums">
-                {visibleClusters.length}
-              </span>
-            </div>
+          <div className="border-t border-zinc-200/80" />
 
-            <div className="grid grid-cols-4 gap-3.5">
+          {/* Faces Grid */}
+          <div className="space-y-4">
+            <h3 className="text-[15px] font-normal text-zinc-800">
+              Encontre você e outras pessoas
+            </h3>
+
+            <div className="grid grid-cols-4 gap-4">
               {/* Slot 1: Camera / Selfie Match */}
               <button
                 type="button"

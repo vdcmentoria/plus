@@ -1846,7 +1846,7 @@ async function startServer() {
   app.get('/api/thumb-small', async (req, res) => {
     try {
       const rawUrl = String(req.query.url || '').trim();
-      const targetW = Math.min(1024, Math.max(160, parseInt(String(req.query.w || '480'), 10) || 480));
+      const targetW = Math.min(1440, Math.max(160, parseInt(String(req.query.w || '480'), 10) || 480));
       if (!rawUrl || rawUrl.length > 2048) {
         return res.status(400).json({ error: 'URL inválida.' });
       }
