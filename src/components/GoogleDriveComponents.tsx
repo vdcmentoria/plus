@@ -1189,12 +1189,6 @@ export function DriveLowResTopBar({
               · {activeJob.currentFileName}
             </span>
           )}
-
-          {isWorking && (
-            <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-medium text-white/75 shrink-0">
-              10% CPU
-            </span>
-          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -1321,7 +1315,7 @@ export function DriveLowResGeneratorCard({
             <GoogleDriveLogo className="w-4 h-4 shrink-0" />
           </div>
           <p className="text-xs text-gray-500 mt-1 leading-relaxed">
-            Cria cópias leves (1600px na aresta maior, qualidade visual 1:1) em segundo plano usando apenas 10% do servidor, salvas na subpasta{' '}
+            Cria cópias leves (1600px na aresta maior, qualidade visual 1:1) usando o processamento do seu computador e salva na subpasta{' '}
             <strong className="text-gray-700">fotos em baixa</strong> no Drive. O cliente navega super rápido e{' '}
             <strong className="text-gray-700">sempre baixa as fotos originais em alta</strong>.
           </p>
@@ -1359,7 +1353,7 @@ export function DriveLowResGeneratorCard({
           </div>
           {isWorking && activeJob?.currentFileName && (
             <div className="text-[11px] text-gray-500 truncate">
-              Processando em segundo plano (10% CPU): {activeJob.currentFileName}
+              Processando: {activeJob.currentFileName}
             </div>
           )}
         </div>

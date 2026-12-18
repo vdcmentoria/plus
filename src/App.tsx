@@ -348,11 +348,13 @@ import {
   compareFileNamesNatural,
   fetchDriveFilesMetadataByIds,
   DriveLowResJobStatus,
-  startDriveLowResJob,
-  getDriveLowResJobsStatus,
-  cancelDriveLowResJob,
-  dismissDriveLowResJob,
 } from './lib/googleDrive';
+import {
+  subscribeClientLowResJobs,
+  startClientDriveLowResJob,
+  cancelClientDriveLowResJob,
+  dismissClientDriveLowResJob,
+} from './lib/clientLowResProcessor';
 import {
   GoogleDriveLogo,
   GoogleSignInDriveButton,
@@ -19655,33 +19657,21 @@ function MainApp() {
     []
   );
 
-  // Initial check + 3s polling while any background low-res job is running
-  const hasActiveLowResJob = lowResJobs.some((j) => j.status === 'running' || j.status === 'queued');
+  // Subscribe to real-time updates from the client-side (user CPU) low-res processor
   useEffect(() => {
     if (!user || isPublicView) return;
-    let cancelled = false;
-
-    const poll = async () => {
-      try {
-        const jobs = await getDriveLowResJobsStatus();
-        if (cancelled) return;
-        setLowResJobs(jobs);
-        applyLowResEntriesToState(jobs);
-      } catch {}
-    };
-
-    poll();
-    if (!hasActiveLowResJob) return () => { cancelled = true; };
-
-    const timer = window.setInterval(poll, 3000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [user, isPublicView, hasActiveLowResJob, applyLowResEntriesToState]);
+    return subscribeClientLowResJobs((jobs) => {
+      setLowResJobs(jobs);
+      applyLowResEntriesToState(jobs);
+    });
+  }, [user, isPublicView, applyLowResEntriesToState]);
 
   const handleStartLowResJob = async (col: any) => {
     if (!col?.id) return;
+    const colIdStr = String(col.id);
+    syncedLowResCountsRef.current[colIdStr] = 0;
+    delete finalizedLowResKeysRef.current[colIdStr];
+
     const mediaArr: string[] = Array.isArray(col.media) ? col.media : [];
     const metaArr: any[] = Array.isArray(col.mediaMetadata) ? col.mediaMetadata : [];
     const items: Array<{ mediaUrl: string; driveFileId: string; name?: string }> = [];
@@ -19701,27 +19691,23 @@ function MainApp() {
       });
     });
 
-    const startedJob = await startDriveLowResJob(String(col.id), {
+    await startClientDriveLowResJob(colIdStr, {
       collectionTitle: col.title || 'Galeria',
       driveFolderId: col.driveFolderId || '',
+      existingLowResFolderId: col.lowResDriveFolderId || undefined,
+      lowResFolderName: col.lowResDriveFolderName || 'fotos em baixa',
       items,
-    });
-    setLowResJobs((prev) => {
-      const others = prev.filter((j) => String(j.collectionId) !== String(startedJob.collectionId));
-      return [startedJob, ...others];
+      ownerId: user?.uid || col.ownerId || '',
+      ownerEmail: (userProfile?.email || user?.email || col.ownerEmail || '').toLowerCase().trim(),
     });
   };
 
   const handleCancelLowResJob = async (collectionId: string) => {
-    await cancelDriveLowResJob(collectionId);
-    const jobs = await getDriveLowResJobsStatus().catch(() => []);
-    setLowResJobs(jobs);
-    applyLowResEntriesToState(jobs);
+    cancelClientDriveLowResJob(collectionId);
   };
 
   const handleDismissLowResJob = async (collectionId: string) => {
-    await dismissDriveLowResJob(collectionId);
-    setLowResJobs((prev) => prev.filter((j) => String(j.collectionId) !== String(collectionId)));
+    dismissClientDriveLowResJob(collectionId);
   };
 
   if (!isFirestoreAvailable && (collectionsState === null || (isInitialized && collectionsState.length === 0))) {

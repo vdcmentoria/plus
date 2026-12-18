@@ -3070,6 +3070,79 @@ async function startServer() {
     return res.json({ ok: true });
   });
 
+  // Lightweight metadata persistence for client-side (browser CPU) low-res Drive copy generation
+  app.post('/api/drive/low-res-jobs/save-progress', (req, res) => {
+    try {
+      const collectionId = String(req.body?.collectionId || '').trim();
+      if (!collectionId) {
+        return res.status(400).json({ error: 'collectionId é obrigatório.' });
+      }
+      const lowResFolderId = typeof req.body?.lowResFolderId === 'string' && req.body.lowResFolderId.trim()
+        ? req.body.lowResFolderId.trim()
+        : undefined;
+      const lowResFolderName = typeof req.body?.lowResFolderName === 'string' && req.body.lowResFolderName.trim()
+        ? req.body.lowResFolderName.trim()
+        : undefined;
+      const entries: LowResSyncedEntry[] = Array.isArray(req.body?.entries) ? req.body.entries : [];
+
+      const cols = readCollections();
+      const idx = cols.findIndex((c: any) => String(c?.id) === collectionId);
+      if (idx < 0) {
+        return res.status(404).json({ error: 'Galeria não encontrada.' });
+      }
+
+      const col = cols[idx];
+      const nextMeta = Array.isArray(col.mediaMetadata) ? [...col.mediaMetadata] : [];
+
+      for (const entry of entries) {
+        if (!entry?.driveFileId || !entry?.lowResDriveFileId) continue;
+        const mIdx = nextMeta.findIndex(
+          (m: any) =>
+            m &&
+            (m.driveFileId === entry.driveFileId ||
+              m.url === entry.mediaUrl ||
+              extractDriveIdServer(m.url) === entry.driveFileId)
+        );
+        if (mIdx >= 0) {
+          nextMeta[mIdx] = {
+            ...nextMeta[mIdx],
+            driveFileId: nextMeta[mIdx].driveFileId || entry.driveFileId,
+            lowResDriveFileId: entry.lowResDriveFileId,
+            lowResUrl: entry.lowResUrl || `https://lh3.googleusercontent.com/d/${encodeURIComponent(entry.lowResDriveFileId)}=w1600`,
+            ...(entry.lowResSizeBytes ? { lowResSizeBytes: entry.lowResSizeBytes } : {}),
+            ...(entry.lowResWidth ? { lowResWidth: entry.lowResWidth } : {}),
+            ...(entry.lowResHeight ? { lowResHeight: entry.lowResHeight } : {}),
+          };
+        } else {
+          nextMeta.push({
+            url: entry.mediaUrl,
+            driveFileId: entry.driveFileId,
+            storage: 'google_drive',
+            isVideo: false,
+            lowResDriveFileId: entry.lowResDriveFileId,
+            lowResUrl: entry.lowResUrl || `https://lh3.googleusercontent.com/d/${encodeURIComponent(entry.lowResDriveFileId)}=w1600`,
+            ...(entry.lowResSizeBytes ? { lowResSizeBytes: entry.lowResSizeBytes } : {}),
+            ...(entry.lowResWidth ? { lowResWidth: entry.lowResWidth } : {}),
+            ...(entry.lowResHeight ? { lowResHeight: entry.lowResHeight } : {}),
+          });
+        }
+      }
+
+      cols[idx] = {
+        ...col,
+        ...(lowResFolderId ? { lowResDriveFolderId: lowResFolderId } : {}),
+        ...(lowResFolderName ? { lowResDriveFolderName: lowResFolderName } : {}),
+        mediaMetadata: nextMeta,
+        updatedAt: new Date().toISOString(),
+      };
+      writeCollections(cols);
+      return res.json({ ok: true, saved: entries.length });
+    } catch (err: any) {
+      console.warn('[LowRes SaveProgress] Error:', err?.message || err);
+      return res.status(500).json({ error: 'Erro ao salvar progresso das amostras leves.' });
+    }
+  });
+
   // ============================================================================
   // ENCRYPTED MEDIA VAULT (Hides real CDN/Drive URLs from DevTools & DOM)
   // ============================================================================
