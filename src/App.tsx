@@ -167,6 +167,7 @@ import {
   getUncategorizedMedia
 } from './components/GalleryCategories';
 import { EditorMediaThumb } from './components/EditorThumbTile';
+import { GalleryEditorialHeader } from './components/GalleryEditorialHeader';
 
 function isGalleryPaymentConfigured(col: any, ownerProfile?: any): boolean {
   if (!col || !col.storeEnabled) return true;
@@ -13943,6 +13944,65 @@ function PublicGalleryView({
     );
   }
 
+  const hasCoverMedia = Boolean(
+    collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)
+  );
+  const editorialHeaderEnabled = collection?.editorialHeader !== false;
+
+  const baseGalleryMedia: string[] =
+    activeGalleryTab === 'album'
+      ? photobookSelection
+      : activeGalleryTab === 'all'
+        ? collection.media || []
+        : purchasedPhotosUrls;
+
+  const hasVisibleFaces = Boolean(
+    faceIndex &&
+      faceIndex.enabled !== false &&
+      (faceIndex.clusters || []).some((c) => !c.hidden && c.avatarDataUrl)
+  );
+
+  const isFaceSearchActive =
+    selectedFaceIds.length > 0 || faceSearchKeyword.trim().length > 0;
+
+  const publicCategories: GalleryCategory[] = Array.isArray(collection?.galleryCategories)
+    ? collection.galleryCategories
+    : [];
+  const publicCategoryMode: GalleryCategoryDisplayMode =
+    collection?.categoryDisplayMode === 'filter' ? 'filter' : 'sections';
+
+  const populatedCategories = publicCategories
+    .map((cat) => ({
+      cat,
+      media: getMediaForCategory(baseGalleryMedia, cat)
+    }))
+    .filter((entry) => entry.media.length > 0);
+
+  const uncategorizedPublicMedia =
+    populatedCategories.length > 0
+      ? getUncategorizedMedia(baseGalleryMedia, publicCategories)
+      : [];
+
+  const hasPublicCategories = populatedCategories.length > 0;
+  const effectiveSectionActiveId =
+    publicCategoryMode === 'sections'
+      ? activePublicCategoryId && populatedCategories.some((p) => p.cat.id === activePublicCategoryId)
+        ? activePublicCategoryId
+        : populatedCategories[0]?.cat.id || null
+      : activePublicCategoryId && populatedCategories.some((p) => p.cat.id === activePublicCategoryId)
+        ? activePublicCategoryId
+        : null;
+
+  const handleSelectPublicCategory = (categoryId: string | null) => {
+    setActivePublicCategoryId(categoryId);
+    if (publicCategoryMode === 'sections' && categoryId) {
+      const targetEl = document.getElementById(`gallery-cat-${categoryId}`);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  };
+
   return (
     <div
       className={`min-h-screen pb-24 relative ${isBlackout ? 'anti-print-photos-blackout' : ''}`}
@@ -14329,170 +14389,56 @@ function PublicGalleryView({
         return heroEl;
       })()}
 
-      {/* Pic-Time Style Sticky Editorial Top Header */}
-      {collection?.editorialHeader !== false && (
-        <header
-          className={`sticky top-0 z-40 w-full border-b backdrop-blur-md transition-colors mb-6 sm:mb-8 ${
-            themeVars.isDark ? 'border-white/10' : 'border-zinc-200/80'
-          }`}
-          style={{
-            backgroundColor: themeVars.isDark ? 'rgba(18,18,18,0.92)' : `${themeVars.bg}F2`,
-            color: themeVars.text,
+      {/* Pic-Time Style Unified Editorial Header (below cover; merges Row 1 + Row 2 when scrolling down, expands on scroll up) */}
+      {editorialHeaderEnabled && (
+        <GalleryEditorialHeader
+          hasCoverMedia={hasCoverMedia}
+          hasParentFolderBar={Boolean(parentFolder)}
+          isFullWidthGrid={collection.gridWidth === 'full'}
+          gridFullWidthMargin={Number(collection?.gridFullWidthMargin ?? 12)}
+          themeVars={themeVars}
+          activeGalleryTab={activeGalleryTab}
+          onChangeGalleryTab={setActiveGalleryTab}
+          onFotolivroClick={handleFotolivroClick}
+          onOpenCart={() => setShowCart(true)}
+          storeEnabled={Boolean(collection.storeEnabled)}
+          albumEnabled={Boolean(collection.albumEnabled)}
+          allowDownload={collection.allowDownload !== false}
+          purchasedCount={purchasedPhotosUrls.length}
+          selectionCount={photobookSelection.length}
+          quickSelectHint={quickSelectHint}
+          onToggleQuickSelect={() => {
+            setQuickSelectHint((v) => !v);
+            galleryContentStartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }}
-        >
-          <div
-            className={`${
-              collection.gridWidth === 'full' ? 'w-full max-w-none px-3 sm:px-[var(--full-margin)]' : 'max-w-7xl mx-auto px-3 sm:px-8'
-            } h-14 sm:h-16 flex items-center justify-between gap-4`}
-            style={
-              collection.gridWidth === 'full'
-                ? ({
-                    '--full-margin': `${Math.max(0, Number(collection?.gridFullWidthMargin ?? 12))}px`,
-                  } as React.CSSProperties)
-                : undefined
-            }
-          >
-            {/* Left Tabs: Galeria | Álbum / Minhas Fotos */}
-            <nav className="flex items-center gap-5 sm:gap-7 h-full overflow-x-auto no-scrollbar">
-              <button
-                type="button"
-                onClick={() => setActiveGalleryTab('all')}
-                className={`relative h-full flex items-center text-[15px] sm:text-base tracking-tight whitespace-nowrap cursor-pointer border-b-2 transition-colors ${
-                  activeGalleryTab === 'all'
-                    ? 'border-current font-medium opacity-100'
-                    : 'border-transparent opacity-55 hover:opacity-90'
-                }`}
-              >
-                Galeria
-              </button>
-
-              {!collection.storeEnabled && Boolean(collection.albumEnabled) && (
-                <button
-                  type="button"
-                  onClick={handleFotolivroClick}
-                  className={`relative h-full flex items-center text-[15px] sm:text-base tracking-tight whitespace-nowrap cursor-pointer border-b-2 transition-colors ${
-                    activeGalleryTab === 'album'
-                      ? 'border-current font-medium opacity-100'
-                      : 'border-transparent opacity-55 hover:opacity-90'
-                  }`}
-                >
-                  Álbum
-                </button>
-              )}
-
-              {collection.storeEnabled && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (purchasedPhotosUrls.length > 0 && activeGalleryTab !== 'purchased') {
-                      setActiveGalleryTab('purchased');
-                    } else {
-                      setShowCart(true);
-                    }
-                  }}
-                  className={`relative h-full flex items-center text-[15px] sm:text-base tracking-tight whitespace-nowrap cursor-pointer border-b-2 transition-colors ${
-                    activeGalleryTab === 'purchased'
-                      ? 'border-current font-medium opacity-100'
-                      : 'border-transparent opacity-55 hover:opacity-90'
-                  }`}
-                >
-                  {purchasedPhotosUrls.length > 0 ? `Minhas Fotos (${purchasedPhotosUrls.length})` : 'Loja'}
-                </button>
-              )}
-            </nav>
-
-            {/* Right Actions: Selecionar | Download | Share | Cart(N) | Brand */}
-            <div className="flex items-center gap-3.5 sm:gap-5 shrink-0">
-              {(collection.storeEnabled || collection.albumEnabled) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuickSelectHint((v) => !v);
-                    galleryContentStartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }}
-                  className={`text-xs sm:text-[13px] tracking-tight cursor-pointer transition-opacity whitespace-nowrap ${
-                    quickSelectHint ? 'underline underline-offset-4 font-semibold opacity-100' : 'opacity-70 hover:opacity-100'
-                  }`}
-                >
-                  {quickSelectHint ? 'Selecionando...' : 'Selecionar'}
-                </button>
-              )}
-
-              {collection.allowDownload !== false && !collection.storeEnabled && (
-                <button
-                  type="button"
-                  onClick={handleDownloadAllClick}
-                  title="Baixar todas as fotos"
-                  aria-label="Baixar todas as fotos"
-                  className="p-1.5 opacity-70 hover:opacity-100 transition-opacity cursor-pointer"
-                >
-                  <Download className="w-4 h-4 sm:w-[18px] sm:h-[18px] stroke-[1.6]" />
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleShareClick}
-                title={copied ? 'Link copiado!' : 'Compartilhar galeria'}
-                aria-label="Compartilhar galeria"
-                className="p-1.5 opacity-70 hover:opacity-100 transition-opacity cursor-pointer"
-              >
-                {copied ? (
-                  <Check className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-emerald-600" />
-                ) : (
-                  <Share2 className="w-4 h-4 sm:w-[18px] sm:h-[18px] stroke-[1.6]" />
-                )}
-              </button>
-
-              {(collection.storeEnabled || collection.albumEnabled) && (
-                <button
-                  type="button"
-                  onClick={() => setShowCart(true)}
-                  title={collection.storeEnabled ? 'Abrir carrinho de fotos' : 'Revisar seleção do álbum'}
-                  aria-label="Carrinho / Seleção"
-                  className="relative p-1.5 opacity-80 hover:opacity-100 transition-opacity cursor-pointer flex items-center"
-                >
-                  <ShoppingBag className="w-4 h-4 sm:w-[18px] sm:h-[18px] stroke-[1.6]" />
-                  <span
-                    className="ml-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold tabular-nums flex items-center justify-center"
-                    style={{ backgroundColor: themeVars.text, color: themeVars.bg }}
-                  >
-                    {photobookSelection.length}
-                  </span>
-                </button>
-              )}
-
-              {(ownerProfile?.photoURL || ownerProfile?.avatar_url || ownerProfile?.studioName || ownerProfile?.displayName) && (
-                <>
-                  <span
-                    className={`hidden sm:block h-5 w-px ${
-                      themeVars.isDark ? 'bg-white/15' : 'bg-zinc-200'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <div className="hidden sm:flex items-center max-w-[120px]">
-                    {ownerProfile?.photoURL || ownerProfile?.avatar_url ? (
-                      <img
-                        src={ownerProfile.photoURL || ownerProfile.avatar_url}
-                        alt={ownerProfile?.studioName || ownerProfile?.displayName || 'Fotógrafo'}
-                        className="h-7 sm:h-8 w-auto max-w-[110px] object-contain opacity-90"
-                      />
-                    ) : (
-                      <span className="text-xs font-medium tracking-wider uppercase opacity-75 truncate">
-                        {ownerProfile?.studioName || ownerProfile?.displayName}
-                      </span>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        </header>
+          onDownloadAll={handleDownloadAllClick}
+          onShare={handleShareClick}
+          copied={copied}
+          ownerProfile={ownerProfile}
+          hasVisibleFaces={hasVisibleFaces}
+          faceIndex={faceIndex}
+          selectedFaceIds={selectedFaceIds}
+          onOpenFaceDrawer={() => setFaceDrawerOpen(true)}
+          onQuickClearFaces={() => {
+            setSelectedFaceIds([]);
+            setFaceSearchKeyword('');
+          }}
+          categories={populatedCategories.map((p) => ({
+            id: p.cat.id,
+            name: p.cat.name,
+            count: p.media.length,
+          }))}
+          activeCategoryId={effectiveSectionActiveId}
+          categoryDisplayMode={publicCategoryMode}
+          onSelectCategory={handleSelectPublicCategory}
+          onScrollToCover={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          anchorRef={galleryContentStartRef}
+        />
       )}
 
       <div
-        ref={galleryContentStartRef}
-        className={`${collection.gridWidth === 'full' ? 'w-full max-w-none px-2 sm:px-[var(--full-margin)]' : 'max-w-7xl mx-auto px-2 sm:px-8'} ${(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) ? 'py-0 pb-16' : 'py-16'}`}
+        ref={!editorialHeaderEnabled ? galleryContentStartRef : undefined}
+        className={`${collection.gridWidth === 'full' ? 'w-full max-w-none px-2 sm:px-[var(--full-margin)]' : 'max-w-7xl mx-auto px-2 sm:px-8'} ${hasCoverMedia ? 'py-0 pb-16' : 'py-16'}`}
         style={
           collection.gridWidth === 'full'
             ? ({
@@ -14671,50 +14617,6 @@ function PublicGalleryView({
         )}
           
         {(() => {
-          const baseGalleryMedia: string[] =
-            activeGalleryTab === 'album'
-              ? photobookSelection
-              : activeGalleryTab === 'all'
-                ? collection.media || []
-                : purchasedPhotosUrls;
-
-          const hasVisibleFaces = Boolean(
-            faceIndex &&
-              faceIndex.enabled !== false &&
-              (faceIndex.clusters || []).some((c) => !c.hidden && c.avatarDataUrl)
-          );
-
-          const isFaceSearchActive =
-            selectedFaceIds.length > 0 || faceSearchKeyword.trim().length > 0;
-
-          const publicCategories: GalleryCategory[] = Array.isArray(collection?.galleryCategories)
-            ? collection.galleryCategories
-            : [];
-          const publicCategoryMode: GalleryCategoryDisplayMode =
-            collection?.categoryDisplayMode === 'filter' ? 'filter' : 'sections';
-
-          const populatedCategories = publicCategories
-            .map((cat) => ({
-              cat,
-              media: getMediaForCategory(baseGalleryMedia, cat)
-            }))
-            .filter((entry) => entry.media.length > 0);
-
-          const uncategorizedPublicMedia =
-            populatedCategories.length > 0
-              ? getUncategorizedMedia(baseGalleryMedia, publicCategories)
-              : [];
-
-          const hasPublicCategories = populatedCategories.length > 0;
-          const effectiveSectionActiveId =
-            publicCategoryMode === 'sections'
-              ? activePublicCategoryId && populatedCategories.some((p) => p.cat.id === activePublicCategoryId)
-                ? activePublicCategoryId
-                : populatedCategories[0]?.cat.id || null
-              : activePublicCategoryId && populatedCategories.some((p) => p.cat.id === activePublicCategoryId)
-                ? activePublicCategoryId
-                : null;
-
           const categoryFilteredMedia =
             !isFaceSearchActive &&
             hasPublicCategories &&
@@ -14759,17 +14661,7 @@ function PublicGalleryView({
             }
           };
 
-          const handleSelectPublicCategory = (categoryId: string | null) => {
-            setActivePublicCategoryId(categoryId);
-            if (publicCategoryMode === 'sections' && categoryId) {
-              const targetEl = document.getElementById(`gallery-cat-${categoryId}`);
-              if (targetEl) {
-                targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }
-            }
-          };
-
-          const categoryNavElement = hasPublicCategories ? (
+          const categoryNavElement = !editorialHeaderEnabled && hasPublicCategories ? (
             <GalleryCategoryBar
               categories={populatedCategories.map((p) => ({
                 id: p.cat.id,
@@ -14791,7 +14683,7 @@ function PublicGalleryView({
 
           return (
             <>
-              {!isFaceSearchActive && hasVisibleFaces && faceIndex ? (
+              {!editorialHeaderEnabled && !isFaceSearchActive && hasVisibleFaces && faceIndex ? (
                 <GalleryFaceSearchBar
                   faceIndex={faceIndex}
                   selectedClusterIds={selectedFaceIds}
@@ -14803,7 +14695,7 @@ function PublicGalleryView({
                   }}
                   extraRightContent={categoryNavElement}
                 />
-              ) : !isFaceSearchActive && categoryNavElement ? (
+              ) : !editorialHeaderEnabled && !isFaceSearchActive && categoryNavElement ? (
                 categoryNavElement
               ) : null}
 
