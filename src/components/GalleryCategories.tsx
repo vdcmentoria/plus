@@ -17,6 +17,7 @@ import {
   X
 } from 'lucide-react';
 import { normalizePhotoKey } from '../lib/faceRecognition';
+import { getClientPreviewCandidateUrls } from '../lib/clientPreviewPreloader';
 import { EditorMediaThumb } from './EditorThumbTile';
 
 export type GalleryCategoryBannerHeight = 'compact' | 'medium' | 'tall';
@@ -97,12 +98,28 @@ function resolveCategoryBannerHeightClass(height?: GalleryCategoryBannerHeight):
 
 export function GalleryCategoryBanner({
   category,
+  collection,
+  isPriority = false,
   className = 'mb-6 sm:mb-8',
 }: {
   category: GalleryCategory;
+  collection?: any;
+  isPriority?: boolean;
   className?: string;
 }) {
-  if (!category?.bannerImage) return null;
+  const candidates = useMemo(() => {
+    if (!category?.bannerImage) return [] as string[];
+    return getClientPreviewCandidateUrls(category.bannerImage, collection, 1600);
+  }, [category?.bannerImage, collection]);
+
+  const [fallbackIdx, setFallbackIdx] = useState(0);
+  useEffect(() => {
+    setFallbackIdx(0);
+  }, [category?.bannerImage, collection?.mediaMetadata]);
+
+  if (!category?.bannerImage || candidates.length === 0) return null;
+
+  const activeSrc = candidates[Math.min(fallbackIdx, candidates.length - 1)] || category.bannerImage;
 
   const posY =
     typeof category.bannerPositionY === 'number'
@@ -123,12 +140,18 @@ export function GalleryCategoryBanner({
       className={`relative w-full overflow-hidden select-none bg-zinc-900 ${heightClass} ${className}`}
     >
       <img
-        src={category.bannerImage}
+        src={activeSrc}
         alt={category.name}
-        loading="lazy"
+        loading={isPriority ? 'eager' : 'lazy'}
+        fetchPriority={isPriority ? 'high' : 'auto'}
         decoding="async"
         referrerPolicy="no-referrer"
         draggable={false}
+        onError={() => {
+          if (fallbackIdx < candidates.length - 1) {
+            setFallbackIdx((prev) => prev + 1);
+          }
+        }}
         className="absolute inset-0 w-full h-full object-cover pointer-events-none"
         style={{
           objectPosition: `50% ${posY}%`,

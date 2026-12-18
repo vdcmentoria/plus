@@ -3348,6 +3348,28 @@ async function startServer() {
         })
       : col.mediaMetadata;
 
+    const lowResByNormKey = new Map<string, string>();
+    for (const m of metaArr) {
+      if (!m || !m.lowResDriveFileId) continue;
+      const lowUrl = `https://lh3.googleusercontent.com/d/${encodeURIComponent(String(m.lowResDriveFileId))}=w1600`;
+      if (m.url) {
+        lowResByNormKey.set(m.url, lowUrl);
+        const nk = normalizeServerPhotoKey(m.url);
+        if (nk) lowResByNormKey.set(nk, lowUrl);
+      }
+      if (m.driveFileId) {
+        lowResByNormKey.set(`gdrive:${String(m.driveFileId)}`, lowUrl);
+      }
+    }
+
+    const resolveLowResPreview = (rawImg?: string): string | undefined => {
+      if (!rawImg || typeof rawImg !== 'string') return rawImg;
+      const direct = lowResByNormKey.get(rawImg);
+      if (direct) return direct;
+      const nk = normalizeServerPhotoKey(rawImg);
+      return (nk && lowResByNormKey.get(nk)) || rawImg;
+    };
+
     const sanitizedCategories = Array.isArray(col.galleryCategories)
       ? col.galleryCategories.map((cat: any) => {
           if (!cat || !Array.isArray(cat.photoKeys)) return cat;
@@ -3358,12 +3380,17 @@ async function startServer() {
             const norm = normalizeServerPhotoKey(k);
             return normalizedUrlMap.get(norm) || k;
           });
-          return { ...cat, photoKeys: remappedKeys };
+          return {
+            ...cat,
+            photoKeys: remappedKeys,
+            ...(cat.bannerImage ? { bannerImage: resolveLowResPreview(cat.bannerImage) } : {}),
+          };
         })
       : col.galleryCategories;
 
     return {
       ...col,
+      ...(col.image ? { image: resolveLowResPreview(col.image) } : {}),
       paymentConfigured,
       media: encryptedMedia,
       mediaMetadata: sanitizedMeta,

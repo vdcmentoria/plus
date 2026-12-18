@@ -386,28 +386,17 @@ import {
 } from './utils/videoUtils';
 import { GalleryVideoThumbnail } from './components/GalleryVideoCard';
 
+import {
+  getClientPreviewCandidateUrls,
+  getPrimaryPreviewImageUrl,
+  ensureImageCdnPreconnect,
+  preloadHeroCoverLink,
+  startClientPreviewPreload,
+} from './lib/clientPreviewPreloader';
+
 // Resolves lightweight 1600px "fotos em baixa" preview URL for browser viewing (downloads always keep the original high-res URL)
-function getClientPreviewImageUrl(rawUrl: string, collection?: any): string {
-  const clean = String(rawUrl || '').trim();
-  if (!clean || clean.startsWith('/api/media-vault/') || clean.startsWith('data:') || clean.startsWith('blob:')) {
-    return clean;
-  }
-  const metaArr = collection?.mediaMetadata;
-  if (!Array.isArray(metaArr) || metaArr.length === 0) return clean;
-  const origDriveId = extractDriveFileIdFromUrl(clean);
-  const meta = metaArr.find(
-    (m: any) =>
-      m &&
-      (m.url === clean || (origDriveId && m.driveFileId === origDriveId))
-  );
-  if (!meta || meta.isVideo || meta.type === 'video') return clean;
-  if (meta.lowResDriveFileId) {
-    return `https://lh3.googleusercontent.com/d/${encodeURIComponent(String(meta.lowResDriveFileId))}=w1600`;
-  }
-  if (typeof meta.lowResUrl === 'string' && meta.lowResUrl.trim()) {
-    return meta.lowResUrl.trim();
-  }
-  return clean;
+function getClientPreviewImageUrl(rawUrl: string, collection?: any, preferredWidth = 1600): string {
+  return getPrimaryPreviewImageUrl(rawUrl, collection, preferredWidth);
 }
 
 function extractFallbackSortName(url: string): string {
@@ -4828,6 +4817,7 @@ function resolveCoverVideoEmbed(rawUrl?: string | null): { type: 'iframe' | 'vid
 
 function CoverHeroMedia({
   imageUrl,
+  fallbackUrls = [],
   videoUrl,
   mediaType = 'image',
   fullScreen = false,
@@ -4846,6 +4836,7 @@ function CoverHeroMedia({
   children,
 }: {
   imageUrl?: string | null;
+  fallbackUrls?: string[];
   videoUrl?: string | null;
   mediaType?: 'image' | 'video';
   fullScreen?: boolean;
@@ -4868,9 +4859,25 @@ function CoverHeroMedia({
   const [scrollProgress, setScrollProgress] = useState(0);
   const [isHovered, setIsHovered] = useState(false);
   const [isVideoMuted, setIsVideoMuted] = useState(true);
+  const [coverFallbackIdx, setCoverFallbackIdx] = useState(0);
+
+  const coverSources = useMemo(() => {
+    const list: string[] = [];
+    if (imageUrl) list.push(imageUrl);
+    for (const fb of fallbackUrls) {
+      if (fb && !list.includes(fb)) list.push(fb);
+    }
+    return list;
+  }, [imageUrl, fallbackUrls]);
+
+  useEffect(() => {
+    setCoverFallbackIdx(0);
+  }, [imageUrl]);
+
+  const activeCoverSrc = coverSources[Math.min(coverFallbackIdx, Math.max(0, coverSources.length - 1))] || imageUrl || '';
 
   const resolvedVideo = mediaType === 'video' ? resolveCoverVideoEmbed(videoUrl) : null;
-  const hasMedia = Boolean(resolvedVideo) || Boolean(imageUrl);
+  const hasMedia = Boolean(resolvedVideo) || Boolean(activeCoverSrc);
 
   const isScrollEffect =
     effect === 'parallax' ||
@@ -5027,13 +5034,21 @@ function CoverHeroMedia({
                 style={imgStyle}
               />
             )
-          ) : imageUrl ? (
+          ) : activeCoverSrc ? (
             <img
-              src={imageUrl}
+              src={activeCoverSrc}
               alt={alt}
+              loading="eager"
+              decoding="async"
+              fetchPriority="high"
               className={`protected-photo-surface w-full h-full object-cover ${imgExtraClass}`}
               style={imgStyle}
               referrerPolicy="no-referrer"
+              onError={() => {
+                if (coverFallbackIdx < coverSources.length - 1) {
+                  setCoverFallbackIdx((prev) => prev + 1);
+                }
+              }}
             />
           ) : null}
 
@@ -9642,6 +9657,7 @@ function getFastGridImageUrl(url: string, targetWidth = 1000): string {
 const ImageWrap = React.memo(function ImageWrap({
   url,
   displayUrl,
+  previewCandidates,
   imgClassName,
   photobookSelection,
   togglePhotobookSelection,
@@ -9653,10 +9669,12 @@ const ImageWrap = React.memo(function ImageWrap({
   aspectRatio,
   staggerMs = 0,
   isPriority = false,
+  isHighFetchPriority = false,
   onAspectMeasure,
 }: {
   url: string,
   displayUrl?: string,
+  previewCandidates?: string[],
   imgClassName?: string,
   photobookSelection?: string[],
   togglePhotobookSelection?: (url: string) => void,
@@ -9669,6 +9687,7 @@ const ImageWrap = React.memo(function ImageWrap({
   aspectRatio?: number,
   staggerMs?: number,
   isPriority?: boolean,
+  isHighFetchPriority?: boolean,
   onAspectMeasure?: (url: string, ratio: number) => void,
 }) {
   const isSelected = photobookSelection?.includes(url);
@@ -9676,7 +9695,23 @@ const ImageWrap = React.memo(function ImageWrap({
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
 
-  const resolvedSrc = displayUrl || getClientPreviewImageUrl(url, collection);
+  const candidates = useMemo(() => {
+    if (Array.isArray(previewCandidates) && previewCandidates.length > 0) {
+      return previewCandidates;
+    }
+    const resolved = getClientPreviewCandidateUrls(url, collection, 1100);
+    if (resolved.length > 0) return resolved;
+    return displayUrl ? [displayUrl] : [url];
+  }, [previewCandidates, url, collection, displayUrl]);
+
+  const [candidateIdx, setCandidateIdx] = useState(0);
+  const primaryCandidate = candidates[0] || url;
+
+  useEffect(() => {
+    setCandidateIdx(0);
+  }, [primaryCandidate]);
+
+  const resolvedSrc = candidates[Math.min(candidateIdx, Math.max(0, candidates.length - 1))] || url;
 
   useEffect(() => {
     const el = imgRef.current;
@@ -9812,12 +9847,12 @@ const ImageWrap = React.memo(function ImageWrap({
           <img
             ref={imgRef}
             src={resolvedSrc}
-            className={`${imgClassName || ''} block transition-[opacity,transform] duration-300 ease-out will-change-[opacity,transform] ${
-              isLoaded ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1.5'
+            className={`${imgClassName || ''} block transition-opacity duration-150 ease-out will-change-[opacity] ${
+              isLoaded ? 'opacity-100' : 'opacity-0'
             }`}
             loading={isPriority ? 'eager' : 'lazy'}
             decoding="async"
-            fetchPriority={isPriority ? 'high' : 'auto'}
+            fetchPriority={isHighFetchPriority ? 'high' : 'auto'}
             onLoad={(e) => {
               setIsLoaded(true);
               const nw = e.currentTarget.naturalWidth;
@@ -9826,9 +9861,9 @@ const ImageWrap = React.memo(function ImageWrap({
                 onAspectMeasure?.(url, nw / nh);
               }
             }}
-            onError={(e) => {
-              if (resolvedSrc !== url) {
-                (e.currentTarget as HTMLImageElement).src = url;
+            onError={() => {
+              if (candidateIdx < candidates.length - 1) {
+                setCandidateIdx((prev) => prev + 1);
               } else {
                 setIsLoaded(true);
               }
@@ -9838,7 +9873,6 @@ const ImageWrap = React.memo(function ImageWrap({
             style={{
               userSelect: 'none',
               WebkitUserSelect: 'none',
-              transitionDelay: isLoaded ? `${Math.min(140, staggerMs)}ms` : '0ms',
             }}
           />
           <StockWatermarkOverlay collection={collection} isPurchased={isPurchased} variant="grid" />
@@ -9963,8 +9997,8 @@ function GalleryGrid({
   clientEmail?: string
 }) {
   const isMobileGrid = typeof window !== 'undefined' && window.innerWidth <= 768;
-  const INITIAL_BATCH = isMobileGrid ? 18 : 32;
-  const LOAD_MORE_BATCH = isMobileGrid ? 16 : 28;
+  const INITIAL_BATCH = isMobileGrid ? 24 : 44;
+  const LOAD_MORE_BATCH = isMobileGrid ? 24 : 40;
   const [visibleCount, setVisibleCount] = useState<number>(() => {
     const total = media?.length || 0;
     let saved = 0;
@@ -9980,6 +10014,21 @@ function GalleryGrid({
 
   const isFullWidth = collection?.gridWidth === 'full';
   const masonryColCount = useResponsiveMasonryColumns(isFullWidth, masonryContainerRef, collection?.layoutStyle || 'mosaico');
+
+  // Proactively warm & decode upcoming 1600px preview URLs ahead of viewport using the client's bandwidth + CPU + RAM
+  useEffect(() => {
+    if (!media || media.length === 0) return;
+    const lookAheadEnd = Math.min(media.length, visibleCount + (isMobileGrid ? 28 : 52));
+    const defaultGridW = isFullWidth ? 1000 : 900;
+    const upcomingUrls: string[] = [];
+    for (let i = 0; i < lookAheadEnd; i++) {
+      const rawUrl = media[i];
+      if (!rawUrl) continue;
+      const primary = getPrimaryPreviewImageUrl(rawUrl, collection, defaultGridW);
+      if (primary) upcomingUrls.push(primary);
+    }
+    return startClientPreviewPreload(upcomingUrls, { highPriorityCount: isMobileGrid ? 12 : 20 });
+  }, [media, visibleCount, collection, isFullWidth, isMobileGrid]);
 
   // Persist loaded batch count per gallery so mobile OS tab reload resumes where the client left off
   useEffect(() => {
@@ -10006,7 +10055,7 @@ function GalleryGrid({
     }
   }, [collection?.id, media?.length]);
 
-  // Progressive bottom-queue loader: strictly appends new batches at the bottom before user scrolls there
+  // Progressive bottom-queue loader: strictly appends new batches well before user reaches bottom
   useEffect(() => {
     if (!media || visibleCount >= media.length) return;
     const node = sentinelRef.current;
@@ -10022,10 +10071,10 @@ function GalleryGrid({
           scheduled = true;
           timerId = window.setTimeout(() => {
             setVisibleCount((prev) => Math.min(media.length, prev + LOAD_MORE_BATCH));
-          }, 120);
+          }, 50);
         }
       },
-      { rootMargin: isMobileGrid ? '650px 0px' : '900px 0px' }
+      { rootMargin: isMobileGrid ? '950px 0px' : '1500px 0px' }
     );
     observer.observe(node);
     return () => {
@@ -10142,15 +10191,19 @@ function GalleryGrid({
     const meta = metaByUrl.get(url);
     const metaRatio = meta?.width && meta?.height ? meta.width / meta.height : undefined;
     const effectiveRatio = overrideAspectRatio ?? metaRatio ?? measuredRatios[url];
-    const targetW = wideTile ? 1400 : isFullWidth ? 1100 : 1000;
+    const targetW = wideTile ? 1280 : isFullWidth ? 1000 : 900;
+    // Always resolve through 1600px previews when generated (downloads keep raw `url`)
+    const previewCandidates = getClientPreviewCandidateUrls(url, collection, targetW);
     return {
       url,
-      displayUrl: getFastGridImageUrl(url, targetW),
+      displayUrl: previewCandidates[0] || getFastGridImageUrl(url, targetW),
+      previewCandidates,
       itemIndex: origIdx,
       isPurchasedProp: purchasedSet.has(origIdx),
       aspectRatio: effectiveRatio,
-      staggerMs: (idx % Math.max(1, colCountForStagger)) * 35,
-      isPriority: idx < 12,
+      staggerMs: 0,
+      isPriority: idx < 24,
+      isHighFetchPriority: idx < 10,
       collection,
       photobookSelection,
       togglePhotobookSelection,
@@ -14056,6 +14109,52 @@ function PublicGalleryView({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [lightboxIndex, collection.media?.length]);
+
+  // Preconnect CDN + immediately preload 1600px Hero Cover and Category Banners on gallery open
+  const heroCoverCandidates = useMemo(
+    () => (collection?.image ? getClientPreviewCandidateUrls(collection.image, collection, 1600) : []),
+    [collection?.image, collection?.mediaMetadata]
+  );
+
+  useEffect(() => {
+    ensureImageCdnPreconnect();
+    const cleanups: Array<() => void> = [];
+    if (heroCoverCandidates[0]) {
+      cleanups.push(preloadHeroCoverLink(heroCoverCandidates[0]));
+    }
+    const immediateUrls: string[] = [];
+    if (heroCoverCandidates[0]) immediateUrls.push(heroCoverCandidates[0]);
+    if (Array.isArray(collection?.galleryCategories)) {
+      for (const cat of collection.galleryCategories) {
+        if (cat?.bannerImage) {
+          const bannerPreview = getPrimaryPreviewImageUrl(cat.bannerImage, collection, 1600);
+          if (bannerPreview) immediateUrls.push(bannerPreview);
+        }
+      }
+    }
+    if (immediateUrls.length > 0) {
+      cleanups.push(startClientPreviewPreload(immediateUrls, { highPriorityCount: immediateUrls.length }));
+    }
+    return () => {
+      for (const fn of cleanups) fn();
+    };
+  }, [heroCoverCandidates, collection]);
+
+  // Preload neighboring 1600px Lightbox previews whenever a photo is opened in Lightbox
+  useEffect(() => {
+    if (lightboxIndex === null || !Array.isArray(collection?.media) || collection.media.length === 0) return;
+    const total = collection.media.length;
+    const neighborOffsets = [1, 2, 3, -1];
+    const neighborUrls: string[] = [];
+    for (const offset of neighborOffsets) {
+      const idx = (lightboxIndex + offset + total) % total;
+      const rawUrl = collection.media[idx];
+      if (!rawUrl) continue;
+      const preview = getPrimaryPreviewImageUrl(rawUrl, collection, 1600);
+      if (preview) neighborUrls.push(preview);
+    }
+    return startClientPreviewPreload(neighborUrls, { highPriorityCount: 2 });
+  }, [lightboxIndex, collection]);
   useEffect(() => {
     // If mounted and empty, ask for sync just in case
     if (collection && (!collection.media || collection.media.length === 0)) {
@@ -14822,7 +14921,8 @@ function PublicGalleryView({
 
                 {/* Right Half: Full-bleed Photo / Video */}
                 <CoverHeroMedia
-                  imageUrl={collection.image}
+                  imageUrl={heroCoverCandidates[0] || collection.image}
+                  fallbackUrls={heroCoverCandidates.slice(1)}
                   videoUrl={collection.coverVideoUrl}
                   mediaType={collection?.coverMediaType === 'video' ? 'video' : 'image'}
                   fullScreen={false}
@@ -14843,7 +14943,8 @@ function PublicGalleryView({
 
         const heroEl = (
           <CoverHeroMedia
-            imageUrl={collection.image}
+            imageUrl={heroCoverCandidates[0] || collection.image}
+            fallbackUrls={heroCoverCandidates.slice(1)}
             videoUrl={collection.coverVideoUrl}
             mediaType={collection?.coverMediaType === 'video' ? 'video' : 'image'}
             fullScreen={isPublicFullScreen}
@@ -15420,7 +15521,7 @@ function PublicGalleryView({
                 </div>
               ) : !isFaceSearchActive && hasPublicCategories && publicCategoryMode === 'sections' ? (
                 <div className="space-y-14 sm:space-y-20">
-                  {populatedCategories.map(({ cat, media: catMedia }) => (
+                  {populatedCategories.map(({ cat, media: catMedia }, catIdx) => (
                     <section
                       key={cat.id}
                       id={`gallery-cat-${cat.id}`}
@@ -15428,7 +15529,12 @@ function PublicGalleryView({
                       className="scroll-mt-24"
                     >
                       {cat.bannerImage ? (
-                        <GalleryCategoryBanner category={cat} className="mb-5 sm:mb-7" />
+                        <GalleryCategoryBanner
+                          category={cat}
+                          collection={collection}
+                          isPriority={catIdx === 0}
+                          className="mb-5 sm:mb-7"
+                        />
                       ) : (
                         <div className="flex items-center justify-between gap-4 mb-5 sm:mb-7 pb-3 border-b border-current/10">
                           <h3 className="text-sm sm:text-base font-medium tracking-[0.18em] uppercase opacity-90">
@@ -15486,7 +15592,12 @@ function PublicGalleryView({
                 return (
                   <>
                     {activeFilteredCategory?.bannerImage && (
-                      <GalleryCategoryBanner category={activeFilteredCategory} className="mb-5 sm:mb-7" />
+                      <GalleryCategoryBanner
+                        category={activeFilteredCategory}
+                        collection={collection}
+                        isPriority={true}
+                        className="mb-5 sm:mb-7"
+                      />
                     )}
                     <GalleryGrid 
                       collection={collection} 
@@ -15713,16 +15824,35 @@ function PublicGalleryView({
                 }}
                 className="protected-photo-surface relative inline-flex items-center justify-center max-w-full max-h-[90vh] overflow-hidden shadow-2xl rounded-sm"
               >
-                <motion.img 
-                  key={lightboxIndex}
-                  initial={{ opacity: 0, scale: 0.9, x: 20 }}
-                  animate={{ opacity: 1, scale: 1, x: 0 }}
-                  src={getClientPreviewImageUrl(collection.media[lightboxIndex], collection)} 
-                  className="max-w-full max-h-[90vh] object-contain pointer-events-auto block"
-                  draggable={false}
-                  style={{ userSelect: 'none', WebkitUserSelect: 'none' }}
-                  referrerPolicy="no-referrer"
-                />
+                {(() => {
+                  const lbCandidates = getClientPreviewCandidateUrls(
+                    collection.media[lightboxIndex],
+                    collection,
+                    1600
+                  );
+                  return (
+                    <motion.img
+                      key={lightboxIndex}
+                      initial={{ opacity: 0, scale: 0.96 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      transition={{ duration: 0.16 }}
+                      src={lbCandidates[0] || collection.media[lightboxIndex]}
+                      data-fb-idx="0"
+                      onError={(e) => {
+                        const imgEl = e.currentTarget as HTMLImageElement;
+                        const cur = Number(imgEl.dataset.fbIdx || '0');
+                        if (cur + 1 < lbCandidates.length) {
+                          imgEl.dataset.fbIdx = String(cur + 1);
+                          imgEl.src = lbCandidates[cur + 1];
+                        }
+                      }}
+                      className="max-w-full max-h-[90vh] object-contain pointer-events-auto block"
+                      draggable={false}
+                      style={{ userSelect: 'none', WebkitUserSelect: 'none' }}
+                      referrerPolicy="no-referrer"
+                    />
+                  );
+                })()}
                 <StockWatermarkOverlay
                   collection={collection}
                   isPurchased={downloadedIndices.includes(lightboxIndex)}

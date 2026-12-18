@@ -611,8 +611,10 @@ let activeVaultDecodes = 0;
 const pendingVaultQueue: Array<() => void> = [];
 
 function getMaxConcurrentVaultDecodes(): number {
-  if (typeof window === 'undefined') return 4;
-  return window.innerWidth <= 768 ? 3 : 6;
+  if (typeof window === 'undefined') return 8;
+  const cores = typeof navigator !== 'undefined' && navigator.hardwareConcurrency ? navigator.hardwareConcurrency : 4;
+  if (window.innerWidth <= 768) return Math.max(5, Math.min(8, cores));
+  return Math.max(8, Math.min(16, cores * 2));
 }
 
 function acquireVaultDecodeSlot(signal?: AbortSignal): Promise<void> {
