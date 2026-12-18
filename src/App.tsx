@@ -167,7 +167,7 @@ import {
   getMediaForCategory,
   getUncategorizedMedia
 } from './components/GalleryCategories';
-import { EditorMediaThumb } from './components/EditorThumbTile';
+import { EditorMediaThumb, EditorLightboxImage } from './components/EditorThumbTile';
 import { GalleryEditorialHeader } from './components/GalleryEditorialHeader';
 import GlassFolder, { FolderArtVariant, FolderFile, FolderMenuItem } from './components/ui/glass-folder-cards';
 import { PhotobookStudio } from './components/photobook/PhotobookStudio';
@@ -7402,7 +7402,7 @@ function EditorView({
                             driveFileId={
                               Array.isArray(collection?.mediaMetadata)
                                 ? collection.mediaMetadata.find((m: any) => m?.url === url)?.driveFileId
-                                : undefined
+                                : collection?.mediaMetadata?.[String(i)]?.driveFileId
                             }
                           />
                           <button
@@ -9538,14 +9538,15 @@ function EditorView({
                 className="max-w-full max-h-[88vh] w-auto rounded-lg shadow-2xl bg-black outline-none"
               />
             ) : (
-              <motion.img 
-                key={editorLightboxIndex}
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                src={media[editorLightboxIndex]} 
+              <EditorLightboxImage
+                originalUrl={media[editorLightboxIndex]}
+                driveFileId={
+                  Array.isArray(collection?.mediaMetadata)
+                    ? collection.mediaMetadata.find((m: any) => m?.url === media[editorLightboxIndex])?.driveFileId
+                    : collection?.mediaMetadata?.[String(editorLightboxIndex)]?.driveFileId
+                }
                 className="max-w-full max-h-[90vh] object-contain shadow-2xl rounded-sm"
                 onClick={(e) => e.stopPropagation()}
-                referrerPolicy="no-referrer"
               />
             )}
           </div>

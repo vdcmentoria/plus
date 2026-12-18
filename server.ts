@@ -3637,15 +3637,20 @@ async function startServer() {
         const origFid = driveMatch[1];
         // For browser viewing (not downloading), prefer the generated 1600px "fotos em baixa" file if available!
         let lowResFid: string | null = null;
-        if (!wantDownload && col && Array.isArray(col.mediaMetadata)) {
+        if (!wantDownload && col && col.mediaMetadata) {
+          const metaList = Array.isArray(col.mediaMetadata)
+            ? col.mediaMetadata
+            : typeof col.mediaMetadata === 'object'
+              ? Object.values(col.mediaMetadata)
+              : [];
           const metaMatch =
-            col.mediaMetadata.find(
+            metaList.find(
               (m: any) =>
                 m &&
                 (m.driveFileId === origFid ||
                   m.url === realUrl ||
                   extractDriveIdServer(m.url) === origFid)
-            ) || col.mediaMetadata[decoded.i];
+            ) || (Array.isArray(col.mediaMetadata) ? col.mediaMetadata[decoded.i] : col.mediaMetadata?.[String(decoded.i)]);
           if (metaMatch?.lowResDriveFileId) {
             lowResFid = String(metaMatch.lowResDriveFileId);
           }
@@ -4048,6 +4053,46 @@ async function startServer() {
       if (isPublicRequest) {
         const usersMap = readUsers();
         collections = collections.map((c: any) => sanitizePublicCollectionMedia(c, usersMap));
+      } else {
+        // Unwrap any accidentally persisted /api/media-vault/ tokens back to their real source URLs for the editor
+        collections = collections.map((c: any) => {
+          if (!c || !Array.isArray(c.media)) return c;
+          const hasVault = c.media.some((u: any) => typeof u === 'string' && u.startsWith('/api/media-vault/'));
+          if (!hasVault) return c;
+          const tokenMap = new Map<string, string>();
+          const unwrappedMedia = c.media.map((u: any) => {
+            if (typeof u === 'string' && u.startsWith('/api/media-vault/')) {
+              const tok = u.slice('/api/media-vault/'.length).split('?')[0];
+              const dec = decryptMediaVaultToken(tok);
+              if (dec?.u) {
+                tokenMap.set(u, dec.u);
+                return dec.u;
+              }
+            }
+            return u;
+          });
+          if (tokenMap.size === 0) return c;
+          const unwrappedCats = Array.isArray(c.galleryCategories)
+            ? c.galleryCategories.map((cat: any) =>
+                cat && Array.isArray(cat.photoKeys)
+                  ? { ...cat, photoKeys: cat.photoKeys.map((k: string) => tokenMap.get(k) || k) }
+                  : cat
+              )
+            : c.galleryCategories;
+          const unwrappedAlbumPages = Array.isArray(c.albumPagesObj)
+            ? c.albumPagesObj.map((pg: any) =>
+                pg && Array.isArray(pg.images)
+                  ? { ...pg, images: pg.images.map((img: string) => tokenMap.get(img) || img) }
+                  : pg
+              )
+            : c.albumPagesObj;
+          return {
+            ...c,
+            media: unwrappedMedia,
+            galleryCategories: unwrappedCats,
+            albumPagesObj: unwrappedAlbumPages,
+          };
+        });
       }
 
       return res.json(collections);
@@ -4325,6 +4370,20 @@ async function startServer() {
           let incomingMedia = Array.isArray(collectionData.media)
             ? collectionData.media
             : existingMedia;
+
+          // Prevent persisting /api/media-vault/ tokens into DB when saving from editor/sync
+          if (!isPublicClientSelectionOnly && Array.isArray(incomingMedia) && incomingMedia.some((u: any) => typeof u === 'string' && u.startsWith('/api/media-vault/'))) {
+            incomingMedia = incomingMedia.map((u: any, idx: number) => {
+              if (typeof u === 'string' && u.startsWith('/api/media-vault/')) {
+                const tok = u.slice('/api/media-vault/'.length).split('?')[0];
+                const dec = decryptMediaVaultToken(tok);
+                if (dec?.u) return dec.u;
+                const prev = existingMedia[idx];
+                if (typeof prev === 'string' && prev && !prev.startsWith('/api/media-vault/')) return prev;
+              }
+              return u;
+            });
+          }
 
           // Safety guard: never wipe non-empty media to [] unless explicitly confirmed as a media update
           if (
