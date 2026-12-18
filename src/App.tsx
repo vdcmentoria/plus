@@ -9924,33 +9924,9 @@ function GalleryGrid({
     return 1.15;
   };
 
-  const renderJustifiedRow = (rowItems: Array<{ url: string; index: number; ratio: number }>, rowKey: string) => {
-    const sumRatios = rowItems.reduce((acc, it) => acc + it.ratio, 0);
-    const narrowTwoRow = rowItems.length === 2 && sumRatios < 1.65;
-    return (
-      <div
-        key={rowKey}
-        className={`flex items-stretch w-full ${narrowTwoRow ? 'max-w-4xl mx-auto' : ''}`}
-        style={{ gap: `${gapValue}px` }}
-      >
-        {rowItems.map(({ url, index, ratio }) => {
-          const itemProps = getItemProps(url, index, rowItems.length, rowItems.length <= 2, ratio);
-          return (
-            <div key={`${url}_${index}`} style={{ flex: `${ratio} 1 0%`, minWidth: 0 }}>
-              <ImageWrap
-                {...itemProps}
-                imgClassName={`w-full h-full object-cover ${roundingClass}`}
-              />
-            </div>
-          );
-        })}
-      </div>
-    );
-  };
-
   const totalVisible = visibleMedia.length;
 
-  // 1) Single photo in category/gallery: centered cleanly
+  // Single photo in category/gallery: centered cleanly
   if (!hasMore && totalVisible === 1) {
     const url = visibleMedia[0];
     const ratio = getMosaicRatio(url);
@@ -9967,40 +9943,20 @@ function GalleryGrid({
     );
   }
 
-  // 2) Small complete sets (<= colCount, or desktop/tablet sets up to colCount + floor(colCount/2) that leave orphan columns):
-  // Render as 1 or 2 flush justified rows so every photo keeps its proportions and zero columns are left empty.
-  if (!hasMore && (totalVisible <= masonryColCount || (masonryColCount >= 3 && totalVisible <= masonryColCount + Math.floor(masonryColCount / 2)))) {
-    const mapped = visibleMedia.map((url, index) => ({ url, index, ratio: getMosaicRatio(url) }));
-    const rows: Array<Array<{ url: string; index: number; ratio: number }>> = [];
-    if (totalVisible <= masonryColCount) {
-      rows.push(mapped);
-    } else {
-      const firstRowCount = Math.ceil(totalVisible / 2);
-      rows.push(mapped.slice(0, firstRowCount));
-      rows.push(mapped.slice(firstRowCount));
-    }
-    return (
-      <>
-        <div ref={masonryContainerRef} className="flex flex-col w-full" style={{ gap: `${gapValue}px` }}>
-          {rows.map((rowItems, rIdx) => renderJustifiedRow(rowItems, `jrow_${rIdx}`))}
-        </div>
-        {sentinelEl}
-      </>
-    );
-  }
+  // Pure Uniform Masonry Columns: shortest-column packing + end-window LPT balancing when complete.
+  // Keeps 100% uniform column dividers and identical gaps throughout (no horizontal seam breaking the grid).
+  const effectiveCols = !hasMore ? Math.min(masonryColCount, Math.max(1, totalVisible)) : masonryColCount;
+  type MosaicCell = { url: string; index: number; ratio: number; h: number };
 
-  // 3) Standard / Large Mosaico: Shortest-column packing + smart tail extraction + subtle bottom alignment
-  type MosaicCell = { url: string; index: number; ratio: number; h: number; overrideRatio?: number };
-
-  const packShortestColumns = (count: number) => {
-    const cols: MosaicCell[][] = Array.from({ length: masonryColCount }, () => []);
-    const colHeights = new Array<number>(masonryColCount).fill(0);
-    for (let i = 0; i < count; i++) {
+  const packWithOrder = (orderedIndices: number[]) => {
+    const cols: MosaicCell[][] = Array.from({ length: effectiveCols }, () => []);
+    const colHeights = new Array<number>(effectiveCols).fill(0);
+    for (const i of orderedIndices) {
       const url = visibleMedia[i];
       const ratio = getMosaicRatio(url);
       const h = 1 / ratio;
       let bestCol = 0;
-      for (let c = 1; c < masonryColCount; c++) {
+      for (let c = 1; c < effectiveCols; c++) {
         if (colHeights[c] < colHeights[bestCol] - 0.001) {
           bestCol = c;
         }
@@ -10013,93 +9969,40 @@ function GalleryGrid({
     return { cols, colHeights, spread: maxH - minH };
   };
 
-  let chosen = packShortestColumns(totalVisible);
-  let tailRowItems: Array<{ url: string; index: number; ratio: number }> = [];
+  const seqOrder = Array.from({ length: totalVisible }, (_, i) => i);
+  let chosen = packWithOrder(seqOrder);
 
-  if (!hasMore && chosen.spread > 0.40) {
-    let bestCandidateScore = chosen.spread;
-    let bestTailCount = 0;
-    let bestUpper: ReturnType<typeof packShortestColumns> | null = null;
-
-    const maxTail = Math.min(masonryColCount, totalVisible - masonryColCount);
-    for (let t = maxTail; t >= 2; t--) {
-      const upperCount = totalVisible - t;
-      if (upperCount < masonryColCount) continue;
-      const tailSlice = visibleMedia.slice(upperCount).map((url, offset) => ({
-        url,
-        index: upperCount + offset,
-        ratio: getMosaicRatio(url),
-      }));
-      const tailRatioSum = tailSlice.reduce((acc, it) => acc + it.ratio, 0);
-      if (tailRatioSum < Math.max(1.5, masonryColCount * 0.50)) continue;
-
-      const upperPack = packShortestColumns(upperCount);
-      if (upperPack.spread + 0.16 < bestCandidateScore) {
-        bestCandidateScore = upperPack.spread;
-        bestTailCount = t;
-        bestUpper = upperPack;
-      }
+  if (!hasMore && totalVisible > effectiveCols && chosen.spread > 0.35) {
+    const tailWindow = Math.min(totalVisible, effectiveCols * 2);
+    const headCount = totalVisible - tailWindow;
+    const headOrder = seqOrder.slice(0, headCount);
+    const tailSortedByHeight = seqOrder
+      .slice(headCount)
+      .sort((a, b) => 1 / getMosaicRatio(visibleMedia[b]) - 1 / getMosaicRatio(visibleMedia[a]));
+    const lptCandidate = packWithOrder([...headOrder, ...tailSortedByHeight]);
+    if (lptCandidate.spread < chosen.spread - 0.08) {
+      chosen = lptCandidate;
     }
-
-    if (bestUpper && bestTailCount >= 2) {
-      chosen = bestUpper;
-      const upperCount = totalVisible - bestTailCount;
-      tailRowItems = visibleMedia.slice(upperCount).map((url, offset) => ({
-        url,
-        index: upperCount + offset,
-        ratio: getMosaicRatio(url),
-      }));
-    }
-  }
-
-  // Gentle bottom-edge equalization on complete mosaics (within ±16% height crop max so columns finish flush)
-  if (!hasMore && chosen.spread > 0.02 && chosen.spread <= 1.05) {
-    const avgH = chosen.colHeights.reduce((a, b) => a + b, 0) / masonryColCount;
-    chosen.cols.forEach((colItems, cIdx) => {
-      if (colItems.length === 0) return;
-      let delta = avgH - chosen.colHeights[cIdx];
-      if (Math.abs(delta) < 0.015) return;
-
-      // Apply subtly across the last card (and second-to-last card if needed) with strict crop guardrails
-      const applyAdjustment = (cell: MosaicCell, remainingDelta: number, maxFactor: number) => {
-        const minH = cell.h * (1 - maxFactor);
-        const maxH = cell.h * (1 + maxFactor);
-        const targetCellH = Math.max(minH, Math.min(maxH, cell.h + remainingDelta));
-        const clampedRatio = Math.max(0.55, Math.min(2.25, 1 / targetCellH));
-        const actualH = 1 / clampedRatio;
-        cell.overrideRatio = clampedRatio;
-        return remainingDelta - (actualH - cell.h);
-      };
-
-      const lastIdx = colItems.length - 1;
-      delta = applyAdjustment(colItems[lastIdx], delta, 0.16);
-      if (Math.abs(delta) > 0.03 && colItems.length >= 2) {
-        applyAdjustment(colItems[lastIdx - 1], delta, 0.10);
-      }
-    });
   }
 
   return (
     <>
-      <div ref={masonryContainerRef} className="flex flex-col w-full" style={{ gap: `${gapValue}px` }}>
-        <div className="flex items-start w-full" style={{ gap: `${gapValue}px` }}>
-          {chosen.cols.map((colItems, colIdx) => (
-            <div key={colIdx} className="flex-1 min-w-0 flex flex-col" style={{ gap: `${gapValue}px` }}>
-              {colItems.map(({ url, index, overrideRatio }) => {
-                const itemProps = getItemProps(url, index, masonryColCount, false, overrideRatio);
-                return (
-                  <div key={`${url}_${index}`} className="w-full">
-                    <ImageWrap
-                      {...itemProps}
-                      imgClassName={`w-full ${itemProps.aspectRatio ? 'h-full object-cover' : 'h-auto'} ${roundingClass}`}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-        {tailRowItems.length > 0 && renderJustifiedRow(tailRowItems, 'mosaic_tail_row')}
+      <div ref={masonryContainerRef} className="flex items-start w-full" style={{ gap: `${gapValue}px` }}>
+        {chosen.cols.map((colItems, colIdx) => (
+          <div key={colIdx} className="flex-1 min-w-0 flex flex-col" style={{ gap: `${gapValue}px` }}>
+            {colItems.map(({ url, index }) => {
+              const itemProps = getItemProps(url, index, effectiveCols);
+              return (
+                <div key={`${url}_${index}`} className="w-full">
+                  <ImageWrap
+                    {...itemProps}
+                    imgClassName={`w-full ${itemProps.aspectRatio ? 'h-full object-cover' : 'h-auto'} ${roundingClass}`}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        ))}
       </div>
       {sentinelEl}
     </>
