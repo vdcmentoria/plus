@@ -2653,10 +2653,21 @@ function CollectionsView({
         (prev || []).map((c) => (String(c.id) === String(item.id) ? { ...c, title: trimmed } : c))
       );
       if (user) {
+        const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
         fetch('/api/collections', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...item, id: String(item.id), title: trimmed }),
+          headers: {
+            'Content-Type': 'application/json',
+            ...(ownerEmail ? { 'x-user-email': ownerEmail } : {}),
+            ...(user?.uid ? { 'x-user-id': user.uid } : {}),
+          },
+          body: JSON.stringify({
+            id: String(item.id),
+            title: trimmed,
+            ownerId: item.ownerId || user?.uid,
+            ...(ownerEmail ? { ownerEmail } : {}),
+          }),
+          keepalive: true,
         }).catch(() => {});
       }
     }
@@ -3197,18 +3208,33 @@ function CollectionsView({
     ));
 
     if (user) {
+      const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
       try {
         const response = await fetch('/api/collections', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(ownerEmail ? { 'x-user-email': ownerEmail } : {}),
+            ...(user?.uid ? { 'x-user-id': user.uid } : {}),
+          },
           body: JSON.stringify({
-            ...item,
             id: idStr,
-            parentId: null
-          })
+            parentId: null,
+            ownerId: item.ownerId || user?.uid,
+            ...(ownerEmail ? { ownerEmail } : {}),
+          }),
+          keepalive: true,
         });
         if (!response.ok) {
-          throw new Error("HTTP error moving folder to root");
+          throw new Error(`HTTP ${response.status} moving item to root`);
+        }
+        const savedDoc = await response.json().catch(() => null);
+        if (savedDoc && savedDoc.id) {
+          setCollections((prev: any[]) =>
+            Array.isArray(prev)
+              ? prev.map((c) => (c.id.toString() === idStr ? { ...c, ...savedDoc, parentId: null } : c))
+              : prev
+          );
         }
       } catch (err) {
         console.error("[MoveToRoot] Error:", err);
@@ -3216,6 +3242,8 @@ function CollectionsView({
         setCollections((prev: any[]) => prev.map(c => 
           c.id.toString() === idStr ? { ...c, parentId: item.parentId } : c
         ));
+        setFolderToast('Erro ao mover item para o início. Tente novamente.');
+        window.setTimeout(() => setFolderToast(null), 3200);
       }
     }
   };
@@ -3250,6 +3278,7 @@ function CollectionsView({
       return;
     }
     e.preventDefault();
+    e.stopPropagation();
     setDragOverFolderId(null);
     const itemIdString = e.dataTransfer.getData('itemId');
     if (!itemIdString) return;
@@ -3259,31 +3288,54 @@ function CollectionsView({
     const item = collections.find((c: any) => c.id.toString() === itemId);
     if (!item) return;
 
+    const prevParentId = item.parentId ?? null;
+    const nextParentId = targetFolder.id;
+
     setCollections((prev: any) => {
       if (!prev) return prev;
-      return prev.map((c: any) => c.id.toString() === itemId ? { ...c, parentId: targetFolder.id } : c);
+      return prev.map((c: any) => c.id.toString() === itemId ? { ...c, parentId: nextParentId } : c);
     });
 
     if (user) {
+      const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
       try {
         const response = await fetch('/api/collections', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(ownerEmail ? { 'x-user-email': ownerEmail } : {}),
+            ...(user?.uid ? { 'x-user-id': user.uid } : {}),
+          },
           body: JSON.stringify({
-            ...item,
             id: itemId,
-            parentId: targetFolder.id
-          })
+            parentId: nextParentId,
+            ownerId: item.ownerId || user?.uid,
+            ...(ownerEmail ? { ownerEmail } : {}),
+          }),
+          keepalive: true,
         });
         if (!response.ok) {
-          throw new Error("HTTP error moving collection to folder");
+          throw new Error(`HTTP ${response.status} moving collection to folder`);
         }
+        const savedDoc = await response.json().catch(() => null);
+        if (savedDoc && savedDoc.id) {
+          setCollections((prev: any) => {
+            if (!Array.isArray(prev)) return prev;
+            return prev.map((c: any) =>
+              c.id.toString() === itemId ? { ...c, ...savedDoc, parentId: nextParentId } : c
+            );
+          });
+        }
+        setFolderToast(`"${item.title}" movida para "${targetFolder.title}"`);
+        window.setTimeout(() => setFolderToast(null), 2600);
       } catch (err) {
         console.error("[DropToFolder] Error:", err);
         setCollections((prev: any) => {
           if (!prev) return prev;
-          return prev.map((c: any) => c.id.toString() === itemId ? { ...c, parentId: item.parentId } : c);
+          return prev.map((c: any) => c.id.toString() === itemId ? { ...c, parentId: prevParentId } : c);
         });
+        setFolderToast('Erro ao mover galeria para a pasta. Tente novamente.');
+        window.setTimeout(() => setFolderToast(null), 3200);
       }
     }
   };
@@ -4483,14 +4535,21 @@ function CollectionsView({
                             c.id === selectedFolderForCover.id ? { ...c, image: url } : c
                           ));
                           if (user) {
+                            const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
                             fetch('/api/collections', {
                               method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
+                              headers: {
+                                'Content-Type': 'application/json',
+                                ...(ownerEmail ? { 'x-user-email': ownerEmail } : {}),
+                                ...(user?.uid ? { 'x-user-id': user.uid } : {}),
+                              },
                               body: JSON.stringify({
-                                ...selectedFolderForCover,
+                                id: selectedFolderForCover.id.toString(),
                                 image: url,
-                                id: selectedFolderForCover.id.toString()
-                              })
+                                ownerId: selectedFolderForCover.ownerId || user?.uid,
+                                ...(ownerEmail ? { ownerEmail } : {}),
+                              }),
+                              keepalive: true,
                             }).catch(err => console.error(err));
                           }
                           setFolderCoverModalOpen(false);
@@ -5397,15 +5456,22 @@ function EditorView({
     const nextSlug = `${p}/${n}`;
     setIsSavingLink(true);
     try {
+      const ownerEmail = (userProfile?.email || collection?.ownerEmail || '').toLowerCase().trim();
+      const actorUid = String(userProfile?.uid || collection?.ownerId || '').trim();
       const res = await fetch('/api/collections', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(ownerEmail ? { 'x-user-email': ownerEmail } : {}),
+          ...(actorUid ? { 'x-user-id': actorUid } : {}),
+        },
         body: JSON.stringify({
-          ...collection,
           id: String(collection.id),
           slug: nextSlug,
           linkPrefix: p,
           linkName: n,
+          ...(actorUid ? { ownerId: actorUid } : {}),
+          ...(ownerEmail ? { ownerEmail } : {}),
         }),
       });
       const payload = await res.json().catch(() => ({}));
@@ -14529,16 +14595,6 @@ function PublicGalleryView({
         </div>
       )}
       {QuotaWarning}
-      {parentFolder && (
-        <div className="w-full bg-white/90 backdrop-blur-md border-b border-gray-100 py-3.5 px-8 sticky top-0 z-40 flex items-center justify-between shadow-xs">
-          <a
-            href={`?gallery=folder/${encodeURIComponent(getFolderPublicSlug(parentFolder))}`}
-            className="inline-flex items-center gap-2 text-xs font-black text-gray-500 hover:text-[#D05634] uppercase tracking-widest transition-all"
-          >
-            <ArrowLeft className="w-4 h-4" /> Voltar para a Pasta: {parentFolder.title}
-          </a>
-        </div>
-      )}
       {/* Intro Cover */}
       {(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) && (() => {
         const pubDefaults = getDefaultCoverFontSizes(collection?.coverLayout);
@@ -14891,7 +14947,7 @@ function PublicGalleryView({
       {editorialHeaderEnabled && (
         <GalleryEditorialHeader
           hasCoverMedia={hasCoverMedia}
-          hasParentFolderBar={Boolean(parentFolder)}
+          hasParentFolderBar={false}
           isFullWidthGrid={collection.gridWidth === 'full'}
           gridFullWidthMargin={Number(collection?.gridFullWidthMargin ?? 12)}
           themeVars={themeVars}
@@ -19365,9 +19421,16 @@ function MainApp() {
           delete saveCollectionTimersRef.current[idStr];
         }
         try {
+          const payloadAny = payload as any;
+          const payloadEmail = String(payloadAny?.ownerEmail || '').trim().toLowerCase();
+          const payloadUid = String(payloadAny?.ownerId || '').trim();
           fetch('/api/collections', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(payloadEmail ? { 'x-user-email': payloadEmail } : {}),
+              ...(payloadUid ? { 'x-user-id': payloadUid } : {}),
+            },
             body: JSON.stringify(payload),
             keepalive: true
           }).catch(() => {});

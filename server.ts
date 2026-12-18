@@ -337,13 +337,14 @@ async function startServer() {
   const r2SyncGetters = new Map<string, () => any>();
   const r2SyncChains = new Map<string, Promise<void>>();
 
-  async function pushDbSnapshotToR2(dbName: string, payload: any): Promise<void> {
+  async function pushDbSnapshotToR2(dbName: string, payloadOrGetter: any): Promise<void> {
     if (!checkR2CredsAvailable()) return;
     const prevChain = r2SyncChains.get(dbName) || Promise.resolve();
     const nextChain = prevChain
       .catch(() => {})
       .then(async () => {
         try {
+          const payload = typeof payloadOrGetter === 'function' ? payloadOrGetter() : payloadOrGetter;
           const client = getS3Client();
           const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
           const body = JSON.stringify(payload, null, 2);
@@ -370,8 +371,7 @@ async function startServer() {
     if (existingTimer) clearTimeout(existingTimer);
     const timer = setTimeout(() => {
       r2SyncTimers.delete(dbName);
-      const snapshot = getter();
-      pushDbSnapshotToR2(dbName, snapshot).catch(() => {});
+      pushDbSnapshotToR2(dbName, getter).catch(() => {});
     }, 200);
     r2SyncTimers.set(dbName, timer);
   }
@@ -384,9 +384,8 @@ async function startServer() {
       clearTimeout(existingTimer);
       r2SyncTimers.delete(dbName);
     }
-    const snapshot = getter();
     await Promise.race([
-      pushDbSnapshotToR2(dbName, snapshot),
+      pushDbSnapshotToR2(dbName, getter),
       new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))
     ]);
   }
