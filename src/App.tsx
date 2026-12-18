@@ -168,6 +168,112 @@ import {
 } from './components/GalleryCategories';
 import { EditorMediaThumb } from './components/EditorThumbTile';
 import { GalleryEditorialHeader } from './components/GalleryEditorialHeader';
+import GlassFolder, { FolderArtVariant, FolderFile, FolderMenuItem } from './components/ui/glass-folder-cards';
+
+const GLASS_FOLDER_ART_PRESETS: Exclude<FolderArtVariant, 'none'>[] = [
+  'aurora',
+  'glacier',
+  'ember',
+  'dusk',
+  'verdant',
+];
+
+function slugifyFolderName(text: string): string {
+  return String(text || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+}
+
+function getFolderPublicSlug(folder: any): string {
+  if (!folder) return '';
+  const existing = String(folder.slug || '').trim().replace(/^folder\//i, '');
+  if (existing) return existing;
+  const fromTitle = slugifyFolderName(folder.title || '');
+  if (fromTitle) return fromTitle;
+  return String(folder.id || '');
+}
+
+function getFolderPublicUrl(folder: any): string {
+  const slug = getFolderPublicSlug(folder);
+  if (!slug) return window.location.origin;
+  return `${window.location.origin}/?gallery=folder/${encodeURIComponent(slug)}`;
+}
+
+function getFolderArtVariant(folderId: string | number): Exclude<FolderArtVariant, 'none'> {
+  const str = String(folderId || '');
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+  }
+  return GLASS_FOLDER_ART_PRESETS[hash % GLASS_FOLDER_ART_PRESETS.length];
+}
+
+function findFolderBySlugOrId(list: any[], rawSlug: string): any | undefined {
+  if (!Array.isArray(list) || !rawSlug) return undefined;
+  let decoded = rawSlug;
+  try {
+    decoded = decodeURIComponent(rawSlug);
+  } catch {}
+  const target = decoded.replace(/^folder\//i, '').trim().toLowerCase();
+  const targetNormalized = slugifyFolderName(target);
+  if (!target) return undefined;
+
+  const candidates = list.filter((c: any) => {
+    if (!c || c.type !== 'folder') return false;
+    const idStr = String(c.id ?? '').toLowerCase();
+    const slugRaw = String(c.slug ?? '').trim().replace(/^folder\//i, '').toLowerCase();
+    const slugNorm = slugifyFolderName(slugRaw);
+    const titleNorm = slugifyFolderName(c.title || '');
+    return (
+      idStr === target ||
+      (slugRaw && (slugRaw === target || slugRaw === `${target}-folder`)) ||
+      (slugNorm && targetNormalized && (slugNorm === targetNormalized || slugNorm === `${targetNormalized}-folder`)) ||
+      (titleNorm && targetNormalized && titleNorm === targetNormalized)
+    );
+  });
+
+  candidates.sort((a: any, b: any) => {
+    if (String(a.id ?? '').toLowerCase() === target) return -1;
+    if (String(b.id ?? '').toLowerCase() === target) return 1;
+    const aSlug = String(a.slug ?? '').trim().replace(/^folder\//i, '').toLowerCase();
+    const bSlug = String(b.slug ?? '').trim().replace(/^folder\//i, '').toLowerCase();
+    if (aSlug === target && bSlug !== target) return -1;
+    if (bSlug === target && aSlug !== target) return 1;
+    const aIsReal = Boolean(a.ownerId || String(a.id ?? '').startsWith('col_'));
+    const bIsReal = Boolean(b.ownerId || String(b.id ?? '').startsWith('col_'));
+    if (aIsReal && !bIsReal) return -1;
+    if (!aIsReal && bIsReal) return 1;
+    return new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime();
+  });
+
+  return candidates[0];
+}
+
+async function copyTextSafe(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 function isGalleryPaymentConfigured(col: any, ownerProfile?: any): boolean {
   if (!col || !col.storeEnabled) return true;
@@ -2459,6 +2565,36 @@ function CollectionsView({
   const [folderCoverModalOpen, setFolderCoverModalOpen] = useState(false);
   const [selectedFolderForCover, setSelectedFolderForCover] = useState<any>(null);
   const [paymentWarningCollection, setPaymentWarningCollection] = useState<any | null>(null);
+  const [copiedFolderId, setCopiedFolderId] = useState<string | null>(null);
+  const [folderToast, setFolderToast] = useState<string | null>(null);
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() =>
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const sync = () => setIsDarkMode(root.classList.contains('dark'));
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(root, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
+
+  const copyFolderPublicLink = useCallback(async (folder: any) => {
+    const url = getFolderPublicUrl(folder);
+    await copyTextSafe(url);
+    const idKey = String(folder.id);
+    setCopiedFolderId(idKey);
+    setFolderToast(`Link público da pasta "${folder.title}" copiado!`);
+    window.setTimeout(() => {
+      setCopiedFolderId((prev) => (prev === idKey ? null : prev));
+    }, 2200);
+    window.setTimeout(() => {
+      setFolderToast((prev) => (prev && prev.includes(folder.title) ? null : prev));
+    }, 3000);
+  }, []);
+
   useEffect(() => {
     const handleClickOutside = () => setOpenMenuId(null);
     document.addEventListener('click', handleClickOutside);
@@ -2982,11 +3118,22 @@ function CollectionsView({
   };
 
   const handleCreateFolder = async () => {
-    if (!newFolderName.trim()) return;
-    const slug = newFolderName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const trimmedTitle = newFolderName.trim();
+    if (!trimmedTitle) return;
+    const baseSlug = slugifyFolderName(trimmedTitle) || `pasta-${Date.now().toString(36)}`;
+    const existingFolderSlugs = new Set(
+      (collections || [])
+        .filter((c: any) => c?.type === 'folder')
+        .map((c: any) => getFolderPublicSlug(c).toLowerCase())
+    );
+    let slug = baseSlug;
+    let suffix = 2;
+    while (existingFolderSlugs.has(slug.toLowerCase())) {
+      slug = `${baseSlug}-${suffix++}`;
+    }
     const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
     const newFolder = {
-      title: newFolderName,
+      title: trimmedTitle,
       date: new Date().toLocaleDateString('pt-BR'),
       status: 'Pública',
       tags: ["Pasta"],
@@ -3018,12 +3165,15 @@ function CollectionsView({
             localStorage.removeItem(`frame_collections_user_cleared_${user.uid}`);
           } catch {}
           setCollections((prev: any) => [savedDoc, ...(Array.isArray(prev) ? prev : [])]);
+          setFolderToast(`Pasta "${trimmedTitle}" criada com link público pronto!`);
+          window.setTimeout(() => setFolderToast(null), 3200);
         } else {
           throw new Error("HTTP error creating folder");
         }
       } catch (err) {
         console.error("Error creating folder:", err);
-        alert("Erro ao criar nova pasta no servidor.");
+        setFolderToast("Erro ao criar nova pasta no servidor.");
+        window.setTimeout(() => setFolderToast(null), 3500);
       }
     } else {
       setCollections((prev: any) => [{ ...newFolder, id: Date.now() }, ...(Array.isArray(prev) ? prev : [])]);
@@ -3033,9 +3183,9 @@ function CollectionsView({
     setNewFolderName('');
   };
 
-  const handleMoveToRoot = async (e: React.MouseEvent, itemId: string | number) => {
-    e.stopPropagation();
-    e.preventDefault();
+  const handleMoveToRoot = async (e: React.MouseEvent | null, itemId: string | number) => {
+    e?.stopPropagation();
+    e?.preventDefault();
     
     const idStr = itemId.toString();
     const item = collections.find(c => c.id.toString() === idStr);
@@ -3401,25 +3551,59 @@ function CollectionsView({
         })()}
       </div>
 
+      {folderToast && (
+        <div className="fixed bottom-6 right-6 z-[120] bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 px-4 py-2.5 rounded-2xl shadow-2xl text-xs font-semibold flex items-center gap-2 border border-white/10 animate-in fade-in slide-in-from-bottom-3">
+          <Check className="w-4 h-4 text-emerald-400 dark:text-emerald-600 shrink-0" />
+          <span>{folderToast}</span>
+        </div>
+      )}
+
       {/* Header Actions */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4 mb-6 sm:mb-8">
         <div>
-          <h2 className="text-2xl sm:text-[2rem] font-medium text-gray-900 mb-1 sm:mb-2">
+          <h2 className="text-2xl sm:text-[2rem] font-medium text-gray-900 dark:text-zinc-100 mb-1 sm:mb-2">
             {currentFolderId 
-              ? collections.find(c => c.id === currentFolderId)?.title 
+              ? collections.find(c => String(c.id) === String(currentFolderId))?.title 
               : 'Suas Coleções'}
           </h2>
-          <div className="flex items-center text-sm text-gray-500 gap-1.5">
-            <button onClick={() => setCurrentFolderId(null)} className="flex items-center gap-1.5 hover:text-gray-900 transition-colors">
+          <div className="flex flex-wrap items-center text-sm text-gray-500 dark:text-zinc-400 gap-2">
+            <button onClick={() => setCurrentFolderId(null)} className="flex items-center gap-1.5 hover:text-gray-900 dark:hover:text-white transition-colors">
               <Home className="w-4 h-4" />
               <span>Início</span>
             </button>
-            {currentFolderId && (
-              <>
-                <span>/</span>
-                <span className="text-gray-900 font-medium">{collections.find(c => c.id === currentFolderId)?.title}</span>
-              </>
-            )}
+            {currentFolderId && (() => {
+              const activeFolder = collections.find(c => String(c.id) === String(currentFolderId));
+              if (!activeFolder) return null;
+              const activeFolderUrl = getFolderPublicUrl(activeFolder);
+              const isCopied = copiedFolderId === String(activeFolder.id);
+              return (
+                <>
+                  <span>/</span>
+                  <span className="text-gray-900 dark:text-zinc-100 font-medium">{activeFolder.title}</span>
+                  <div className="flex items-center gap-1.5 ml-1">
+                    <button
+                      type="button"
+                      onClick={() => copyFolderPublicLink(activeFolder)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-gray-700 dark:text-zinc-200 hover:border-[#D05634] hover:text-[#D05634] transition-colors"
+                      title={activeFolderUrl}
+                    >
+                      {isCopied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Link className="w-3.5 h-3.5" />}
+                      <span>{isCopied ? 'Link copiado' : 'Copiar link público'}</span>
+                    </button>
+                    <a
+                      href={activeFolderUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634] hover:bg-[#ffe4db] transition-colors"
+                      title="Abrir link público da pasta em nova aba"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Abrir</span>
+                    </a>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
 
@@ -3530,9 +3714,13 @@ function CollectionsView({
             <div 
               key={item.id} 
               className={`flex flex-col group relative animate-in fade-in slide-in-from-bottom-4 duration-500 transition-transform duration-300 ${
+                item.type === 'folder' ? 'hover:z-30 focus-within:z-30' : ''
+              } ${
                 isReorderMode
                   ? `cursor-grab active:cursor-grabbing ${isBeingDragged ? 'opacity-40 scale-95' : ''} ${isReorderDropTarget ? 'ring-2 ring-[#D05634] ring-offset-4 rounded-[2rem] scale-[1.02]' : ''}`
-                  : 'cursor-pointer hover:scale-[1.03]'
+                  : item.type === 'folder'
+                    ? 'cursor-pointer'
+                    : 'cursor-pointer hover:scale-[1.03]'
               }`} 
               draggable={isReorderMode || item.type === 'collection'}
               onDragStart={(e) => {
@@ -3578,74 +3766,169 @@ function CollectionsView({
                   Mover
                 </div>
               )}
-              {item.type === 'folder' ? (
-                <div className={`border-2 rounded-[2rem] bg-white flex flex-col relative shadow-sm hover:shadow-xl transition-all duration-300 ${viewMode === 'dense' ? 'h-[240px]' : 'h-[320px]'} ${!isReorderMode && dragOverFolderId === item.id ? 'border-[#D05634] ring-4 ring-[#D05634]/10 scale-105' : isReorderMode ? 'border-dashed border-[#D05634]/40' : 'border-gray-50 hover:border-gray-100'}`}>
-                  <div className={`${viewMode === 'dense' ? 'h-[100px]' : 'h-[160px]'} bg-gray-50 relative w-full overflow-hidden rounded-t-[1.85rem]`}>
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity z-10 pointer-events-none" />
-                    {item.image ? (
-                      <CachedCoverImage
-                        cacheKey={`folder_${item.id}`}
-                        src={item.image}
-                        alt={item.title}
-                        className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700 pointer-events-none"
-                        style={{ objectPosition: `${item?.coverPositionX ?? 50}% ${item?.coverPositionY ?? 50}%` }}
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center pointer-events-none">
-                        <Folder className={viewMode === 'dense' ? "w-8 h-8 text-orange-200" : "w-14 h-14 text-orange-200"} />
+              {item.type === 'folder' ? (() => {
+                const folderChildren = (collections || []).filter(
+                  (c: any) => c.parentId?.toString() === itemIdStr
+                );
+                const hasOnlyGalleries = folderChildren.every((c: any) => c.type !== 'folder');
+                const folderFiles: FolderFile[] = folderChildren.map((child: any) => ({
+                  id: child.id,
+                  name: child.title || 'Sem título',
+                  meta:
+                    child.type === 'folder'
+                      ? 'Pasta'
+                      : `${Array.isArray(child.media) ? child.media.length : 0} fotos`,
+                  image:
+                    child.type === 'folder'
+                      ? child.image || undefined
+                      : getSafeImageCoverUrl(child) || undefined,
+                  isFolder: child.type === 'folder',
+                }));
+                const folderSlug = getFolderPublicSlug(item);
+                const folderPublicUrl = getFolderPublicUrl(item);
+                const isCopied = copiedFolderId === itemIdStr;
+                const isDragTarget = !isReorderMode && dragOverFolderId === item.id;
+                const folderMetaLabel =
+                  folderChildren.length === 0
+                    ? 'Pasta vazia'
+                    : hasOnlyGalleries
+                      ? `${folderChildren.length} ${folderChildren.length === 1 ? 'galeria' : 'galerias'}`
+                      : `${folderChildren.length} ${folderChildren.length === 1 ? 'item' : 'itens'}`;
+
+                const folderMenu: FolderMenuItem[] = [
+                  {
+                    label: 'Abrir pasta',
+                    onSelect: () => setCurrentFolderId(item.id),
+                  },
+                  {
+                    label: isCopied ? 'Link copiado!' : 'Copiar link público',
+                    onSelect: () => copyFolderPublicLink(item),
+                  },
+                  {
+                    label: 'Abrir link público',
+                    href: folderPublicUrl,
+                  },
+                  {
+                    label: 'Capa da pasta',
+                    onSelect: () => {
+                      setSelectedFolderForCover(item);
+                      setFolderCoverModalOpen(true);
+                    },
+                  },
+                  ...(item.parentId
+                    ? [
+                        {
+                          label: 'Mover para início',
+                          onSelect: () => handleMoveToRoot(null, item.id),
+                        },
+                      ]
+                    : []),
+                  {
+                    label: 'Excluir pasta',
+                    danger: true,
+                    onSelect: () => setItemToDelete(item),
+                  },
+                ];
+
+                return (
+                  <div
+                    className={`flex flex-col items-center justify-end w-full rounded-[2rem] transition-all duration-300 ${
+                      viewMode === 'dense' ? 'px-1 pt-2 pb-2' : 'px-2 pt-3 pb-3'
+                    } ${
+                      isDragTarget
+                        ? 'ring-2 ring-[#D05634] bg-[#FFF0EB]/40 dark:bg-[#D05634]/10 scale-[1.02]'
+                        : isReorderMode
+                          ? 'border-2 border-dashed border-[#D05634]/40'
+                          : ''
+                    }`}
+                  >
+                    <GlassFolder
+                      label={item.title}
+                      meta={folderMetaLabel}
+                      tone={isDarkMode ? 'dark' : 'light'}
+                      art={getFolderArtVariant(item.id)}
+                      image={item.image || undefined}
+                      files={folderFiles}
+                      action="more"
+                      menu={folderMenu}
+                      open={isDragTarget ? true : undefined}
+                      width={viewMode === 'dense' ? 210 : 300}
+                      fitContainer
+                      onPrimaryAction={() => {
+                        if (!isReorderMode) setCurrentFolderId(item.id);
+                      }}
+                      onDoubleClick={() => {
+                        if (!isReorderMode) setCurrentFolderId(item.id);
+                      }}
+                      onFileSelect={(file) => {
+                        if (isReorderMode || file.id === undefined) return;
+                        if (file.isFolder) {
+                          setCurrentFolderId(file.id);
+                        } else {
+                          setCurrentCollectionId(file.id);
+                          setActiveTab('editor');
+                        }
+                      }}
+                    />
+
+                    {/* Folder quick bar: open folder + working public link */}
+                    <div
+                      className={`w-full mt-3 flex items-center gap-1.5 ${
+                        viewMode === 'dense' ? 'max-w-[210px]' : 'max-w-[300px]'
+                      }`}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isReorderMode) setCurrentFolderId(item.id);
+                        }}
+                        className={`shrink-0 inline-flex items-center gap-1 rounded-xl font-semibold transition-colors bg-white dark:bg-zinc-900 border border-gray-200/80 dark:border-zinc-800 text-gray-800 dark:text-zinc-100 hover:border-[#D05634] hover:text-[#D05634] shadow-xs ${
+                          viewMode === 'dense' ? 'px-2 py-1 text-[10px]' : 'px-3 py-1.5 text-xs'
+                        }`}
+                      >
+                        <Folder className={viewMode === 'dense' ? 'w-3 h-3' : 'w-3.5 h-3.5'} />
+                        <span>Abrir</span>
+                      </button>
+
+                      <div className="flex-1 min-w-0 flex items-center gap-1 bg-white/90 dark:bg-zinc-900/90 border border-gray-200/80 dark:border-zinc-800 rounded-xl px-2 py-1 shadow-xs">
+                        {viewMode !== 'dense' && (
+                          <button
+                            type="button"
+                            onClick={() => copyFolderPublicLink(item)}
+                            className="flex-1 min-w-0 text-left text-[11px] font-mono text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-white truncate transition-colors"
+                            title={`Copiar: ${folderPublicUrl}`}
+                          >
+                            /?gallery=folder/{folderSlug}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => copyFolderPublicLink(item)}
+                          className={`shrink-0 inline-flex items-center justify-center rounded-lg transition-colors ${
+                            isCopied
+                              ? 'text-emerald-600 bg-emerald-50 dark:bg-emerald-500/15'
+                              : 'text-gray-500 dark:text-zinc-400 hover:text-[#D05634] hover:bg-gray-100 dark:hover:bg-zinc-800'
+                          } ${viewMode === 'dense' ? 'flex-1 gap-1 py-0.5 text-[10px] font-medium' : 'p-1'}`}
+                          title={isCopied ? 'Link público copiado!' : 'Copiar link público da pasta'}
+                        >
+                          {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          {viewMode === 'dense' && <span>{isCopied ? 'Copiado' : 'Link'}</span>}
+                        </button>
+                        <a
+                          href={folderPublicUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="shrink-0 p-1 rounded-lg text-gray-500 dark:text-zinc-400 hover:text-[#D05634] hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors"
+                          title="Abrir link público da pasta"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
                       </div>
-                    )}
-                  </div>
-                  <div className={`${viewMode === 'dense' ? 'p-3' : 'p-6'} flex-1 flex flex-col justify-between`}>
-                    <div>
-                      <div className="flex justify-between items-start mb-2">
-                         <h3 className={`font-bold ${viewMode === 'dense' ? 'text-xs' : 'text-lg'} text-gray-900 group-hover:text-[#D05634] transition-colors line-clamp-1 pr-4`}>{item.title}</h3>
-                         <div className="relative" onClick={(e) => e.stopPropagation()}>
-                           <button 
-                             onClick={() => setOpenMenuId(openMenuId === item.id ? null : item.id)}
-                             className="p-1 text-gray-500 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
-                           >
-                             <MoreVertical className="w-5 h-5" />
-                           </button>
-                           {openMenuId === item.id && (
-                              <div className="absolute top-8 right-0 w-48 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-[70]">
-                                 <button onClick={() => { setSelectedFolderForCover(item); setFolderCoverModalOpen(true); setOpenMenuId(null); }} className="w-full flex items-center gap-3 px-4 py-2 hover:bg-gray-50 text-sm text-gray-700">
-                                    <ImageIcon className="w-4 h-4"/> Capa da Pasta
-                                 </button>
-                                 <button className="w-full flex items-center gap-3 px-4 py-2 hover:bg-gray-50 text-sm text-gray-700">
-                                    <Link className="w-4 h-4"/> Link Público
-                                  </button>
-                                 {item.parentId && (
-                                    <button 
-                                       onClick={(e) => { handleMoveToRoot(e, item.id); setOpenMenuId(null); }} 
-                                       className="w-full flex items-center gap-3 px-4 py-2 hover:bg-orange-50 text-sm text-[#D05634]"
-                                    >
-                                       <FolderUp className="w-4 h-4"/> Mover para Início
-                                    </button>
-                                 )}
-                                 <button 
-                                    onClick={() => { setItemToDelete(item); setOpenMenuId(null); }} 
-                                    className="w-full flex items-center gap-3 px-4 py-2 hover:bg-red-50 text-sm text-red-500"
-                                 >
-                                    <Trash className="w-4 h-4"/> Excluir Pasta
-                                 </button>
-                              </div>
-                           )}
-                         </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 mb-2">
-                        <span className="bg-[#FFF0EB] text-[#D05634] px-2 py-0.5 rounded-full text-[8px] font-bold uppercase tracking-wider">Pasta</span>
-                        {item.status === "Pública" && <span className="bg-emerald-50 text-emerald-600 px-2 py-0.5 rounded-full text-[8px] font-bold uppercase tracking-wider">Ativa</span>}
-                      </div>
-                      {viewMode !== 'dense' && (
-                        <div className="text-[11px] text-gray-400 truncate font-mono bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-100/50">
-                          {window.location.host}/?gallery={item.slug || item.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}
-                        </div>
-                      )}
                     </div>
                   </div>
-                </div>
-              ) : (
+                );
+              })() : (
                 <div className={`flex flex-col ${viewMode === 'dense' ? 'gap-2' : 'gap-4'}`}>
                   <div className={`aspect-[3/4] rounded-[2rem] bg-white border-2 overflow-hidden relative shadow-sm group-hover:shadow-2xl transition-all duration-500 ${isReorderMode ? 'cursor-grab active:cursor-grabbing border-dashed border-[#D05634]/40' : 'cursor-pointer border-gray-50 group-hover:border-white group-hover:-translate-y-1'}`}>
                     {/* Google Drive Storage Logo (transparent overlay icon only, no background) */}
@@ -12567,96 +12850,247 @@ function PhotobookMockup({ images, onClose, onFinish, collection, onUpdateCollec
   );
 }
 
-function PublicFolderView({ folder, collections }: { folder: any, collections: any[] }) {
+function PublicFolderView({
+  folder,
+  collections,
+  allCollections = [],
+  parentFolder = null,
+}: {
+  folder: any;
+  collections: any[];
+  allCollections?: any[];
+  parentFolder?: any | null;
+}) {
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const subFolders = useMemo(
+    () => (collections || []).filter((c: any) => c?.type === 'folder'),
+    [collections]
+  );
+  const galleries = useMemo(
+    () => (collections || []).filter((c: any) => c?.type !== 'folder'),
+    [collections]
+  );
+
+  const handleCopyFolderLink = async () => {
+    const url = getFolderPublicUrl(folder);
+    await copyTextSafe(url);
+    setCopiedLink(true);
+    window.setTimeout(() => setCopiedLink(false), 2200);
+  };
+
   return (
     <div className="min-h-screen bg-[#FAFAFA] font-sans">
+      {parentFolder && (
+        <div className="w-full bg-white/90 backdrop-blur-md border-b border-gray-100 py-3.5 px-6 sm:px-8 sticky top-0 z-40 flex items-center justify-between shadow-xs">
+          <a
+            href={`?gallery=folder/${encodeURIComponent(getFolderPublicSlug(parentFolder))}`}
+            className="inline-flex items-center gap-2 text-xs font-bold text-gray-500 hover:text-[#D05634] uppercase tracking-widest transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" /> Voltar para: {parentFolder.title}
+          </a>
+        </div>
+      )}
+
       {folder.image && (
-        <div className="w-full aspect-[896/500] max-h-[75vh] relative mb-12 shadow-md overflow-hidden">
-          <img 
-            src={folder.image} 
-            className="w-full h-full object-cover" 
+        <div className="w-full aspect-[896/500] max-h-[68vh] relative mb-12 shadow-md overflow-hidden">
+          <img
+            src={folder.image}
+            alt={folder.title}
+            className="w-full h-full object-cover"
             style={{ objectPosition: `${folder?.coverPositionX ?? 50}% ${folder?.coverPositionY ?? 50}%` }}
+            referrerPolicy="no-referrer"
           />
-          <div className="absolute inset-0 bg-black/50 flex flex-col justify-center items-center px-4 text-center">
-            <h1 className="text-4xl md:text-5xl font-bold text-white mb-4 tracking-tight">{folder.title}</h1>
-            {folder.date && <p className="text-white/80 font-medium text-lg">{folder.date}</p>}
+          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/40 to-black/25 flex flex-col justify-center items-center px-4 text-center">
+            <h1 className="text-4xl md:text-5xl font-bold text-white mb-3 tracking-tight">{folder.title}</h1>
+            <div className="flex flex-wrap items-center justify-center gap-3 text-white/85 text-sm">
+              {folder.date && <span className="font-medium">{folder.date}</span>}
+              <span>·</span>
+              <span>
+                {collections.length} {collections.length === 1 ? 'item' : 'itens'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyFolderLink}
+              className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/25 text-white text-xs font-semibold transition-colors"
+            >
+              {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Share2 className="w-3.5 h-3.5" />}
+              <span>{copiedLink ? 'Link copiado!' : 'Compartilhar pasta'}</span>
+            </button>
           </div>
         </div>
       )}
 
       <div className={`max-w-7xl mx-auto px-6 ${folder.image ? 'py-0 pb-16' : 'py-16'}`}>
         {!folder.image && (
-          <div className="text-center mb-16">
-            <h1 className="text-4xl md:text-5xl font-bold text-gray-900 mb-4 tracking-tight">{folder.title}</h1>
-            {folder.date && <p className="text-gray-500 font-medium">{folder.date}</p>}
+          <div className="text-center mb-14">
+            <h1 className="text-4xl md:text-5xl font-bold text-gray-900 mb-3 tracking-tight">{folder.title}</h1>
+            <div className="flex flex-wrap items-center justify-center gap-3 text-gray-500 text-sm mb-5">
+              {folder.date && <span className="font-medium">{folder.date}</span>}
+              {folder.date && <span>·</span>}
+              <span>
+                {collections.length} {collections.length === 1 ? 'item' : 'itens'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyFolderLink}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white hover:bg-gray-50 border border-gray-200 text-gray-700 text-xs font-semibold shadow-xs transition-colors"
+            >
+              {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Share2 className="w-3.5 h-3.5" />}
+              <span>{copiedLink ? 'Link copiado!' : 'Compartilhar pasta'}</span>
+            </button>
           </div>
         )}
 
         {collections.length === 0 ? (
           <div className="text-center py-20 text-gray-400">
-            <p className="text-lg">Esta pasta está vazia.</p>
+            <p className="text-lg">Esta pasta ainda não possui galerias.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-            {collections.map(col => (
-               <a 
-                 key={col.id} 
-                 href={`?gallery=${col.slug || col.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')}`}
-                 className="group bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition-all border border-gray-100 block"
-               >
-                 <div className="aspect-[4/3] bg-gray-100 overflow-hidden relative">
-                    {(() => {
-                      const safeCover = getSafeImageCoverUrl(col);
-                      if (safeCover) {
-                        return (
-                          <img
-                            src={safeCover}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                            style={{ objectPosition: `${col?.coverPositionX ?? 50}% ${col?.coverPositionY ?? 50}%` }}
-                            referrerPolicy="no-referrer"
-                          />
-                        );
-                      }
-                      const firstVid = Array.isArray(col.media) ? col.media.find((u: string) => isVideoUrl(u, col.mediaMetadata)) : null;
-                      if (firstVid) {
-                        return (
-                          <video
-                            src={`${firstVid}#t=0.4`}
-                            preload="metadata"
-                            muted
-                            playsInline
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                          />
-                        );
-                      }
-                      return <div className="w-full h-full flex items-center justify-center text-gray-400">Vazio</div>;
-                    })()}
-                    {col.status === "Público" || col.status === "Pública" ? (
-                      <div className="absolute top-3 left-3 bg-white/90 backdrop-blur-sm px-2.5 py-1 rounded-md text-xs font-semibold text-gray-700 shadow-sm">
-                        Público
+          <div className="space-y-12">
+            {subFolders.length > 0 && (
+              <div>
+                {galleries.length > 0 && (
+                  <h2 className="text-xs font-bold uppercase tracking-widest text-gray-400 mb-6">Pastas</h2>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-8 justify-items-center">
+                  {subFolders.map((sub: any) => {
+                    const subHref = `?gallery=folder/${encodeURIComponent(getFolderPublicSlug(sub))}`;
+                    const subChildren = (allCollections || []).filter(
+                      (c: any) => c.parentId?.toString() === sub.id?.toString()
+                    );
+                    const subFiles: FolderFile[] = subChildren.map((child: any) => ({
+                      id: child.id,
+                      name: child.title || 'Sem título',
+                      meta:
+                        child.type === 'folder'
+                          ? 'Pasta'
+                          : `${Array.isArray(child.media) ? child.media.length : 0} fotos`,
+                      image:
+                        child.type === 'folder'
+                          ? child.image || undefined
+                          : getSafeImageCoverUrl(child) || undefined,
+                      href:
+                        child.type === 'folder'
+                          ? `?gallery=folder/${encodeURIComponent(getFolderPublicSlug(child))}`
+                          : `?gallery=${encodeURIComponent(child.slug || slugifyFolderName(child.title) || String(child.id))}`,
+                      isFolder: child.type === 'folder',
+                    }));
+
+                    return (
+                      <div key={sub.id} className="w-full max-w-[300px] flex flex-col items-center hover:z-30 focus-within:z-30 relative">
+                        <GlassFolder
+                          label={sub.title}
+                          meta={
+                            subChildren.length === 0
+                              ? 'Abrir pasta'
+                              : `${subChildren.length} ${subChildren.length === 1 ? 'item' : 'itens'}`
+                          }
+                          tone="light"
+                          art={getFolderArtVariant(sub.id)}
+                          image={sub.image || undefined}
+                          files={subFiles}
+                          action="none"
+                          width={290}
+                          fitContainer
+                          onPrimaryAction={() => {
+                            window.location.href = subHref;
+                          }}
+                          onDoubleClick={() => {
+                            window.location.href = subHref;
+                          }}
+                        />
+                        <a
+                          href={subHref}
+                          className="mt-3 inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white border border-gray-200 text-xs font-semibold text-gray-800 hover:border-[#D05634] hover:text-[#D05634] shadow-xs transition-colors"
+                        >
+                          <Folder className="w-3.5 h-3.5" />
+                          <span>Abrir pasta</span>
+                        </a>
                       </div>
-                    ) : null}
-                 </div>
-                 <div className="p-4">
-                    <h3 className="font-bold text-gray-900 group-hover:text-[#D05634] transition-colors line-clamp-1">{col.title}</h3>
-                    <div className="mt-2 flex items-end justify-between">
-                       <div className="flex flex-col">
-                         <span className="text-gray-400 font-medium text-[10px]">Publicado:</span>
-                         <span className="text-gray-500 font-medium text-xs leading-none">{col.date || 'Sem data'}</span>
-                       </div>
-                       <div className="flex items-center gap-2">
-                         <span className="font-bold uppercase tracking-wider flex items-center gap-1 text-[10px] text-emerald-500">
-                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                           Publicado
-                         </span>
-                         {col.storeEnabled && (
-                           <span className="bg-[#22C55E] text-white px-2.5 py-1 rounded-full font-bold uppercase tracking-wide text-[9px]">Loja</span>
-                         )}
-                       </div>
-                    </div>
-                 </div>
-               </a>
-            ))}
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {galleries.length > 0 && (
+              <div>
+                {subFolders.length > 0 && (
+                  <h2 className="text-xs font-bold uppercase tracking-widest text-gray-400 mb-6">Galerias</h2>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+                  {galleries.map((col: any) => {
+                    const galleryTarget = col.slug || slugifyFolderName(col.title) || String(col.id);
+                    const photoCount = Array.isArray(col.media) ? col.media.length : 0;
+                    return (
+                      <a
+                        key={col.id}
+                        href={`?gallery=${encodeURIComponent(galleryTarget)}`}
+                        className="group bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-lg transition-all border border-gray-100 block"
+                      >
+                        <div className="aspect-[4/3] bg-gray-100 overflow-hidden relative">
+                          {(() => {
+                            const safeCover = getSafeImageCoverUrl(col);
+                            if (safeCover) {
+                              return (
+                                <img
+                                  src={safeCover}
+                                  alt={col.title}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                                  style={{ objectPosition: `${col?.coverPositionX ?? 50}% ${col?.coverPositionY ?? 50}%` }}
+                                  referrerPolicy="no-referrer"
+                                />
+                              );
+                            }
+                            const firstVid = Array.isArray(col.media)
+                              ? col.media.find((u: string) => isVideoUrl(u, col.mediaMetadata))
+                              : null;
+                            if (firstVid) {
+                              return (
+                                <video
+                                  src={`${firstVid}#t=0.4`}
+                                  preload="metadata"
+                                  muted
+                                  playsInline
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                                />
+                              );
+                            }
+                            return <div className="w-full h-full flex items-center justify-center text-gray-400 text-sm">Sem capa</div>;
+                          })()}
+                          {photoCount > 0 && (
+                            <div className="absolute bottom-3 right-3 bg-black/55 backdrop-blur-sm px-2.5 py-1 rounded-full text-[11px] font-semibold text-white">
+                              {photoCount} {photoCount === 1 ? 'foto' : 'fotos'}
+                            </div>
+                          )}
+                        </div>
+                        <div className="p-4">
+                          <h3 className="font-bold text-gray-900 group-hover:text-[#D05634] transition-colors line-clamp-1">{col.title}</h3>
+                          <div className="mt-2 flex items-end justify-between">
+                            <div className="flex flex-col">
+                              <span className="text-gray-400 font-medium text-[10px]">Publicado:</span>
+                              <span className="text-gray-500 font-medium text-xs leading-none">{col.date || 'Sem data'}</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-bold uppercase tracking-wider flex items-center gap-1 text-[10px] text-emerald-500">
+                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                                Publicado
+                              </span>
+                              {col.storeEnabled && (
+                                <span className="bg-[#22C55E] text-white px-2.5 py-1 rounded-full font-bold uppercase tracking-wide text-[9px]">Loja</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </a>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -14034,7 +14468,7 @@ function PublicGalleryView({
       {parentFolder && (
         <div className="w-full bg-white/90 backdrop-blur-md border-b border-gray-100 py-3.5 px-8 sticky top-0 z-40 flex items-center justify-between shadow-xs">
           <a
-            href={`?gallery=folder/${parentFolder.slug || parentFolder.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')}`}
+            href={`?gallery=folder/${encodeURIComponent(getFolderPublicSlug(parentFolder))}`}
             className="inline-flex items-center gap-2 text-xs font-black text-gray-500 hover:text-[#D05634] uppercase tracking-widest transition-all"
           >
             <ArrowLeft className="w-4 h-4" /> Voltar para a Pasta: {parentFolder.title}
@@ -18593,48 +19027,96 @@ function MainApp() {
           const allCollections = await response.json();
           
           if (gallerySlug) {
-            // 1. Single gallery view: Try finding target doc by slug or id with intelligent priority
-            const candidateDocs = allCollections.filter((c: any) => {
-              const matchesId = c.id?.toString() === gallerySlug?.toString();
-              const matchesSlug = c.slug?.toLowerCase() === gallerySlug?.toLowerCase();
-              const titleSlug = (c.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-              const matchesTitle = titleSlug === gallerySlug?.toLowerCase();
-              return matchesId || matchesSlug || matchesTitle;
-            });
+            const isExplicitFolder = gallerySlug.toLowerCase().startsWith('folder/');
+            let targetDoc: any = undefined;
 
-            candidateDocs.sort((a: any, b: any) => {
-              if (a.id?.toString() === gallerySlug?.toString()) return -1;
-              if (b.id?.toString() === gallerySlug?.toString()) return 1;
+            if (isExplicitFolder) {
+              targetDoc = findFolderBySlugOrId(allCollections, gallerySlug);
+            } else {
+              let decodedSlug = gallerySlug;
+              try {
+                decodedSlug = decodeURIComponent(gallerySlug);
+              } catch {}
+              const normalizedSlug = slugifyFolderName(decodedSlug);
 
-              const aIsReal = Boolean(a.ownerId || a.id?.toString().startsWith('col_'));
-              const bIsReal = Boolean(b.ownerId || b.id?.toString().startsWith('col_'));
-              if (aIsReal && !bIsReal) return -1;
-              if (!aIsReal && bIsReal) return 1;
+              // 1. Try finding an individual gallery by id, slug, or normalized title
+              const candidateDocs = allCollections.filter((c: any) => {
+                if (c.type === 'folder') return false;
+                const matchesId = c.id?.toString() === decodedSlug.toString();
+                const matchesSlug = c.slug?.toLowerCase() === decodedSlug.toLowerCase();
+                const titleSlug = slugifyFolderName(c.title || '');
+                const matchesTitle = Boolean(titleSlug && normalizedSlug && titleSlug === normalizedSlug);
+                return matchesId || matchesSlug || matchesTitle;
+              });
 
-              const aMediaCount = Array.isArray(a.media) ? a.media.length : 0;
-              const bMediaCount = Array.isArray(b.media) ? b.media.length : 0;
-              if (aMediaCount !== bMediaCount) return bMediaCount - aMediaCount;
+              candidateDocs.sort((a: any, b: any) => {
+                if (a.id?.toString() === decodedSlug.toString()) return -1;
+                if (b.id?.toString() === decodedSlug.toString()) return 1;
 
-              const aTime = new Date(a.updatedAt || a.createdAt || 0).getTime();
-              const bTime = new Date(b.updatedAt || b.createdAt || 0).getTime();
-              return bTime - aTime;
-            });
+                const aIsReal = Boolean(a.ownerId || a.id?.toString().startsWith('col_'));
+                const bIsReal = Boolean(b.ownerId || b.id?.toString().startsWith('col_'));
+                if (aIsReal && !bIsReal) return -1;
+                if (!aIsReal && bIsReal) return 1;
 
-            const targetDoc = candidateDocs[0];
+                const aMediaCount = Array.isArray(a.media) ? a.media.length : 0;
+                const bMediaCount = Array.isArray(b.media) ? b.media.length : 0;
+                if (aMediaCount !== bMediaCount) return bMediaCount - aMediaCount;
+
+                const aTime = new Date(a.updatedAt || a.createdAt || 0).getTime();
+                const bTime = new Date(b.updatedAt || b.createdAt || 0).getTime();
+                return bTime - aTime;
+              });
+
+              targetDoc = candidateDocs[0] || findFolderBySlugOrId(allCollections, decodedSlug);
+            }
 
             if (targetDoc) {
-              finalDocs.push(targetDoc);
-              
+              const seenIds = new Set<string>();
+              const pushUnique = (doc: any) => {
+                if (!doc) return;
+                const key = String(doc.id);
+                if (seenIds.has(key)) return;
+                seenIds.add(key);
+                finalDocs.push(doc);
+              };
+
+              pushUnique(targetDoc);
+
               if (targetDoc.type === 'folder') {
-                const children = allCollections.filter((c: any) =>
+                const directChildren = allCollections.filter((c: any) =>
                   c.parentId?.toString() === targetDoc.id?.toString()
                 );
-                finalDocs.push(...children);
+                directChildren.forEach(pushUnique);
+
+                // Also load grandchildren of child subfolders so nested GlassFolder previews work
+                const childFolderIds = new Set(
+                  directChildren
+                    .filter((c: any) => c.type === 'folder')
+                    .map((c: any) => String(c.id))
+                );
+                if (childFolderIds.size > 0) {
+                  allCollections
+                    .filter((c: any) => c.parentId && childFolderIds.has(String(c.parentId)))
+                    .forEach(pushUnique);
+                }
+
+                // Load parent folder for nested folder back-navigation
+                if (targetDoc.parentId) {
+                  const parentDoc = allCollections.find(
+                    (c: any) => c.type === 'folder' && c.id?.toString() === targetDoc.parentId?.toString()
+                  );
+                  pushUnique(parentDoc);
+                }
+              } else if (targetDoc.parentId) {
+                // Load parent folder so PublicGalleryView can display "Voltar para a Pasta"
+                const parentDoc = allCollections.find(
+                  (c: any) => c.type === 'folder' && c.id?.toString() === targetDoc.parentId?.toString()
+                );
+                pushUnique(parentDoc);
               }
-            } else {
-              // gallerySlug did not match an individual photo collection!
-              // It is very likely a published site slug (like ?gallery=mariaisabelsocial).
-              // Populate finalDocs with published collections so the site view has portfolio photos ready!
+            } else if (!isExplicitFolder) {
+              // gallerySlug did not match an individual photo collection or folder.
+              // It is likely a published site slug (like ?gallery=mariaisabelsocial).
               finalDocs = allCollections.filter((c: any) => {
                 const isPub = !c.status || publicStatusList.includes(c.status);
                 return isPub;
@@ -19165,26 +19647,56 @@ function MainApp() {
   }
 
   if (gallerySlug) {
-    if (gallerySlug.startsWith('folder/')) {
-      const folderSlug = gallerySlug.replace('folder/', '');
-      const folder = collectionsState.find((c: any) => c.type === 'folder' && (c.slug === folderSlug || c.slug === folderSlug + '-folder' || (c.title && c.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') === folderSlug)));
-      
+    if (gallerySlug.toLowerCase().startsWith('folder/')) {
+      const folder = findFolderBySlugOrId(collectionsState || [], gallerySlug);
       if (folder) {
-        return <PublicFolderView folder={folder} collections={collectionsState.filter(c => c.parentId === folder.id)} />;
+        const directChildren = (collectionsState || []).filter(
+          (c: any) => c.parentId?.toString() === folder.id?.toString()
+        );
+        const parentFolder = folder.parentId
+          ? (collectionsState || []).find(
+              (c: any) => c.type === 'folder' && c.id?.toString() === folder.parentId?.toString()
+            )
+          : null;
+        return (
+          <PublicFolderView
+            folder={folder}
+            collections={directChildren}
+            allCollections={collectionsState || []}
+            parentFolder={parentFolder}
+          />
+        );
       }
+      return (
+        <div className="min-h-screen bg-[#FAFAFA] flex flex-col items-center justify-center px-6 text-center font-sans">
+          <div className="w-16 h-16 rounded-2xl bg-[#FFF0EB] text-[#D05634] flex items-center justify-center mb-5">
+            <Folder className="w-8 h-8" />
+          </div>
+          <h1 className="text-2xl font-bold text-gray-900 mb-2">Pasta não encontrada</h1>
+          <p className="text-gray-500 max-w-sm text-sm">
+            Este link público de pasta não existe ou foi removido pelo fotógrafo.
+          </p>
+        </div>
+      );
     } else {
-      const candidates = (collectionsState || []).filter((c: any) => 
-        c.type !== 'folder' && 
+      let decodedGallerySlug = gallerySlug;
+      try {
+        decodedGallerySlug = decodeURIComponent(gallerySlug);
+      } catch {}
+      const normalizedGallerySlug = slugifyFolderName(decodedGallerySlug);
+
+      const candidates = (collectionsState || []).filter((c: any) =>
+        c.type !== 'folder' &&
         (
-          c.id?.toString() === gallerySlug.toString() ||
-          c.slug?.toLowerCase() === gallerySlug.toLowerCase() || 
-          (c.title && c.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') === gallerySlug.toLowerCase())
+          c.id?.toString() === decodedGallerySlug.toString() ||
+          c.slug?.toLowerCase() === decodedGallerySlug.toLowerCase() ||
+          Boolean(c.title && normalizedGallerySlug && slugifyFolderName(c.title) === normalizedGallerySlug)
         )
       );
 
       candidates.sort((a: any, b: any) => {
-        if (a.id?.toString() === gallerySlug.toString()) return -1;
-        if (b.id?.toString() === gallerySlug.toString()) return 1;
+        if (a.id?.toString() === decodedGallerySlug.toString()) return -1;
+        if (b.id?.toString() === decodedGallerySlug.toString()) return 1;
 
         const aIsReal = Boolean(a.ownerId || a.id?.toString().startsWith('col_'));
         const bIsReal = Boolean(b.ownerId || b.id?.toString().startsWith('col_'));
@@ -19201,10 +19713,33 @@ function MainApp() {
       });
 
       const gallery = candidates[0];
-      
+
       if (gallery) {
-        const parentFolder = collectionsState.find((c: any) => c.type === 'folder' && c.id === gallery.parentId);
+        const parentFolder = (collectionsState || []).find(
+          (c: any) => c.type === 'folder' && c.id?.toString() === gallery.parentId?.toString()
+        );
         return <PublicGalleryView collection={gallery} parentFolder={parentFolder} onUpdateCollection={updateCollection} ownerProfile={userProfile} />;
+      }
+
+      // Also resolve legacy/short public folder links like ?gallery=<folder-slug>
+      const matchedFolder = findFolderBySlugOrId(collectionsState || [], decodedGallerySlug);
+      if (matchedFolder) {
+        const directChildren = (collectionsState || []).filter(
+          (c: any) => c.parentId?.toString() === matchedFolder.id?.toString()
+        );
+        const parentFolder = matchedFolder.parentId
+          ? (collectionsState || []).find(
+              (c: any) => c.type === 'folder' && c.id?.toString() === matchedFolder.parentId?.toString()
+            )
+          : null;
+        return (
+          <PublicFolderView
+            folder={matchedFolder}
+            collections={directChildren}
+            allCollections={collectionsState || []}
+            parentFolder={parentFolder}
+          />
+        );
       }
     }
     
