@@ -9294,21 +9294,23 @@ const ImageWrap = React.memo(function ImageWrap({
   aspectRatio,
   staggerMs = 0,
   isPriority = false,
+  onAspectMeasure,
 }: {
-  url: string;
-  displayUrl?: string;
-  imgClassName?: string;
-  photobookSelection?: string[];
-  togglePhotobookSelection?: (url: string) => void;
-  key?: React.Key;
-  collection?: any;
-  onClick?: () => void;
-  clientEmail?: string;
-  itemIndex?: number;
-  isPurchasedProp?: boolean;
-  aspectRatio?: number;
-  staggerMs?: number;
-  isPriority?: boolean;
+  url: string,
+  displayUrl?: string,
+  imgClassName?: string,
+  photobookSelection?: string[],
+  togglePhotobookSelection?: (url: string) => void,
+  key?: React.Key,
+  collection?: any,
+  onClick?: () => void,
+  clientEmail?: string,
+  itemIndex?: number,
+  isPurchasedProp?: boolean,
+  aspectRatio?: number,
+  staggerMs?: number,
+  isPriority?: boolean,
+  onAspectMeasure?: (url: string, ratio: number) => void,
 }) {
   const isSelected = photobookSelection?.includes(url);
   const showIcon = photobookSelection !== undefined && (Boolean(collection?.storeEnabled) || Boolean(collection?.albumEnabled));
@@ -9321,8 +9323,11 @@ const ImageWrap = React.memo(function ImageWrap({
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) {
       setIsLoaded(true);
+      if (el.naturalHeight > 0) {
+        onAspectMeasure?.(url, el.naturalWidth / el.naturalHeight);
+      }
     }
-  }, [resolvedSrc]);
+  }, [resolvedSrc, url, onAspectMeasure]);
 
   const IconComponent = collection?.storeEnabled ? Store : BookOpen;
   const accentColor = collection?.theme === 'dark' ? '#FFFFFF' : '#D05634';
@@ -9431,7 +9436,12 @@ const ImageWrap = React.memo(function ImageWrap({
                     ? 'aspect-[3/4] w-full'
                     : 'aspect-auto w-full'
           }
-          onLoadSuccess={() => setIsLoaded(true)}
+          onLoadSuccess={(measuredRatio) => {
+            setIsLoaded(true);
+            if (measuredRatio && measuredRatio > 0) {
+              onAspectMeasure?.(url, measuredRatio);
+            }
+          }}
         />
       ) : (
         <Blur50RevealLayer
@@ -9449,7 +9459,14 @@ const ImageWrap = React.memo(function ImageWrap({
             loading={isPriority ? 'eager' : 'lazy'}
             decoding="async"
             fetchPriority={isPriority ? 'high' : 'auto'}
-            onLoad={() => setIsLoaded(true)}
+            onLoad={(e) => {
+              setIsLoaded(true);
+              const nw = e.currentTarget.naturalWidth;
+              const nh = e.currentTarget.naturalHeight;
+              if (nw > 0 && nh > 0) {
+                onAspectMeasure?.(url, nw / nh);
+              }
+            }}
             onError={(e) => {
               if (resolvedSrc !== url) {
                 (e.currentTarget as HTMLImageElement).src = url;
@@ -9658,7 +9675,7 @@ function GalleryGrid({
     };
   }, [media?.length, visibleCount, isMobileGrid, LOAD_MORE_BATCH]);
 
-  // Precompute metadata map & purchased indices once per render (O(1) per card)
+  // Precompute metadata map & measured natural aspect ratios for balanced mosaic packing
   const metaByUrl = useMemo(() => {
     const map = new Map<string, { width?: number; height?: number }>();
     if (Array.isArray(collection?.mediaMetadata)) {
@@ -9670,6 +9687,44 @@ function GalleryGrid({
     }
     return map;
   }, [collection?.mediaMetadata]);
+
+  const [measuredRatios, setMeasuredRatios] = useState<Record<string, number>>({});
+  const pendingRatiosRef = useRef<Record<string, number>>({});
+  const flushRatiosTimerRef = useRef<number | null>(null);
+  const measuredRatiosRef = useRef<Record<string, number>>({});
+  measuredRatiosRef.current = measuredRatios;
+
+  useEffect(() => {
+    return () => {
+      if (flushRatiosTimerRef.current !== null) {
+        window.clearTimeout(flushRatiosTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleAspectMeasure = useCallback(
+    (url: string, rawRatio: number) => {
+      if (!url || !Number.isFinite(rawRatio) || rawRatio <= 0) return;
+      const meta = metaByUrl.get(url);
+      if (meta?.width && meta?.height) return;
+      const clamped = Math.max(0.42, Math.min(2.6, Math.round(rawRatio * 1000) / 1000));
+      const existing = measuredRatiosRef.current[url];
+      if (existing && Math.abs(existing - clamped) < 0.02) return;
+      if (pendingRatiosRef.current[url] && Math.abs(pendingRatiosRef.current[url] - clamped) < 0.02) return;
+      pendingRatiosRef.current[url] = clamped;
+      if (flushRatiosTimerRef.current === null) {
+        flushRatiosTimerRef.current = window.setTimeout(() => {
+          flushRatiosTimerRef.current = null;
+          const batch = pendingRatiosRef.current;
+          pendingRatiosRef.current = {};
+          const keys = Object.keys(batch);
+          if (keys.length === 0) return;
+          setMeasuredRatios((prev) => ({ ...prev, ...batch }));
+        }, 90);
+      }
+    },
+    [metaByUrl]
+  );
 
   const purchasedSet = useMemo(() => {
     const set = new Set<number>();
@@ -9717,23 +9772,31 @@ function GalleryGrid({
   const gapValue = collection?.imageSpacing !== undefined ? collection.imageSpacing : 2;
   const layout = collection?.layoutStyle || 'mosaico';
 
-  const getItemProps = (url: string, idx: number, colCountForStagger: number, wideTile = false) => {
+  const getItemProps = (
+    url: string,
+    idx: number,
+    colCountForStagger: number,
+    wideTile = false,
+    overrideAspectRatio?: number
+  ) => {
     const origIdx = originalIndexByUrl.get(url) ?? idx;
     const meta = metaByUrl.get(url);
-    const ratio = meta?.width && meta?.height ? meta.width / meta.height : undefined;
+    const metaRatio = meta?.width && meta?.height ? meta.width / meta.height : undefined;
+    const effectiveRatio = overrideAspectRatio ?? metaRatio ?? measuredRatios[url];
     const targetW = wideTile ? 1400 : isFullWidth ? 1100 : 1000;
     return {
       url,
       displayUrl: getFastGridImageUrl(url, targetW),
       itemIndex: origIdx,
       isPurchasedProp: purchasedSet.has(origIdx),
-      aspectRatio: ratio,
+      aspectRatio: effectiveRatio,
       staggerMs: (idx % Math.max(1, colCountForStagger)) * 35,
       isPriority: idx < 12,
       collection,
       photobookSelection,
       togglePhotobookSelection,
       clientEmail,
+      onAspectMeasure: layout === 'mosaico' ? handleAspectMeasure : undefined,
       onClick: () => onImageClick?.(idx),
     };
   };
@@ -9849,30 +9912,194 @@ function GalleryGrid({
     );
   }
 
-  // Deterministic Left-to-Right Masonry Columns for "mosaico" (zero column-reshuffling, zero flicker, strictly appends at bottom)
-  const columns: Array<Array<{ url: string; index: number }>> = Array.from({ length: masonryColCount }, () => []);
-  visibleMedia.forEach((url, index) => {
-    columns[index % masonryColCount].push({ url, index });
-  });
+  // Smart Height-Balanced Masonry + Flush Justified Tail/End-Edge Equalization for "mosaico"
+  const getMosaicRatio = (url: string): number => {
+    const meta = metaByUrl.get(url);
+    if (meta?.width && meta?.height) {
+      return Math.max(0.42, Math.min(2.6, meta.width / meta.height));
+    }
+    if (measuredRatios[url]) {
+      return Math.max(0.42, Math.min(2.6, measuredRatios[url]));
+    }
+    return 1.15;
+  };
+
+  const renderJustifiedRow = (rowItems: Array<{ url: string; index: number; ratio: number }>, rowKey: string) => {
+    const sumRatios = rowItems.reduce((acc, it) => acc + it.ratio, 0);
+    const narrowTwoRow = rowItems.length === 2 && sumRatios < 1.65;
+    return (
+      <div
+        key={rowKey}
+        className={`flex items-stretch w-full ${narrowTwoRow ? 'max-w-4xl mx-auto' : ''}`}
+        style={{ gap: `${gapValue}px` }}
+      >
+        {rowItems.map(({ url, index, ratio }) => {
+          const itemProps = getItemProps(url, index, rowItems.length, rowItems.length <= 2, ratio);
+          return (
+            <div key={`${url}_${index}`} style={{ flex: `${ratio} 1 0%`, minWidth: 0 }}>
+              <ImageWrap
+                {...itemProps}
+                imgClassName={`w-full h-full object-cover ${roundingClass}`}
+              />
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const totalVisible = visibleMedia.length;
+
+  // 1) Single photo in category/gallery: centered cleanly
+  if (!hasMore && totalVisible === 1) {
+    const url = visibleMedia[0];
+    const ratio = getMosaicRatio(url);
+    const itemProps = getItemProps(url, 0, 1, true, ratio);
+    return (
+      <>
+        <div ref={masonryContainerRef} className="w-full">
+          <div className="max-w-xl mx-auto">
+            <ImageWrap {...itemProps} imgClassName={`w-full h-full object-cover ${roundingClass}`} />
+          </div>
+        </div>
+        {sentinelEl}
+      </>
+    );
+  }
+
+  // 2) Small complete sets (<= colCount, or desktop/tablet sets up to colCount + floor(colCount/2) that leave orphan columns):
+  // Render as 1 or 2 flush justified rows so every photo keeps its proportions and zero columns are left empty.
+  if (!hasMore && (totalVisible <= masonryColCount || (masonryColCount >= 3 && totalVisible <= masonryColCount + Math.floor(masonryColCount / 2)))) {
+    const mapped = visibleMedia.map((url, index) => ({ url, index, ratio: getMosaicRatio(url) }));
+    const rows: Array<Array<{ url: string; index: number; ratio: number }>> = [];
+    if (totalVisible <= masonryColCount) {
+      rows.push(mapped);
+    } else {
+      const firstRowCount = Math.ceil(totalVisible / 2);
+      rows.push(mapped.slice(0, firstRowCount));
+      rows.push(mapped.slice(firstRowCount));
+    }
+    return (
+      <>
+        <div ref={masonryContainerRef} className="flex flex-col w-full" style={{ gap: `${gapValue}px` }}>
+          {rows.map((rowItems, rIdx) => renderJustifiedRow(rowItems, `jrow_${rIdx}`))}
+        </div>
+        {sentinelEl}
+      </>
+    );
+  }
+
+  // 3) Standard / Large Mosaico: Shortest-column packing + smart tail extraction + subtle bottom alignment
+  type MosaicCell = { url: string; index: number; ratio: number; h: number; overrideRatio?: number };
+
+  const packShortestColumns = (count: number) => {
+    const cols: MosaicCell[][] = Array.from({ length: masonryColCount }, () => []);
+    const colHeights = new Array<number>(masonryColCount).fill(0);
+    for (let i = 0; i < count; i++) {
+      const url = visibleMedia[i];
+      const ratio = getMosaicRatio(url);
+      const h = 1 / ratio;
+      let bestCol = 0;
+      for (let c = 1; c < masonryColCount; c++) {
+        if (colHeights[c] < colHeights[bestCol] - 0.001) {
+          bestCol = c;
+        }
+      }
+      cols[bestCol].push({ url, index: i, ratio, h });
+      colHeights[bestCol] += h;
+    }
+    const minH = Math.min(...colHeights);
+    const maxH = Math.max(...colHeights);
+    return { cols, colHeights, spread: maxH - minH };
+  };
+
+  let chosen = packShortestColumns(totalVisible);
+  let tailRowItems: Array<{ url: string; index: number; ratio: number }> = [];
+
+  if (!hasMore && chosen.spread > 0.40) {
+    let bestCandidateScore = chosen.spread;
+    let bestTailCount = 0;
+    let bestUpper: ReturnType<typeof packShortestColumns> | null = null;
+
+    const maxTail = Math.min(masonryColCount, totalVisible - masonryColCount);
+    for (let t = maxTail; t >= 2; t--) {
+      const upperCount = totalVisible - t;
+      if (upperCount < masonryColCount) continue;
+      const tailSlice = visibleMedia.slice(upperCount).map((url, offset) => ({
+        url,
+        index: upperCount + offset,
+        ratio: getMosaicRatio(url),
+      }));
+      const tailRatioSum = tailSlice.reduce((acc, it) => acc + it.ratio, 0);
+      if (tailRatioSum < Math.max(1.5, masonryColCount * 0.50)) continue;
+
+      const upperPack = packShortestColumns(upperCount);
+      if (upperPack.spread + 0.16 < bestCandidateScore) {
+        bestCandidateScore = upperPack.spread;
+        bestTailCount = t;
+        bestUpper = upperPack;
+      }
+    }
+
+    if (bestUpper && bestTailCount >= 2) {
+      chosen = bestUpper;
+      const upperCount = totalVisible - bestTailCount;
+      tailRowItems = visibleMedia.slice(upperCount).map((url, offset) => ({
+        url,
+        index: upperCount + offset,
+        ratio: getMosaicRatio(url),
+      }));
+    }
+  }
+
+  // Gentle bottom-edge equalization on complete mosaics (within ±16% height crop max so columns finish flush)
+  if (!hasMore && chosen.spread > 0.02 && chosen.spread <= 1.05) {
+    const avgH = chosen.colHeights.reduce((a, b) => a + b, 0) / masonryColCount;
+    chosen.cols.forEach((colItems, cIdx) => {
+      if (colItems.length === 0) return;
+      let delta = avgH - chosen.colHeights[cIdx];
+      if (Math.abs(delta) < 0.015) return;
+
+      // Apply subtly across the last card (and second-to-last card if needed) with strict crop guardrails
+      const applyAdjustment = (cell: MosaicCell, remainingDelta: number, maxFactor: number) => {
+        const minH = cell.h * (1 - maxFactor);
+        const maxH = cell.h * (1 + maxFactor);
+        const targetCellH = Math.max(minH, Math.min(maxH, cell.h + remainingDelta));
+        const clampedRatio = Math.max(0.55, Math.min(2.25, 1 / targetCellH));
+        const actualH = 1 / clampedRatio;
+        cell.overrideRatio = clampedRatio;
+        return remainingDelta - (actualH - cell.h);
+      };
+
+      const lastIdx = colItems.length - 1;
+      delta = applyAdjustment(colItems[lastIdx], delta, 0.16);
+      if (Math.abs(delta) > 0.03 && colItems.length >= 2) {
+        applyAdjustment(colItems[lastIdx - 1], delta, 0.10);
+      }
+    });
+  }
 
   return (
     <>
-      <div ref={masonryContainerRef} className="flex items-start w-full" style={{ gap: `${gapValue}px` }}>
-        {columns.map((colItems, colIdx) => (
-          <div key={colIdx} className="flex-1 min-w-0 flex flex-col" style={{ gap: `${gapValue}px` }}>
-            {colItems.map(({ url, index }) => {
-              const itemProps = getItemProps(url, index, masonryColCount);
-              return (
-                <div key={`${url}_${index}`} className="w-full">
-                  <ImageWrap
-                    {...itemProps}
-                    imgClassName={`w-full ${itemProps.aspectRatio ? 'h-full object-cover' : 'h-auto'} ${roundingClass}`}
-                  />
-                </div>
-              );
-            })}
-          </div>
-        ))}
+      <div ref={masonryContainerRef} className="flex flex-col w-full" style={{ gap: `${gapValue}px` }}>
+        <div className="flex items-start w-full" style={{ gap: `${gapValue}px` }}>
+          {chosen.cols.map((colItems, colIdx) => (
+            <div key={colIdx} className="flex-1 min-w-0 flex flex-col" style={{ gap: `${gapValue}px` }}>
+              {colItems.map(({ url, index, overrideRatio }) => {
+                const itemProps = getItemProps(url, index, masonryColCount, false, overrideRatio);
+                return (
+                  <div key={`${url}_${index}`} className="w-full">
+                    <ImageWrap
+                      {...itemProps}
+                      imgClassName={`w-full ${itemProps.aspectRatio ? 'h-full object-cover' : 'h-auto'} ${roundingClass}`}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+        {tailRowItems.length > 0 && renderJustifiedRow(tailRowItems, 'mosaic_tail_row')}
       </div>
       {sentinelEl}
     </>

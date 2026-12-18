@@ -603,7 +603,7 @@ export interface SecureCanvasViewerProps {
   watermarkVariant?: 'grid' | 'lightbox';
   onDirectClick?: () => void;
   onAuditLogged?: () => void;
-  onLoadSuccess?: () => void;
+  onLoadSuccess?: (measuredAspectRatio?: number) => void;
 }
 
 // Global concurrency limiter for SecureCanvasViewer so mobile browsers never decode dozens of high-res images simultaneously
@@ -922,7 +922,7 @@ export function SecureCanvasViewer({
         const imgWidth = img.naturalWidth || 1;
         const imgHeight = img.naturalHeight || 1;
         setNaturalAspect(imgWidth / imgHeight);
-        onLoadSuccessRef.current?.();
+        onLoadSuccessRef.current?.(imgWidth / imgHeight);
 
         const containerWidth = containerRef.current?.getBoundingClientRect().width || (isMobileViewport ? 360 : 520);
         const rawDpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1.5) : 1.5;

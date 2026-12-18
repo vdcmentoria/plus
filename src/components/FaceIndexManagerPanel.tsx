@@ -438,15 +438,10 @@ export function FaceIndexManagerPanel({
       {/* Action / Scanner card */}
       <div className="rounded-2xl border border-[#D05634]/20 bg-[#FFF8F5] p-4 space-y-3.5">
         <div className="flex items-start justify-between gap-2">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-[#D05634] flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5" />
-              Indexação Inteligente
-            </p>
-            <p className="text-[11px] text-gray-600 mt-1 leading-relaxed">
-              O processamento roda localmente no seu navegador (sem sobrecarregar o servidor) e salva apenas os rostos agrupados na nuvem.
-            </p>
-          </div>
+          <p className="text-xs font-bold uppercase tracking-wider text-[#D05634] flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5" />
+            Indexação Inteligente
+          </p>
         </div>
 
         {/* Sensitivity Selector */}
