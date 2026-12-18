@@ -1645,6 +1645,8 @@ async function startServer() {
         .trim()
         .slice(0, 140);
 
+      const requestedW = Math.min(2048, Math.max(0, Number.parseInt(String(req.query.w || '0'), 10) || 0));
+
       const upstreamHeaders: Record<string, string> = {
         'User-Agent': 'FramePlusGallery/1.0',
       };
@@ -1652,26 +1654,44 @@ async function startServer() {
         upstreamHeaders['Range'] = rangeHeader;
       }
 
-      let upstreamUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(rawId)}&export=download&confirm=t`;
-      if (authHeader) {
-        upstreamUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(rawId)}?alt=media`;
-        upstreamHeaders['Authorization'] = authHeader;
+      let upstream: globalThis.Response | null = null;
+
+      // Fast Google Edge CDN path when a resized download width (e.g. small=900 / medium=1920) is requested
+      if (requestedW > 0 && !rangeHeader) {
+        try {
+          const edgeResp = await fetch(
+            `https://lh3.googleusercontent.com/d/${encodeURIComponent(rawId)}=w${requestedW}`,
+            { headers: upstreamHeaders, redirect: 'follow' }
+          );
+          const edgeCt = (edgeResp.headers.get('content-type') || '').toLowerCase();
+          if (edgeResp.ok && edgeResp.body && edgeCt.startsWith('image/')) {
+            upstream = edgeResp;
+          }
+        } catch {}
       }
 
-      let upstream = await fetch(upstreamUrl, {
-        headers: upstreamHeaders,
-        redirect: 'follow',
-      });
+      if (!upstream) {
+        let upstreamUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(rawId)}&export=download&confirm=t`;
+        if (authHeader) {
+          upstreamUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(rawId)}?alt=media&supportsAllDrives=true`;
+          upstreamHeaders['Authorization'] = authHeader;
+        }
 
-      // Fallback to drive.google.com/uc if drive.usercontent returned non-ok without auth
-      if (!upstream.ok && !authHeader) {
-        upstream = await fetch(
-          `https://drive.google.com/uc?export=download&confirm=t&id=${encodeURIComponent(rawId)}`,
-          {
-            headers: upstreamHeaders,
-            redirect: 'follow',
-          }
-        );
+        upstream = await fetch(upstreamUrl, {
+          headers: upstreamHeaders,
+          redirect: 'follow',
+        });
+
+        // Fallback to drive.google.com/uc if drive.usercontent returned non-ok without auth
+        if (!upstream.ok && !authHeader) {
+          upstream = await fetch(
+            `https://drive.google.com/uc?export=download&confirm=t&id=${encodeURIComponent(rawId)}`,
+            {
+              headers: upstreamHeaders,
+              redirect: 'follow',
+            }
+          );
+        }
       }
 
       if (!upstream.ok || !upstream.body) {
@@ -1697,11 +1717,13 @@ async function startServer() {
       const acceptRanges = upstream.headers.get('accept-ranges');
       res.setHeader('Accept-Ranges', acceptRanges || 'bytes');
       res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('X-Accel-Buffering', 'no');
 
       if (wantDownload) {
         const dlName = safeFileName || `drive-${rawId}`;
         res.setHeader('Content-Disposition', `attachment; filename="${dlName}"`);
       }
+      res.flushHeaders?.();
 
       const nodeStream = Readable.fromWeb(upstream.body as any);
       nodeStream.on('error', () => {
@@ -3747,6 +3769,8 @@ async function startServer() {
       if (contentLength) res.setHeader('Content-Length', contentLength);
       res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
       res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
 
       const nodeStream = Readable.fromWeb(upstream.body as any);
       nodeStream.on('error', () => {

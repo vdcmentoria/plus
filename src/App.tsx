@@ -43,6 +43,7 @@ import {
   LayoutDashboard,
   Grid3X3,
   Maximize,
+  Minimize2,
   ChevronDown,
   BookOpen,
   ChevronLeft,
@@ -355,6 +356,12 @@ import {
   cancelClientDriveLowResJob,
   dismissClientDriveLowResJob,
 } from './lib/clientLowResProcessor';
+import {
+  runClientBatchDownload,
+  downloadItemsAsFastZip,
+  fetchMediaResponseFast,
+  BatchDownloadItem,
+} from './lib/clientDownloadEngine';
 import {
   GoogleDriveLogo,
   GoogleSignInDriveButton,
@@ -10673,47 +10680,34 @@ function StoreCartModal({
     setIsDownloadingZip(true);
     setZipProgress(5);
     try {
-      const zip = new JSZip();
-      for (let i = 0; i < images.length; i++) {
-        const url = images[i];
+      const zipItems: BatchDownloadItem[] = images.map((url, i) => {
         const metaItem = Array.isArray(galleryCollection?.mediaMetadata)
           ? galleryCollection.mediaMetadata.find((m: any) => m?.url === url)
           : null;
+        const itemIsVideo = isVideoUrl(url, galleryCollection?.mediaMetadata);
         const fileName =
           metaItem?.name ||
-          getFilenameFromUrl(
-            url,
-            isVideoUrl(url, galleryCollection?.mediaMetadata) ? 'video' : 'foto',
-            i
-          );
-        const isVault = url.startsWith('/api/media-vault/');
-        const proxyUrl = isVault
-          ? `${url}${url.includes('?') ? '&' : '?'}download=1&filename=${encodeURIComponent(fileName)}&clientEmail=${encodeURIComponent(finalEmail || '')}`
-          : `/api/download-media?url=${encodeURIComponent(url)}&filename=${encodeURIComponent(fileName)}`;
-        const resp = await fetch(proxyUrl, isVault ? { headers: { 'X-Vault-Client': 'frame-vault-1' } } : undefined);
-        if (resp.ok) {
-          const blob = await resp.blob();
-          zip.file(fileName, blob);
-        }
-        setZipProgress(Math.min(90, Math.round(((i + 1) / images.length) * 85) + 5));
-      }
-
-      const content = await zip.generateAsync({ type: 'blob' }, (meta) => {
-        setZipProgress(Math.min(99, Math.round(90 + meta.percent * 0.09)));
+          getFilenameFromUrl(url, itemIsVideo ? 'video' : 'foto', i);
+        return {
+          url,
+          fileName,
+          isVideo: itemIsVideo,
+          driveFileId: metaItem?.driveFileId || extractDriveFileIdFromUrl(url),
+        };
       });
-      const blobUrl = URL.createObjectURL(content);
-      const a = document.createElement('a');
-      a.href = blobUrl;
+
       const safeTitle = (galleryCollection?.title || 'fotos')
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .replace(/[^a-zA-Z0-9_-]+/g, '_');
-      a.download = `${safeTitle}_${pixOrder?.orderCode || 'pedido'}.zip`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
-      setZipProgress(100);
+      const zipFileName = `${safeTitle}_${pixOrder?.orderCode || 'pedido'}.zip`;
+
+      await downloadItemsAsFastZip({
+        items: zipItems,
+        zipFileName,
+        clientEmail: finalEmail || '',
+        onProgress: (pct) => setZipProgress(pct),
+      });
     } catch (err) {
       console.error('Erro ao gerar ZIP das fotos compradas:', err);
       // Fallback: download individually
@@ -13230,37 +13224,16 @@ async function resizeImage(url: string, targetSize: number | null, clientEmail?:
 }
 
 async function fetchMediaBlobForDownload(url: string, fileName: string, metadata?: any[], clientEmail?: string): Promise<Blob> {
-  if (url.startsWith('/api/media-vault/')) {
-    const vaultDlUrl = `${url}${url.includes('?') ? '&' : '?'}download=1&filename=${encodeURIComponent(fileName)}&clientEmail=${encodeURIComponent(clientEmail || '')}`;
-    const res = await fetch(vaultDlUrl, { headers: { 'X-Vault-Client': 'frame-vault-1' } });
-    if (!res.ok) {
-      throw new Error('Download bloqueado ou indisponível.');
-    }
-    return await res.blob();
-  }
-
   const metaItem = Array.isArray(metadata) ? metadata.find((m: any) => m?.url === url) : null;
   const driveId = metaItem?.driveFileId || extractDriveFileIdFromUrl(url);
-  const proxyUrl = driveId
-    ? `/api/drive-media/${encodeURIComponent(driveId)}?download=1&filename=${encodeURIComponent(fileName)}`
-    : url.startsWith('/') || url.startsWith('blob:') || url.startsWith('data:')
-      ? url
-      : `/api/download-media?url=${encodeURIComponent(url)}&filename=${encodeURIComponent(fileName)}`;
-
-  try {
-    const res = await fetch(proxyUrl);
-    if (res.ok) {
-      return await res.blob();
-    }
-  } catch {
-    // Fallback to direct fetch below
-  }
-
-  const directRes = await fetch(url);
-  if (!directRes.ok) {
-    throw new Error('Não foi possível baixar o arquivo.');
-  }
-  return await directRes.blob();
+  const resp = await fetchMediaResponseFast({
+    url,
+    fileName,
+    driveFileId: driveId,
+    clientEmail,
+    isVideo: isVideoUrl(url, metadata),
+  });
+  return await resp.blob();
 }
 
 async function downloadMediaToDevice({
@@ -13376,7 +13349,14 @@ function PublicGalleryView({
   const [isDownloadingSingle, setIsDownloadingSingle] = useState(false);
   const [singleDownloadNotice, setSingleDownloadNotice] = useState<string | null>(null);
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
+  const [isDownloadMinimized, setIsDownloadMinimized] = useState(false);
   const [downloadProgress, setDownloadProgress] = useState(0);
+  const [downloadCompletedCount, setDownloadCompletedCount] = useState(0);
+  const [downloadTotalCount, setDownloadTotalCount] = useState(0);
+  const [downloadCurrentFile, setDownloadCurrentFile] = useState('');
+  const [downloadPhase, setDownloadPhase] = useState<'downloading' | 'packaging' | 'done'>('downloading');
+  const [downloadDoneNotice, setDownloadDoneNotice] = useState<string | null>(null);
+  const downloadAbortRef = useRef<AbortController | null>(null);
   const [isBlackout, setIsBlackout] = useState(false);
   const modifierKeys = useRef({ shift: false, meta: false, ctrl: false });
 
@@ -13950,101 +13930,120 @@ function PublicGalleryView({
     }
   }, [isClientAuthenticated, clientEmail, collection.id, collection.clientSelections, collection.media]);
 
+  const handleCancelBatchDownload = () => {
+    try {
+      downloadAbortRef.current?.abort();
+    } catch {}
+    downloadAbortRef.current = null;
+    setIsDownloadingAll(false);
+    setIsDownloadMinimized(false);
+    setDownloadProgress(0);
+    setDownloadCompletedCount(0);
+    setDownloadCurrentFile('');
+  };
+
   const startBatchDownload = async () => {
     if (!collection.media || collection.media.length === 0) return;
-    
-    // Resolution logic from user requirements
+    if (isDownloadingAll) {
+      setIsDownloadMinimized(false);
+      return;
+    }
+
+    // Resolution logic from gallery settings
     const sizesPriority = ['original', 'large', 'medium', 'small'];
     const activeSizes = collection.downloadSizes || ['original'];
     const targetSizeKey = sizesPriority.find(s => activeSizes.includes(s)) || 'original';
-    
+
     let targetPx: number | null = null;
     if (targetSizeKey === 'small') targetPx = 900;
     else if (targetSizeKey === 'medium') targetPx = 1920;
     else if (targetSizeKey === 'large') targetPx = 4000;
 
     let directoryHandle: any = null;
-    const supportsFileSystemAccess = 'showDirectoryPicker' in window;
+    const supportsFileSystemAccess = typeof window !== 'undefined' && 'showDirectoryPicker' in window;
+
+    if (supportsFileSystemAccess) {
+      try {
+        directoryHandle = await (window as any).showDirectoryPicker({
+          mode: 'readwrite',
+        });
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          return;
+        }
+        // In iframes or restricted contexts, seamlessly fall back to parallel fast-STORE ZIP download
+        directoryHandle = null;
+      }
+    }
+
+    const items: BatchDownloadItem[] = collection.media.map((url: string, i: number) => {
+      const itemIsVideo = isVideoUrl(url, collection.mediaMetadata);
+      const metaItem = Array.isArray(collection.mediaMetadata)
+        ? collection.mediaMetadata.find((m: any) => m?.url === url)
+        : null;
+      const driveFileId = metaItem?.driveFileId || extractDriveFileIdFromUrl(url);
+      const fileName = metaItem?.name || getFilenameFromUrl(url, itemIsVideo ? 'video' : 'foto', i);
+      return {
+        url,
+        fileName,
+        isVideo: itemIsVideo,
+        driveFileId,
+      };
+    });
+
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+
+    setDownloadDoneNotice(null);
+    setIsDownloadingAll(true);
+    setIsDownloadMinimized(false);
+    setDownloadProgress(0);
+    setDownloadCompletedCount(0);
+    setDownloadTotalCount(items.length);
+    setDownloadCurrentFile(items[0]?.fileName || '');
+    setDownloadPhase('downloading');
 
     try {
-      if (supportsFileSystemAccess) {
-        // Desktop: Try to open directory picker
-        directoryHandle = await (window as any).showDirectoryPicker({
-          mode: 'readwrite'
-        });
-      } else {
-        // Mobile/Unsupported: Browser-level confirmation
-        const confirmed = confirm(`Deseja iniciar o download das fotos (Resolução: ${targetSizeKey})? Elas serão salvas na sua pasta padrão de downloads.`);
-        if (!confirmed) return;
+      const result = await runClientBatchDownload({
+        items,
+        galleryTitle: collection.title || 'galeria',
+        targetPx,
+        directoryHandle,
+        clientEmail,
+        signal: controller.signal,
+        onProgress: (prog) => {
+          setDownloadCompletedCount(prog.completed);
+          setDownloadTotalCount(prog.total);
+          setDownloadProgress(prog.percent);
+          setDownloadCurrentFile(prog.currentFile);
+          setDownloadPhase(prog.phase);
+        },
+      });
+
+      if (!result.cancelled) {
+        setDownloadProgress(100);
+        setDownloadCompletedCount(items.length);
+        setDownloadDoneNotice(
+          result.failed > 0
+            ? `Download concluído (${result.completed} de ${items.length} arquivos salvos).`
+            : `Download concluído! ${result.completed} ${result.completed === 1 ? 'arquivo salvo' : 'arquivos salvos'}.`
+        );
+        window.setTimeout(() => {
+          setDownloadDoneNotice(null);
+        }, 4500);
       }
     } catch (err) {
-      console.warn('Seleção de pasta cancelada ou não suportada:', err);
-      // If user cancelled or it failed (e.g. iframe restrictions), we stop here
-      return;
+      console.error('Erro no download em lote:', err);
+    } finally {
+      downloadAbortRef.current = null;
+      window.setTimeout(() => {
+        setIsDownloadingAll(false);
+        setIsDownloadMinimized(false);
+        setDownloadProgress(0);
+        setDownloadCompletedCount(0);
+        setDownloadCurrentFile('');
+      }, 650);
     }
-    
-    setIsDownloadingAll(true);
-    setDownloadProgress(0);
-
-    for (let i = 0; i < collection.media.length; i++) {
-      try {
-        const url = collection.media[i];
-        const itemIsVideo = isVideoUrl(url, collection.mediaMetadata);
-        const metaItem = Array.isArray(collection.mediaMetadata)
-          ? collection.mediaMetadata.find((m: any) => m?.url === url)
-          : null;
-        const driveId = metaItem?.driveFileId || extractDriveFileIdFromUrl(url);
-        const resolvedDownloadUrl = driveId ? `/api/drive-media/${encodeURIComponent(driveId)}` : url;
-        const fileName = metaItem?.name || getFilenameFromUrl(url, itemIsVideo ? 'video' : 'foto', i);
-
-        // Resize only images; download videos at full native quality
-        const processedBlob = itemIsVideo
-          ? await fetch(resolvedDownloadUrl).then((r) => r.blob())
-          : await resizeImage(resolvedDownloadUrl, targetPx, clientEmail);
-
-        if (directoryHandle) {
-          // Direct file writing approach
-          try {
-            const fileHandle = await directoryHandle.getFileHandle(fileName, { create: true });
-            const writable = await fileHandle.createWritable();
-            await writable.write(processedBlob);
-            await writable.close();
-          } catch (writeError) {
-            console.error('Erro ao escrever arquivo (CORS ou Permissão):', writeError);
-            const link = document.createElement('a');
-            link.href = URL.createObjectURL(processedBlob);
-            link.download = fileName;
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            setTimeout(() => URL.revokeObjectURL(link.href), 100);
-          }
-        } else {
-          // Standard anchor download fallback (Mobile)
-          const link = document.createElement('a');
-          link.href = URL.createObjectURL(processedBlob);
-          link.download = fileName;
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-        }
-        
-        // Update progress
-        setDownloadProgress(Math.round(((i + 1) / collection.media.length) * 100));
-        
-        // directoryHandle writes can be faster as they don't trigger browser download UI
-        await new Promise(resolve => setTimeout(resolve, directoryHandle ? 100 : 800));
-      } catch (err) {
-        console.error('Erro ao baixar foto:', err);
-      }
-    }
-
-    // Success state
-    setTimeout(() => {
-      setIsDownloadingAll(false);
-      setDownloadProgress(0);
-    }, 1000);
   };
 
   useEffect(() => {
@@ -14597,6 +14596,65 @@ function PublicGalleryView({
         </div>
       )}
       {QuotaWarning}
+      {isDownloadingAll && isDownloadMinimized && (
+        <div className="fixed top-0 left-0 right-0 z-[155] h-[45px] bg-[#18181b]/95 backdrop-blur-md text-white border-b border-white/10 shadow-md flex flex-col justify-between">
+          <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 flex-1 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF8A65] shrink-0" />
+              <span className="font-semibold truncate">
+                {downloadPhase === 'packaging' ? (
+                  <>Gerando arquivo ZIP ({downloadProgress}%)...</>
+                ) : (
+                  <>
+                    Baixando fotos:{' '}
+                    <span className="text-[#FF8A65] font-bold">
+                      {downloadCompletedCount}/{downloadTotalCount}
+                    </span>{' '}
+                    ({downloadProgress}%)
+                  </>
+                )}
+              </span>
+              {downloadCurrentFile && downloadPhase !== 'packaging' && (
+                <span className="hidden md:inline text-[11px] text-white/55 truncate max-w-[220px]">
+                  · {downloadCurrentFile}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsDownloadMinimized(false)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white transition-colors cursor-pointer"
+                title="Expandir janela de download"
+              >
+                <Maximize2 className="w-3 h-3" />
+                <span>Expandir</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelBatchDownload}
+                className="p-1 rounded-md hover:bg-white/15 text-white/70 hover:text-white transition-colors cursor-pointer"
+                title="Cancelar download"
+                aria-label="Cancelar download"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          <div className="w-full h-[2.5px] bg-white/10 overflow-hidden">
+            <div
+              className="h-full bg-[#D05634] transition-all duration-300 ease-out"
+              style={{ width: `${Math.max(4, downloadProgress)}%` }}
+            />
+          </div>
+        </div>
+      )}
+      {!isDownloadingAll && downloadDoneNotice && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[160] bg-[#18181b]/95 backdrop-blur-md text-white px-4 py-2.5 rounded-full shadow-xl border border-white/10 flex items-center gap-2 text-xs font-semibold animate-in fade-in slide-in-from-top-2 duration-200">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{downloadDoneNotice}</span>
+        </div>
+      )}
       {/* Intro Cover */}
       {(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) && (() => {
         const pubDefaults = getDefaultCoverFontSizes(collection?.coverLayout);
@@ -14949,7 +15007,7 @@ function PublicGalleryView({
       {editorialHeaderEnabled && (
         <GalleryEditorialHeader
           hasCoverMedia={hasCoverMedia}
-          hasParentFolderBar={false}
+          hasParentFolderBar={isDownloadingAll && isDownloadMinimized}
           isFullWidthGrid={collection.gridWidth === 'full'}
           gridFullWidthMargin={Number(collection?.gridFullWidthMargin ?? 12)}
           themeVars={themeVars}
@@ -15093,33 +15151,69 @@ function PublicGalleryView({
           </div>
         )}
 
-        {isDownloadingAll && (
+        {isDownloadingAll && !isDownloadMinimized && (
           <div className="fixed inset-0 z-[200] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white rounded-3xl p-8 max-w-sm w-full shadow-2xl animate-in zoom-in-95 duration-200">
-              <div className="flex flex-col items-center text-center">
-                <div className="w-16 h-16 bg-[#FFF0EB] rounded-2xl flex items-center justify-center mb-6 relative overflow-hidden">
+            <div className="relative bg-white rounded-3xl p-7 sm:p-8 max-w-sm w-full shadow-2xl animate-in zoom-in-95 duration-200">
+              <button
+                type="button"
+                onClick={() => setIsDownloadMinimized(true)}
+                className="absolute top-4 right-4 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600 hover:text-gray-900 text-[11px] font-semibold transition-colors cursor-pointer"
+                title="Minimizar para o topo e continuar navegando"
+              >
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span>Minimizar</span>
+              </button>
+
+              <div className="flex flex-col items-center text-center pt-2">
+                <div className="w-16 h-16 bg-[#FFF0EB] rounded-2xl flex items-center justify-center mb-5 relative overflow-hidden">
                   <Download className="w-8 h-8 text-[#D05634] animate-bounce" />
-                  <div 
+                  <div
                     className="absolute bottom-0 left-0 h-1 bg-[#D05634] transition-all duration-300"
                     style={{ width: `${downloadProgress}%` }}
                   />
                 </div>
-                
-                <h3 className="text-xl font-bold text-gray-900 mb-2">Download em Progresso</h3>
-                <p className="text-sm text-gray-500 mb-8">
-                  Estamos preparando suas fotos. Seu navegador pode pedir permissão para baixar múltiplos arquivos.
+
+                <h3 className="text-xl font-bold text-gray-900 mb-1.5">
+                  {downloadPhase === 'packaging' ? 'Finalizando Pacote ZIP' : 'Download em Progresso'}
+                </h3>
+                <p className="text-xs sm:text-sm text-gray-500 mb-6 leading-relaxed">
+                  Você pode minimizar esta janela para acompanhar pelo topo da tela e continuar navegando pela galeria.
                 </p>
 
-                <div className="w-full bg-gray-100 h-3 rounded-full mb-3 overflow-hidden">
-                  <div 
+                <div className="w-full bg-gray-100 h-3 rounded-full mb-2.5 overflow-hidden">
+                  <div
                     className="h-full bg-[#D05634] rounded-full transition-all duration-300 ease-out"
-                    style={{ width: `${downloadProgress}%` }}
+                    style={{ width: `${Math.max(2, downloadProgress)}%` }}
                   />
                 </div>
-                
-                <div className="flex justify-between w-full text-[10px] font-black uppercase tracking-widest text-[#D05634]">
+
+                <div className="flex justify-between w-full text-[11px] font-black uppercase tracking-wider text-[#D05634]">
                   <span>{downloadProgress}%</span>
-                  <span>{Math.round((downloadProgress / 100) * (collection.media?.length || 0))} de {collection.media?.length || 0} fotos</span>
+                  <span>{downloadCompletedCount} de {downloadTotalCount || collection.media?.length || 0} arquivos</span>
+                </div>
+
+                {downloadCurrentFile && (
+                  <p className="w-full text-[11px] text-gray-400 truncate mt-2">
+                    {downloadCurrentFile}
+                  </p>
+                )}
+
+                <div className="w-full mt-6 flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsDownloadMinimized(true)}
+                    className="w-full py-2.5 px-4 rounded-xl bg-gray-900 hover:bg-gray-800 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Minimize2 className="w-3.5 h-3.5" />
+                    <span>Minimizar e continuar navegando</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCancelBatchDownload}
+                    className="w-full py-2 px-4 rounded-xl text-gray-400 hover:text-red-600 hover:bg-red-50 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    Cancelar download
+                  </button>
                 </div>
               </div>
             </div>
