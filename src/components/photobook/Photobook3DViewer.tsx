@@ -1,0 +1,1226 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import {
+  BookOpen,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Palette,
+  RotateCcw,
+  Sun,
+  Moon,
+  X,
+} from 'lucide-react';
+import {
+  BorderStyle,
+  COVER_MATERIALS,
+  CoverMaterial,
+  GapStyle,
+  LayoutCell,
+  PhotobookCoverConfig,
+  PhotobookPageCaption,
+  PhotobookSlotTransform,
+  getPageDimensionsCm,
+} from './photobookTypes';
+import {
+  renderCoverBackToCanvas,
+  renderCoverFrontToCanvas,
+  renderCoverSpineToCanvas,
+  renderSinglePageToCanvas,
+} from './photobookCanvasRenderer';
+
+interface Photobook3DViewerProps {
+  coverConfig: PhotobookCoverConfig;
+  pages: string[][];
+  pageLayouts: Record<number, number>;
+  customCells?: Record<number, LayoutCell[]>;
+  captions?: Record<number, PhotobookPageCaption>;
+  panoSpreads: number[];
+  albumSize: string;
+  bgColor: string;
+  borderType: BorderStyle;
+  borderColor: string;
+  gapSize: GapStyle;
+  showPageNumbers?: boolean;
+  slotTransforms?: Record<string, PhotobookSlotTransform>;
+  collection?: any;
+  initialSpread?: number;
+  onUpdateCoverMaterial?: (material: CoverMaterial) => void;
+  onClose: () => void;
+}
+
+type CameraPreset = 'hero' | 'front' | 'top' | 'spine';
+
+function detectSoftwareGl(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
+  try {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    if (ext) {
+      const renderer = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
+      return /swiftshader|llvmpipe|software|mesa offscreen/i.test(renderer);
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
+function createMaterialBumpTexture(material: CoverMaterial): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, size, size);
+
+  if (material === 'linen' || material === 'canvas') {
+    const step = material === 'linen' ? 4 : 3;
+    for (let y = 0; y < size; y += step) {
+      ctx.fillStyle = y % (step * 2) === 0 ? '#a4a4a4' : '#646464';
+      ctx.fillRect(0, y, size, 1.4);
+    }
+    for (let x = 0; x < size; x += step) {
+      ctx.fillStyle = x % (step * 2) === 0 ? 'rgba(200,200,200,0.5)' : 'rgba(60,60,60,0.5)';
+      ctx.fillRect(x, 0, 1.4, size);
+    }
+  } else if (material === 'leather') {
+    for (let i = 0; i < 1400; i++) {
+      const x = (i * 97) % size;
+      const y = (i * 53 + Math.floor(i / 8) * 19) % size;
+      const v = 90 + (i % 75);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.beginPath();
+      ctx.arc(x, y, 2 + (i % 3), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (material === 'velvet') {
+    for (let i = 0; i < 2000; i++) {
+      const x = (i * 131) % size;
+      const y = (i * 71) % size;
+      const v = 115 + (i % 28);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(material === 'matte' ? 1 : 4, material === 'matte' ? 1 : 4);
+  return tex;
+}
+
+function createPageEdgeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 16;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#EFE9DD';
+  ctx.fillRect(0, 0, 16, 256);
+  for (let y = 0; y < 256; y += 3) {
+    ctx.fillStyle = y % 6 === 0 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.22)';
+    ctx.fillRect(0, y, 16, 1);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
+function createTableTexture(dark: boolean): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(256, 256, 30, 256, 256, 360);
+  if (dark) {
+    grad.addColorStop(0, '#2c2926');
+    grad.addColorStop(0.65, '#1d1b1a');
+    grad.addColorStop(1, '#121111');
+  } else {
+    grad.addColorStop(0, '#ebe6df');
+    grad.addColorStop(0.65, '#ddd6cc');
+    grad.addColorStop(1, '#c8c0b4');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+  // Subtle mineral stone grain
+  for (let i = 0; i < 4500; i++) {
+    const x = (i * 193) % 512;
+    const y = (i * 97 + Math.floor(i / 20) * 13) % 512;
+    ctx.fillStyle = dark
+      ? `rgba(255,255,255,${(i % 5) * 0.005})`
+      : `rgba(0,0,0,${(i % 5) * 0.005})`;
+    ctx.fillRect(x, y, 1.5, 1.5);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createEndpaperTexture(coverColor: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#F6F2EA';
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = 'rgba(0,0,0,0.03)';
+  for (let i = 0; i < 256; i += 4) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i, 256);
+    ctx.stroke();
+  }
+  // Tiny subtle inner trim referencing cover hue
+  ctx.fillStyle = coverColor;
+  ctx.globalAlpha = 0.08;
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.globalAlpha = 1;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Generates curved turning-page geometry positioned on pivot at x=0 (spine).
+ * `curl` ranges from 0 (flat on right) to 1 (flat on left).
+ */
+function deformTurningSheet(
+  geo: THREE.PlaneGeometry,
+  pageWidth: number,
+  curl: number
+) {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const cols = (geo.parameters as any).widthSegments + 1;
+  const angle = curl * Math.PI; // 0 = right, PI = left
+  const bendAmp = Math.sin(curl * Math.PI) * (pageWidth * 0.14);
+
+  for (let i = 0; i < pos.count; i++) {
+    const u = (i % cols) / (cols - 1); // 0 at spine -> 1 at fore-edge
+    // Flat rotation around Y combined with natural arch bend along arc
+    const localX = u * pageWidth;
+    const arch = Math.sin(u * Math.PI) * bendAmp;
+    // Slight lifting sag during turn so the sheet never clips the resting blocks
+    const tipLag = Math.sin(curl * Math.PI) * (u * u) * 0.08;
+    const effectiveAngle = Math.max(0, Math.min(Math.PI, angle - tipLag));
+
+    const x = Math.cos(effectiveAngle) * localX;
+    const y = Math.sin(effectiveAngle) * localX + arch * Math.abs(Math.cos(effectiveAngle)) + 0.015;
+    const row = Math.floor(i / cols);
+    const rows = (geo.parameters as any).heightSegments + 1;
+    const v = row / (rows - 1) - 0.5;
+    const z = -v * (geo.parameters as any).height;
+
+    pos.setXYZ(i, x, y, z);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+}
+
+export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
+  coverConfig,
+  pages,
+  pageLayouts,
+  customCells,
+  captions,
+  panoSpreads,
+  albumSize,
+  bgColor,
+  borderType,
+  borderColor,
+  gapSize,
+  showPageNumbers = true,
+  slotTransforms,
+  collection,
+  initialSpread = 0,
+  onUpdateCoverMaterial,
+  onClose,
+}) => {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const [darkStudio, setDarkStudio] = useState(true);
+  const [isOpen, setIsOpen] = useState(false);
+  const [spreadIndex, setSpreadIndex] = useState(() =>
+    Math.max(0, Math.min(Math.max(0, Math.ceil(pages.length / 2) - 1), initialSpread))
+  );
+  const [activeMaterial, setActiveMaterial] = useState<CoverMaterial>(coverConfig.material);
+  const [dockExpanded, setDockExpanded] = useState(true);
+  const [contextLost, setContextLost] = useState(false);
+  const [isLoadingTextures, setIsLoadingTextures] = useState(true);
+
+  const totalSpreads = Math.max(1, Math.ceil(pages.length / 2));
+
+  // Refs shared with the WebGL engine without tearing down the renderer
+  const sceneStateRef = useRef({
+    targetOpen: 0, // 0 = closed, 1 = open
+    currentOpen: 0,
+    turningActive: false,
+    turningDirection: 1 as 1 | -1,
+    turningProgress: 0,
+    spreadIndex: Math.max(0, Math.min(Math.max(0, Math.ceil(pages.length / 2) - 1), initialSpread)),
+    pendingSpread: null as number | null,
+    cameraTargetPos: null as THREE.Vector3 | null,
+    cameraTargetLook: null as THREE.Vector3 | null,
+  });
+
+  const engineApiRef = useRef<{
+    requestRender: () => void;
+    setPreset: (preset: CameraPreset) => void;
+    updateStudioTheme: (dark: boolean) => void;
+    updateCoverTextures: (cfg: PhotobookCoverConfig, mat: CoverMaterial) => Promise<void>;
+    updateSpreadTextures: (idx: number) => Promise<void>;
+    triggerFlip: (nextIdx: number) => Promise<void>;
+  } | null>(null);
+
+  const pageDims = useMemo(() => getPageDimensionsCm(albumSize), [albumSize]);
+  const bookSpec = useMemo(() => {
+    const scale = 3.2 / Math.max(pageDims.width, pageDims.height);
+    const pageW = pageDims.width * scale;
+    const pageH = pageDims.height * scale;
+    const boardOverhang = 0.08;
+    const coverW = pageW + boardOverhang;
+    const coverH = pageH + boardOverhang * 2;
+    const boardThick = 0.065;
+    const blockThick = Math.max(0.22, Math.min(0.56, 0.14 + totalSpreads * 0.022));
+    return { pageW, pageH, coverW, coverH, boardThick, blockThick, boardOverhang };
+  }, [pageDims, totalSpreads]);
+
+  // Cache rendered canvas textures for every page index
+  const pageCanvasCacheRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const renderPageCanvasCached = async (pageIdx: number, isLeft: boolean): Promise<HTMLCanvasElement> => {
+    const spreadIdx = Math.floor(pageIdx / 2);
+    const isPano = panoSpreads.includes(spreadIdx);
+    const safeImgs = pages[pageIdx] || [];
+    const layoutIdx = pageLayouts[pageIdx] || 0;
+    const key = `${pageIdx}:${isLeft ? 'L' : 'R'}:${isPano ? 'P' : 'N'}:${layoutIdx}:${bgColor}:${borderType}:${borderColor}:${gapSize}:${showPageNumbers ? 1 : 0}:${JSON.stringify(customCells?.[pageIdx] || '')}:${JSON.stringify(captions?.[pageIdx] || '')}:${JSON.stringify(slotTransforms?.[`${pageIdx}:0`] || '')}:${safeImgs.join('|')}`;
+    const existing = pageCanvasCacheRef.current.get(key);
+    if (existing) return existing;
+
+    const canvas = document.createElement('canvas');
+    const h = 820;
+    const w = Math.max(420, Math.round(h * (pageDims.width / pageDims.height)));
+
+    if (isPano) {
+      // Render full panoramic spread then slice left or right half cleanly
+      const leftImgs = pages[spreadIdx * 2] || [];
+      const rightImgs = pages[spreadIdx * 2 + 1] || [];
+      const fullCanvas = document.createElement('canvas');
+      const fullW = w * 2;
+      fullCanvas.width = fullW;
+      fullCanvas.height = h;
+      const { renderSpreadToCanvas } = await import('./photobookCanvasRenderer');
+      await renderSpreadToCanvas(
+        fullCanvas,
+        {
+          leftImages: leftImgs,
+          rightImages: rightImgs,
+          leftLayoutIdx: pageLayouts[spreadIdx * 2] || 0,
+          rightLayoutIdx: pageLayouts[spreadIdx * 2 + 1] || 0,
+          leftCustomCells: customCells?.[spreadIdx * 2],
+          leftCaption: captions?.[spreadIdx * 2],
+          isPanoramic: true,
+          pageNumberStart: spreadIdx * 2 + 1,
+          bgColor,
+          borderType,
+          borderColor,
+          gapSize,
+          slotTransforms,
+          collection,
+          includePageNumbers: false,
+          includeCreaseShadow: true,
+        },
+        { width: fullW, height: h }
+      );
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(fullCanvas, isLeft ? 0 : w, 0, w, h, 0, 0, w, h);
+    } else {
+      await renderSinglePageToCanvas(
+        canvas,
+        {
+          images: safeImgs,
+          layoutIdx,
+          customCells: customCells?.[pageIdx],
+          caption: captions?.[pageIdx],
+          pageIndex: pageIdx,
+          pageNumber: pageIdx + 1,
+          bgColor,
+          borderType,
+          borderColor,
+          gapSize,
+          slotTransforms,
+          collection,
+          includePageNumbers: showPageNumbers,
+          includeCreaseShadow: true,
+          isLeftPage: isLeft,
+        },
+        { width: w, height: h }
+      );
+    }
+
+    pageCanvasCacheRef.current.set(key, canvas);
+    return canvas;
+  };
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    let disposed = false;
+    const width = Math.max(320, container.clientWidth);
+    const height = Math.max(280, container.clientHeight);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+    });
+    const isSoftGl = detectSoftwareGl(renderer.getContext());
+    renderer.setPixelRatio(isSoftGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(width, height);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      setContextLost(true);
+    };
+    const handleContextRestored = () => {
+      setContextLost(false);
+      requestRender();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(darkStudio ? '#161514' : '#ded8cf');
+    scene.fog = new THREE.Fog(darkStudio ? '#161514' : '#ded8cf', 14, 30);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(roomEnv, 0.04);
+    scene.environment = envTarget.texture;
+    roomEnv.dispose();
+    pmrem.dispose();
+
+    const camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 80);
+    camera.position.set(1.9, 4.9, 5.8);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = !isSoftGl;
+    controls.dampingFactor = 0.06;
+    controls.minDistance = 2.6;
+    controls.maxDistance = 13.5;
+    controls.maxPolarAngle = Math.PI * 0.485;
+    controls.minPolarAngle = 0.08;
+    controls.target.set(0, 0.25, 0);
+    controls.update();
+
+    // Lighting rig (warm key + cool fill + rim)
+    const hemiLight = new THREE.HemisphereLight(0xf6f8ff, 0x3b352d, darkStudio ? 0.72 : 1.05);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, darkStudio ? 2.1 : 1.85);
+    keyLight.position.set(4.6, 8.2, 4.2);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(isSoftGl ? 1024 : 2048, isSoftGl ? 1024 : 2048);
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 20;
+    const d = 6;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.radius = 4;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0xd9e6ff, darkStudio ? 0.85 : 0.45);
+    rimLight.position.set(-5.2, 3.8, -4.5);
+    scene.add(rimLight);
+
+    // Grounded matte studio tabletop
+    let tableTex = createTableTexture(darkStudio);
+    const tableMat = new THREE.MeshStandardMaterial({
+      map: tableTex,
+      roughness: 0.94,
+      metalness: 0.02,
+    });
+    const table = new THREE.Mesh(new THREE.CylinderGeometry(14, 14, 0.2, 64), tableMat);
+    table.position.y = -0.105;
+    table.receiveShadow = true;
+    scene.add(table);
+
+    // Book root group centered on tabletop
+    const bookGroup = new THREE.Group();
+    scene.add(bookGroup);
+
+    const { pageW, pageH, coverW, coverH, boardThick, blockThick } = bookSpec;
+    const baseMaterialCfg = COVER_MATERIALS.find((m) => m.id === activeMaterial) || COVER_MATERIALS[0];
+    let bumpTex = createMaterialBumpTexture(activeMaterial);
+    const edgeTex = createPageEdgeTexture();
+    const endpaperTex = createEndpaperTexture(coverConfig.coverColor);
+
+    const makeBoardMat = (color: string, map?: THREE.Texture | null) =>
+      new THREE.MeshStandardMaterial({
+        color: map ? 0xffffff : color,
+        map: map || null,
+        bumpMap: bumpTex,
+        bumpScale: baseMaterialCfg.bumpScale,
+        roughness: baseMaterialCfg.roughness,
+        metalness: 0.03,
+      });
+
+    const frontOutsideMat = makeBoardMat(coverConfig.coverColor);
+    const backOutsideMat = makeBoardMat(coverConfig.coverColor);
+    const spineOutsideMat = makeBoardMat(coverConfig.coverColor);
+    const boardEdgeMat = makeBoardMat(coverConfig.coverColor);
+    const endpaperMat = new THREE.MeshStandardMaterial({
+      map: endpaperTex,
+      roughness: 0.92,
+      metalness: 0,
+    });
+
+    const paperEdgeMat = new THREE.MeshStandardMaterial({
+      map: edgeTex,
+      roughness: 0.88,
+      metalness: 0,
+    });
+    const leftTopPageMat = new THREE.MeshStandardMaterial({
+      color: bgColor || '#ffffff',
+      roughness: 0.82,
+      metalness: 0,
+    });
+    const rightTopPageMat = new THREE.MeshStandardMaterial({
+      color: bgColor || '#ffffff',
+      roughness: 0.82,
+      metalness: 0,
+    });
+    const turnFrontMat = new THREE.MeshStandardMaterial({
+      color: bgColor || '#ffffff',
+      roughness: 0.8,
+      metalness: 0,
+      side: THREE.FrontSide,
+    });
+    const turnBackMat = new THREE.MeshStandardMaterial({
+      color: bgColor || '#ffffff',
+      roughness: 0.8,
+      metalness: 0,
+      side: THREE.BackSide,
+    });
+
+    // Back cover board (hinged resting flat on right side x in [0, coverW])
+    const backBoardGeo = new THREE.BoxGeometry(coverW, boardThick, coverH);
+    const backBoard = new THREE.Mesh(backBoardGeo, [
+      boardEdgeMat, // +X
+      boardEdgeMat, // -X
+      endpaperMat,  // +Y (inside)
+      backOutsideMat, // -Y (bottom/outside when closed)
+      boardEdgeMat, // +Z
+      boardEdgeMat, // -Z
+    ]);
+    backBoard.position.set(coverW / 2, boardThick / 2, 0);
+    backBoard.castShadow = true;
+    backBoard.receiveShadow = true;
+    bookGroup.add(backBoard);
+
+    // Cloth headbands (top & bottom spine details)
+    const headbandMat = new THREE.MeshStandardMaterial({
+      color: coverConfig.foilColor || '#D4AF37',
+      roughness: 0.6,
+      metalness: 0.35,
+    });
+    const headbandGeo = new THREE.CylinderGeometry(0.032, 0.032, blockThick + 0.02, 12);
+    const hbTop = new THREE.Mesh(headbandGeo, headbandMat);
+    hbTop.rotation.z = Math.PI / 2;
+    hbTop.position.set(0.02, boardThick + blockThick / 2, -pageH / 2 + 0.01);
+    const hbBottom = hbTop.clone();
+    hbBottom.position.z = pageH / 2 - 0.01;
+    bookGroup.add(hbTop, hbBottom);
+
+    // Right page block (starts full thickness when closed)
+    const rightBlockGeo = new THREE.BoxGeometry(pageW, blockThick, pageH);
+    const rightBlock = new THREE.Mesh(rightBlockGeo, [
+      paperEdgeMat,
+      paperEdgeMat,
+      rightTopPageMat, // +Y visible spread page
+      paperEdgeMat,
+      paperEdgeMat,
+      paperEdgeMat,
+    ]);
+    rightBlock.position.set(pageW / 2, boardThick + blockThick / 2, 0);
+    rightBlock.castShadow = true;
+    rightBlock.receiveShadow = true;
+    bookGroup.add(rightBlock);
+
+    // Left page block (hidden/thin when closed, grows when flipped open)
+    const leftBlockGeo = new THREE.BoxGeometry(pageW, blockThick, pageH);
+    const leftBlock = new THREE.Mesh(leftBlockGeo, [
+      paperEdgeMat,
+      paperEdgeMat,
+      leftTopPageMat, // +Y visible spread page
+      paperEdgeMat,
+      paperEdgeMat,
+      paperEdgeMat,
+    ]);
+    leftBlock.position.set(-pageW / 2, boardThick + blockThick / 2, 0);
+    leftBlock.scale.y = 0.001;
+    leftBlock.visible = false;
+    leftBlock.castShadow = true;
+    leftBlock.receiveShadow = true;
+    bookGroup.add(leftBlock);
+
+    // Front cover pivot at spine (x=0, y=boardThick + blockThick)
+    const frontCoverPivot = new THREE.Group();
+    bookGroup.add(frontCoverPivot);
+
+    const frontBoardGeo = new THREE.BoxGeometry(coverW, boardThick, coverH);
+    const frontBoard = new THREE.Mesh(frontBoardGeo, [
+      boardEdgeMat,
+      boardEdgeMat,
+      frontOutsideMat, // +Y (outside when closed!)
+      endpaperMat,     // -Y (inside when opened!)
+      boardEdgeMat,
+      boardEdgeMat,
+    ]);
+    frontBoard.position.set(coverW / 2, boardThick / 2, 0);
+    frontBoard.castShadow = true;
+    frontBoard.receiveShadow = true;
+    frontCoverPivot.add(frontBoard);
+
+    // Articulated Spine Mesh (rotates to lie flat when book opens)
+    const spineGeo = new THREE.BoxGeometry(boardThick, blockThick + boardThick * 2, coverH);
+    const spineMesh = new THREE.Mesh(spineGeo, [
+      boardEdgeMat,
+      spineOutsideMat, // -X outer spine face
+      boardEdgeMat,
+      boardEdgeMat,
+      boardEdgeMat,
+      boardEdgeMat,
+    ]);
+    spineMesh.position.set(-boardThick / 2, (blockThick + boardThick * 2) / 2, 0);
+    spineMesh.castShadow = true;
+    spineMesh.receiveShadow = true;
+    bookGroup.add(spineMesh);
+
+    // Subdivided curved turning sheet (visible during page flip animation)
+    const turnGeo = new THREE.PlaneGeometry(pageW, pageH, 24, 2);
+    deformTurningSheet(turnGeo, pageW, 0);
+    const turnGroup = new THREE.Group();
+    const turnFrontMesh = new THREE.Mesh(turnGeo, turnFrontMat);
+    const turnBackMesh = new THREE.Mesh(turnGeo, turnBackMat);
+    turnFrontMesh.castShadow = true;
+    turnGroup.add(turnFrontMesh, turnBackMesh);
+    turnGroup.visible = false;
+    bookGroup.add(turnGroup);
+
+    // Sync book pose cleanly from sceneStateRef
+    const syncBookPose = () => {
+      const s = sceneStateRef.current;
+      const openT = s.currentOpen; // 0 closed -> 1 open
+      const totalS = Math.max(1, Math.ceil(pages.length / 2));
+      const frac = totalS > 1 ? s.spreadIndex / (totalS - 1) : 0.5;
+
+      // Center book horizontally depending on closed vs open
+      bookGroup.position.x = -coverW * 0.5 * (1 - openT);
+
+      const leftThickness = Math.max(0.03, blockThick * (0.14 + 0.86 * frac));
+      const rightThickness = Math.max(0.03, blockThick * (0.14 + 0.86 * (1 - frac)));
+
+      const activeLeftH = openT < 0.08 ? 0.001 : leftThickness * Math.min(1, openT * 1.4);
+      const activeRightH = openT < 0.08 ? blockThick : rightThickness;
+
+      rightBlock.scale.y = activeRightH / blockThick;
+      rightBlock.position.y = boardThick + activeRightH / 2;
+
+      leftBlock.visible = openT > 0.08;
+      leftBlock.scale.y = Math.max(0.001, activeLeftH / blockThick);
+      leftBlock.position.y = boardThick + activeLeftH / 2;
+
+      // Hinge front cover cleanly around spine
+      const hingeY = boardThick + Math.max(activeRightH, activeLeftH) * (1 - openT * 0.92);
+      frontCoverPivot.position.set(0, Math.max(boardThick, hingeY), 0);
+      frontCoverPivot.rotation.z = openT * Math.PI;
+
+      // Flatten spine when open so pages lie flush (layflat album!)
+      spineMesh.visible = openT < 0.72;
+      spineMesh.scale.y = Math.max(0.15, 1 - openT * 0.75);
+      spineMesh.position.y = (blockThick * spineMesh.scale.y + boardThick * 2) / 2;
+      spineMesh.position.x = -boardThick / 2 - openT * 0.04;
+
+      // Turning sheet position
+      if (s.turningActive) {
+        turnGroup.visible = true;
+        turnGroup.position.set(0, boardThick + Math.max(activeRightH, activeLeftH) * 0.96, 0);
+        const curlVal = s.turningDirection === 1 ? s.turningProgress : 1 - s.turningProgress;
+        deformTurningSheet(turnGeo, pageW, curlVal);
+      } else {
+        turnGroup.visible = false;
+      }
+    };
+
+    syncBookPose();
+
+    let rafId = 0;
+    let needsRender = true;
+    let lastTime = performance.now();
+
+    const applyCameraTransition = (dt: number) => {
+      const s = sceneStateRef.current;
+      if (!s.cameraTargetPos || !s.cameraTargetLook) return;
+      const lerp = isSoftGl ? 1 : Math.min(1, dt * 5.2);
+      camera.position.lerp(s.cameraTargetPos, lerp);
+      controls.target.lerp(s.cameraTargetLook, lerp);
+      if (
+        camera.position.distanceTo(s.cameraTargetPos) < 0.025 &&
+        controls.target.distanceTo(s.cameraTargetLook) < 0.025
+      ) {
+        camera.position.copy(s.cameraTargetPos);
+        controls.target.copy(s.cameraTargetLook);
+        s.cameraTargetPos = null;
+        s.cameraTargetLook = null;
+      } else {
+        needsRender = true;
+      }
+    };
+
+    const requestRender = () => {
+      needsRender = true;
+      if (!rafId && !disposed) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    const tick = (now: number) => {
+      rafId = 0;
+      if (disposed) return;
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const s = sceneStateRef.current;
+      let animating = false;
+
+      // Animate open/close cover
+      const openDiff = s.targetOpen - s.currentOpen;
+      if (Math.abs(openDiff) > 0.002) {
+        const speed = isSoftGl ? 1 : dt * 3.1;
+        s.currentOpen += openDiff * Math.min(1, speed * 2.1);
+        if (Math.abs(s.targetOpen - s.currentOpen) <= 0.003) {
+          s.currentOpen = s.targetOpen;
+        }
+        animating = true;
+        needsRender = true;
+      }
+
+      // Animate curved turning sheet
+      if (s.turningActive) {
+        s.turningProgress = Math.min(1, s.turningProgress + (isSoftGl ? 1 : dt * 2.15));
+        if (s.turningProgress >= 1) {
+          s.turningActive = false;
+          s.turningProgress = 0;
+          if (s.pendingSpread !== null) {
+            s.spreadIndex = s.pendingSpread;
+            s.pendingSpread = null;
+            updateSpreadTextures(s.spreadIndex);
+          }
+        }
+        animating = true;
+        needsRender = true;
+      }
+
+      applyCameraTransition(dt);
+      syncBookPose();
+      controls.update();
+
+      if (needsRender) {
+        needsRender = false;
+        renderer.render(scene, camera);
+      }
+
+      if (animating || s.cameraTargetPos) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    controls.addEventListener('change', requestRender);
+
+    const setTextureSafe = (mat: THREE.MeshStandardMaterial, nextTex: THREE.Texture) => {
+      const prev = mat.map;
+      nextTex.colorSpace = THREE.SRGBColorSpace;
+      nextTex.anisotropy = maxAniso;
+      nextTex.needsUpdate = true;
+      mat.map = nextTex;
+      mat.color.setHex(0xffffff);
+      mat.needsUpdate = true;
+      if (prev && prev !== nextTex) prev.dispose();
+    };
+
+    const updateCoverTextures = async (cfg: PhotobookCoverConfig, matId: CoverMaterial) => {
+      if (disposed) return;
+      setIsLoadingTextures(true);
+      try {
+        const matCfg = COVER_MATERIALS.find((m) => m.id === matId) || COVER_MATERIALS[0];
+        const nextBump = createMaterialBumpTexture(matId);
+        const oldBump = bumpTex;
+        bumpTex = nextBump;
+        [frontOutsideMat, backOutsideMat, spineOutsideMat, boardEdgeMat].forEach((m) => {
+          m.bumpMap = nextBump;
+          m.bumpScale = matCfg.bumpScale;
+          m.roughness = matCfg.roughness;
+          m.needsUpdate = true;
+        });
+        boardEdgeMat.color.set(cfg.coverColor);
+        headbandMat.color.set(cfg.foilColor || '#D4AF37');
+        oldBump.dispose();
+
+        const frontC = document.createElement('canvas');
+        const backC = document.createElement('canvas');
+        const spineC = document.createElement('canvas');
+        const h = 880;
+        const w = Math.max(480, Math.round(h * (pageDims.width / pageDims.height)));
+        await Promise.all([
+          renderCoverFrontToCanvas(frontC, { ...cfg, material: matId }, collection, { width: w, height: h }),
+          renderCoverBackToCanvas(backC, { ...cfg, material: matId }, collection, { width: w, height: h }),
+          renderCoverSpineToCanvas(spineC, { ...cfg, material: matId }, { width: 140, height: h }),
+        ]);
+        if (disposed) return;
+        setTextureSafe(frontOutsideMat, new THREE.CanvasTexture(frontC));
+        setTextureSafe(backOutsideMat, new THREE.CanvasTexture(backC));
+        setTextureSafe(spineOutsideMat, new THREE.CanvasTexture(spineC));
+        requestRender();
+      } finally {
+        if (!disposed) setIsLoadingTextures(false);
+      }
+    };
+
+    const updateSpreadTextures = async (idx: number) => {
+      if (disposed) return;
+      const safeIdx = Math.max(0, Math.min(totalSpreads - 1, idx));
+      const [leftC, rightC] = await Promise.all([
+        renderPageCanvasCached(safeIdx * 2, true),
+        renderPageCanvasCached(safeIdx * 2 + 1, false),
+      ]);
+      if (disposed) return;
+      setTextureSafe(leftTopPageMat, new THREE.CanvasTexture(leftC));
+      setTextureSafe(rightTopPageMat, new THREE.CanvasTexture(rightC));
+      requestRender();
+    };
+
+    const triggerFlip = async (nextIdx: number) => {
+      const s = sceneStateRef.current;
+      const clamped = Math.max(0, Math.min(totalSpreads - 1, nextIdx));
+      if (clamped === s.spreadIndex || s.turningActive) return;
+
+      const dir: 1 | -1 = clamped > s.spreadIndex ? 1 : -1;
+      const [oldL, oldR, newL, newR] = await Promise.all([
+        renderPageCanvasCached(s.spreadIndex * 2, true),
+        renderPageCanvasCached(s.spreadIndex * 2 + 1, false),
+        renderPageCanvasCached(clamped * 2, true),
+        renderPageCanvasCached(clamped * 2 + 1, false),
+      ]);
+      if (disposed) return;
+
+      if (dir === 1) {
+        // Turning right page leftward
+        setTextureSafe(turnFrontMat, new THREE.CanvasTexture(oldR));
+        setTextureSafe(turnBackMat, new THREE.CanvasTexture(newL));
+        setTextureSafe(rightTopPageMat, new THREE.CanvasTexture(newR));
+      } else {
+        // Turning left page rightward
+        setTextureSafe(turnFrontMat, new THREE.CanvasTexture(newR));
+        setTextureSafe(turnBackMat, new THREE.CanvasTexture(oldL));
+        setTextureSafe(leftTopPageMat, new THREE.CanvasTexture(newL));
+      }
+
+      s.turningDirection = dir;
+      s.turningProgress = 0;
+      s.turningActive = true;
+      s.pendingSpread = clamped;
+      requestRender();
+    };
+
+    const setPreset = (preset: CameraPreset) => {
+      const s = sceneStateRef.current;
+      if (preset === 'hero') {
+        s.cameraTargetPos = new THREE.Vector3(s.targetOpen > 0.5 ? 0 : 2.1, s.targetOpen > 0.5 ? 5.6 : 4.5, s.targetOpen > 0.5 ? 5.8 : 5.4);
+        s.cameraTargetLook = new THREE.Vector3(0, 0.2, 0);
+      } else if (preset === 'front') {
+        s.cameraTargetPos = new THREE.Vector3(0, 5.8, 1.5);
+        s.cameraTargetLook = new THREE.Vector3(0, 0.2, 0);
+      } else if (preset === 'top') {
+        s.cameraTargetPos = new THREE.Vector3(0, 7.6, 0.45);
+        s.cameraTargetLook = new THREE.Vector3(0, 0.15, 0);
+      } else if (preset === 'spine') {
+        s.cameraTargetPos = new THREE.Vector3(-4.4, 2.2, 3.2);
+        s.cameraTargetLook = new THREE.Vector3(-0.6, 0.25, 0);
+      }
+      requestRender();
+    };
+
+    const updateStudioTheme = (dark: boolean) => {
+      const bgHex = dark ? '#161514' : '#ded8cf';
+      scene.background = new THREE.Color(bgHex);
+      if (scene.fog instanceof THREE.Fog) scene.fog.color.set(bgHex);
+      const nextTable = createTableTexture(dark);
+      const prevTable = tableTex;
+      tableTex = nextTable;
+      tableMat.map = nextTable;
+      tableMat.needsUpdate = true;
+      prevTable.dispose();
+      hemiLight.intensity = dark ? 0.72 : 1.05;
+      keyLight.intensity = dark ? 2.1 : 1.85;
+      rimLight.intensity = dark ? 0.85 : 0.45;
+      requestRender();
+    };
+
+    engineApiRef.current = {
+      requestRender,
+      setPreset,
+      updateStudioTheme,
+      updateCoverTextures,
+      updateSpreadTextures,
+      triggerFlip,
+    };
+
+    // Resize observer
+    const ro = new ResizeObserver(() => {
+      if (disposed || !container) return;
+      const rw = Math.max(300, container.clientWidth);
+      const rh = Math.max(240, container.clientHeight);
+      camera.aspect = rw / rh;
+      camera.updateProjectionMatrix();
+      renderer.setSize(rw, rh);
+      requestRender();
+    });
+    ro.observe(container);
+
+    // Initial texture build
+    Promise.all([
+      updateCoverTextures(coverConfig, activeMaterial),
+      updateSpreadTextures(sceneStateRef.current.spreadIndex),
+    ]).then(() => requestRender());
+
+    // Initial frame
+    requestRender();
+
+    return () => {
+      disposed = true;
+      engineApiRef.current = null;
+      if (rafId) cancelAnimationFrame(rafId);
+      ro.disconnect();
+      controls.removeEventListener('change', requestRender);
+      controls.dispose();
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+
+      scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry?.dispose();
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          mats.forEach((m) => {
+            if (m && 'map' in m) {
+              const sm = m as THREE.MeshStandardMaterial;
+              sm.map?.dispose();
+              sm.bumpMap?.dispose();
+            }
+            m?.dispose();
+          });
+        }
+      });
+      bumpTex.dispose();
+      edgeTex.dispose();
+      endpaperTex.dispose();
+      tableTex.dispose();
+      envTarget.dispose();
+      renderer.dispose();
+    };
+  }, [bookSpec]);
+
+  // Sync studio theme toggle without rebuilding scene
+  useEffect(() => {
+    engineApiRef.current?.updateStudioTheme(darkStudio);
+  }, [darkStudio]);
+
+  // Sync cover edits live
+  useEffect(() => {
+    engineApiRef.current?.updateCoverTextures(coverConfig, activeMaterial);
+  }, [coverConfig, activeMaterial]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      if (e.key === ' ') {
+        e.preventDefault();
+        handleToggleOpen();
+      }
+      if (e.key === 'ArrowRight' && isOpen) handleNextSpread();
+      if (e.key === 'ArrowLeft' && isOpen) handlePrevSpread();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, spreadIndex, totalSpreads]);
+
+  const handleToggleOpen = () => {
+    const next = !isOpen;
+    setIsOpen(next);
+    sceneStateRef.current.targetOpen = next ? 1 : 0;
+    engineApiRef.current?.setPreset('hero');
+    engineApiRef.current?.requestRender();
+  };
+
+  const handlePrevSpread = () => {
+    if (!isOpen) {
+      handleToggleOpen();
+      return;
+    }
+    if (spreadIndex <= 0) return;
+    const next = spreadIndex - 1;
+    setSpreadIndex(next);
+    engineApiRef.current?.triggerFlip(next);
+  };
+
+  const handleNextSpread = () => {
+    if (!isOpen) {
+      handleToggleOpen();
+      return;
+    }
+    if (spreadIndex >= totalSpreads - 1) return;
+    const next = spreadIndex + 1;
+    setSpreadIndex(next);
+    engineApiRef.current?.triggerFlip(next);
+  };
+
+  const handleJumpSpread = (val: number) => {
+    if (!isOpen) {
+      setIsOpen(true);
+      sceneStateRef.current.targetOpen = 1;
+    }
+    setSpreadIndex(val);
+    engineApiRef.current?.triggerFlip(val);
+  };
+
+  return (
+    <div
+      className={`fixed inset-0 z-[180] flex flex-col select-none ${
+        darkStudio ? 'bg-[#161514] text-white' : 'bg-[#ded8cf] text-neutral-900'
+      }`}
+    >
+      {/* Top minimal chrome (zero backdrop-filter over WebGL) */}
+      <div
+        className={`h-14 px-5 flex items-center justify-between border-b shrink-0 ${
+          darkStudio ? 'bg-[#1b1918] border-white/10' : 'bg-[#eae5dd] border-black/10'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <BookOpen className="w-4 h-4 text-[#D4AF37] shrink-0" />
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold truncate">{coverConfig.title || 'Fotolivro 3D'}</h2>
+            <p className={`text-[10px] uppercase tracking-[0.16em] ${darkStudio ? 'text-neutral-400' : 'text-neutral-600'}`}>
+              Prévia Interativa 3D · {albumSize} cm · {totalSpreads} {totalSpreads === 1 ? 'lâmina' : 'lâminas'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setDarkStudio((d) => !d)}
+            className={`p-2 rounded-md border transition-colors cursor-pointer ${
+              darkStudio
+                ? 'border-white/15 hover:bg-white/10 text-neutral-200'
+                : 'border-black/15 hover:bg-black/5 text-neutral-800'
+            }`}
+            title={darkStudio ? 'Mesa clara' : 'Mesa escura'}
+          >
+            {darkStudio ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-[11px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+              darkStudio
+                ? 'border-white/15 hover:bg-white/10 text-white'
+                : 'border-black/15 hover:bg-black/5 text-neutral-900'
+            }`}
+          >
+            <X className="w-4 h-4" /> Voltar
+          </button>
+        </div>
+      </div>
+
+      {/* 3D Viewport */}
+      <div className="flex-1 relative overflow-hidden">
+        <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+
+        {isLoadingTextures && (
+          <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-md bg-black/75 text-white text-[10px] uppercase tracking-[0.18em]">
+            Preparando texturas reais do álbum...
+          </div>
+        )}
+
+        {contextLost && (
+          <div className="absolute inset-0 bg-black/85 text-white flex flex-col items-center justify-center gap-3 p-6 text-center">
+            <p className="text-sm font-medium">Contexto gráfico 3D temporariamente interrompido.</p>
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-md bg-[#D4AF37] text-black text-xs font-bold uppercase tracking-wider cursor-pointer"
+            >
+              Fechar Prévia
+            </button>
+          </div>
+        )}
+
+        {/* Single collapsible bottom dock (no backdrop-filter over WebGL!) */}
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-[780px] z-20">
+          <div
+            className={`rounded-xl border shadow-2xl overflow-hidden ${
+              darkStudio
+                ? 'bg-[#1c1a19] border-white/12 text-white'
+                : 'bg-[#f4f1ec] border-black/12 text-neutral-900'
+            }`}
+          >
+            <div className="px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleToggleOpen}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#D4AF37] hover:bg-[#e1bf54] text-black text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  {isOpen ? 'Fechar Capa' : 'Abrir Álbum'}
+                </button>
+
+                <div className={`flex items-center gap-1 rounded-md border px-1 py-0.5 ${darkStudio ? 'border-white/12 bg-black/30' : 'border-black/12 bg-white'}`}>
+                  <button
+                    type="button"
+                    disabled={isOpen && spreadIndex === 0}
+                    onClick={handlePrevSpread}
+                    className="p-1 disabled:opacity-25 hover:text-[#D4AF37] cursor-pointer"
+                    title="Lâmina anterior"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+                  <span className="text-[11px] font-semibold tabular-nums px-2 min-w-[76px] text-center">
+                    {isOpen ? `Lâm. ${spreadIndex + 1}/${totalSpreads}` : 'Capa'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isOpen && spreadIndex >= totalSpreads - 1}
+                    onClick={handleNextSpread}
+                    className="p-1 disabled:opacity-25 hover:text-[#D4AF37] cursor-pointer"
+                    title="Próxima lâmina"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 flex-1 min-w-[140px] max-w-[230px]">
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0, totalSpreads - 1)}
+                  value={spreadIndex}
+                  onChange={(e) => handleJumpSpread(Number(e.target.value))}
+                  className="w-full accent-[#D4AF37] cursor-pointer"
+                  aria-label="Navegar entre lâminas"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setDockExpanded((v) => !v)}
+                className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
+                  darkStudio ? 'border-white/10 hover:bg-white/10' : 'border-black/10 hover:bg-black/5'
+                }`}
+                title={dockExpanded ? 'Recolher controles' : 'Expandir controles'}
+              >
+                {dockExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+              </button>
+            </div>
+
+            {dockExpanded && (
+              <div
+                className={`px-4 py-2.5 border-t flex items-center justify-between gap-4 flex-wrap text-[10px] ${
+                  darkStudio ? 'border-white/10 bg-black/20' : 'border-black/10 bg-black/[0.025]'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className={`uppercase tracking-widest mr-1 ${darkStudio ? 'text-neutral-400' : 'text-neutral-500'}`}>
+                    Câmera:
+                  </span>
+                  {([
+                    { id: 'hero', label: 'Destaque' },
+                    { id: 'front', label: 'Capa' },
+                    { id: 'top', label: 'Topo' },
+                    { id: 'spine', label: 'Lombada' },
+                  ] as const).map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => engineApiRef.current?.setPreset(p.id)}
+                      className={`px-2.5 py-1 rounded border font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                        darkStudio
+                          ? 'border-white/12 hover:bg-white/10 text-neutral-200'
+                          : 'border-black/12 hover:bg-black/5 text-neutral-800'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => engineApiRef.current?.setPreset('hero')}
+                    className={`p-1 rounded border cursor-pointer ${
+                      darkStudio ? 'border-white/12 hover:bg-white/10' : 'border-black/12 hover:bg-black/5'
+                    }`}
+                    title="Resetar câmera"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <Palette className="w-3 h-3 text-[#D4AF37]" />
+                  {COVER_MATERIALS.map((mat) => (
+                    <button
+                      key={mat.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveMaterial(mat.id);
+                        onUpdateCoverMaterial?.(mat.id);
+                      }}
+                      className={`px-2 py-1 rounded border font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                        activeMaterial === mat.id
+                          ? 'border-[#D4AF37] bg-[#D4AF37]/20 text-[#D4AF37]'
+                          : darkStudio
+                          ? 'border-white/10 text-neutral-400 hover:text-white'
+                          : 'border-black/10 text-neutral-600 hover:text-black'
+                      }`}
+                    >
+                      {mat.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
