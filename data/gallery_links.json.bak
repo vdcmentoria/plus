@@ -1,0 +1,155 @@
+{
+  "gabriela-e-lucas": {
+    "collectionId": "col_1794181019259_78444dc4",
+    "ownerId": "obFWpjBfW3gKs381QzUw5eWtjS73",
+    "prefix": "",
+    "name": "gabriela-e-lucas",
+    "fullLink": "gabriela-e-lucas",
+    "createdAt": "2026-11-08T23:36:59.260Z",
+    "updatedAt": "2026-12-18T15:15:22.486Z"
+  },
+  "rafaela-e-thomas": {
+    "collectionId": "col_1794232043085_c8df0b17",
+    "ownerId": "obFWpjBfW3gKs381QzUw5eWtjS73",
+    "prefix": "",
+    "name": "rafaela-e-thomas",
+    "fullLink": "rafaela-e-thomas",
+    "createdAt": "2026-11-09T13:47:23.085Z",
+    "updatedAt": "2026-12-18T13:00:38.652Z"
+  },
+  "album-viviane-cesco-056c": {
+    "collectionId": "col_1796490792371_69dba180",
+    "ownerId": "d411332e-e174-4aef-bfd5-912f218b42db",
+    "prefix": "",
+    "name": "album-viviane-cesco-056c",
+    "fullLink": "album-viviane-cesco-056c",
+    "createdAt": "2026-12-05T17:13:12.326Z",
+    "updatedAt": "2026-12-05T17:13:12.381Z"
+  },
+  "borsos-films/karina-e-marcelo": {
+    "collectionId": "col_1796943272687_ce36f99f",
+    "ownerId": "50a41b12-f273-4512-9098-a6ace449510d",
+    "prefix": "borsos-films",
+    "name": "karina-e-marcelo",
+    "fullLink": "borsos-films/karina-e-marcelo",
+    "createdAt": "2026-12-10T22:54:32.607Z",
+    "updatedAt": "2026-12-10T22:54:45.776Z"
+  },
+  "borsos-films/elen-e-gabriel": {
+    "collectionId": "col_1796943535841_ca7efab9",
+    "ownerId": "50a41b12-f273-4512-9098-a6ace449510d",
+    "prefix": "borsos-films",
+    "name": "elen-e-gabriel",
+    "fullLink": "borsos-films/elen-e-gabriel",
+    "createdAt": "2026-12-10T22:58:55.754Z",
+    "updatedAt": "2026-12-10T22:58:55.842Z"
+  },
+  "hemivieirafotografia/gestante-amanda": {
+    "collectionId": "col_1797359760337_4a3f3029",
+    "ownerId": "ab7151bb-ebe2-434f-b3f9-0e1fa3fda849",
+    "prefix": "hemivieirafotografia",
+    "name": "gestante-amanda",
+    "fullLink": "hemivieirafotografia/gestante-amanda",
+    "createdAt": "2026-12-15T18:35:34.277Z",
+    "updatedAt": "2026-12-15T22:18:28.568Z"
+  },
+  "hemivieirafotografia/dani-e-pedro": {
+    "collectionId": "col_1797362910392_1c1c047d",
+    "ownerId": "ab7151bb-ebe2-434f-b3f9-0e1fa3fda849",
+    "prefix": "hemivieirafotografia",
+    "name": "dani-e-pedro",
+    "fullLink": "hemivieirafotografia/dani-e-pedro",
+    "createdAt": "2026-12-15T19:28:04.366Z",
+    "updatedAt": "2026-12-15T19:33:02.742Z"
+  },
+  "hemivieirafotografia/manu-malpe": {
+    "collectionId": "col_1797448254931_8a85288d",
+    "ownerId": "ab7151bb-ebe2-434f-b3f9-0e1fa3fda849",
+    "prefix": "hemivieirafotografia",
+    "name": "manu-malpe",
+    "fullLink": "hemivieirafotografia/manu-malpe",
+    "createdAt": "2026-12-16T19:10:42.489Z",
+    "updatedAt": "2026-12-16T19:12:22.546Z"
+  },
+  "borsos-films/karen-e-luiz": {
+    "collectionId": "col_1797451154682_4af82d9f",
+    "ownerId": "50a41b12-f273-4512-9098-a6ace449510d",
+    "prefix": "borsos-films",
+    "name": "karen-e-luiz",
+    "fullLink": "borsos-films/karen-e-luiz",
+    "createdAt": "2026-12-16T19:59:14.516Z",
+    "updatedAt": "2026-12-16T19:59:14.683Z"
+  },
+  "hemivieirafotografia/aniver-da-thamis": {
+    "collectionId": "col_1797515305846_4a1e2a47",
+    "ownerId": "ab7151bb-ebe2-434f-b3f9-0e1fa3fda849",
+    "prefix": "hemivieirafotografia",
+    "name": "aniver-da-thamis",
+    "fullLink": "hemivieirafotografia/aniver-da-thamis",
+    "createdAt": "2026-12-17T13:48:33.718Z",
+    "updatedAt": "2026-12-17T19:37:37.628Z"
+  },
+  "felipe/bruna-e-gabriel": {
+    "collectionId": "col_1797517692278_d63fbf42",
+    "ownerId": "admin_mariaisabelsocial",
+    "prefix": "felipe",
+    "name": "bruna-e-gabriel",
+    "fullLink": "felipe/bruna-e-gabriel",
+    "createdAt": "2026-12-17T14:28:12.282Z",
+    "updatedAt": "2026-12-17T19:38:47.514Z"
+  },
+  "felipe/lilian-paulo": {
+    "collectionId": "col_1797536676294_427ad5fc",
+    "ownerId": "admin_mariaisabelsocial",
+    "prefix": "felipe",
+    "name": "lilian-paulo",
+    "fullLink": "felipe/lilian-paulo",
+    "createdAt": "2026-12-17T19:44:36.103Z",
+    "updatedAt": "2026-12-18T15:32:32.535Z"
+  },
+  "nathansantos/cassia-e-pedro": {
+    "collectionId": "col_1797543432262_dd6df02f",
+    "ownerId": "80b9e903-91a6-41e0-b1fc-3bb583caf1ba",
+    "prefix": "nathansantos",
+    "name": "cassia-e-pedro",
+    "fullLink": "nathansantos/cassia-e-pedro",
+    "createdAt": "2026-12-17T21:37:13.175Z",
+    "updatedAt": "2026-12-17T21:56:53.995Z"
+  },
+  "hemivieirafotografia/ensaio-15-anos-da-lu": {
+    "collectionId": "col_1797550359473_6e99a6fa",
+    "ownerId": "ab7151bb-ebe2-434f-b3f9-0e1fa3fda849",
+    "prefix": "hemivieirafotografia",
+    "name": "ensaio-15-anos-da-lu",
+    "fullLink": "hemivieirafotografia/ensaio-15-anos-da-lu",
+    "createdAt": "2026-12-17T23:32:20.501Z",
+    "updatedAt": "2026-12-17T23:36:17.631Z"
+  },
+  "hemivieirafotografia/psi-jai": {
+    "collectionId": "col_1797551711753_7003a3c9",
+    "ownerId": "ab7151bb-ebe2-434f-b3f9-0e1fa3fda849",
+    "prefix": "hemivieirafotografia",
+    "name": "psi-jai",
+    "fullLink": "hemivieirafotografia/psi-jai",
+    "createdAt": "2026-12-17T23:54:52.785Z",
+    "updatedAt": "2026-12-17T23:56:19.605Z"
+  },
+  "felipe/karol-davi": {
+    "collectionId": "col_1797603328540_f543af66",
+    "ownerId": "admin_mariaisabelsocial",
+    "prefix": "felipe",
+    "name": "karol-davi",
+    "fullLink": "felipe/karol-davi",
+    "createdAt": "2026-12-18T14:15:28.494Z",
+    "updatedAt": "2026-12-18T14:36:55.549Z"
+  },
+  "isabel-machado": {
+    "collectionId": "1",
+    "ownerId": "ea11cc22-5d13-4499-9701-82f791d2f970",
+    "prefix": "",
+    "name": "isabel-machado",
+    "fullLink": "isabel-machado",
+    "createdAt": "2026-12-18T17:18:54.553Z",
+    "updatedAt": "2026-12-18T17:18:54.553Z"
+  }
+}

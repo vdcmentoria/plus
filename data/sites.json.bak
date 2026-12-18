@@ -4,7 +4,12 @@
     "ownerId": "obFWpjBfW3gKs381QzUw5eWtjS73",
     "title": "mariaisabelsocial | Fotografia",
     "slug": "mariaisabelsocial",
-    "aliases": ["mariaisabelsocial", "felipe-machado", "felipeeisabel", "felipeeisabelfotografias"],
+    "aliases": [
+      "mariaisabelsocial",
+      "felipe-machado",
+      "felipeeisabel",
+      "felipeeisabelfotografias"
+    ],
     "photographerName": "Maria Isabel",
     "niche": "Casamentos & Ensaios",
     "theme": "dark",
@@ -22,7 +27,8 @@
     "published": true,
     "selectedCollectionIds": [
       "col_1794181019259_78444dc4",
-      "col_1794232043085_c8df0b17"
+      "col_1794232043085_c8df0b17",
+      "col_1796396006664_351be85e"
     ],
     "sectionsOrder": [
       "hero",

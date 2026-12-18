@@ -1,0 +1,742 @@
+{
+  "felipemachadophotography@gmail.com": [
+    {
+      "id": "df688707-eec7-451f-bd80-a11a40e305d4",
+      "name": "Vendas",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 1
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 2
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 3
+        },
+        {
+          "id": "col-1790167537589",
+          "name": "natal",
+          "order": 4
+        }
+      ]
+    },
+    {
+      "id": "75ee269b-1d1a-4f98-9f9f-33992373c0c3",
+      "name": "natal",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 1
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 2
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 3
+        }
+      ]
+    }
+  ],
+  "5087c69a-96af-4a6e-a6bf-5f5d59ba926e": [
+    {
+      "id": "df688707-eec7-451f-bd80-a11a40e305d4",
+      "name": "Vendas",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 1
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 2
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 3
+        },
+        {
+          "id": "col-1790167537589",
+          "name": "natal",
+          "order": 4
+        }
+      ]
+    },
+    {
+      "id": "75ee269b-1d1a-4f98-9f9f-33992373c0c3",
+      "name": "natal",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 1
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 2
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 3
+        }
+      ]
+    }
+  ],
+  "587f0858-d609-4def-9829-a4579ea35c1b": [
+    {
+      "id": "14bf7950-580e-4e71-bbf2-a5320cc165d6",
+      "name": "Vendas",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "col-1793900268740",
+          "name": "Follow",
+          "order": 1
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 2
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 3
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 4
+        },
+        {
+          "id": "col-1794269303710",
+          "name": "COMPROU NATAL",
+          "order": 5
+        }
+      ]
+    },
+    {
+      "id": "4054264b-6009-4a73-a4c9-c2ceb8aa59cc",
+      "name": "Isabel",
+      "columns": [
+        {
+          "id": "col-1784292504283",
+          "name": "Leads fotos",
+          "order": 0
+        },
+        {
+          "id": "lead",
+          "name": "Stories",
+          "order": 1
+        },
+        {
+          "id": "col-1788875309463",
+          "name": "Anuncios",
+          "order": 2
+        },
+        {
+          "id": "col-1779920482103",
+          "name": "Qualificado",
+          "order": 3
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "Agendado",
+          "order": 4
+        },
+        {
+          "id": "col-1779818569073",
+          "name": "FollowUp",
+          "order": 5
+        },
+        {
+          "id": "em-conversa",
+          "name": "Contrato Fechado",
+          "order": 6
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 7
+        }
+      ]
+    },
+    {
+      "id": "41270672-fe4e-4912-862c-f28066472526",
+      "name": "Funil Mentoria",
+      "columns": [
+        {
+          "id": "col-1779812188793-nw3tt8",
+          "name": "Leads",
+          "order": 0
+        },
+        {
+          "id": "col-1779812188794-s99kqs",
+          "name": "Descartado",
+          "order": 1
+        },
+        {
+          "id": "col-1779812188800-ulurox",
+          "name": "VENDIDO",
+          "order": 2
+        },
+        {
+          "id": "col-1779812188800-jt3ygn",
+          "name": "Comprou",
+          "order": 3
+        },
+        {
+          "id": "col-1779812188801-31xa99",
+          "name": "Leads Portugal",
+          "order": 4
+        },
+        {
+          "id": "col-1779888404306",
+          "name": "Qualificado",
+          "order": 5
+        }
+      ]
+    },
+    {
+      "id": "fd6d5d77-7fbb-4818-9ba5-05bdc888340b",
+      "name": "Felipe",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "col-1780535915410",
+          "name": "Follow Up",
+          "order": 1
+        },
+        {
+          "id": "col-1785968202629",
+          "name": "noivas potenciais",
+          "order": 2
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 3
+        },
+        {
+          "id": "em-conversa",
+          "name": "NATAL",
+          "order": 4
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 5
+        },
+        {
+          "id": "col-1780699256786",
+          "name": "oferecer fotolivro",
+          "order": 6
+        },
+        {
+          "id": "col-1786027987126",
+          "name": "Qualificado",
+          "order": 7
+        }
+      ]
+    },
+    {
+      "id": "0af76171-5fdc-4b17-8156-4b56a0ed3ba8",
+      "name": "leads2",
+      "columns": [
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 0
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 1
+        },
+        {
+          "id": "col-1792586605697",
+          "name": "Qualificado",
+          "order": 2
+        }
+      ]
+    },
+    {
+      "id": "f7476bc0-5d46-4138-b598-f254ffeea9c9",
+      "name": "Alunos",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "col-1795011135081",
+          "name": "Ascençao",
+          "order": 1
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 2
+        },
+        {
+          "id": "col-1793272719117",
+          "name": "NATAL",
+          "order": 3
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 4
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 5
+        }
+      ]
+    },
+    {
+      "id": "b2cad9e7-9905-4292-9a58-8c1665e64d52",
+      "name": "GESTANTES1",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 1
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 2
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "8939e836-a4ce-4755-9b87-e5df7c1f4252",
+      "name": "ediçoes",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "col-1796147291268",
+          "name": "Falando",
+          "order": 1
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 2
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 3
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 4
+        },
+        {
+          "id": "col-1795095200389-ky5trc",
+          "name": "Com WhatsApp",
+          "order": 5
+        }
+      ]
+    },
+    {
+      "id": "93854dd7-212a-44f3-a8a9-6d2fa23f8bad",
+      "name": "Melissa",
+      "columns": [
+        {
+          "id": "em-conversa",
+          "name": "Dia dos pais",
+          "order": 0
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 1
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 2
+        },
+        {
+          "id": "col-1784122062625",
+          "name": "Qualificado",
+          "order": 3
+        }
+      ]
+    }
+  ],
+  "mariaisabelsocial@gmail.com": [
+    {
+      "id": "14bf7950-580e-4e71-bbf2-a5320cc165d6",
+      "name": "Vendas",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "col-1793900268740",
+          "name": "Follow",
+          "order": 1
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 2
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 3
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 4
+        },
+        {
+          "id": "col-1794269303710",
+          "name": "COMPROU NATAL",
+          "order": 5
+        }
+      ]
+    },
+    {
+      "id": "4054264b-6009-4a73-a4c9-c2ceb8aa59cc",
+      "name": "Isabel",
+      "columns": [
+        {
+          "id": "col-1784292504283",
+          "name": "Leads fotos",
+          "order": 0
+        },
+        {
+          "id": "lead",
+          "name": "Stories",
+          "order": 1
+        },
+        {
+          "id": "col-1788875309463",
+          "name": "Anuncios",
+          "order": 2
+        },
+        {
+          "id": "col-1779920482103",
+          "name": "Qualificado",
+          "order": 3
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "Agendado",
+          "order": 4
+        },
+        {
+          "id": "col-1779818569073",
+          "name": "FollowUp",
+          "order": 5
+        },
+        {
+          "id": "em-conversa",
+          "name": "Contrato Fechado",
+          "order": 6
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 7
+        }
+      ]
+    },
+    {
+      "id": "41270672-fe4e-4912-862c-f28066472526",
+      "name": "Funil Mentoria",
+      "columns": [
+        {
+          "id": "col-1779812188793-nw3tt8",
+          "name": "Leads",
+          "order": 0
+        },
+        {
+          "id": "col-1779812188794-s99kqs",
+          "name": "Descartado",
+          "order": 1
+        },
+        {
+          "id": "col-1779812188800-ulurox",
+          "name": "VENDIDO",
+          "order": 2
+        },
+        {
+          "id": "col-1779812188800-jt3ygn",
+          "name": "Comprou",
+          "order": 3
+        },
+        {
+          "id": "col-1779812188801-31xa99",
+          "name": "Leads Portugal",
+          "order": 4
+        },
+        {
+          "id": "col-1779888404306",
+          "name": "Qualificado",
+          "order": 5
+        }
+      ]
+    },
+    {
+      "id": "fd6d5d77-7fbb-4818-9ba5-05bdc888340b",
+      "name": "Felipe",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "col-1780535915410",
+          "name": "Follow Up",
+          "order": 1
+        },
+        {
+          "id": "col-1785968202629",
+          "name": "noivas potenciais",
+          "order": 2
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 3
+        },
+        {
+          "id": "em-conversa",
+          "name": "NATAL",
+          "order": 4
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 5
+        },
+        {
+          "id": "col-1780699256786",
+          "name": "oferecer fotolivro",
+          "order": 6
+        },
+        {
+          "id": "col-1786027987126",
+          "name": "Qualificado",
+          "order": 7
+        }
+      ]
+    },
+    {
+      "id": "0af76171-5fdc-4b17-8156-4b56a0ed3ba8",
+      "name": "leads2",
+      "columns": [
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 0
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 1
+        },
+        {
+          "id": "col-1792586605697",
+          "name": "Qualificado",
+          "order": 2
+        }
+      ]
+    },
+    {
+      "id": "f7476bc0-5d46-4138-b598-f254ffeea9c9",
+      "name": "Alunos",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "col-1795011135081",
+          "name": "Ascençao",
+          "order": 1
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 2
+        },
+        {
+          "id": "col-1793272719117",
+          "name": "NATAL",
+          "order": 3
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 4
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 5
+        }
+      ]
+    },
+    {
+      "id": "b2cad9e7-9905-4292-9a58-8c1665e64d52",
+      "name": "GESTANTES1",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 1
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 2
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "8939e836-a4ce-4755-9b87-e5df7c1f4252",
+      "name": "ediçoes",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "col-1796147291268",
+          "name": "Falando",
+          "order": 1
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 2
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 3
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 4
+        },
+        {
+          "id": "col-1795095200389-ky5trc",
+          "name": "Com WhatsApp",
+          "order": 5
+        }
+      ]
+    },
+    {
+      "id": "93854dd7-212a-44f3-a8a9-6d2fa23f8bad",
+      "name": "Melissa",
+      "columns": [
+        {
+          "id": "em-conversa",
+          "name": "Dia dos pais",
+          "order": 0
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 1
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 2
+        },
+        {
+          "id": "col-1784122062625",
+          "name": "Qualificado",
+          "order": 3
+        }
+      ]
+    }
+  ]
+}

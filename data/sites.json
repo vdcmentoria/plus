@@ -28,7 +28,10 @@
     "selectedCollectionIds": [
       "col_1794181019259_78444dc4",
       "col_1794232043085_c8df0b17",
-      "col_1796396006664_351be85e"
+      "col_1796396006664_351be85e",
+      "col_1796839049955_e118a420",
+      "col_1796905613638_66f21644",
+      "col_1797528768678_58b948c5"
     ],
     "sectionsOrder": [
       "hero",
@@ -71,12 +74,12 @@
       }
     ],
     "heroStyle": "cinematic_video",
-    "updatedAt": "2026-11-09T12:23:40.756Z",
-    "theme_id": "koreo-kinetic",
-    "scrollytellingThemeId": "koreo-kinetic",
+    "updatedAt": "2026-12-10T02:28:45.129Z",
+    "theme_id": "classic",
+    "scrollytellingThemeId": "classic",
     "scrollytellingConfig": {
       "smoothScroll": true,
-      "sectionsThemeId": "koreo-kinetic",
+      "sectionsThemeId": "lumina-editorial",
       "sections": [
         {
           "id": "sec_koreo_curtain",
@@ -98,12 +101,13 @@
           "visualEffect": "parallax",
           "showButton": true,
           "buttonText": "Solicitar Orçamento",
-          "buttonUrl": "whatsapp"
+          "buttonUrl": "whatsapp",
+          "logoUrl": "https://cdn.plus.framepro.click/uploads/1778538221316-logo_frame_plus-1794318357282-7a5dd8d5.png"
         },
         {
           "id": "sec_galeria_showcase",
-          "type": "interactive_gallery_showcase",
-          "sourceThemeName": "Vitrine Multi-Estilo",
+          "type": "card_stacking_album",
+          "sourceThemeName": "Noir Cinema",
           "visible": true,
           "kicker": "PORTFÓLIO & COLEÇÕES",
           "title": "Histórias & Galerias Publicadas",
@@ -112,47 +116,2169 @@
           "galleryAspect": "aspect-[3/4]",
           "bgColor": "#0A0A0A",
           "textColor": "#FFFFFF",
-          "accentColor": "#D05634"
+          "accentColor": "#D05634",
+          "isGallerySection": true,
+          "navLabel": "PORTFÓLIO",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 01 · A Chegada",
+              "category": "Casamento Editorial"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 02 · O Vestido & Véu",
+              "category": "Making Of"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1522673607200-164d1b6ce486?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 03 · Os Votos",
+              "category": "Cerimônia"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 04 · Luz Natural",
+              "category": "Ensaio Externo"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 05 · Celebração",
+              "category": "Recepção"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1515934751635-c81c6bc9a2d8?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 06 · Legado Visual",
+              "category": "Fine Art"
+            }
+          ]
         },
         {
-          "id": "sec_masonry_atelier",
-          "type": "floating_masonry_3col",
-          "sourceThemeName": "Atelier Minimal",
+          "id": "sec_bento_zoom_mosaic_1796869676991_zst9",
+          "type": "interactive_gallery_showcase",
+          "sourceThemeName": "Vitrine Multi-Estilo",
           "visible": true,
-          "kicker": "CURADORIA DE DETALHES",
-          "title": "Momentos Espontâneos",
-          "subtitle": "Composição fina e olhar atento aos sentimentos reais",
-          "bgColor": "#0E0E10",
+          "kicker": "Casamentos & Ensaios",
+          "title": "FOTOGRAFIA & REGISTROS ATEMPORAIS",
+          "subtitle": "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
+          "headingFont": "Outfit",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#0A0A0A",
           "textColor": "#FFFFFF",
-          "accentColor": "#D05634"
+          "accentColor": "#D05634",
+          "primaryImage": "https://cdn.plus.framepro.click/uploads/_felipeeisabelfotografias__3_-1794181047590-30dd62a7.jpg",
+          "primaryVideo": "",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=900&q=80",
+              "caption": "Mosaico 01"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=900&q=80",
+              "caption": "Mosaico 02"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80",
+              "caption": "Mosaico 03"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+              "caption": "Mosaico 04"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=900&q=80",
+              "caption": "Mosaico 05"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=900&q=80",
+              "caption": "Mosaico 06"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=900&q=80",
+              "caption": "Mosaico 07"
+            }
+          ],
+          "isGallerySection": true,
+          "navLabel": "GALERIAS"
         },
         {
-          "id": "sec_filmstrip_lumina",
+          "id": "sec_sticky_story_split_1796869688192_n2n9",
+          "type": "sticky_story_split",
+          "sourceThemeName": "Lumina Editorial",
+          "visible": true,
+          "kicker": "01. NARRATIVA · SÃO PAULO",
+          "title": "A Poesia do Instante",
+          "bodyText": "Especialista em capturar emoções autênticas, registros atemporais e momentos inesquecíveis. Transformando cada olhar em memórias eternas.",
+          "headingFont": "Outfit",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#F7F4EF",
+          "textColor": "#141413",
+          "accentColor": "#D05634",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1000&q=80",
+              "caption": "O Preparo & Detalhes",
+              "subtitle": "Luz de janela em filme 35mm"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1000&q=80",
+              "caption": "A Cerimônia",
+              "subtitle": "Emoção espontânea no altar"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=1000&q=80",
+              "caption": "Retratos ao Entardecer",
+              "subtitle": "Golden hour cinematográfica"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=1000&q=80",
+              "caption": "A Primeira Dança",
+              "subtitle": "Movimento, sombra e contraste"
+            }
+          ]
+        },
+        {
+          "id": "sec_custom_quote_section_default",
+          "type": "custom_quote_section",
+          "sourceThemeName": "Orçamento Pro",
+          "visible": true,
+          "navLabel": "ORÇAMENTO",
+          "hideFromNav": false,
+          "quoteEffect": "zoom_out_cinema",
+          "kicker": "ORÇAMENTO & DISPONIBILIDADE",
+          "title": "Vamos contar a sua história?",
+          "subtitle": "Preencha os dados abaixo para verificar disponibilidade de data e receber sua proposta personalizada.",
+          "headingFont": "Outfit",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#0A0A0A",
+          "textColor": "#FFFFFF",
+          "accentColor": "#D05634",
+          "overlayOpacity": 62,
+          "primaryImage": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1800&q=80",
+          "secondaryImage": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80"
+        },
+        {
+          "id": "sec_custom_footer_section_default",
+          "type": "custom_footer_section",
+          "sourceThemeName": "Footer",
+          "visible": true,
+          "navLabel": "RODAPÉ",
+          "hideFromNav": true,
+          "kicker": "ESTÚDIO AUTORAL DE FOTOGRAFIA",
+          "title": "Maria Isabel",
+          "subtitle": "São Paulo · Brasil & Destination Weddings",
+          "copyrightText": "© 2026 Maria Isabel. Todos os direitos reservados.",
+          "showAssociationSeals": true,
+          "showFooterKicker": true,
+          "showFooterTitle": true,
+          "showFooterSubtitle": true,
+          "showFooterCopyright": true,
+          "showFooterCredits": true,
+          "footerCreditsText": "Powered by Frame+ Pro Studio",
+          "showBackToTop": true,
+          "backToTopText": "Voltar ao Topo ↑",
+          "showFooterSocials": true,
+          "footerEffect": "editorial_big_typography",
+          "footerPaddingSize": "normal",
+          "footerLayout": "editorial_split",
+          "footerTextAlign": "left",
+          "footerSocialPosition": "middle",
+          "footerBottomLayout": "split",
+          "titleSize": "xl",
+          "headingFont": "Outfit",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#050505",
+          "textColor": "#FFFFFF",
+          "accentColor": "#D05634",
+          "footerStyle": "editorial_big_typography",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 01"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 02"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 03"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 04"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 05"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 06"
+            }
+          ]
+        }
+      ],
+      "footerDeleted": false,
+      "quoteDeleted": false,
+      "heroKicker": "Casamentos & Ensaios",
+      "heroTitle": "FOTOGRAFIA & REGISTROS ATEMPORAIS",
+      "heroSubtitle": "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
+      "heroImage": "https://cdn.plus.framepro.click/uploads/_felipeeisabelfotografias__3_-1794181047590-30dd62a7.jpg",
+      "heroVideo": "",
+      "storyTitle": "A Poesia do Instante",
+      "storyText": "Especialista em capturar emoções autênticas, registros atemporais e momentos inesquecíveis. Transformando cada olhar em memórias eternas.",
+      "storyLocation": "São Paulo",
+      "storyPhotos": [
+        {
+          "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1000&q=80",
+          "caption": "O Preparo & Detalhes",
+          "subtitle": "Luz de janela em filme 35mm"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1000&q=80",
+          "caption": "A Cerimônia",
+          "subtitle": "Emoção espontânea no altar"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=1000&q=80",
+          "caption": "Retratos ao Entardecer",
+          "subtitle": "Golden hour cinematográfica"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=1000&q=80",
+          "caption": "A Primeira Dança",
+          "subtitle": "Movimento, sombra e contraste"
+        }
+      ],
+      "filmstripTitle": "Exposição em Movimento",
+      "filmstripSubtitle": "Role verticalmente para percorrer os fotogramas da coleção",
+      "filmstripImages": [
+        {
+          "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 01 · A Chegada",
+          "category": "Casamento Editorial"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 02 · O Vestido & Véu",
+          "category": "Making Of"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1522673607200-164d1b6ce486?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 03 · Os Votos",
+          "category": "Cerimônia"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 04 · Luz Natural",
+          "category": "Ensaio Externo"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 05 · Celebração",
+          "category": "Recepção"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1515934751635-c81c6bc9a2d8?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 06 · Legado Visual",
+          "category": "Fine Art"
+        }
+      ],
+      "stackedProjects": [
+        {
+          "url": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=1600&q=80",
+          "caption": "Vogue Noir · Retrato Editorial",
+          "subtitle": "Estúdio Luz Contínua · São Paulo",
+          "category": "01 / RETRATO DE LUXO"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=1600&q=80",
+          "caption": "L’Amour Classique · Gabriela & Lucas",
+          "subtitle": "Fazenda Boa Vista · Itu, SP",
+          "category": "02 / DESTINATION WEDDING"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1600&q=80",
+          "caption": "Atelier Silhueta · Alta Moda",
+          "subtitle": "Direção Criativa & Filme 120mm",
+          "category": "03 / EDITORIAL MODA"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1469334031218-e382a71b716b?auto=format&fit=crop&w=1600&q=80",
+          "caption": "Solitude Ao Entardecer",
+          "subtitle": "Ensaio Autoral na Costa Amalfitana",
+          "category": "04 / ARTE AUTORAL"
+        }
+      ],
+      "manifestoText": "A luz revela aquilo que os olhos comuns deixam escapar. Cada retrato é construído entre o silêncio, a sombra e a verdade de quem está diante da lente.",
+      "manifestoLeftImage": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80",
+      "manifestoRightImage": "https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=900&q=80",
+      "bentoImages": [
+        "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+        "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=900&q=80"
+      ],
+      "beforeAfterTitle": "Color Grading & Direção de Arte",
+      "beforeAfterSubtitle": "Role a página para revelar o tratamento cromático autoral que transforma o arquivo bruto em cinema.",
+      "beforeRawImage": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+      "afterGradedImage": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+      "pinnedChapters": [
+        {
+          "id": "pin-1",
+          "chapterNumber": "CAPÍTULO 01",
+          "title": "A Abertura Narrativa",
+          "subtitle": "Layered Pinning com transição contínua de tela cheia",
+          "imageUrl": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": false
+        },
+        {
+          "id": "pin-2",
+          "chapterNumber": "CAPÍTULO 02",
+          "title": "A Cor da Emoção",
+          "subtitle": "Identidade visual assinada com a paleta da sua marca",
+          "imageUrl": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": true
+        },
+        {
+          "id": "pin-3",
+          "chapterNumber": "CAPÍTULO 03",
+          "title": "Retratos sem Tempo",
+          "subtitle": "Composição editorial pensada para grandes formatos",
+          "imageUrl": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": false
+        },
+        {
+          "id": "pin-4",
+          "chapterNumber": "CAPÍTULO 04",
+          "title": "Reserve a Sua Data",
+          "subtitle": "Agenda aberta para casamentos, ensaios e projetos exclusivos",
+          "imageUrl": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": true
+        }
+      ],
+      "ctaTitle": "Vamos contar a sua história?",
+      "ctaSubtitle": "Consulte a disponibilidade de agenda para casamentos, ensaios e projetos especiais.",
+      "ctaButtonText": "Verificar Disponibilidade no WhatsApp",
+      "ctaBackgroundImage": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1800&q=80",
+      "whatsappNumber": "5511999999999",
+      "whatsappMessage": "Olá! Vi seu site e gostaria de solicitar um orçamento.",
+      "showFloatingWhatsapp": true
+    },
+    "logoUrl": "https://cdn.plus.framepro.click/uploads/1778538221316-logo_frame_plus-1794318357282-7a5dd8d5.png",
+    "faviconUrl": "https://cdn.plus.framepro.click/uploads/1777398045788-favicon-1794336768856-2c1a5854.webp",
+    "savedCustomThemes": [
+      {
+        "id": "custom_theme_1794335914636",
+        "name": "felipe",
+        "createdAt": "10/11/2026, 15:38",
+        "baseThemeId": "koreo-kinetic",
+        "theme": "dark",
+        "primaryColor": "#D05634",
+        "headingFont": "Outfit",
+        "bodyFont": "Plus Jakarta Sans",
+        "navStyle": "minimal_top",
+        "galleryShape": "aspect-[3/4]",
+        "galleryColumns": "grid-cols-1 md:grid-cols-2 lg:grid-cols-4",
+        "galleryTextPosition": "below_card",
+        "gallerySpacing": "gap-4",
+        "footerDeleted": false,
+        "sectionsLayout": [
+          {
+            "id": "sec_koreo_curtain",
+            "type": "koreo_split_curtain",
+            "sourceThemeName": "Koreo Kinetic",
+            "visible": true,
+            "headingFont": "Outfit",
+            "bodyFont": "Plus Jakarta Sans",
+            "bgColor": "#09090B",
+            "textColor": "#FFFFFF",
+            "accentColor": "#D05634",
+            "portalShape": "shutter",
+            "titleSize": "xl",
+            "overlayOpacity": 25,
+            "visualEffect": "parallax",
+            "navStyle": "minimal_top",
+            "showButton": false
+          },
+          {
+            "id": "sec_galeria_showcase",
+            "type": "interactive_gallery_showcase",
+            "sourceThemeName": "Vitrine Multi-Estilo",
+            "visible": true,
+            "bgColor": "#ffffff",
+            "textColor": "#000000",
+            "accentColor": "#D05634",
+            "galleryStyle": "editorial_grid",
+            "galleryAspect": "aspect-[3/4]"
+          },
+          {
+            "id": "sec_masonry_atelier",
+            "type": "floating_masonry_3col",
+            "sourceThemeName": "Atelier Minimal",
+            "visible": true,
+            "bgColor": "#0E0E10",
+            "textColor": "#FFFFFF",
+            "accentColor": "#D05634"
+          },
+          {
+            "id": "sec_filmstrip_lumina",
+            "type": "horizontal_filmstrip",
+            "sourceThemeName": "Lumina Editorial",
+            "visible": true,
+            "bgColor": "#080808",
+            "textColor": "#FFFFFF",
+            "accentColor": "#D05634"
+          },
+          {
+            "id": "sec_cta_encerramento",
+            "type": "cta_zoom_whatsapp",
+            "sourceThemeName": "Universal",
+            "visible": true,
+            "bgColor": "#0A0A0A",
+            "textColor": "#FFFFFF",
+            "accentColor": "#D05634"
+          },
+          {
+            "id": "sec_custom_footer_section_default",
+            "type": "custom_footer_section",
+            "sourceThemeName": "Footer",
+            "visible": true,
+            "hideFromNav": true,
+            "headingFont": "Outfit",
+            "bodyFont": "Plus Jakarta Sans",
+            "bgColor": "#050505",
+            "textColor": "#FFFFFF",
+            "accentColor": "#D05634",
+            "footerStyle": "editorial_big_typography",
+            "footerEffect": "editorial_big_typography",
+            "footerPaddingSize": "normal",
+            "footerLayout": "editorial_split",
+            "footerTextAlign": "left",
+            "footerSocialPosition": "middle",
+            "footerBottomLayout": "split",
+            "showFooterKicker": true,
+            "showFooterTitle": true,
+            "showFooterSubtitle": true,
+            "showFooterCopyright": true,
+            "showFooterCredits": true,
+            "showBackToTop": true,
+            "showFooterSocials": true,
+            "showAssociationSeals": true,
+            "titleSize": "xl"
+          }
+        ]
+      }
+    ],
+    "ownerEmail": "felipemachadophotography@gmail.com"
+  },
+  {
+    "id": "site_admin_mariaisabelsocial",
+    "ownerId": "admin_mariaisabelsocial",
+    "title": "Maria Isabel | Fotografia",
+    "slug": "maria-isabel",
+    "photographerName": "Vow & Co.",
+    "logoUrl": "https://cdn.plus.framepro.click/uploads/felipeeisabellogo-1797429150873-c2bda649.webp",
+    "faviconUrl": "",
+    "niche": "Casamentos & Ensaios",
+    "theme": "dark",
+    "primaryColor": "#D05634",
+    "headingFont": "Playfair Display",
+    "bodyFont": "DM Sans",
+    "heroTitle": "FOTOGRAFIA & REGISTROS ATEMPORAIS",
+    "heroSubtitle": "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
+    "heroImageUrl": "https://cdn.plus.framepro.click/uploads/_felipeeisabelfotografias__3_-1794181047590-30dd62a7.jpg",
+    "bioPhotoUrl": "",
+    "bioText": "Especialista em capturar emoções autênticas, registros atemporais e momentos inesquecíveis. Transformando cada olhar em memórias eternas.",
+    "geoCity": "São Paulo",
+    "geoRegion": "SP",
+    "customDomain": "",
+    "published": true,
+    "selectedCollectionIds": [
+      "col_1795559190039_b2ce65ac",
+      "col_1796824519387_97373ed5",
+      "col_1796824678350_8475ba3b",
+      "col_1796824766917_691a4c4f",
+      "col_1796843687490_d30c088a",
+      "col_1796850670335_1d616a23",
+      "col_1796853686608_d4c4677b",
+      "col_1796868070965_82c3461d",
+      "col_1796907905504_19edc927",
+      "col_1796907936179_d4afe3ee",
+      "col_1797031840445_4ad4bbf1",
+      "col_1797351518382_13b976d7",
+      "col_1797352933330_7f611ccf",
+      "col_1797379558426_66c1b38f",
+      "col_1797469713554_9a8c0731",
+      "col_1797512024169_1dea800c",
+      "col_1797517692278_d63fbf42",
+      "col_1797536676294_427ad5fc",
+      "col_1797603328540_f543af66"
+    ],
+    "sectionsOrder": [
+      "hero",
+      "portfolio",
+      "about",
+      "pricing",
+      "leads",
+      "blog"
+    ],
+    "sectionsVisibility": {
+      "hero": true,
+      "portfolio": true,
+      "about": true,
+      "pricing": true,
+      "leads": true,
+      "blog": true
+    },
+    "services": [
+      {
+        "id": "1",
+        "name": "Cobertura de Casamento",
+        "price": "R$ 4.500",
+        "description": "Cobertura fotográfica completa do pré-wedding à festa.",
+        "features": [
+          "Até 10h de cobertura",
+          "Galeria digital privada",
+          "Fotos tratadas em alta resolução"
+        ]
+      },
+      {
+        "id": "2",
+        "name": "Ensaio de Casal / Pré-Wedding",
+        "price": "R$ 1.200",
+        "description": "Sessão fotográfica externa com luz natural.",
+        "features": [
+          "2 horas de ensaio",
+          "50 fotos tratadas em alta resolução",
+          "Entrega em 7 dias"
+        ]
+      }
+    ],
+    "theme_id": "koreo-kinetic",
+    "scrollytellingThemeId": "koreo-kinetic",
+    "scrollytellingConfig": {
+      "smoothScroll": true,
+      "sectionsThemeId": "koreo-kinetic",
+      "sections": [
+        {
+          "id": "sec_hero_curtain_reveal_1796408421852_sdm4",
+          "type": "koreo_split_curtain",
+          "sourceThemeName": "Koreo Kinetic",
+          "visible": true,
+          "kicker": "Casamentos & Ensaios",
+          "title": "FOTOGRAFIA & REGISTROS ATEMPORAIS",
+          "subtitle": "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
+          "headingFont": "Playfair Display",
+          "bodyFont": "DM Sans",
+          "bgColor": "#09090B",
+          "textColor": "#FFFFFF",
+          "accentColor": "#D05634",
+          "primaryImage": "https://cdn.plus.framepro.click/uploads/_felipeeisabelfotografias__3_-1794181047590-30dd62a7.jpg",
+          "primaryVideo": "",
+          "secondaryImage": "https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=1400&q=80",
+          "logoUrl": "https://cdn.plus.framepro.click/uploads/felipeeisabellogo-1797429150873-c2bda649.webp",
+          "navStyle": "minimal_top"
+        },
+        {
+          "id": "sec_interactive_gallery_showcase_1796408421852_9ve8",
+          "type": "interactive_gallery_showcase",
+          "sourceThemeName": "Vitrine Multi-Estilo",
+          "visible": true,
+          "kicker": "PORTFÓLIO & COLEÇÕES",
+          "title": "Histórias & Galerias Publicadas",
+          "subtitle": "Clique em qualquer coleção para abrir a galeria completa",
+          "headingFont": "Bricolage Grotesque",
+          "bodyFont": "DM Sans",
+          "bgColor": "#09090B",
+          "textColor": "#FFFFFF",
+          "accentColor": "#D05634",
+          "galleryStyle": "masonry_flow",
+          "galleryAspect": "aspect-[3/4]",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1000&q=80",
+              "caption": "O Preparo & Detalhes",
+              "subtitle": "Luz de janela em filme 35mm"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1000&q=80",
+              "caption": "A Cerimônia",
+              "subtitle": "Emoção espontânea no altar"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=1000&q=80",
+              "caption": "Retratos ao Entardecer",
+              "subtitle": "Golden hour cinematográfica"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=1000&q=80",
+              "caption": "A Primeira Dança",
+              "subtitle": "Movimento, sombra e contraste"
+            }
+          ]
+        },
+        {
+          "id": "sec_instagram_feed_banner_1797429598965_c8yh",
+          "type": "instagram_feed_banner",
+          "sourceThemeName": "Social Feed",
+          "visible": true,
+          "kicker": "ACOMPANHE NO INSTAGRAM",
+          "title": "@vow&co.",
+          "subtitle": "Bastidores de casamentos, ensaios autorais e publicações em tempo real",
+          "buttonText": "Siga no Instagram",
+          "instagramHandle": "@vowecophotographers",
+          "instagramUrl": "https://instagram.com/seuinstagram",
+          "headingFont": "Playfair Display",
+          "bodyFont": "DM Sans",
+          "bgColor": "#09090B",
+          "textColor": "#FFFFFF",
+          "accentColor": "#D05634",
+          "instagramStyle": "grid_mosaic_6col",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=900&q=80",
+              "caption": "Destination Wedding na Fazenda Boa Vista ✨",
+              "subtitle": "2.4k curtidas"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=900&q=80",
+              "caption": "Luz de janela & véu editorial 💍",
+              "subtitle": "1.8k curtidas"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=900&q=80",
+              "caption": "Golden hour em Trancoso 🌅",
+              "subtitle": "3.1k curtidas"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=900&q=80",
+              "caption": "Detalhes em filme 35mm 🎞️",
+              "subtitle": "1.5k curtidas"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=900&q=80",
+              "caption": "Making of da noiva com luz natural 🌿",
+              "subtitle": "2.9k curtidas"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=900&q=80",
+              "caption": "Primeira dança sob as estrelas 💫",
+              "subtitle": "4.2k curtidas"
+            }
+          ],
+          "navLabel": "INSTAGRAM"
+        },
+        {
+          "id": "sec_client_testimonials_1797429696433_1obp",
+          "type": "client_testimonials",
+          "sourceThemeName": "Social Proof",
+          "visible": true,
+          "kicker": "DEPOIMENTOS & HISTÓRIAS DE AMOR",
+          "title": "O Que Dizem Nossos Noivos & Clientes",
+          "subtitle": "Depoimentos reais com vídeos, fotos e links diretos para as galerias dos casais",
+          "headingFont": "Playfair Display",
+          "bodyFont": "DM Sans",
+          "bgColor": "#0C0D10",
+          "textColor": "#FFFFFF",
+          "accentColor": "#D05634",
+          "testimonialStyle": "editorial_quotes_split",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=900&q=80",
+              "avatarUrl": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=300&q=80",
+              "caption": "Gabriela & Lucas",
+              "subtitle": "“Ver nossas fotos foi reviver cada segundo com o mesmo arrepio. A sensibilidade do enquadramento é indescritível.”",
+              "instagramHandle": "@gabrielaelucas",
+              "gallerySlug": "gabriela-e-lucas",
+              "rating": 5
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=900&q=80",
+              "avatarUrl": "https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=300&q=80",
+              "caption": "Mariana & Felipe",
+              "subtitle": "“Profissionalismo impecável do primeiro café até o envio do álbum. Todos os convidados comentaram sobre as fotos!”",
+              "instagramHandle": "@marianafelipe.wedding",
+              "gallerySlug": "mariana-e-felipe",
+              "rating": 5
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=900&q=80",
+              "avatarUrl": "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?auto=format&fit=crop&w=300&q=80",
+              "caption": "Beatriz & Henrique",
+              "subtitle": "“O olhar poético e a captura espontânea superaram todas as nossas expectativas. Indicamos de olhos fechados.”",
+              "instagramHandle": "@biayhenrique",
+              "gallerySlug": "beatriz-e-henrique",
+              "rating": 5
+            }
+          ],
+          "navLabel": "DEPOIMENTOS"
+        },
+        {
+          "id": "sec_custom_quote_section_default",
+          "type": "custom_quote_section",
+          "sourceThemeName": "Orçamento Pro",
+          "visible": true,
+          "navLabel": "ORÇAMENTO",
+          "hideFromNav": false,
+          "quoteEffect": "zoom_out_cinema",
+          "kicker": "ORÇAMENTO & DISPONIBILIDADE",
+          "title": "Vamos contar a sua história?",
+          "subtitle": "Preencha os dados abaixo para verificar disponibilidade de data e receber sua proposta personalizada.",
+          "headingFont": "Bricolage Grotesque",
+          "bodyFont": "DM Sans",
+          "bgColor": "#09090B",
+          "textColor": "#FFFFFF",
+          "accentColor": "#D05634",
+          "overlayOpacity": 50,
+          "primaryImage": "https://cdn.plus.framepro.click/uploads/pre_wedding_photos__39_-1797429346146-39e2dd0f.webp",
+          "secondaryImage": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80"
+        },
+        {
+          "id": "sec_custom_footer_section_default",
+          "type": "custom_footer_section",
+          "sourceThemeName": "Footer",
+          "visible": true,
+          "navLabel": "RODAPÉ",
+          "hideFromNav": true,
+          "kicker": "ESTÚDIO AUTORAL DE FOTOGRAFIA",
+          "title": "Vow & Co.",
+          "subtitle": "São Paulo · Brasil & Destination Weddings",
+          "copyrightText": "© 2027 Vow & Co. Todos os direitos reservados.",
+          "showAssociationSeals": true,
+          "showFooterKicker": true,
+          "showFooterTitle": true,
+          "showFooterSubtitle": true,
+          "showFooterCopyright": true,
+          "showFooterCredits": true,
+          "footerCreditsText": "Powered by Frame+ Pro Studio",
+          "showBackToTop": true,
+          "backToTopText": "Voltar ao Topo ↑",
+          "showFooterSocials": true,
+          "footerEffect": "editorial_big_typography",
+          "footerPaddingSize": "normal",
+          "footerLayout": "editorial_split",
+          "footerTextAlign": "left",
+          "footerSocialPosition": "middle",
+          "footerBottomLayout": "split",
+          "titleSize": "xl",
+          "headingFont": "Bricolage Grotesque",
+          "bodyFont": "DM Sans",
+          "bgColor": "#050505",
+          "textColor": "#FFFFFF",
+          "accentColor": "#D05634",
+          "footerStyle": "editorial_big_typography",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 01"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 02"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 03"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 04"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 05"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 06"
+            }
+          ]
+        }
+      ],
+      "footerDeleted": false,
+      "quoteDeleted": false,
+      "heroKicker": "Casamentos & Ensaios",
+      "heroTitle": "FOTOGRAFIA & REGISTROS ATEMPORAIS",
+      "heroSubtitle": "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
+      "heroImage": "https://cdn.plus.framepro.click/uploads/_felipeeisabelfotografias__3_-1794181047590-30dd62a7.jpg",
+      "heroVideo": "",
+      "storyTitle": "A Poesia do Instante",
+      "storyText": "Especialista em capturar emoções autênticas, registros atemporais e momentos inesquecíveis. Transformando cada olhar em memórias eternas.",
+      "storyLocation": "São Paulo",
+      "storyPhotos": [
+        {
+          "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1000&q=80",
+          "caption": "O Preparo & Detalhes",
+          "subtitle": "Luz de janela em filme 35mm"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1000&q=80",
+          "caption": "A Cerimônia",
+          "subtitle": "Emoção espontânea no altar"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=1000&q=80",
+          "caption": "Retratos ao Entardecer",
+          "subtitle": "Golden hour cinematográfica"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=1000&q=80",
+          "caption": "A Primeira Dança",
+          "subtitle": "Movimento, sombra e contraste"
+        }
+      ],
+      "filmstripTitle": "Exposição em Movimento",
+      "filmstripSubtitle": "Role verticalmente para percorrer os fotogramas da coleção",
+      "filmstripImages": [
+        {
+          "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 01 · A Chegada",
+          "category": "Casamento Editorial"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 02 · O Vestido & Véu",
+          "category": "Making Of"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1522673607200-164d1b6ce486?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 03 · Os Votos",
+          "category": "Cerimônia"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 04 · Luz Natural",
+          "category": "Ensaio Externo"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 05 · Celebração",
+          "category": "Recepção"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1515934751635-c81c6bc9a2d8?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 06 · Legado Visual",
+          "category": "Fine Art"
+        }
+      ],
+      "stackedProjects": [
+        {
+          "url": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=1600&q=80",
+          "caption": "Vogue Noir · Retrato Editorial",
+          "subtitle": "Estúdio Luz Contínua · São Paulo",
+          "category": "01 / RETRATO DE LUXO"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=1600&q=80",
+          "caption": "L’Amour Classique · Gabriela & Lucas",
+          "subtitle": "Fazenda Boa Vista · Itu, SP",
+          "category": "02 / DESTINATION WEDDING"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1600&q=80",
+          "caption": "Atelier Silhueta · Alta Moda",
+          "subtitle": "Direção Criativa & Filme 120mm",
+          "category": "03 / EDITORIAL MODA"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1469334031218-e382a71b716b?auto=format&fit=crop&w=1600&q=80",
+          "caption": "Solitude Ao Entardecer",
+          "subtitle": "Ensaio Autoral na Costa Amalfitana",
+          "category": "04 / ARTE AUTORAL"
+        }
+      ],
+      "manifestoText": "A luz revela aquilo que os olhos comuns deixam escapar. Cada retrato é construído entre o silêncio, a sombra e a verdade de quem está diante da lente.",
+      "manifestoLeftImage": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80",
+      "manifestoRightImage": "https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=900&q=80",
+      "bentoImages": [
+        "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+        "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=900&q=80"
+      ],
+      "beforeAfterTitle": "Color Grading & Direção de Arte",
+      "beforeAfterSubtitle": "Role a página para revelar o tratamento cromático autoral que transforma o arquivo bruto em cinema.",
+      "beforeRawImage": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+      "afterGradedImage": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+      "pinnedChapters": [
+        {
+          "id": "pin-1",
+          "chapterNumber": "CAPÍTULO 01",
+          "title": "A Abertura Narrativa",
+          "subtitle": "Layered Pinning com transição contínua de tela cheia",
+          "imageUrl": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": false
+        },
+        {
+          "id": "pin-2",
+          "chapterNumber": "CAPÍTULO 02",
+          "title": "A Cor da Emoção",
+          "subtitle": "Identidade visual assinada com a paleta da sua marca",
+          "imageUrl": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": true
+        },
+        {
+          "id": "pin-3",
+          "chapterNumber": "CAPÍTULO 03",
+          "title": "Retratos sem Tempo",
+          "subtitle": "Composição editorial pensada para grandes formatos",
+          "imageUrl": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": false
+        },
+        {
+          "id": "pin-4",
+          "chapterNumber": "CAPÍTULO 04",
+          "title": "Reserve a Sua Data",
+          "subtitle": "Agenda aberta para casamentos, ensaios e projetos exclusivos",
+          "imageUrl": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": true
+        }
+      ],
+      "ctaTitle": "Vamos contar a sua história?",
+      "ctaSubtitle": "Consulte a disponibilidade de agenda para casamentos, ensaios e projetos especiais.",
+      "ctaButtonText": "Verificar Disponibilidade no WhatsApp",
+      "ctaBackgroundImage": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1800&q=80",
+      "whatsappNumber": "5511999999999",
+      "whatsappMessage": "Olá! Vi seu site e gostaria de solicitar um orçamento.",
+      "showFloatingWhatsapp": true
+    },
+    "ownerEmail": "mariaisabelsocial@gmail.com",
+    "updatedAt": "2026-12-16T14:03:11.655Z",
+    "createdAt": "2026-12-04T18:20:23.961Z",
+    "savedCustomThemes": [],
+    "aliases": [
+      "maria-isabel"
+    ],
+    "quoteFormConfig": {
+      "enabled": true,
+      "layoutPreset": "liquid_glass",
+      "boxSurface": "liquid_glass",
+      "showHeader": true,
+      "kickerText": "PROPOSTA EXCLUSIVA",
+      "titleText": "Solicitar Orçamento",
+      "subtitleText": "Selecione os detalhes desejados para receber sua proposta personalizada.",
+      "submitButtonText": "Quero minha proposta",
+      "showSubmitArrow": true,
+      "footerNoteText": "",
+      "openWhatsappOnSubmit": true,
+      "floatingMode": false,
+      "offsetX": 0,
+      "offsetY": 0,
+      "boxWidthPx": 490,
+      "boxPaddingPx": 34,
+      "boxRadiusPx": 32,
+      "boxOpacity": 28,
+      "boxBlurPx": 32,
+      "boxBgColor": "#18181b",
+      "boxBgGradientEnd": "#09090b",
+      "boxBorderColor": "rgba(255, 255, 255, 0.28)",
+      "labelFontFamily": "Cormorant Garamond",
+      "labelFontStyle": "italic",
+      "labelFontSizePx": 17,
+      "labelColor": "#FFFFFF",
+      "inputBgColor": "rgba(255, 255, 255, 0.08)",
+      "inputBorderColor": "rgba(255, 255, 255, 0.22)",
+      "inputTextColor": "#FFFFFF",
+      "chipActiveBgColor": "#FFFFFF",
+      "chipActiveTextColor": "#09090B",
+      "submitBgColor": "#FFFFFF",
+      "submitTextColor": "#09090B",
+      "fields": [
+        {
+          "id": "qf_name",
+          "label": "NOME COMPLETO *",
+          "placeholder": "Digite seu nome",
+          "type": "text",
+          "required": true,
+          "width": "half",
+          "semanticKey": "name"
+        },
+        {
+          "id": "qf_email",
+          "label": "E-MAIL *",
+          "placeholder": "seu@email.com",
+          "type": "email",
+          "required": true,
+          "width": "half",
+          "semanticKey": "email"
+        },
+        {
+          "id": "qf_phone",
+          "label": "WHATSAPP / TELEFONE",
+          "placeholder": "(00) 00000-0000",
+          "type": "tel",
+          "required": false,
+          "width": "third",
+          "semanticKey": "phone"
+        },
+        {
+          "id": "qf_event_type",
+          "label": "TIPO DE EVENTO",
+          "type": "select",
+          "required": false,
+          "width": "third",
+          "options": [
+            "Casamento",
+            "Pré-Wedding",
+            "Ensaio de Casal",
+            "Gestante & Família",
+            "Corporativo"
+          ],
+          "semanticKey": "eventType"
+        },
+        {
+          "id": "qf_date",
+          "label": "DATA PREVISTA",
+          "placeholder": "dd/mm/aaaa",
+          "type": "date",
+          "required": false,
+          "width": "third",
+          "semanticKey": "date"
+        },
+        {
+          "id": "qf_message",
+          "label": "SUA MENSAGEM",
+          "placeholder": "Conte mais sobre seu casamento, cidade ou ideias para o ensaio...",
+          "type": "textarea",
+          "required": false,
+          "width": "full",
+          "semanticKey": "message"
+        }
+      ],
+      "sectionBgOverlayOpacity": 50,
+      "crmIntegrationEnabled": true,
+      "crmPipelineId": "4054264b-6009-4a73-a4c9-c2ceb8aa59cc",
+      "crmPipelineName": "Isabel",
+      "crmColumnId": "col-1784292504283",
+      "crmColumnName": "Leads fotos",
+      "crmUserId": "587f0858-d609-4def-9829-a4579ea35c1b",
+      "crmOwnerEmail": "mariaisabelsocial@gmail.com",
+      "crmOrigin": "https://crm.framepro.click",
+      "bookingCheckout": {
+        "enabled": false,
+        "displayMode": "Packages_and_checkout",
+        "kickerText": "RESERVA ONLINE · AGENDA INTEGRADA",
+        "titleText": "Escolha seu pacote, data e garanta sua vaga",
+        "subtitleText": "Selecione o pacote ideal, personalize com produtos adicionais, escolha o melhor dia e horário na agenda e finalize via Pix ou Cartão.",
+        "reservationRulesNotice": "A confirmação da reserva está sujeita ao pagamento em até 30 minutos. Caso o pagamento não seja concluído nesse prazo, o horário volta a ficar disponível.",
+        "packages": [
+          {
+            "id": "pkg_pinheiro",
+            "name": "Pacote Pinheiro",
+            "subtitle": "Ideal para quem quer o registro essencial da sessão com curadoria artística.",
+            "pixPrice": 890,
+            "cardPrice": 960,
+            "maxInstallments": 4,
+            "durationMinutes": 30,
+            "includedPeople": 5,
+            "extraPersonPrice": 100,
+            "features": [
+              "30 minutos de sessão",
+              "15 fotos digitais tratadas em alta resolução",
+              "Até 5 pessoas (pais + filhos do mesmo núcleo)",
+              "Galeria online privada para seleção"
+            ],
+            "ctaText": "Reservar Pinheiro",
+            "highlighted": false
+          },
+          {
+            "id": "pkg_estrela",
+            "name": "Pacote Estrela",
+            "badge": "Mais escolhido",
+            "subtitle": "Mais fotos, álbum impresso e tempo tranquilo com a família.",
+            "pixPrice": 1490,
+            "cardPrice": 1610,
+            "maxInstallments": 4,
+            "durationMinutes": 30,
+            "includedPeople": 5,
+            "extraPersonPrice": 100,
+            "features": [
+              "30 minutos de sessão",
+              "25 fotos digitais tratadas em alta resolução",
+              "Álbum impresso 20x20cm com 20 páginas",
+              "Até 5 pessoas (pais + filhos do mesmo núcleo)",
+              "1 figurino do acervo incluso para as crianças",
+              "Entrega prioritária em até 7 dias úteis"
+            ],
+            "ctaText": "Reservar Estrela",
+            "highlighted": true
+          },
+          {
+            "id": "pkg_guirlanda",
+            "name": "Pacote Guirlanda",
+            "badge": "Experiência Completa",
+            "subtitle": "A experiência completa — todas as fotos, álbum grande e vídeo.",
+            "pixPrice": 2190,
+            "cardPrice": 2370,
+            "maxInstallments": 4,
+            "durationMinutes": 30,
+            "includedPeople": 5,
+            "extraPersonPrice": 100,
+            "features": [
+              "30 minutos de sessão",
+              "Todas as fotos aprovadas da sessão (mínimo 40)",
+              "Álbum fine art 25x25cm com 30 páginas em linho",
+              "Mini filme vertical (Reels) de 30–45s editado",
+              "Caixa presenteável com 10 fotos 15x21cm impressas",
+              "Até 5 pessoas + pets bem-vindos",
+              "Figurinos do acervo liberados"
+            ],
+            "ctaText": "Reservar Guirlanda",
+            "highlighted": false
+          }
+        ],
+        "addonsEnabled": true,
+        "addonsSectionTitle": "Lembranças & Produtos Adicionais",
+        "addonsSectionSubtitle": "Adicione produtos impressos com as fotos do seu ensaio. Escolha a quantidade desejada durante a reserva.",
+        "addons": [
+          {
+            "id": "addon_calendario",
+            "name": "Calendário de mesa personalizado",
+            "description": "12 meses com fotos do ensaio da família. Base em madeira pinus e impressão em papel couchê 250g.",
+            "price": 60
+          },
+          {
+            "id": "addon_ima_1",
+            "name": "Ímã em formato Polaroid",
+            "description": "1 unidade · 7,5×10cm com manta magnética total no verso e espaço para legenda.",
+            "price": 25
+          },
+          {
+            "id": "addon_ima_5",
+            "name": "Pacote 5 ímãs Polaroid",
+            "description": "5 unidades com fotos diferentes da sessão — ótimo para distribuir para os avós.",
+            "price": 100,
+            "badge": "Economize R$ 25"
+          },
+          {
+            "id": "addon_kit",
+            "name": "Kit Lembrança (1 calendário + 3 ímãs)",
+            "description": "Nosso combo mais pedido: o calendário para a mesa de trabalho + 3 polaroids magnéticas.",
+            "price": 120,
+            "badge": "Combo com desconto"
+          }
+        ],
+        "availableDaysOfWeek": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "timeSlots": [
+          "09:00",
+          "10:00",
+          "11:00",
+          "14:00",
+          "15:00",
+          "16:00",
+          "17:00"
+        ],
+        "slotDurationMinutes": 30,
+        "holdMinutes": 30,
+        "blockedSlots": [],
+        "allowPixFull": true,
+        "allowPix50Deposit": true,
+        "allowCreditCard": true,
+        "activeGateway": "manual_pix",
+        "pixKeyType": "email",
+        "pixKey": "",
+        "pixBeneficiary": "Vow & Co.",
+        "pixInstructions": "Realize o pagamento via Pix Copia e Cola ou QR Code abaixo e envie o comprovante para confirmarmos imediatamente o seu horário na agenda.",
+        "requireReceiptUpload": true,
+        "asaasEnvironment": "production",
+        "syncWithGoogleCalendar": true
+      },
+      "sectionBgImage": "https://cdn.plus.framepro.click/uploads/pre_wedding_photos__39_-1797429346146-39e2dd0f.webp"
+    },
+    "navStyle": "minimal_top",
+    "navCustomOpacity": 60,
+    "logoHeight": 62
+  },
+  {
+    "id": "site_50a41b12-f273-4512-9098-a6ace449510d",
+    "ownerId": "50a41b12-f273-4512-9098-a6ace449510d",
+    "title": "jonas borsos  wedding films",
+    "slug": "borsosjonas",
+    "photographerName": "borsosjonas",
+    "logoUrl": "",
+    "faviconUrl": "",
+    "niche": "Casamentos & Ensaios",
+    "theme": "dark",
+    "primaryColor": "#D05634",
+    "headingFont": "Outfit",
+    "bodyFont": "Plus Jakarta Sans",
+    "heroTitle": "jonas borsos  wedding films",
+    "heroSubtitle": "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
+    "heroImageUrl": "https://cdn.plus.framepro.click/uploads/_felipeeisabelfotografias__3_-1794181047590-30dd62a7.jpg",
+    "bioPhotoUrl": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80",
+    "bioText": "Especialista em capturar emoções autênticas, registros atemporais e momentos inesquecíveis. Transformando cada olhar em memórias eternas.",
+    "geoCity": "São Paulo",
+    "geoRegion": "SP",
+    "customDomain": "",
+    "published": true,
+    "selectedCollectionIds": [
+      "col_1796943272687_ce36f99f",
+      "col_1796943535841_ca7efab9",
+      "col_1797451154682_4af82d9f"
+    ],
+    "sectionsOrder": [
+      "hero",
+      "portfolio",
+      "about",
+      "pricing",
+      "leads",
+      "blog"
+    ],
+    "sectionsVisibility": {
+      "hero": true,
+      "portfolio": true,
+      "about": true,
+      "pricing": true,
+      "leads": true,
+      "blog": true
+    },
+    "services": [
+      {
+        "id": "1",
+        "name": "Cobertura de Casamento",
+        "price": "R$ 4.500",
+        "description": "Cobertura fotográfica completa do pré-wedding à festa.",
+        "features": [
+          "Até 10h de cobertura",
+          "Galeria digital privada",
+          "Fotos tratadas em alta resolução"
+        ]
+      },
+      {
+        "id": "2",
+        "name": "Ensaio de Casal / Pré-Wedding",
+        "price": "R$ 1.200",
+        "description": "Sessão fotográfica externa com luz natural.",
+        "features": [
+          "2 horas de ensaio",
+          "50 fotos tratadas em alta resolução",
+          "Entrega em 7 dias"
+        ]
+      }
+    ],
+    "scrollytellingConfig": {
+      "smoothScroll": true,
+      "sectionsThemeId": "lumina-editorial",
+      "sections": [
+        {
+          "id": "sec_sticky_story_split_1796421681469_hte3",
+          "type": "sticky_story_split",
+          "sourceThemeName": "Lumina Editorial",
+          "visible": true,
+          "kicker": "01. NARRATIVA · SÃO PAULO",
+          "title": "jonas borsos  wedding films",
+          "bodyText": "Especialista em capturar emoções autênticas, registros atemporais e momentos inesquecíveis. Transformando cada olhar em memórias eternas.",
+          "headingFont": "Outfit",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#F7F4EF",
+          "textColor": "#141413",
+          "accentColor": "#D05634",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1000&q=80",
+              "caption": "O Preparo & Detalhes",
+              "subtitle": "Luz de janela em filme 35mm"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1000&q=80",
+              "caption": "A Cerimônia",
+              "subtitle": "Emoção espontânea no altar"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=1000&q=80",
+              "caption": "Retratos ao Entardecer",
+              "subtitle": "Golden hour cinematográfica"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=1000&q=80",
+              "caption": "A Primeira Dança",
+              "subtitle": "Movimento, sombra e contraste"
+            }
+          ],
+          "titleSize": "3xl"
+        },
+        {
+          "id": "sec_hero_curtain_reveal_1796421681469_whyl",
+          "type": "hero_curtain_reveal",
+          "sourceThemeName": "Lumina Editorial",
+          "visible": true,
+          "kicker": "Casamentos & Ensaios",
+          "title": "FOTOGRAFIA & REGISTROS ATEMPORAIS",
+          "subtitle": "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
+          "headingFont": "Outfit",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#F7F4EF",
+          "textColor": "#141413",
+          "accentColor": "#D05634",
+          "primaryImage": "https://cdn.plus.framepro.click/uploads/_felipeeisabelfotografias__3_-1794181047590-30dd62a7.jpg",
+          "primaryVideo": ""
+        },
+        {
+          "id": "sec_horizontal_filmstrip_1796421681469_ork5",
           "type": "horizontal_filmstrip",
           "sourceThemeName": "Lumina Editorial",
           "visible": true,
-          "kicker": "CINEMA CONTÍNUO",
-          "title": "Rolo de Filme 35mm",
-          "subtitle": "Deslize horizontalmente pelas narrativas visuais",
-          "bgColor": "#080808",
+          "kicker": "GALERIA EM ROLO DE FILME",
+          "title": "Exposição em Movimento",
+          "subtitle": "Role verticalmente para deslizar os fotogramas horizontalmente",
+          "headingFont": "Outfit",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#0D0D0D",
           "textColor": "#FFFFFF",
-          "accentColor": "#D05634"
+          "accentColor": "#D05634",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 01 · A Chegada",
+              "category": "Casamento Editorial"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 02 · O Vestido & Véu",
+              "category": "Making Of"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1522673607200-164d1b6ce486?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 03 · Os Votos",
+              "category": "Cerimônia"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 04 · Luz Natural",
+              "category": "Ensaio Externo"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 05 · Celebração",
+              "category": "Recepção"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1515934751635-c81c6bc9a2d8?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 06 · Legado Visual",
+              "category": "Fine Art"
+            }
+          ]
         },
         {
-          "id": "sec_cta_encerramento",
+          "id": "sec_interactive_gallery_showcase_1796421681469_7w0a",
+          "type": "interactive_gallery_showcase",
+          "sourceThemeName": "Vitrine Multi-Estilo",
+          "visible": true,
+          "kicker": "PORTFÓLIO & COLEÇÕES",
+          "title": "Histórias & Galerias Publicadas",
+          "subtitle": "Clique em qualquer coleção para abrir a galeria completa",
+          "headingFont": "Outfit",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#F7F4EF",
+          "textColor": "#141413",
+          "accentColor": "#D05634",
+          "galleryStyle": "editorial_grid",
+          "galleryAspect": "aspect-[3/4]",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1000&q=80",
+              "caption": "O Preparo & Detalhes",
+              "subtitle": "Luz de janela em filme 35mm"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1000&q=80",
+              "caption": "A Cerimônia",
+              "subtitle": "Emoção espontânea no altar"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=1000&q=80",
+              "caption": "Retratos ao Entardecer",
+              "subtitle": "Golden hour cinematográfica"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=1000&q=80",
+              "caption": "A Primeira Dança",
+              "subtitle": "Movimento, sombra e contraste"
+            }
+          ]
+        },
+        {
+          "id": "sec_custom_quote_section_default",
+          "type": "custom_quote_section",
+          "sourceThemeName": "Orçamento Pro",
+          "visible": true,
+          "navLabel": "ORÇAMENTO",
+          "hideFromNav": false,
+          "quoteEffect": "zoom_out_cinema",
+          "kicker": "ORÇAMENTO & DISPONIBILIDADE",
+          "title": "Vamos contar a sua história?",
+          "subtitle": "Preencha os dados abaixo para verificar disponibilidade de data e receber sua proposta personalizada.",
+          "headingFont": "Outfit",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#F7F4EF",
+          "textColor": "#FFFFFF",
+          "accentColor": "#D05634",
+          "overlayOpacity": 62,
+          "primaryImage": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1800&q=80",
+          "secondaryImage": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80"
+        },
+        {
+          "id": "sec_cta_zoom_whatsapp_1796421681469_cbbr",
           "type": "cta_zoom_whatsapp",
           "sourceThemeName": "Universal",
           "visible": true,
-          "kicker": "VAMOS CONTAR SUA HISTÓRIA?",
-          "title": "Agende uma Conversa Conosco",
-          "subtitle": "Disponibilidade para casamentos e ensaios exclusivos em todo o Brasil",
-          "buttonText": "Falar no WhatsApp",
-          "buttonUrl": "whatsapp",
+          "kicker": "borsosjonas",
+          "title": "Vamos contar a sua história?",
+          "subtitle": "Consulte a disponibilidade de data para casamentos, ensaios e projetos exclusivos.",
+          "buttonText": "Verificar Disponibilidade no WhatsApp",
+          "headingFont": "Outfit",
+          "bodyFont": "Plus Jakarta Sans",
           "bgColor": "#0A0A0A",
           "textColor": "#FFFFFF",
-          "accentColor": "#D05634"
+          "accentColor": "#D05634",
+          "primaryImage": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1800&q=80"
+        },
+        {
+          "id": "sec_custom_footer_section_default",
+          "type": "custom_footer_section",
+          "sourceThemeName": "Footer",
+          "visible": true,
+          "navLabel": "RODAPÉ",
+          "hideFromNav": false,
+          "kicker": "ESTÚDIO AUTORAL DE FOTOGRAFIA",
+          "title": "borsosjonas",
+          "subtitle": "São Paulo · Brasil & Destination Weddings",
+          "copyrightText": "© 2026 borsosjonas. Todos os direitos reservados.",
+          "showAssociationSeals": true,
+          "showFooterKicker": true,
+          "showFooterTitle": true,
+          "showFooterSubtitle": true,
+          "showFooterCopyright": true,
+          "showFooterCredits": true,
+          "footerCreditsText": "Powered by Frame+ Pro Studio",
+          "showBackToTop": true,
+          "backToTopText": "Voltar ao Topo ↑",
+          "showFooterSocials": true,
+          "footerEffect": "editorial_big_typography",
+          "footerPaddingSize": "normal",
+          "footerLayout": "editorial_split",
+          "footerTextAlign": "left",
+          "footerSocialPosition": "middle",
+          "footerBottomLayout": "split",
+          "titleSize": "xl",
+          "headingFont": "Outfit",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#050505",
+          "textColor": "#FFFFFF",
+          "accentColor": "#D05634",
+          "footerStyle": "editorial_big_typography",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 01"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 02"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 03"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 04"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 05"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 06"
+            }
+          ]
         }
-      ]
-    }
+      ],
+      "footerDeleted": false,
+      "quoteDeleted": false,
+      "heroKicker": "Casamentos & Ensaios",
+      "heroTitle": "FOTOGRAFIA & REGISTROS ATEMPORAIS",
+      "heroSubtitle": "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
+      "heroImage": "https://cdn.plus.framepro.click/uploads/_felipeeisabelfotografias__3_-1794181047590-30dd62a7.jpg",
+      "heroVideo": "",
+      "storyTitle": "A Poesia do Instante",
+      "storyText": "Especialista em capturar emoções autênticas, registros atemporais e momentos inesquecíveis. Transformando cada olhar em memórias eternas.",
+      "storyLocation": "São Paulo",
+      "storyPhotos": [
+        {
+          "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1000&q=80",
+          "caption": "O Preparo & Detalhes",
+          "subtitle": "Luz de janela em filme 35mm"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1000&q=80",
+          "caption": "A Cerimônia",
+          "subtitle": "Emoção espontânea no altar"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=1000&q=80",
+          "caption": "Retratos ao Entardecer",
+          "subtitle": "Golden hour cinematográfica"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=1000&q=80",
+          "caption": "A Primeira Dança",
+          "subtitle": "Movimento, sombra e contraste"
+        }
+      ],
+      "filmstripTitle": "Exposição em Movimento",
+      "filmstripSubtitle": "Role verticalmente para percorrer os fotogramas da coleção",
+      "filmstripImages": [
+        {
+          "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 01 · A Chegada",
+          "category": "Casamento Editorial"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 02 · O Vestido & Véu",
+          "category": "Making Of"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1522673607200-164d1b6ce486?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 03 · Os Votos",
+          "category": "Cerimônia"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 04 · Luz Natural",
+          "category": "Ensaio Externo"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 05 · Celebração",
+          "category": "Recepção"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1515934751635-c81c6bc9a2d8?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 06 · Legado Visual",
+          "category": "Fine Art"
+        }
+      ],
+      "stackedProjects": [
+        {
+          "url": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=1600&q=80",
+          "caption": "Vogue Noir · Retrato Editorial",
+          "subtitle": "Estúdio Luz Contínua · São Paulo",
+          "category": "01 / RETRATO DE LUXO"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=1600&q=80",
+          "caption": "L’Amour Classique · Gabriela & Lucas",
+          "subtitle": "Fazenda Boa Vista · Itu, SP",
+          "category": "02 / DESTINATION WEDDING"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1600&q=80",
+          "caption": "Atelier Silhueta · Alta Moda",
+          "subtitle": "Direção Criativa & Filme 120mm",
+          "category": "03 / EDITORIAL MODA"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1469334031218-e382a71b716b?auto=format&fit=crop&w=1600&q=80",
+          "caption": "Solitude Ao Entardecer",
+          "subtitle": "Ensaio Autoral na Costa Amalfitana",
+          "category": "04 / ARTE AUTORAL"
+        }
+      ],
+      "manifestoText": "A luz revela aquilo que os olhos comuns deixam escapar. Cada retrato é construído entre o silêncio, a sombra e a verdade de quem está diante da lente.",
+      "manifestoLeftImage": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80",
+      "manifestoRightImage": "https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=900&q=80",
+      "bentoImages": [
+        "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+        "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=900&q=80"
+      ],
+      "beforeAfterTitle": "Color Grading & Direção de Arte",
+      "beforeAfterSubtitle": "Role a página para revelar o tratamento cromático autoral que transforma o arquivo bruto em cinema.",
+      "beforeRawImage": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+      "afterGradedImage": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+      "pinnedChapters": [
+        {
+          "id": "pin-1",
+          "chapterNumber": "CAPÍTULO 01",
+          "title": "A Abertura Narrativa",
+          "subtitle": "Layered Pinning com transição contínua de tela cheia",
+          "imageUrl": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": false
+        },
+        {
+          "id": "pin-2",
+          "chapterNumber": "CAPÍTULO 02",
+          "title": "A Cor da Emoção",
+          "subtitle": "Identidade visual assinada com a paleta da sua marca",
+          "imageUrl": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": true
+        },
+        {
+          "id": "pin-3",
+          "chapterNumber": "CAPÍTULO 03",
+          "title": "Retratos sem Tempo",
+          "subtitle": "Composição editorial pensada para grandes formatos",
+          "imageUrl": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": false
+        },
+        {
+          "id": "pin-4",
+          "chapterNumber": "CAPÍTULO 04",
+          "title": "Reserve a Sua Data",
+          "subtitle": "Agenda aberta para casamentos, ensaios e projetos exclusivos",
+          "imageUrl": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": true
+        }
+      ],
+      "ctaTitle": "Vamos contar a sua história?",
+      "ctaSubtitle": "Consulte a disponibilidade de agenda para casamentos, ensaios e projetos especiais.",
+      "ctaButtonText": "Verificar Disponibilidade no WhatsApp",
+      "ctaBackgroundImage": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1800&q=80",
+      "whatsappNumber": "5511999999999",
+      "whatsappMessage": "Olá! Vi seu site e gostaria de solicitar um orçamento.",
+      "showFloatingWhatsapp": true
+    },
+    "ownerEmail": "borsosjonas@gmail.com",
+    "updatedAt": "2026-12-04T22:06:51.536Z",
+    "createdAt": "2026-12-04T22:01:24.762Z",
+    "theme_id": "classic",
+    "heroTitleSize": "3xl",
+    "aliases": [
+      "borsosjonas"
+    ]
+  },
+  {
+    "id": "site_805978de-ebde-4df3-87e2-6115a980c1b6",
+    "ownerId": "805978de-ebde-4df3-87e2-6115a980c1b6",
+    "title": "daniloantunesfoto | Fotografia",
+    "slug": "daniloantunesfoto",
+    "photographerName": "daniloantunesfoto",
+    "logoUrl": "",
+    "faviconUrl": "",
+    "niche": "Casamentos & Ensaios",
+    "theme": "dark",
+    "primaryColor": "#D05634",
+    "headingFont": "Playfair Display",
+    "bodyFont": "Plus Jakarta Sans",
+    "heroTitle": "FOTOGRAFIA & REGISTROS ATEMPORAIS",
+    "heroSubtitle": "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
+    "heroImageUrl": "https://cdn.plus.framepro.click/uploads/_felipeeisabelfotografias__3_-1794181047590-30dd62a7.jpg",
+    "bioPhotoUrl": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80",
+    "bioText": "Especialista em capturar emoções autênticas, registros atemporais e momentos inesquecíveis. Transformando cada olhar em memórias eternas.",
+    "geoCity": "São Paulo",
+    "geoRegion": "SP",
+    "customDomain": "",
+    "published": true,
+    "selectedCollectionIds": [],
+    "sectionsOrder": [
+      "hero",
+      "portfolio",
+      "about",
+      "pricing",
+      "leads",
+      "blog"
+    ],
+    "sectionsVisibility": {
+      "hero": true,
+      "portfolio": true,
+      "about": true,
+      "pricing": true,
+      "leads": true,
+      "blog": true
+    },
+    "services": [
+      {
+        "id": "1",
+        "name": "Cobertura de Casamento",
+        "price": "R$ 4.500",
+        "description": "Cobertura fotográfica completa do pré-wedding à festa.",
+        "features": [
+          "Até 10h de cobertura",
+          "Galeria digital privada",
+          "Fotos tratadas em alta resolução"
+        ]
+      },
+      {
+        "id": "2",
+        "name": "Ensaio de Casal / Pré-Wedding",
+        "price": "R$ 1.200",
+        "description": "Sessão fotográfica externa com luz natural.",
+        "features": [
+          "2 horas de ensaio",
+          "50 fotos tratadas em alta resolução",
+          "Entrega em 7 dias"
+        ]
+      }
+    ],
+    "theme_id": "lumina-editorial",
+    "scrollytellingThemeId": "lumina-editorial",
+    "scrollytellingConfig": {
+      "smoothScroll": true,
+      "sectionsThemeId": "lumina-editorial",
+      "sections": [
+        {
+          "id": "sec_hero_curtain_reveal_1796625949945_kx2a",
+          "type": "hero_curtain_reveal",
+          "sourceThemeName": "Lumina Editorial",
+          "visible": true,
+          "kicker": "Casamentos & Ensaios",
+          "title": "FOTOGRAFIA & REGISTROS ATEMPORAIS",
+          "subtitle": "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
+          "headingFont": "Playfair Display",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#F7F4EF",
+          "textColor": "#141413",
+          "accentColor": "#D05634",
+          "primaryImage": "https://cdn.plus.framepro.click/uploads/_felipeeisabelfotografias__3_-1794181047590-30dd62a7.jpg",
+          "primaryVideo": "",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=900&q=80",
+              "caption": "Mosaico 01"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=900&q=80",
+              "caption": "Mosaico 02"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80",
+              "caption": "Mosaico 03"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+              "caption": "Mosaico 04"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=900&q=80",
+              "caption": "Mosaico 05"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=900&q=80",
+              "caption": "Mosaico 06"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=900&q=80",
+              "caption": "Mosaico 07"
+            }
+          ],
+          "portalShape": "shutter"
+        },
+        {
+          "id": "sec_sticky_story_split_1796625949945_if7m",
+          "type": "sticky_story_split",
+          "sourceThemeName": "Lumina Editorial",
+          "visible": true,
+          "kicker": "01. NARRATIVA · SÃO PAULO",
+          "title": "A Poesia do Instante",
+          "bodyText": "Especialista em capturar emoções autênticas, registros atemporais e momentos inesquecíveis. Transformando cada olhar em memórias eternas.",
+          "headingFont": "Playfair Display",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#F7F4EF",
+          "textColor": "#141413",
+          "accentColor": "#D05634",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1000&q=80",
+              "caption": "O Preparo & Detalhes",
+              "subtitle": "Luz de janela em filme 35mm"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1000&q=80",
+              "caption": "A Cerimônia",
+              "subtitle": "Emoção espontânea no altar"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=1000&q=80",
+              "caption": "Retratos ao Entardecer",
+              "subtitle": "Golden hour cinematográfica"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=1000&q=80",
+              "caption": "A Primeira Dança",
+              "subtitle": "Movimento, sombra e contraste"
+            }
+          ],
+          "primaryImage": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+          "secondaryImage": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+          "galleryStyle": "editorial_grid",
+          "galleryAspect": "aspect-[3/4]"
+        },
+        {
+          "id": "sec_horizontal_filmstrip_1796625949945_meni",
+          "type": "horizontal_filmstrip",
+          "sourceThemeName": "Lumina Editorial",
+          "visible": true,
+          "kicker": "GALERIA EM ROLO DE FILME",
+          "title": "Exposição em Movimento",
+          "subtitle": "Role verticalmente para deslizar os fotogramas horizontalmente",
+          "headingFont": "Playfair Display",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#0D0D0D",
+          "textColor": "#FFFFFF",
+          "accentColor": "#D05634",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 01 · A Chegada",
+              "category": "Casamento Editorial"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 02 · O Vestido & Véu",
+              "category": "Making Of"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1522673607200-164d1b6ce486?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 03 · Os Votos",
+              "category": "Cerimônia"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 04 · Luz Natural",
+              "category": "Ensaio Externo"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 05 · Celebração",
+              "category": "Recepção"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1515934751635-c81c6bc9a2d8?auto=format&fit=crop&w=1200&q=80",
+              "caption": "Frame 06 · Legado Visual",
+              "category": "Fine Art"
+            }
+          ],
+          "primaryImage": "https://cdn.plus.framepro.click/uploads/_felipeeisabelfotografias__3_-1794181047590-30dd62a7.jpg"
+        },
+        {
+          "id": "sec_interactive_gallery_showcase_1796625949945_j11v",
+          "type": "interactive_gallery_showcase",
+          "sourceThemeName": "Vitrine Multi-Estilo",
+          "visible": true,
+          "kicker": "PORTFÓLIO & COLEÇÕES",
+          "title": "Histórias & Galerias Publicadas",
+          "subtitle": "Clique em qualquer coleção para abrir a galeria completa",
+          "headingFont": "Playfair Display",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#F7F4EF",
+          "textColor": "#141413",
+          "accentColor": "#D05634",
+          "galleryStyle": "editorial_grid",
+          "galleryAspect": "aspect-[3/4]",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1000&q=80",
+              "caption": "O Preparo & Detalhes",
+              "subtitle": "Luz de janela em filme 35mm"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1000&q=80",
+              "caption": "A Cerimônia",
+              "subtitle": "Emoção espontânea no altar"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=1000&q=80",
+              "caption": "Retratos ao Entardecer",
+              "subtitle": "Golden hour cinematográfica"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=1000&q=80",
+              "caption": "A Primeira Dança",
+              "subtitle": "Movimento, sombra e contraste"
+            }
+          ]
+        },
+        {
+          "id": "sec_cta_zoom_whatsapp_1796625949945_725d",
+          "type": "cta_zoom_whatsapp",
+          "sourceThemeName": "Universal",
+          "visible": true,
+          "kicker": "daniloantunesfoto",
+          "title": "Vamos contar a sua história?",
+          "subtitle": "Consulte a disponibilidade de data para casamentos, ensaios e projetos exclusivos.",
+          "buttonText": "Verificar Disponibilidade no WhatsApp",
+          "headingFont": "Playfair Display",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#0A0A0A",
+          "textColor": "#FFFFFF",
+          "accentColor": "#D05634",
+          "primaryImage": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1800&q=80"
+        },
+        {
+          "id": "sec_custom_quote_section_default",
+          "type": "custom_quote_section",
+          "sourceThemeName": "Orçamento Pro",
+          "visible": true,
+          "navLabel": "ORÇAMENTO",
+          "hideFromNav": false,
+          "quoteEffect": "zoom_out_cinema",
+          "kicker": "ORÇAMENTO & DISPONIBILIDADE",
+          "title": "Vamos contar a sua história?",
+          "subtitle": "Preencha os dados abaixo para verificar disponibilidade de data e receber sua proposta personalizada.",
+          "headingFont": "Playfair Display",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#F7F4EF",
+          "textColor": "#FFFFFF",
+          "accentColor": "#D05634",
+          "overlayOpacity": 62,
+          "primaryImage": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1800&q=80",
+          "secondaryImage": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80"
+        },
+        {
+          "id": "sec_custom_footer_section_default",
+          "type": "custom_footer_section",
+          "sourceThemeName": "Footer",
+          "visible": true,
+          "navLabel": "RODAPÉ",
+          "hideFromNav": true,
+          "kicker": "ESTÚDIO AUTORAL DE FOTOGRAFIA",
+          "title": "daniloantunesfoto",
+          "subtitle": "São Paulo · Brasil & Destination Weddings",
+          "copyrightText": "© 2026 daniloantunesfoto. Todos os direitos reservados.",
+          "showAssociationSeals": true,
+          "showFooterKicker": true,
+          "showFooterTitle": true,
+          "showFooterSubtitle": true,
+          "showFooterCopyright": true,
+          "showFooterCredits": true,
+          "footerCreditsText": "Powered by Frame+ Pro Studio",
+          "showBackToTop": true,
+          "backToTopText": "Voltar ao Topo ↑",
+          "showFooterSocials": true,
+          "footerEffect": "editorial_big_typography",
+          "footerPaddingSize": "normal",
+          "footerLayout": "editorial_split",
+          "footerTextAlign": "left",
+          "footerSocialPosition": "middle",
+          "footerBottomLayout": "split",
+          "titleSize": "xl",
+          "headingFont": "Playfair Display",
+          "bodyFont": "Plus Jakarta Sans",
+          "bgColor": "#050505",
+          "textColor": "#FFFFFF",
+          "accentColor": "#D05634",
+          "footerStyle": "editorial_big_typography",
+          "items": [
+            {
+              "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 01"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 02"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 03"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 04"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 05"
+            },
+            {
+              "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=600&q=80",
+              "caption": "Instagram 06"
+            }
+          ]
+        }
+      ],
+      "footerDeleted": false,
+      "quoteDeleted": false,
+      "heroKicker": "Casamentos & Ensaios",
+      "heroTitle": "FOTOGRAFIA & REGISTROS ATEMPORAIS",
+      "heroSubtitle": "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
+      "heroImage": "https://cdn.plus.framepro.click/uploads/_felipeeisabelfotografias__3_-1794181047590-30dd62a7.jpg",
+      "heroVideo": "",
+      "storyTitle": "A Poesia do Instante",
+      "storyText": "Especialista em capturar emoções autênticas, registros atemporais e momentos inesquecíveis. Transformando cada olhar em memórias eternas.",
+      "storyLocation": "São Paulo",
+      "storyPhotos": [
+        {
+          "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1000&q=80",
+          "caption": "O Preparo & Detalhes",
+          "subtitle": "Luz de janela em filme 35mm"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1000&q=80",
+          "caption": "A Cerimônia",
+          "subtitle": "Emoção espontânea no altar"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=1000&q=80",
+          "caption": "Retratos ao Entardecer",
+          "subtitle": "Golden hour cinematográfica"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=1000&q=80",
+          "caption": "A Primeira Dança",
+          "subtitle": "Movimento, sombra e contraste"
+        }
+      ],
+      "filmstripTitle": "Exposição em Movimento",
+      "filmstripSubtitle": "Role verticalmente para percorrer os fotogramas da coleção",
+      "filmstripImages": [
+        {
+          "url": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 01 · A Chegada",
+          "category": "Casamento Editorial"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 02 · O Vestido & Véu",
+          "category": "Making Of"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1522673607200-164d1b6ce486?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 03 · Os Votos",
+          "category": "Cerimônia"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 04 · Luz Natural",
+          "category": "Ensaio Externo"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 05 · Celebração",
+          "category": "Recepção"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1515934751635-c81c6bc9a2d8?auto=format&fit=crop&w=1200&q=80",
+          "caption": "Frame 06 · Legado Visual",
+          "category": "Fine Art"
+        }
+      ],
+      "stackedProjects": [
+        {
+          "url": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=1600&q=80",
+          "caption": "Vogue Noir · Retrato Editorial",
+          "subtitle": "Estúdio Luz Contínua · São Paulo",
+          "category": "01 / RETRATO DE LUXO"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=1600&q=80",
+          "caption": "L’Amour Classique · Gabriela & Lucas",
+          "subtitle": "Fazenda Boa Vista · Itu, SP",
+          "category": "02 / DESTINATION WEDDING"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=1600&q=80",
+          "caption": "Atelier Silhueta · Alta Moda",
+          "subtitle": "Direção Criativa & Filme 120mm",
+          "category": "03 / EDITORIAL MODA"
+        },
+        {
+          "url": "https://images.unsplash.com/photo-1469334031218-e382a71b716b?auto=format&fit=crop&w=1600&q=80",
+          "caption": "Solitude Ao Entardecer",
+          "subtitle": "Ensaio Autoral na Costa Amalfitana",
+          "category": "04 / ARTE AUTORAL"
+        }
+      ],
+      "manifestoText": "A luz revela aquilo que os olhos comuns deixam escapar. Cada retrato é construído entre o silêncio, a sombra e a verdade de quem está diante da lente.",
+      "manifestoLeftImage": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80",
+      "manifestoRightImage": "https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=900&q=80",
+      "bentoImages": [
+        "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+        "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?auto=format&fit=crop&w=900&q=80",
+        "https://images.unsplash.com/photo-1583939003579-730e3918a45a?auto=format&fit=crop&w=900&q=80"
+      ],
+      "beforeAfterTitle": "Color Grading & Direção de Arte",
+      "beforeAfterSubtitle": "Role a página para revelar o tratamento cromático autoral que transforma o arquivo bruto em cinema.",
+      "beforeRawImage": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+      "afterGradedImage": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1600&q=80",
+      "pinnedChapters": [
+        {
+          "id": "pin-1",
+          "chapterNumber": "CAPÍTULO 01",
+          "title": "A Abertura Narrativa",
+          "subtitle": "Layered Pinning com transição contínua de tela cheia",
+          "imageUrl": "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": false
+        },
+        {
+          "id": "pin-2",
+          "chapterNumber": "CAPÍTULO 02",
+          "title": "A Cor da Emoção",
+          "subtitle": "Identidade visual assinada com a paleta da sua marca",
+          "imageUrl": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": true
+        },
+        {
+          "id": "pin-3",
+          "chapterNumber": "CAPÍTULO 03",
+          "title": "Retratos sem Tempo",
+          "subtitle": "Composição editorial pensada para grandes formatos",
+          "imageUrl": "https://images.unsplash.com/photo-1520854221256-17451cc331bf?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": false
+        },
+        {
+          "id": "pin-4",
+          "chapterNumber": "CAPÍTULO 04",
+          "title": "Reserve a Sua Data",
+          "subtitle": "Agenda aberta para casamentos, ensaios e projetos exclusivos",
+          "imageUrl": "https://images.unsplash.com/photo-1537633552985-df8429e8048b?auto=format&fit=crop&w=1800&q=80",
+          "videoUrl": "",
+          "useBrandAccentBg": true
+        }
+      ],
+      "ctaTitle": "Vamos contar a sua história?",
+      "ctaSubtitle": "Consulte a disponibilidade de agenda para casamentos, ensaios e projetos especiais.",
+      "ctaButtonText": "Verificar Disponibilidade no WhatsApp",
+      "ctaBackgroundImage": "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=1800&q=80",
+      "whatsappNumber": "5511999999999",
+      "whatsappMessage": "Olá! Vi seu site e gostaria de solicitar um orçamento.",
+      "showFloatingWhatsapp": true
+    },
+    "ownerEmail": "daniloantunesfoto@gmail.com",
+    "updatedAt": "2026-12-07T06:47:27.123Z",
+    "createdAt": "2026-12-07T06:45:56.325Z",
+    "aliases": [
+      "daniloantunesfoto"
+    ]
   }
 ]

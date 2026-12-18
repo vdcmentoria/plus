@@ -1,0 +1,239 @@
+[
+  {
+    "id": "lead_1797380308803_cc5b6748",
+    "siteId": "site_admin_mariaisabelsocial",
+    "ownerId": "admin_mariaisabelsocial",
+    "ownerCrmId": "587f0858-d609-4def-9829-a4579ea35c1b",
+    "ownerEmail": "mariaisabelsocial@gmail.com",
+    "name": "vanessa",
+    "email": "",
+    "phone": "61999999999",
+    "eventType": "Casamento",
+    "eventDate": "2027-02-12",
+    "dateUndefined": false,
+    "location": "brazilia",
+    "budget": "R$ 12 a 15 mil",
+    "servicesWanted": [
+      "Foto"
+    ],
+    "addons": [
+      "Pré-wedding",
+      "Same-day edit"
+    ],
+    "customFields": {
+      "Nome do casal": "vanessa",
+      "Data do casamento": "2027-02-12",
+      "WhatsApp": "61999999999",
+      "Cidade do casamento": "brazilia",
+      "Investimento previsto": "R$ 12 a 15 mil",
+      "O que vocês querem?": "Foto",
+      "Interesse em adicionais (opcional)": "Pré-wedding, Same-day edit"
+    },
+    "message": "Nome do casal: vanessa | Data do casamento: 2027-02-12 | WhatsApp: 61999999999 | Cidade do casamento: brazilia | Investimento previsto: R$ 12 a 15 mil | O que vocês querem?: Foto | Interesse em adicionais (opcional): Pré-wedding, Same-day edit",
+    "crmPipelineId": "4054264b-6009-4a73-a4c9-c2ceb8aa59cc",
+    "crmPipelineName": "Isabel",
+    "crmColumnId": "col-1784292504283",
+    "crmColumnName": "Leads fotos",
+    "status": "Novo",
+    "createdAt": "2026-12-16T00:18:28.803Z",
+    "crmSynced": true,
+    "crmDeliveredLive": false,
+    "crmLeadId": "fp_lead_1797380309015"
+  },
+  {
+    "id": "lead_1797265915142_aa432162",
+    "siteId": "site_admin_mariaisabelsocial",
+    "ownerId": "admin_mariaisabelsocial",
+    "ownerCrmId": "587f0858-d609-4def-9829-a4579ea35c1b",
+    "ownerEmail": "mariaisabelsocial@gmail.com",
+    "name": "felipe",
+    "email": "",
+    "phone": "3243242",
+    "eventType": "Casamento",
+    "eventDate": "2222-02-22",
+    "dateUndefined": false,
+    "location": "fefew",
+    "budget": "Acima de R$ 15 mil",
+    "servicesWanted": [
+      "Foto"
+    ],
+    "addons": [
+      "Pré-wedding"
+    ],
+    "customFields": {
+      "Nome do casal": "felipe",
+      "Data do casamento": "2222-02-22",
+      "WhatsApp": "3243242",
+      "Cidade do casamento": "fefew",
+      "Investimento previsto": "Acima de R$ 15 mil",
+      "O que vocês querem?": "Foto",
+      "Interesse em adicionais (opcional)": "Pré-wedding"
+    },
+    "message": "Nome do casal: felipe | Data do casamento: 2222-02-22 | WhatsApp: 3243242 | Cidade do casamento: fefew | Investimento previsto: Acima de R$ 15 mil | O que vocês querem?: Foto | Interesse em adicionais (opcional): Pré-wedding",
+    "crmPipelineId": "4054264b-6009-4a73-a4c9-c2ceb8aa59cc",
+    "crmPipelineName": "Isabel",
+    "crmColumnId": "col-1784292504283",
+    "crmColumnName": "Leads fotos",
+    "status": "Novo",
+    "createdAt": "2026-12-14T16:31:55.142Z",
+    "crmSynced": true,
+    "crmDeliveredLive": false,
+    "crmLeadId": "fp_lead_1797265915345"
+  },
+  {
+    "id": "lead_1796910320398_1d7e341c",
+    "siteId": "site_admin_mariaisabelsocial",
+    "ownerId": "admin_mariaisabelsocial",
+    "ownerCrmId": "587f0858-d609-4def-9829-a4579ea35c1b",
+    "ownerEmail": "mariaisabelsocial@gmail.com",
+    "name": "samantha",
+    "email": "",
+    "phone": "1321123312",
+    "eventType": "Casamento",
+    "eventDate": "1111-11-11",
+    "dateUndefined": false,
+    "location": "fefefef",
+    "budget": "R$ 12 a 15 mil",
+    "servicesWanted": [
+      "Foto"
+    ],
+    "addons": [
+      "Pré-wedding"
+    ],
+    "customFields": {
+      "Nome do casal": "samantha",
+      "Data do casamento": "1111-11-11",
+      "WhatsApp": "1321123312",
+      "Cidade do casamento": "fefefef",
+      "Investimento previsto": "R$ 12 a 15 mil",
+      "O que vocês querem?": "Foto",
+      "Interesse em adicionais (opcional)": "Pré-wedding"
+    },
+    "message": "Nome do casal: samantha | Data do casamento: 1111-11-11 | WhatsApp: 1321123312 | Cidade do casamento: fefefef | Investimento previsto: R$ 12 a 15 mil | O que vocês querem?: Foto | Interesse em adicionais (opcional): Pré-wedding",
+    "crmPipelineId": "4054264b-6009-4a73-a4c9-c2ceb8aa59cc",
+    "crmPipelineName": "Isabel",
+    "crmColumnId": "col-1784292504283",
+    "crmColumnName": "Leads fotos",
+    "status": "Novo",
+    "createdAt": "2026-12-10T13:45:20.399Z",
+    "crmSynced": true,
+    "crmDeliveredLive": false,
+    "crmLeadId": "fp_lead_1796910320764"
+  },
+  {
+    "id": "lead_1796908101547_b8bd0dad",
+    "siteId": "site_admin_mariaisabelsocial",
+    "ownerId": "admin_mariaisabelsocial",
+    "ownerCrmId": "587f0858-d609-4def-9829-a4579ea35c1b",
+    "ownerEmail": "mariaisabelsocial@gmail.com",
+    "name": "ANA CRISTINA",
+    "email": "",
+    "phone": "111111",
+    "eventType": "Casamento",
+    "eventDate": "111111-11-11",
+    "dateUndefined": false,
+    "location": "ILHA BELA",
+    "budget": "R$ 12 a 15 mil",
+    "servicesWanted": [
+      "Foto"
+    ],
+    "addons": [
+      "Pré-wedding"
+    ],
+    "customFields": {
+      "Nome do casal": "ANA CRISTINA",
+      "Data do casamento": "111111-11-11",
+      "WhatsApp": "111111",
+      "Cidade do casamento": "ILHA BELA",
+      "Investimento previsto": "R$ 12 a 15 mil",
+      "O que vocês querem?": "Foto",
+      "Interesse em adicionais (opcional)": "Pré-wedding"
+    },
+    "message": "Nome do casal: ANA CRISTINA | Data do casamento: 111111-11-11 | WhatsApp: 111111 | Cidade do casamento: ILHA BELA | Investimento previsto: R$ 12 a 15 mil | O que vocês querem?: Foto | Interesse em adicionais (opcional): Pré-wedding",
+    "crmPipelineId": "4054264b-6009-4a73-a4c9-c2ceb8aa59cc",
+    "crmPipelineName": "Isabel",
+    "crmColumnId": "col-1784292504283",
+    "crmColumnName": "Leads fotos",
+    "status": "Novo",
+    "createdAt": "2026-12-10T13:08:21.547Z",
+    "crmSynced": true,
+    "crmDeliveredLive": false,
+    "crmLeadId": "fp_lead_1796908101750"
+  },
+  {
+    "id": "lead_1796871695698_470cade3",
+    "siteId": "site_admin_mariaisabelsocial",
+    "ownerId": "admin_mariaisabelsocial",
+    "ownerCrmId": "587f0858-d609-4def-9829-a4579ea35c1b",
+    "ownerEmail": "mariaisabelsocial@gmail.com",
+    "name": "teste",
+    "email": "",
+    "phone": "111111",
+    "eventType": "Casamento",
+    "eventDate": "1111-11-11",
+    "dateUndefined": false,
+    "location": "1111",
+    "budget": "Até R$ 8 mil",
+    "servicesWanted": [
+      "Foto"
+    ],
+    "addons": [
+      "Pré-wedding"
+    ],
+    "customFields": {
+      "Nome do casal": "teste",
+      "Data do casamento": "1111-11-11",
+      "WhatsApp": "111111",
+      "Cidade do casamento": "1111",
+      "Investimento previsto": "Até R$ 8 mil",
+      "O que vocês querem?": "Foto",
+      "Interesse em adicionais (opcional)": "Pré-wedding"
+    },
+    "message": "Nome do casal: teste | Data do casamento: 1111-11-11 | WhatsApp: 111111 | Cidade do casamento: 1111 | Investimento previsto: Até R$ 8 mil | O que vocês querem?: Foto | Interesse em adicionais (opcional): Pré-wedding",
+    "crmPipelineId": "4054264b-6009-4a73-a4c9-c2ceb8aa59cc",
+    "crmPipelineName": "Isabel",
+    "crmColumnId": "col-1784292504283",
+    "crmColumnName": "Leads fotos",
+    "status": "Novo",
+    "createdAt": "2026-12-10T03:01:35.698Z",
+    "crmSynced": true,
+    "crmDeliveredLive": false,
+    "crmLeadId": "fp_lead_1796871695955"
+  },
+  {
+    "id": "lead_1796869897903_c6c8b7da",
+    "siteId": "site_admin_mariaisabelsocial",
+    "name": "teste",
+    "email": "",
+    "phone": "11111111",
+    "eventType": "Casamento",
+    "eventDate": "1111-11-11",
+    "dateUndefined": false,
+    "location": "r",
+    "budget": "R$ 12 a 15 mil",
+    "servicesWanted": [
+      "Foto"
+    ],
+    "addons": [
+      "Pré-wedding"
+    ],
+    "customFields": {
+      "Nome do casal": "teste",
+      "Data do casamento": "1111-11-11",
+      "WhatsApp": "11111111",
+      "Cidade do casamento": "r",
+      "Investimento previsto": "R$ 12 a 15 mil",
+      "O que vocês querem?": "Foto",
+      "Interesse em adicionais (opcional)": "Pré-wedding"
+    },
+    "message": "Nome do casal: teste | Data do casamento: 1111-11-11 | WhatsApp: 11111111 | Cidade do casamento: r | Investimento previsto: R$ 12 a 15 mil | O que vocês querem?: Foto | Interesse em adicionais (opcional): Pré-wedding",
+    "crmPipelineId": "default_crm_pipeline",
+    "crmPipelineName": "Funil Principal (FramePRO CRM)",
+    "crmColumnId": "novo_lead",
+    "crmColumnName": "Novos Leads",
+    "status": "Novo",
+    "createdAt": "2026-12-10T02:31:37.904Z",
+    "crmSynced": true,
+    "crmLeadId": "fp_lead_1796869898103"
+  }
+]
