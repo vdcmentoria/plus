@@ -86,7 +86,8 @@ import {
   Video,
   Volume2,
   VolumeX,
-  Maximize2
+  Maximize2,
+  ShoppingBag
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import JSZip from 'jszip';
@@ -4349,6 +4350,8 @@ function resolveCoverFontStack(fontName?: string): string {
 
 function getDefaultCoverFontSizes(coverLayout?: string) {
   switch (coverLayout) {
+    case 'dividida':
+      return { titleDesktop: 64, titleMobile: 32, dateDesktop: 14, dateMobile: 11 };
     case 'contorno':
       return { titleDesktop: 68, titleMobile: 30, dateDesktop: 16, dateMobile: 12 };
     case 'novela':
@@ -5357,11 +5360,9 @@ function EditorView({
   useEffect(() => {
     if (selectedMediaIndices.length === 0) {
       setIsFloatingSelectionMenuOpen(false);
-    } else if (prevSelectionCountRef.current === 0 && isToolbarOutOfView) {
-      setIsFloatingSelectionMenuOpen(true);
     }
     prevSelectionCountRef.current = selectedMediaIndices.length;
-  }, [selectedMediaIndices.length, isToolbarOutOfView]);
+  }, [selectedMediaIndices.length]);
 
   useEffect(() => {
     if (collection && !isUploading) {
@@ -7282,38 +7283,127 @@ function EditorView({
                         </div>
 
                         {collection?.coverFullScreen && (
-                          <div className="mt-2.5 p-2.5 rounded-xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-200/80 dark:border-zinc-700 space-y-2.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-[11px] font-semibold text-gray-700 dark:text-zinc-200">
-                                Botão “Ver Galeria” na base
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onUpdateCollection(collection.id, {
-                                    coverFullScreenShowScrollCue: collection?.coverFullScreenShowScrollCue === false,
-                                  })
-                                }
-                                className={`w-9 h-5 rounded-full flex items-center px-0.5 transition-colors cursor-pointer ${
-                                  collection?.coverFullScreenShowScrollCue !== false ? 'bg-[#D05634]' : 'bg-gray-300 dark:bg-zinc-600'
-                                }`}
-                              >
-                                <span
-                                  className={`w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${
-                                    collection?.coverFullScreenShowScrollCue !== false ? 'translate-x-4' : 'translate-x-0'
+                          <div className="mt-2.5 p-2.5 rounded-xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-200/80 dark:border-zinc-700 space-y-3">
+                            {/* Botão Ver Galeria */}
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[11px] font-semibold text-gray-700 dark:text-zinc-200">
+                                  Botão “Ver Galeria” na base
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onUpdateCollection(collection.id, {
+                                      coverFullScreenShowScrollCue: collection?.coverFullScreenShowScrollCue === false,
+                                    })
+                                  }
+                                  className={`w-9 h-5 rounded-full flex items-center px-0.5 transition-colors cursor-pointer ${
+                                    collection?.coverFullScreenShowScrollCue !== false ? 'bg-[#D05634]' : 'bg-gray-300 dark:bg-zinc-600'
                                   }`}
+                                >
+                                  <span
+                                    className={`w-4 h-4 rounded-full bg-white shadow-sm transition-transform ${
+                                      collection?.coverFullScreenShowScrollCue !== false ? 'translate-x-4' : 'translate-x-0'
+                                    }`}
+                                  />
+                                </button>
+                              </div>
+                              {collection?.coverFullScreenShowScrollCue !== false && (
+                                <input
+                                  type="text"
+                                  value={collection?.coverFullScreenCueLabel ?? 'Ver Galeria'}
+                                  onChange={(e) => onUpdateCollection(collection.id, { coverFullScreenCueLabel: e.target.value })}
+                                  placeholder="Ex: Ver Galeria"
+                                  className="w-full border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 rounded-lg px-2.5 py-1.5 text-xs text-gray-800 dark:text-zinc-100 focus:outline-none focus:border-[#D05634]"
                                 />
-                              </button>
+                              )}
                             </div>
-                            {collection?.coverFullScreenShowScrollCue !== false && (
+
+                            {/* Margem Opcional no Tela Cheia */}
+                            <div className="pt-2.5 border-t border-gray-200/80 dark:border-zinc-700/80 space-y-2">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-semibold text-gray-700 dark:text-zinc-200">
+                                  Margem no Tela Cheia (Opcional)
+                                </span>
+                                <span className="font-bold text-[#D05634] tabular-nums">
+                                  {(collection?.coverFullScreenMargin ?? 0) === 0 ? 'Sem margem' : `${collection?.coverFullScreenMargin}px`}
+                                </span>
+                              </div>
                               <input
-                                type="text"
-                                value={collection?.coverFullScreenCueLabel ?? 'Ver Galeria'}
-                                onChange={(e) => onUpdateCollection(collection.id, { coverFullScreenCueLabel: e.target.value })}
-                                placeholder="Ex: Ver Galeria"
-                                className="w-full border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 rounded-lg px-2.5 py-1.5 text-xs text-gray-800 dark:text-zinc-100 focus:outline-none focus:border-[#D05634]"
+                                type="range"
+                                min="0"
+                                max="56"
+                                step="4"
+                                value={collection?.coverFullScreenMargin ?? 0}
+                                onChange={(e) =>
+                                  onUpdateCollection(collection.id, { coverFullScreenMargin: Number(e.target.value) })
+                                }
+                                className="w-full accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
                               />
-                            )}
+                              <div className="grid grid-cols-4 gap-1">
+                                {[
+                                  { label: '0px', val: 0 },
+                                  { label: '16px', val: 16 },
+                                  { label: '28px', val: 28 },
+                                  { label: '44px', val: 44 },
+                                ].map((preset) => (
+                                  <button
+                                    key={preset.val}
+                                    type="button"
+                                    onClick={() => onUpdateCollection(collection.id, { coverFullScreenMargin: preset.val })}
+                                    className={`py-1 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer ${
+                                      (collection?.coverFullScreenMargin ?? 0) === preset.val
+                                        ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
+                                        : 'border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-gray-600 dark:text-zinc-300'
+                                    }`}
+                                  >
+                                    {preset.label}
+                                  </button>
+                                ))}
+                              </div>
+
+                              {(collection?.coverFullScreenMargin ?? 0) > 0 && (
+                                <div className="pt-1.5 flex items-center justify-between gap-2">
+                                  <span className="text-[10.5px] font-medium text-gray-600 dark:text-zinc-300">
+                                    Cor da moldura:
+                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    {[
+                                      { label: 'Tema', color: '' },
+                                      { label: 'Branco', color: '#FFFFFF' },
+                                      { label: 'Areia', color: '#F8F5F0' },
+                                      { label: 'Champanhe', color: '#DFCF95' },
+                                      { label: 'Escuro', color: '#121212' },
+                                    ].map((sw) => {
+                                      const active = (collection?.coverFullScreenFrameColor || '') === sw.color;
+                                      return (
+                                        <button
+                                          key={sw.label}
+                                          type="button"
+                                          title={sw.label}
+                                          onClick={() => onUpdateCollection(collection.id, { coverFullScreenFrameColor: sw.color })}
+                                          className={`w-5 h-5 rounded-full border cursor-pointer transition-transform ${
+                                            active ? 'ring-2 ring-[#D05634] ring-offset-1 scale-110' : 'border-gray-300'
+                                          }`}
+                                          style={{
+                                            background: sw.color || 'linear-gradient(135deg, #fff 50%, #e5e7eb 50%)'
+                                          }}
+                                        />
+                                      );
+                                    })}
+                                    <input
+                                      type="color"
+                                      title="Cor personalizada"
+                                      value={collection?.coverFullScreenFrameColor || '#FFFFFF'}
+                                      onChange={(e) =>
+                                        onUpdateCollection(collection.id, { coverFullScreenFrameColor: e.target.value })
+                                      }
+                                      className="w-5 h-5 rounded cursor-pointer border-0 p-0 bg-transparent"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         )}
                       </div>
@@ -7682,6 +7772,35 @@ function EditorView({
                                 className="w-full accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
                               />
                             </div>
+                            <div className="pt-1">
+                              <span className="block text-[10px] font-semibold text-gray-500 dark:text-zinc-400 mb-1.5">
+                                Espaçamento das Letras (Tracking)
+                              </span>
+                              <div className="grid grid-cols-4 gap-1">
+                                {[
+                                  { label: 'Compacto', val: '-0.02em' },
+                                  { label: 'Normal', val: '0em' },
+                                  { label: 'Elegante', val: '0.12em' },
+                                  { label: 'Amplo', val: '0.32em' },
+                                ].map((sp) => {
+                                  const active = (collection?.coverTitleLetterSpacing ?? '0em') === sp.val;
+                                  return (
+                                    <button
+                                      key={sp.val}
+                                      type="button"
+                                      onClick={() => onUpdateCollection(collection.id, { coverTitleLetterSpacing: sp.val })}
+                                      className={`py-1 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer ${
+                                        active
+                                          ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
+                                          : 'border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-gray-600 dark:text-zinc-300'
+                                      }`}
+                                    >
+                                      {sp.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
                           </div>
                         </div>
                       ) : (
@@ -7926,84 +8045,156 @@ function EditorView({
                         diario: 'Diário',
                         selo: 'Selo',
                         contorno: 'Contorno',
+                        dividida: 'Dividida (50/50)',
                       } as Record<string, string>)[collection?.coverLayout || 'centered'] || 'Centralizado'
                     }
                     isOpen={Boolean(openDesignSections['cover_layout'])}
                     onToggle={() => toggleDesignSection('cover_layout')}
                   >
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'centered' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'centered' || !collection?.coverLayout ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
-                        <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
-                          <div className="w-4 h-1.5 bg-current rounded-sm"></div>
-                        </div>
-                        <span className="text-xs font-medium">Centralizado</span>
-                      </button>
-                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'left-aligned' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'left-aligned' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
-                        <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-start px-1.5 shadow-sm">
-                          <div className="w-4 h-1.5 bg-current rounded-sm"></div>
-                        </div>
-                        <span className="text-xs font-medium">Esquerda</span>
-                      </button>
-                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'novela' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'novela' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
-                        <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-end pb-1 shadow-sm">
-                          <div className="w-5 h-1 bg-current rounded-sm"></div>
-                        </div>
-                        <span className="text-xs font-medium">Novela</span>
-                      </button>
-                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'vintage' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'vintage' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
-                        <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
-                          <div className="w-4 h-4 border border-current rounded-full flex items-center justify-center">
-                            <div className="w-2 h-0.5 bg-current"></div>
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'centered' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'centered' || !collection?.coverLayout ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                          <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
+                            <div className="w-4 h-1.5 bg-current rounded-sm"></div>
                           </div>
-                        </div>
-                        <span className="text-xs font-medium">Vintage</span>
-                      </button>
-                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'moldura' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'moldura' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
-                        <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center p-1 shadow-sm">
-                          <div className="w-full h-full border border-current rounded-sm flex items-center justify-center">
+                          <span className="text-xs font-medium">Centralizado</span>
+                        </button>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'left-aligned' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'left-aligned' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                          <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-start px-1.5 shadow-sm">
+                            <div className="w-4 h-1.5 bg-current rounded-sm"></div>
+                          </div>
+                          <span className="text-xs font-medium">Esquerda</span>
+                        </button>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'dividida' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'dividida' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                          <div className="w-8 h-6 border-2 border-current rounded flex overflow-hidden shadow-sm">
+                            <div className="w-1/2 h-full flex items-end p-0.5">
+                              <div className="w-2.5 h-1 bg-current rounded-xs"></div>
+                            </div>
+                            <div className="w-1/2 h-full bg-current/35"></div>
+                          </div>
+                          <span className="text-xs font-medium">Dividida (50/50)</span>
+                        </button>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'novela' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'novela' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                          <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-end pb-1 shadow-sm">
+                            <div className="w-5 h-1 bg-current rounded-sm"></div>
+                          </div>
+                          <span className="text-xs font-medium">Novela</span>
+                        </button>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'vintage' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'vintage' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                          <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
+                            <div className="w-4 h-4 border border-current rounded-full flex items-center justify-center">
+                              <div className="w-2 h-0.5 bg-current"></div>
+                            </div>
+                          </div>
+                          <span className="text-xs font-medium">Vintage</span>
+                        </button>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'moldura' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'moldura' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                          <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center p-1 shadow-sm">
+                            <div className="w-full h-full border border-current rounded-sm flex items-center justify-center">
+                              <div className="w-3 h-0.5 bg-current"></div>
+                            </div>
+                          </div>
+                          <span className="text-xs font-medium">Moldura</span>
+                        </button>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'faixa' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'faixa' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                          <div className="w-8 h-6 border-2 border-current rounded flex items-center shadow-sm">
+                            <div className="w-full h-2 bg-current/20 flex items-center justify-center">
+                              <div className="w-4 h-0.5 bg-current"></div>
+                            </div>
+                          </div>
+                          <span className="text-xs font-medium">Faixa</span>
+                        </button>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'divisor' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'divisor' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                          <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-center gap-1 shadow-sm">
+                            <div className="w-4 h-px bg-current"></div>
                             <div className="w-3 h-0.5 bg-current"></div>
+                            <div className="w-4 h-px bg-current"></div>
+                          </div>
+                          <span className="text-xs font-medium">Divisor</span>
+                        </button>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'diario' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'diario' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                          <div className="w-8 h-6 border-2 border-current rounded flex items-end justify-start p-1 shadow-sm">
+                            <div className="w-3 h-1 bg-current rounded-sm"></div>
+                          </div>
+                          <span className="text-xs font-medium">Diário</span>
+                        </button>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'selo' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'selo' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                          <div className="w-8 h-6 border-2 border-current rounded relative shadow-sm">
+                            <div className="absolute top-1 right-1 w-3 h-3 border border-current rounded-sm flex items-center justify-center">
+                              <div className="w-1.5 h-0.5 bg-current"></div>
+                            </div>
+                          </div>
+                          <span className="text-xs font-medium">Selo</span>
+                        </button>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'contorno' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'contorno' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                          <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
+                            <div className="w-5 h-3 border border-current rounded-sm flex items-center justify-center bg-transparent">
+                              <div className="w-3 h-0.5 bg-current"></div>
+                            </div>
+                          </div>
+                          <span className="text-xs font-medium">Contorno</span>
+                        </button>
+                      </div>
+
+                      {collection?.coverLayout === 'dividida' && (
+                        <div className="p-3 rounded-xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-200/80 dark:border-zinc-700 space-y-2.5">
+                          <span className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
+                            Paleta da Capa Dividida (50/50)
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {[
+                              { name: 'Oliva & Champanhe', bg: '#DFCF95', text: '#3B4728' },
+                              { name: 'Creme Editorial', bg: '#FAF7F2', text: '#242424' },
+                              { name: 'Floresta & Marfim', bg: '#2F3E2F', text: '#F5F2EB' },
+                              { name: 'Preto & Branco', bg: '#161616', text: '#FFFFFF' },
+                              { name: 'Terracota & Areia', bg: '#5E3023', text: '#FFF6F0' },
+                            ].map((pal) => {
+                              const isSel =
+                                (collection?.coverBgColor || '#DFCF95') === pal.bg &&
+                                (collection?.coverTextColor || '#3B4728') === pal.text;
+                              return (
+                                <button
+                                  key={pal.name}
+                                  type="button"
+                                  title={pal.name}
+                                  onClick={() =>
+                                    onUpdateCollection(collection.id, {
+                                      coverBgColor: pal.bg,
+                                      coverTextColor: pal.text,
+                                    })
+                                  }
+                                  className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1.5 cursor-pointer transition-all ${
+                                    isSel ? 'ring-2 ring-[#D05634] border-[#D05634]' : 'border-gray-200 dark:border-zinc-700'
+                                  }`}
+                                  style={{ backgroundColor: pal.bg, color: pal.text }}
+                                >
+                                  Aa
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 pt-1">
+                            <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-[11px]">
+                              <span className="text-gray-600 dark:text-zinc-300 font-medium">Fundo</span>
+                              <input
+                                type="color"
+                                value={collection?.coverBgColor || '#DFCF95'}
+                                onChange={(e) => onUpdateCollection(collection.id, { coverBgColor: e.target.value })}
+                                className="w-5 h-5 rounded border-0 p-0 bg-transparent cursor-pointer"
+                              />
+                            </label>
+                            <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-[11px]">
+                              <span className="text-gray-600 dark:text-zinc-300 font-medium">Texto</span>
+                              <input
+                                type="color"
+                                value={collection?.coverTextColor || '#3B4728'}
+                                onChange={(e) => onUpdateCollection(collection.id, { coverTextColor: e.target.value })}
+                                className="w-5 h-5 rounded border-0 p-0 bg-transparent cursor-pointer"
+                              />
+                            </label>
                           </div>
                         </div>
-                        <span className="text-xs font-medium">Moldura</span>
-                      </button>
-                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'faixa' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'faixa' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
-                        <div className="w-8 h-6 border-2 border-current rounded flex items-center shadow-sm">
-                          <div className="w-full h-2 bg-current/20 flex items-center justify-center">
-                            <div className="w-4 h-0.5 bg-current"></div>
-                          </div>
-                        </div>
-                        <span className="text-xs font-medium">Faixa</span>
-                      </button>
-                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'divisor' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'divisor' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
-                        <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-center gap-1 shadow-sm">
-                          <div className="w-4 h-px bg-current"></div>
-                          <div className="w-3 h-0.5 bg-current"></div>
-                          <div className="w-4 h-px bg-current"></div>
-                        </div>
-                        <span className="text-xs font-medium">Divisor</span>
-                      </button>
-                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'diario' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'diario' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
-                        <div className="w-8 h-6 border-2 border-current rounded flex items-end justify-start p-1 shadow-sm">
-                          <div className="w-3 h-1 bg-current rounded-sm"></div>
-                        </div>
-                        <span className="text-xs font-medium">Diário</span>
-                      </button>
-                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'selo' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'selo' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
-                        <div className="w-8 h-6 border-2 border-current rounded relative shadow-sm">
-                          <div className="absolute top-1 right-1 w-3 h-3 border border-current rounded-sm flex items-center justify-center">
-                            <div className="w-1.5 h-0.5 bg-current"></div>
-                          </div>
-                        </div>
-                        <span className="text-xs font-medium">Selo</span>
-                      </button>
-                      <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'contorno' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'contorno' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
-                        <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
-                          <div className="w-5 h-3 border border-current rounded-sm flex items-center justify-center bg-transparent">
-                            <div className="w-3 h-0.5 bg-current"></div>
-                          </div>
-                        </div>
-                        <span className="text-xs font-medium">Contorno</span>
-                      </button>
+                      )}
                     </div>
                   </EditorAccordionSection>
 
@@ -8215,8 +8406,56 @@ function EditorView({
                   </button>
                 </div>
                 <p className="text-[11px] text-gray-400 mt-2 leading-snug">
-                  Em Tela Inteira, as fotos ocupam toda a largura da página de ponta a ponta no desktop.
+                  Em Tela Inteira, as fotos ocupam toda a largura da página no desktop.
                 </p>
+
+                {collection?.gridWidth === 'full' && (
+                  <div className="mt-4 pt-4 border-t border-gray-100">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs font-semibold text-gray-700">Margem Lateral (Tela Inteira)</span>
+                      <span className="text-xs font-semibold text-[#D05634] tabular-nums">
+                        {collection?.gridFullWidthMargin ?? 12}px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="0"
+                      max="48"
+                      step="4"
+                      value={collection?.gridFullWidthMargin ?? 12}
+                      onChange={(e) => onUpdateCollection(collection.id, { gridFullWidthMargin: Number(e.target.value) })}
+                      className="w-full accent-[#D05634] h-1.5 bg-gray-200 rounded-lg appearance-none cursor-pointer"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-4 border-t border-gray-100">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-sm font-semibold text-gray-900">Barra de Navegação Editorial</h4>
+                    <p className="text-[11px] text-gray-400 mt-0.5 leading-snug">
+                      Barra limpa fixa abaixo da capa (Galeria, Loja/Álbum, Baixar, Compartilhar e sua Logo).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateCollection(collection.id, {
+                        editorialHeader: collection?.editorialHeader === false,
+                      })
+                    }
+                    className={`w-11 h-6 rounded-full flex items-center px-1 shrink-0 transition-colors cursor-pointer ${
+                      collection?.editorialHeader !== false ? 'bg-[#D05634]' : 'bg-gray-200'
+                    }`}
+                  >
+                    <span
+                      className={`w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
+                        collection?.editorialHeader !== false ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
             </>
           ) : editorTab === 'privacidade' ? (
@@ -12677,20 +12916,53 @@ function PublicGalleryView({
   const galleryContentStartRef = useRef<HTMLDivElement | null>(null);
   const [faceIndex, setFaceIndex] = useState<GalleryFaceIndex | null>(null);
   const [faceDrawerOpen, setFaceDrawerOpen] = useState(false);
-  const [selectedFaceIds, setSelectedFaceIds] = useState<string[]>([]);
+  const [selectedFaceIds, setSelectedFaceIds] = useState<string[]>(() => {
+    if (isEditorPreview || typeof window === 'undefined') return [];
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const raw = sp.get('faces') || sp.get('identities');
+      if (raw) {
+        return raw
+          .replace(/^\[|\]$/g, '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+    } catch {}
+    return [];
+  });
   const [faceSearchKeyword, setFaceSearchKeyword] = useState('');
   const [faceMatchMode, setFaceMatchMode] = useState<FaceMatchMode>('all');
   const [activePublicCategoryId, setActivePublicCategoryId] = useState<string | null>(null);
+  const [quickSelectHint, setQuickSelectHint] = useState(false);
 
+  // Sync selected faces into URL (?faces=...) in public gallery view
   useEffect(() => {
+    if (isEditorPreview || typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      if (selectedFaceIds.length > 0) {
+        url.searchParams.set('faces', selectedFaceIds.join(','));
+      } else {
+        url.searchParams.delete('faces');
+      }
+      window.history.replaceState({}, '', url.toString());
+    } catch {}
+  }, [selectedFaceIds, isEditorPreview]);
+
+  const prevFaceCollectionIdRef = useRef<string | number | undefined>(collection?.id);
+  useEffect(() => {
+    const cid = collection?.id;
+    if (prevFaceCollectionIdRef.current !== cid) {
+      prevFaceCollectionIdRef.current = cid;
+      setSelectedFaceIds([]);
+    }
     if (previewFaceIndex !== undefined) {
       setFaceIndex(previewFaceIndex);
       return;
     }
-    const cid = collection?.id;
     if (!cid) return;
     let active = true;
-    setSelectedFaceIds([]);
     setFaceSearchKeyword('');
     setFaceMatchMode('all');
     setActivePublicCategoryId(null);
@@ -13537,7 +13809,7 @@ function PublicGalleryView({
           </a>
         </div>
       )}
-      {/* Intro */}
+      {/* Intro Cover */}
       {(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) && (() => {
         const pubDefaults = getDefaultCoverFontSizes(collection?.coverLayout);
         const pubBaseFont = collection?.coverFontFamily || 'Poppins';
@@ -13547,36 +13819,20 @@ function PublicGalleryView({
         const pubTitleMob = typeof collection?.coverTitleSizeMobile === 'number' ? collection.coverTitleSizeMobile : pubDefaults.titleMobile;
         const pubDateDesk = typeof collection?.coverDateSizeDesktop === 'number' ? collection.coverDateSizeDesktop : pubDefaults.dateDesktop;
         const pubDateMob = typeof collection?.coverDateSizeMobile === 'number' ? collection.coverDateSizeMobile : pubDefaults.dateMobile;
+        const pubTitleTracking = collection?.coverTitleLetterSpacing ?? '0em';
         const pubExtraTexts: CoverExtraTextItem[] = Array.isArray(collection?.coverExtraTexts) ? collection.coverExtraTexts : [];
         const isPublicFullScreen = Boolean(collection?.coverFullScreen);
+        const fullScreenMarginPx = isPublicFullScreen ? Math.max(0, Math.min(56, Number(collection?.coverFullScreenMargin ?? 0))) : 0;
+        const fullScreenFrameBg = collection?.coverFullScreenFrameColor || themeVars.bg;
+        const hasEditorialHeader = collection?.editorialHeader !== false;
+        const isSplitLayout = collection?.coverLayout === 'dividida';
+        const splitBg = collection?.coverBgColor || '#DFCF95';
+        const splitText = collection?.coverTextColor || '#3B4728';
+        const brandLabel = ownerProfile?.studioName || ownerProfile?.displayName || '';
+        const brandLogoUrl = ownerProfile?.photoURL || ownerProfile?.avatar_url || '';
 
-        return (
-        <CoverHeroMedia
-          imageUrl={collection.image}
-          videoUrl={collection.coverVideoUrl}
-          mediaType={collection?.coverMediaType === 'video' ? 'video' : 'image'}
-          fullScreen={isPublicFullScreen}
-          showScrollCue={collection?.coverFullScreenShowScrollCue !== false}
-          scrollCueLabel={collection?.coverFullScreenCueLabel ?? 'Ver Galeria'}
-          allowAudioToggle={collection?.coverVideoAllowAudio !== false}
-          onScrollToGallery={() => {
-            galleryContentStartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }}
-          alt={collection.title || 'Capa da galeria'}
-          posX={collection?.coverPositionX ?? 50}
-          posY={collection?.coverPositionY ?? 50}
-          effect={(collection?.coverEffect as CoverHeroEffectId) || 'none'}
-          intensity={collection?.coverEffectIntensity || 'medio'}
-          overlayOpacity={collection?.coverOverlayOpacity ?? 30}
-          className={
-            isPublicFullScreen
-              ? 'h-[100dvh] min-h-[100svh] mb-10 sm:mb-16 shadow-lg'
-              : 'aspect-[4/5] min-h-[360px] sm:min-h-0 sm:aspect-[896/500] max-h-[85vh] mb-10 sm:mb-16 shadow-lg'
-          }
-        >
-          {/* Cover Action Buttons */}
+        const coverFloatingButtons = !hasEditorialHeader ? (
           <div className="absolute top-3 right-3 sm:top-6 sm:right-6 flex flex-wrap justify-end items-center gap-1.5 sm:gap-2.5 z-40">
-            {/* Fotolivro */}
             {!collection.storeEnabled && Boolean(collection.albumEnabled) && (
               <button
                 onClick={handleFotolivroClick}
@@ -13590,8 +13846,6 @@ function PublicGalleryView({
                 <span>Fotolivro {photobookSelection.length > 0 && `(${photobookSelection.length})`}</span>
               </button>
             )}
-
-            {/* Baixar todas as fotos */}
             {collection.allowDownload !== false && !collection.storeEnabled && (
               <button
                 onClick={handleDownloadAllClick}
@@ -13602,8 +13856,6 @@ function PublicGalleryView({
                 <span className="sm:hidden">Baixar</span>
               </button>
             )}
-
-            {/* Compartilhar */}
             <button
               onClick={handleShareClick}
               className="flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 sm:px-4 sm:py-2 rounded-full text-[10px] sm:text-xs font-semibold uppercase tracking-wider bg-black/35 hover:bg-black/50 text-white backdrop-blur-md border border-white/20 transition-all cursor-pointer"
@@ -13612,127 +13864,472 @@ function PublicGalleryView({
               <span>{copied ? 'Copiado!' : 'Compartilhar'}</span>
             </button>
           </div>
-          <div className={`absolute inset-0 flex flex-col ${
-            collection.coverLayout === 'left-aligned' ? 'items-start justify-center px-6 sm:px-16 lg:px-32' :
-            collection.coverLayout === 'novela'
-              ? (isPublicFullScreen && collection?.coverFullScreenShowScrollCue !== false
-                ? 'items-center justify-end pb-24 sm:pb-28 px-5'
-                : 'items-center justify-end pb-10 sm:pb-24 px-5') :
-            collection.coverLayout === 'diario'
-              ? (isPublicFullScreen && collection?.coverFullScreenShowScrollCue !== false
-                ? 'items-start justify-end px-6 pt-6 pb-24 sm:px-12 sm:pt-12 sm:pb-28'
-                : 'items-start justify-end p-6 sm:p-12') :
-            collection.coverLayout === 'selo' ? 'items-end justify-start pt-16 p-6 sm:p-12' :
-            'items-center justify-center px-5 sm:px-8'
-          }`}>
-            <div className={`flex flex-col max-w-full ${
-              collection.coverLayout === 'left-aligned' ? 'items-start text-left' :
-              collection.coverLayout === 'novela' ? 'items-center text-center space-y-1.5 sm:space-y-2' :
-              collection.coverLayout === 'moldura' ? 'border-2 border-white/40 px-5 py-6 sm:p-8 md:p-12 backdrop-blur-sm items-center text-center' :
-              collection.coverLayout === 'faixa' ? 'w-full bg-black/35 py-6 px-4 sm:py-12 sm:px-6 backdrop-blur-md items-center text-center' :
-              collection.coverLayout === 'divisor' ? 'items-center text-center' :
-              collection.coverLayout === 'selo' ? 'bg-white/10 backdrop-blur-md p-4 sm:p-6 border border-white/20 items-end text-right' :
-              collection.coverLayout === 'diario' ? 'items-start text-left' :
-              'items-center text-center'
-            }`}>
-              {collection.coverLayout === 'divisor' && <div className="w-10 sm:w-12 h-0.5 bg-white mb-4 sm:mb-6 opacity-60"></div>}
+        ) : null;
 
-              {collection.showTitleOnCover !== false && (
-                <h1
-                  style={{
-                    fontFamily: pubTitleFont,
-                    ['--fs-mob' as any]: `${pubTitleMob}px`,
-                    ['--fs-desk' as any]: `${pubTitleDesk}px`,
-                  }}
-                  className={`font-bold text-white tracking-tight leading-[1.12] break-words [text-wrap:balance] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
-                    collection.coverLayout === 'left-aligned' ? 'text-left max-w-2xl' :
-                    collection.coverLayout === 'novela' ? 'uppercase text-center' :
-                    collection.coverLayout === 'diario' ? 'font-light text-left' :
-                    collection.coverLayout === 'contorno' ? 'text-transparent [-webkit-text-stroke:1px_white] text-center' :
-                    'text-center max-w-4xl'
-                  }`}
+        if (isSplitLayout) {
+          return (
+            <div
+              className={`w-full transition-all ${
+                isPublicFullScreen ? 'h-[100dvh] min-h-[100svh]' : 'min-h-[480px] sm:min-h-[540px] lg:min-h-[600px]'
+              } ${hasEditorialHeader ? 'mb-0' : 'mb-10 sm:mb-16'}`}
+              style={
+                fullScreenMarginPx > 0
+                  ? {
+                      padding: `clamp(8px, 2.5vw, ${fullScreenMarginPx}px)`,
+                      backgroundColor: fullScreenFrameBg,
+                    }
+                  : undefined
+              }
+            >
+              <div className="relative w-full h-full grid grid-cols-1 md:grid-cols-2 overflow-hidden shadow-sm">
+                {coverFloatingButtons}
+
+                {/* Left Half: Editorial Typography Panel (Pic-Time 50/50 Style) */}
+                <div
+                  className="relative flex flex-col justify-between px-6 py-7 sm:px-10 sm:py-9 lg:px-12 lg:py-11 min-h-[260px]"
+                  style={{ backgroundColor: splitBg, color: splitText }}
                 >
-                  {(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
-                </h1>
-              )}
+                  {/* Top Row: Photographer Logo/Name (left) + Date (right) */}
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      {brandLogoUrl ? (
+                        <img
+                          src={brandLogoUrl}
+                          alt={brandLabel || 'Logo'}
+                          className="h-9 sm:h-11 w-auto object-contain max-w-[140px] rounded-xs"
+                        />
+                      ) : brandLabel ? (
+                        <span className="text-xs sm:text-sm font-medium tracking-wider uppercase opacity-80">
+                          {brandLabel}
+                        </span>
+                      ) : null}
+                    </div>
 
-              {collection.showDateOnCover !== false && ((collection.coverDateText && collection.coverDateText.trim()) || collection.date) && (
-                <p
-                  style={{
-                    fontFamily: pubDateFont,
-                    ['--fs-mob' as any]: `${pubDateMob}px`,
-                    ['--fs-desk' as any]: `${pubDateDesk}px`,
-                  }}
-                  className={`text-white/90 font-medium leading-snug break-words text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
-                    collection.coverLayout === 'novela' ? 'tracking-[0.2em] uppercase mt-2.5 sm:mt-4' :
-                    collection.coverLayout === 'vintage' ? 'mt-2.5 sm:mt-4 border-t border-b border-white/30 py-1.5 sm:py-2 px-4 sm:px-6 italic' :
-                    collection.coverLayout === 'diario' ? 'mt-1.5 sm:mt-2 opacity-75 font-mono' :
-                    'mt-2.5 sm:mt-4'
-                  }`}
-                >
-                  {(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
-                </p>
-              )}
-
-              {pubExtraTexts.map((extra) =>
-                extra.text?.trim() ? (
-                  <p
-                    key={extra.id}
-                    style={{
-                      fontFamily: resolveCoverFontStack(extra.fontFamily || pubBaseFont),
-                      ['--fs-mob' as any]: `${extra.sizeMobile}px`,
-                      ['--fs-desk' as any]: `${extra.sizeDesktop}px`,
-                    }}
-                    className={`text-white/95 leading-snug break-words mt-2 sm:mt-3 text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
-                      extra.weight === 'bold'
-                        ? 'font-bold'
-                        : extra.weight === 'semibold'
-                        ? 'font-semibold'
-                        : extra.weight === 'light'
-                        ? 'font-light'
-                        : 'font-normal'
-                    } ${extra.uppercase ? 'uppercase tracking-wider' : ''} ${extra.italic ? 'italic' : ''}`}
-                  >
-                    {extra.text}
-                  </p>
-                ) : null
-              )}
-
-              {collection.coverLayout === 'divisor' && <div className="w-10 sm:w-12 h-0.5 bg-white mt-4 sm:mt-6 opacity-60"></div>}
-
-              {/* Overlaid Association Seals on Public Gallery Cover */}
-              {collection?.associationSeals && collection.associationSeals.length > 0 && (
-                <div className="flex flex-wrap items-center justify-center gap-2 mt-4 sm:mt-6 z-20">
-                  {collection.associationSeals.map((seal: any, idx: number) => {
-                    const resolvedLogo = getAssociationSealLogoUrl(seal.id || seal.name, seal.iconUrl);
-                    return (
-                      <div
-                        key={seal.id || idx}
-                        className="px-3 py-1 sm:px-4 sm:py-1.5 rounded-full bg-black/45 backdrop-blur-md border border-white/25 text-white flex items-center gap-2 shadow-xl"
+                    {collection.showDateOnCover !== false && ((collection.coverDateText && collection.coverDateText.trim()) || collection.date) && (
+                      <p
+                        style={{
+                          fontFamily: pubDateFont,
+                          ['--fs-mob' as any]: `${pubDateMob}px`,
+                          ['--fs-desk' as any]: `${pubDateDesk}px`,
+                        }}
+                        className="font-medium tracking-[0.14em] uppercase opacity-90 text-right shrink-0 text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
                       >
-                        {resolvedLogo ? (
-                          <img src={resolvedLogo} alt={seal.name} className="w-4 h-4 sm:w-5 sm:h-5 rounded object-contain shrink-0" />
-                        ) : (
-                          <Award className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400 shrink-0" />
-                        )}
-                        <span className="text-[11px] sm:text-xs font-bold tracking-tight">{seal.name}</span>
-                        {seal.badgeText && (
-                          <span className="text-[9px] sm:text-[10px] uppercase tracking-wider text-[#FF9E80] font-extrabold ml-0.5">· {seal.badgeText}</span>
-                        )}
+                        {(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Bottom Row: Giant Title + Extra Texts + Scroll Cue */}
+                  <div className="mt-10 space-y-3">
+                    {collection.showTitleOnCover !== false && (
+                      <h1
+                        style={{
+                          fontFamily: pubTitleFont,
+                          letterSpacing: pubTitleTracking,
+                          ['--fs-mob' as any]: `${pubTitleMob}px`,
+                          ['--fs-desk' as any]: `${pubTitleDesk}px`,
+                        }}
+                        className="font-normal uppercase leading-[0.98] break-words [text-wrap:balance] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                      >
+                        {(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
+                      </h1>
+                    )}
+
+                    {pubExtraTexts.map((extra) =>
+                      extra.text?.trim() ? (
+                        <p
+                          key={extra.id}
+                          style={{
+                            fontFamily: resolveCoverFontStack(extra.fontFamily || pubBaseFont),
+                            ['--fs-mob' as any]: `${extra.sizeMobile}px`,
+                            ['--fs-desk' as any]: `${extra.sizeDesktop}px`,
+                          }}
+                          className={`opacity-90 leading-snug break-words text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                            extra.weight === 'bold'
+                              ? 'font-bold'
+                              : extra.weight === 'semibold'
+                              ? 'font-semibold'
+                              : extra.weight === 'light'
+                              ? 'font-light'
+                              : 'font-normal'
+                          } ${extra.uppercase ? 'uppercase tracking-wider' : ''} ${extra.italic ? 'italic' : ''}`}
+                        >
+                          {extra.text}
+                        </p>
+                      ) : null
+                    )}
+
+                    {isPublicFullScreen && collection?.coverFullScreenShowScrollCue !== false && (
+                      <div className="pt-2">
+                        <button
+                          type="button"
+                          onClick={() => galleryContentStartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                          className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] border-b border-current pb-1 opacity-80 hover:opacity-100 transition-opacity cursor-pointer"
+                        >
+                          <span>{collection?.coverFullScreenCueLabel ?? 'Ver Galeria'}</span>
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                    );
-                  })}
+                    )}
+                  </div>
                 </div>
+
+                {/* Right Half: Full-bleed Photo / Video */}
+                <CoverHeroMedia
+                  imageUrl={collection.image}
+                  videoUrl={collection.coverVideoUrl}
+                  mediaType={collection?.coverMediaType === 'video' ? 'video' : 'image'}
+                  fullScreen={false}
+                  showScrollCue={false}
+                  allowAudioToggle={collection?.coverVideoAllowAudio !== false}
+                  alt={collection.title || 'Capa da galeria'}
+                  posX={collection?.coverPositionX ?? 50}
+                  posY={collection?.coverPositionY ?? 50}
+                  effect={(collection?.coverEffect as CoverHeroEffectId) || 'none'}
+                  intensity={collection?.coverEffectIntensity || 'medio'}
+                  overlayOpacity={collection?.coverOverlayOpacity ?? 0}
+                  className="h-full min-h-[280px]"
+                />
+              </div>
+            </div>
+          );
+        }
+
+        const heroEl = (
+          <CoverHeroMedia
+            imageUrl={collection.image}
+            videoUrl={collection.coverVideoUrl}
+            mediaType={collection?.coverMediaType === 'video' ? 'video' : 'image'}
+            fullScreen={isPublicFullScreen}
+            showScrollCue={collection?.coverFullScreenShowScrollCue !== false}
+            scrollCueLabel={collection?.coverFullScreenCueLabel ?? 'Ver Galeria'}
+            allowAudioToggle={collection?.coverVideoAllowAudio !== false}
+            onScrollToGallery={() => {
+              galleryContentStartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            alt={collection.title || 'Capa da galeria'}
+            posX={collection?.coverPositionX ?? 50}
+            posY={collection?.coverPositionY ?? 50}
+            effect={(collection?.coverEffect as CoverHeroEffectId) || 'none'}
+            intensity={collection?.coverEffectIntensity || 'medio'}
+            overlayOpacity={collection?.coverOverlayOpacity ?? 30}
+            className={
+              isPublicFullScreen
+                ? fullScreenMarginPx > 0
+                  ? 'w-full h-full shadow-lg rounded-[2px]'
+                  : `h-[100dvh] min-h-[100svh] shadow-lg ${hasEditorialHeader ? 'mb-0' : 'mb-10 sm:mb-16'}`
+                : `aspect-[4/5] min-h-[360px] sm:min-h-0 sm:aspect-[896/500] max-h-[85vh] shadow-lg ${hasEditorialHeader ? 'mb-0' : 'mb-10 sm:mb-16'}`
+            }
+          >
+            {coverFloatingButtons}
+            <div className={`absolute inset-0 flex flex-col ${
+              collection.coverLayout === 'left-aligned' ? 'items-start justify-center px-6 sm:px-16 lg:px-32' :
+              collection.coverLayout === 'novela'
+                ? (isPublicFullScreen && collection?.coverFullScreenShowScrollCue !== false
+                  ? 'items-center justify-end pb-24 sm:pb-28 px-5'
+                  : 'items-center justify-end pb-10 sm:pb-24 px-5') :
+              collection.coverLayout === 'diario'
+                ? (isPublicFullScreen && collection?.coverFullScreenShowScrollCue !== false
+                  ? 'items-start justify-end px-6 pt-6 pb-24 sm:px-12 sm:pt-12 sm:pb-28'
+                  : 'items-start justify-end p-6 sm:p-12') :
+              collection.coverLayout === 'selo' ? 'items-end justify-start pt-16 p-6 sm:p-12' :
+              'items-center justify-center px-5 sm:px-8'
+            }`}>
+              <div className={`flex flex-col max-w-full ${
+                collection.coverLayout === 'left-aligned' ? 'items-start text-left' :
+                collection.coverLayout === 'novela' ? 'items-center text-center space-y-1.5 sm:space-y-2' :
+                collection.coverLayout === 'moldura' ? 'border-2 border-white/40 px-5 py-6 sm:p-8 md:p-12 backdrop-blur-sm items-center text-center' :
+                collection.coverLayout === 'faixa' ? 'w-full bg-black/35 py-6 px-4 sm:py-12 sm:px-6 backdrop-blur-md items-center text-center' :
+                collection.coverLayout === 'divisor' ? 'items-center text-center' :
+                collection.coverLayout === 'selo' ? 'bg-white/10 backdrop-blur-md p-4 sm:p-6 border border-white/20 items-end text-right' :
+                collection.coverLayout === 'diario' ? 'items-start text-left' :
+                'items-center text-center'
+              }`}>
+                {collection.coverLayout === 'divisor' && <div className="w-10 sm:w-12 h-0.5 bg-white mb-4 sm:mb-6 opacity-60"></div>}
+
+                {collection.showTitleOnCover !== false && (
+                  <h1
+                    style={{
+                      fontFamily: pubTitleFont,
+                      letterSpacing: pubTitleTracking,
+                      ['--fs-mob' as any]: `${pubTitleMob}px`,
+                      ['--fs-desk' as any]: `${pubTitleDesk}px`,
+                    }}
+                    className={`font-bold text-white leading-[1.12] break-words [text-wrap:balance] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                      collection.coverLayout === 'left-aligned' ? 'text-left max-w-2xl' :
+                      collection.coverLayout === 'novela' ? 'uppercase text-center' :
+                      collection.coverLayout === 'diario' ? 'font-light text-left' :
+                      collection.coverLayout === 'contorno' ? 'text-transparent [-webkit-text-stroke:1px_white] text-center' :
+                      'text-center max-w-4xl'
+                    }`}
+                  >
+                    {(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
+                  </h1>
+                )}
+
+                {collection.showDateOnCover !== false && ((collection.coverDateText && collection.coverDateText.trim()) || collection.date) && (
+                  <p
+                    style={{
+                      fontFamily: pubDateFont,
+                      ['--fs-mob' as any]: `${pubDateMob}px`,
+                      ['--fs-desk' as any]: `${pubDateDesk}px`,
+                    }}
+                    className={`text-white/90 font-medium leading-snug break-words text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                      collection.coverLayout === 'novela' ? 'tracking-[0.2em] uppercase mt-2.5 sm:mt-4' :
+                      collection.coverLayout === 'vintage' ? 'mt-2.5 sm:mt-4 border-t border-b border-white/30 py-1.5 sm:py-2 px-4 sm:px-6 italic' :
+                      collection.coverLayout === 'diario' ? 'mt-1.5 sm:mt-2 opacity-75 font-mono' :
+                      'mt-2.5 sm:mt-4'
+                    }`}
+                  >
+                    {(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
+                  </p>
+                )}
+
+                {pubExtraTexts.map((extra) =>
+                  extra.text?.trim() ? (
+                    <p
+                      key={extra.id}
+                      style={{
+                        fontFamily: resolveCoverFontStack(extra.fontFamily || pubBaseFont),
+                        ['--fs-mob' as any]: `${extra.sizeMobile}px`,
+                        ['--fs-desk' as any]: `${extra.sizeDesktop}px`,
+                      }}
+                      className={`text-white/95 leading-snug break-words mt-2 sm:mt-3 text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                        extra.weight === 'bold'
+                          ? 'font-bold'
+                          : extra.weight === 'semibold'
+                          ? 'font-semibold'
+                          : extra.weight === 'light'
+                          ? 'font-light'
+                          : 'font-normal'
+                      } ${extra.uppercase ? 'uppercase tracking-wider' : ''} ${extra.italic ? 'italic' : ''}`}
+                    >
+                      {extra.text}
+                    </p>
+                  ) : null
+                )}
+
+                {collection.coverLayout === 'divisor' && <div className="w-10 sm:w-12 h-0.5 bg-white mt-4 sm:mt-6 opacity-60"></div>}
+
+                {/* Overlaid Association Seals on Public Gallery Cover */}
+                {collection?.associationSeals && collection.associationSeals.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-center gap-2 mt-4 sm:mt-6 z-20">
+                    {collection.associationSeals.map((seal: any, idx: number) => {
+                      const resolvedLogo = getAssociationSealLogoUrl(seal.id || seal.name, seal.iconUrl);
+                      return (
+                        <div
+                          key={seal.id || idx}
+                          className="px-3 py-1 sm:px-4 sm:py-1.5 rounded-full bg-black/45 backdrop-blur-md border border-white/25 text-white flex items-center gap-2 shadow-xl"
+                        >
+                          {resolvedLogo ? (
+                            <img src={resolvedLogo} alt={seal.name} className="w-4 h-4 sm:w-5 sm:h-5 rounded object-contain shrink-0" />
+                          ) : (
+                            <Award className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400 shrink-0" />
+                          )}
+                          <span className="text-[11px] sm:text-xs font-bold tracking-tight">{seal.name}</span>
+                          {seal.badgeText && (
+                            <span className="text-[9px] sm:text-[10px] uppercase tracking-wider text-[#FF9E80] font-extrabold ml-0.5">· {seal.badgeText}</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </CoverHeroMedia>
+        );
+
+        if (isPublicFullScreen && fullScreenMarginPx > 0) {
+          return (
+            <div
+              className={`w-full h-[100dvh] min-h-[100svh] transition-all ${hasEditorialHeader ? 'mb-0' : 'mb-10 sm:mb-16'}`}
+              style={{
+                backgroundColor: fullScreenFrameBg,
+                padding: `clamp(8px, 2.5vw, ${fullScreenMarginPx}px)`,
+              }}
+            >
+              {heroEl}
+            </div>
+          );
+        }
+
+        return heroEl;
+      })()}
+
+      {/* Pic-Time Style Sticky Editorial Top Header */}
+      {collection?.editorialHeader !== false && (
+        <header
+          className={`sticky top-0 z-40 w-full border-b backdrop-blur-md transition-colors mb-6 sm:mb-8 ${
+            themeVars.isDark ? 'border-white/10' : 'border-zinc-200/80'
+          }`}
+          style={{
+            backgroundColor: themeVars.isDark ? 'rgba(18,18,18,0.92)' : `${themeVars.bg}F2`,
+            color: themeVars.text,
+          }}
+        >
+          <div
+            className={`${
+              collection.gridWidth === 'full' ? 'w-full max-w-none' : 'max-w-7xl mx-auto px-3 sm:px-8'
+            } h-14 sm:h-16 flex items-center justify-between gap-4`}
+            style={
+              collection.gridWidth === 'full'
+                ? {
+                    paddingLeft: `clamp(12px, 2vw, ${collection?.gridFullWidthMargin ?? 12}px)`,
+                    paddingRight: `clamp(12px, 2vw, ${collection?.gridFullWidthMargin ?? 12}px)`,
+                  }
+                : undefined
+            }
+          >
+            {/* Left Tabs: Galeria | Álbum / Minhas Fotos */}
+            <nav className="flex items-center gap-5 sm:gap-7 h-full overflow-x-auto no-scrollbar">
+              <button
+                type="button"
+                onClick={() => setActiveGalleryTab('all')}
+                className={`relative h-full flex items-center text-[15px] sm:text-base tracking-tight whitespace-nowrap cursor-pointer border-b-2 transition-colors ${
+                  activeGalleryTab === 'all'
+                    ? 'border-current font-medium opacity-100'
+                    : 'border-transparent opacity-55 hover:opacity-90'
+                }`}
+              >
+                Galeria
+              </button>
+
+              {!collection.storeEnabled && Boolean(collection.albumEnabled) && (
+                <button
+                  type="button"
+                  onClick={handleFotolivroClick}
+                  className={`relative h-full flex items-center text-[15px] sm:text-base tracking-tight whitespace-nowrap cursor-pointer border-b-2 transition-colors ${
+                    activeGalleryTab === 'album'
+                      ? 'border-current font-medium opacity-100'
+                      : 'border-transparent opacity-55 hover:opacity-90'
+                  }`}
+                >
+                  Álbum
+                </button>
+              )}
+
+              {collection.storeEnabled && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (purchasedPhotosUrls.length > 0 && activeGalleryTab !== 'purchased') {
+                      setActiveGalleryTab('purchased');
+                    } else {
+                      setShowCart(true);
+                    }
+                  }}
+                  className={`relative h-full flex items-center text-[15px] sm:text-base tracking-tight whitespace-nowrap cursor-pointer border-b-2 transition-colors ${
+                    activeGalleryTab === 'purchased'
+                      ? 'border-current font-medium opacity-100'
+                      : 'border-transparent opacity-55 hover:opacity-90'
+                  }`}
+                >
+                  {purchasedPhotosUrls.length > 0 ? `Minhas Fotos (${purchasedPhotosUrls.length})` : 'Loja'}
+                </button>
+              )}
+            </nav>
+
+            {/* Right Actions: Selecionar | Download | Share | Cart(N) | Brand */}
+            <div className="flex items-center gap-3.5 sm:gap-5 shrink-0">
+              {(collection.storeEnabled || collection.albumEnabled) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickSelectHint((v) => !v);
+                    galleryContentStartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className={`text-xs sm:text-[13px] tracking-tight cursor-pointer transition-opacity whitespace-nowrap ${
+                    quickSelectHint ? 'underline underline-offset-4 font-semibold opacity-100' : 'opacity-70 hover:opacity-100'
+                  }`}
+                >
+                  {quickSelectHint ? 'Selecionando...' : 'Selecionar'}
+                </button>
+              )}
+
+              {collection.allowDownload !== false && !collection.storeEnabled && (
+                <button
+                  type="button"
+                  onClick={handleDownloadAllClick}
+                  title="Baixar todas as fotos"
+                  aria-label="Baixar todas as fotos"
+                  className="p-1.5 opacity-70 hover:opacity-100 transition-opacity cursor-pointer"
+                >
+                  <Download className="w-4 h-4 sm:w-[18px] sm:h-[18px] stroke-[1.6]" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleShareClick}
+                title={copied ? 'Link copiado!' : 'Compartilhar galeria'}
+                aria-label="Compartilhar galeria"
+                className="p-1.5 opacity-70 hover:opacity-100 transition-opacity cursor-pointer"
+              >
+                {copied ? (
+                  <Check className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-emerald-600" />
+                ) : (
+                  <Share2 className="w-4 h-4 sm:w-[18px] sm:h-[18px] stroke-[1.6]" />
+                )}
+              </button>
+
+              {(collection.storeEnabled || collection.albumEnabled) && (
+                <button
+                  type="button"
+                  onClick={() => setShowCart(true)}
+                  title={collection.storeEnabled ? 'Abrir carrinho de fotos' : 'Revisar seleção do álbum'}
+                  aria-label="Carrinho / Seleção"
+                  className="relative p-1.5 opacity-80 hover:opacity-100 transition-opacity cursor-pointer flex items-center"
+                >
+                  <ShoppingBag className="w-4 h-4 sm:w-[18px] sm:h-[18px] stroke-[1.6]" />
+                  <span
+                    className="ml-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold tabular-nums flex items-center justify-center"
+                    style={{ backgroundColor: themeVars.text, color: themeVars.bg }}
+                  >
+                    {photobookSelection.length}
+                  </span>
+                </button>
+              )}
+
+              {(ownerProfile?.photoURL || ownerProfile?.avatar_url || ownerProfile?.studioName || ownerProfile?.displayName) && (
+                <>
+                  <span
+                    className={`hidden sm:block h-5 w-px ${
+                      themeVars.isDark ? 'bg-white/15' : 'bg-zinc-200'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <div className="hidden sm:flex items-center max-w-[120px]">
+                    {ownerProfile?.photoURL || ownerProfile?.avatar_url ? (
+                      <img
+                        src={ownerProfile.photoURL || ownerProfile.avatar_url}
+                        alt={ownerProfile?.studioName || ownerProfile?.displayName || 'Fotógrafo'}
+                        className="h-7 sm:h-8 w-auto max-w-[110px] object-contain opacity-90"
+                      />
+                    ) : (
+                      <span className="text-xs font-medium tracking-wider uppercase opacity-75 truncate">
+                        {ownerProfile?.studioName || ownerProfile?.displayName}
+                      </span>
+                    )}
+                  </div>
+                </>
               )}
             </div>
           </div>
-        </CoverHeroMedia>
-        );
-      })()}
+        </header>
+      )}
 
       <div
         ref={galleryContentStartRef}
-        className={`${collection.gridWidth === 'full' ? 'w-full max-w-none px-1.5 sm:px-2 md:px-3' : 'max-w-7xl mx-auto px-2 sm:px-8'} ${(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) ? 'py-0 pb-16' : 'py-16'}`}
+        className={`${collection.gridWidth === 'full' ? 'w-full max-w-none' : 'max-w-7xl mx-auto px-2 sm:px-8'} ${(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) ? 'py-0 pb-16' : 'py-16'}`}
+        style={
+          collection.gridWidth === 'full'
+            ? {
+                paddingLeft: `clamp(8px, 1.8vw, ${collection?.gridFullWidthMargin ?? 12}px)`,
+                paddingRight: `clamp(8px, 1.8vw, ${collection?.gridFullWidthMargin ?? 12}px)`,
+              }
+            : undefined
+        }
       >
         {!(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) && (
           <div className="text-center mb-16">
@@ -14030,6 +14627,10 @@ function PublicGalleryView({
                   selectedClusterIds={selectedFaceIds}
                   isDarkTheme={themeVars.isDark}
                   onOpenDrawer={() => setFaceDrawerOpen(true)}
+                  onQuickClear={() => {
+                    setSelectedFaceIds([]);
+                    setFaceSearchKeyword('');
+                  }}
                   extraRightContent={categoryNavElement}
                 />
               ) : !isFaceSearchActive && categoryNavElement ? (

@@ -7,8 +7,10 @@ import {
   GitMerge,
   Images,
   Loader2,
+  Pin,
   RefreshCw,
   ScanFace,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Users,
@@ -17,15 +19,20 @@ import {
 import {
   FACE_INDEX_VERSION,
   FaceCluster,
+  FaceClusteringSensitivity,
   FaceScanProgress,
   GalleryFaceIndex,
   PhotoFaceRecord,
+  hideSinglePhotoClusters,
   mergeFaceClusters,
+  mergeMultipleFaceClusters,
   normalizePhotoKey,
+  reassignPhotoCluster,
   removePhotoFromFaceCluster,
   renameFaceCluster,
   scanCollectionFaces,
-  toggleHideFaceCluster
+  toggleHideFaceCluster,
+  togglePinFaceCluster
 } from '../lib/faceRecognition';
 import { EditorMediaThumb } from './EditorThumbTile';
 
@@ -53,9 +60,12 @@ export function FaceIndexManagerPanel({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState('');
   const [mergeSourceId, setMergeSourceId] = useState<string | null>(null);
+  const [bulkSelectMode, setBulkSelectMode] = useState(false);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<string[]>([]);
   const [inspectClusterId, setInspectClusterId] = useState<string | null>(null);
   const [showHidden, setShowHidden] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [sensitivity, setSensitivity] = useState<FaceClusteringSensitivity>('balanced');
 
   const collectionId = String(collection?.id || '');
   const mediaUrls: string[] = Array.isArray(collection?.media) ? collection.media : [];
@@ -84,8 +94,9 @@ export function FaceIndexManagerPanel({
       .then((res) => (res.ok ? res.json() : { faceIndex: null }))
       .then((data) => {
         if (!active) return;
-        const idx = data?.faceIndex || null;
+        const idx: GalleryFaceIndex | null = data?.faceIndex || null;
         setFaceIndex(idx);
+        if (idx?.sensitivity) setSensitivity(idx.sensitivity);
         onFaceIndexUpdated?.(idx);
       })
       .catch((err) => {
@@ -171,6 +182,7 @@ export function FaceIndexManagerPanel({
         mediaMetadata,
         existingIndex: faceIndex,
         forceFullRescan,
+        sensitivity,
         signal: controller.signal,
         onProgress: (p) => setProgress(p)
       });
@@ -246,6 +258,32 @@ export function FaceIndexManagerPanel({
     if (!faceIndex || saving) return;
     const next = removePhotoFromFaceCluster(faceIndex, photoUrl, clusterId);
     await persistFaceIndex(next, 'Foto removida desta pessoa');
+  };
+
+  const handleReassignPhoto = async (photoUrl: string, fromId: string, toId: string) => {
+    if (!faceIndex || saving || !toId || fromId === toId) return;
+    const next = reassignPhotoCluster(faceIndex, photoUrl, fromId, toId);
+    await persistFaceIndex(next, 'Foto movida para outra pessoa');
+  };
+
+  const handleTogglePin = async (clusterId: string) => {
+    if (!faceIndex || saving) return;
+    const next = togglePinFaceCluster(faceIndex, clusterId);
+    await persistFaceIndex(next);
+  };
+
+  const handleBulkMerge = async () => {
+    if (!faceIndex || saving || bulkSelectedIds.length < 2) return;
+    const next = mergeMultipleFaceClusters(faceIndex, bulkSelectedIds);
+    setBulkSelectedIds([]);
+    setBulkSelectMode(false);
+    await persistFaceIndex(next, `${bulkSelectedIds.length} perfis mesclados em uma única pessoa`);
+  };
+
+  const handleHideSinglePhotoClusters = async () => {
+    if (!faceIndex || saving) return;
+    const next = hideSinglePhotoClusters(faceIndex);
+    await persistFaceIndex(next, 'Figurantes com apenas 1 foto ocultados');
   };
 
   const handleClearIndex = async () => {
@@ -411,6 +449,47 @@ export function FaceIndexManagerPanel({
           </div>
         </div>
 
+        {/* Sensitivity Selector */}
+        {!scanning && (
+          <div className="space-y-1.5 pt-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-gray-700 flex items-center gap-1">
+                <SlidersHorizontal className="w-3 h-3 text-[#D05634]" />
+                Precisão do Agrupamento
+              </span>
+              <span className="text-[10px] text-gray-400">
+                {sensitivity === 'strict'
+                  ? 'Evita misturar pessoas parecidas'
+                  : sensitivity === 'broad'
+                    ? 'Une mais ângulos / luzes difíceis'
+                    : 'Equilíbrio ideal (Recomendado)'}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white border border-[#D05634]/15">
+              {(
+                [
+                  { id: 'strict', label: 'Estrito' },
+                  { id: 'balanced', label: 'Balanceado' },
+                  { id: 'broad', label: 'Amplo' }
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSensitivity(opt.id)}
+                  className={`py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
+                    sensitivity === opt.id
+                      ? 'bg-[#D05634] text-white shadow-2xs'
+                      : 'text-gray-600 hover:bg-gray-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Active Scan Progress */}
         {scanning && progress ? (
           <div className="space-y-2.5 pt-1">
@@ -568,25 +647,72 @@ export function FaceIndexManagerPanel({
         </div>
       ) : faceIndex && allClusters.length > 0 ? (
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
               Pessoas Identificadas ({visibleClusters.length})
             </h4>
-            {hiddenClusters.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowHidden((v) => !v)}
-                className="text-[11px] font-medium text-[#D05634] hover:underline cursor-pointer"
-              >
-                {showHidden
-                  ? 'Ocultar escondidas'
-                  : `Mostrar ocultas (${hiddenClusters.length})`}
-              </button>
-            )}
+            <div className="flex items-center gap-2.5">
+              {visibleClusters.some((c) => (c.photoCount || 0) <= 1 && !c.pinned && !c.name?.trim()) && (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={handleHideSinglePhotoClusters}
+                  className="text-[11px] font-medium text-gray-500 hover:text-gray-800 hover:underline cursor-pointer"
+                  title="Ocultar pessoas sem nome que aparecem em apenas 1 foto"
+                >
+                  Ocultar 1 foto
+                </button>
+              )}
+              {visibleClusters.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBulkSelectMode((v) => !v);
+                    setBulkSelectedIds([]);
+                    setMergeSourceId(null);
+                  }}
+                  className={`text-[11px] font-semibold cursor-pointer ${
+                    bulkSelectMode ? 'text-[#D05634] underline' : 'text-gray-600 hover:text-[#D05634]'
+                  }`}
+                >
+                  {bulkSelectMode ? 'Cancelar seleção' : 'Selecionar vários'}
+                </button>
+              )}
+              {hiddenClusters.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowHidden((v) => !v)}
+                  className="text-[11px] font-medium text-[#D05634] hover:underline cursor-pointer"
+                >
+                  {showHidden
+                    ? 'Ocultar escondidas'
+                    : `Mostrar ocultas (${hiddenClusters.length})`}
+                </button>
+              )}
+            </div>
           </div>
 
+          {bulkSelectMode && (
+            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-amber-900">
+                {bulkSelectedIds.length < 2
+                  ? 'Marque 2 ou mais perfis da mesma pessoa'
+                  : `${bulkSelectedIds.length} perfis marcados`}
+              </span>
+              <button
+                type="button"
+                disabled={saving || bulkSelectedIds.length < 2}
+                onClick={handleBulkMerge}
+                className="px-3 py-1 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] disabled:opacity-40 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <GitMerge className="w-3 h-3" />
+                <span>Mesclar ({bulkSelectedIds.length})</span>
+              </button>
+            </div>
+          )}
+
           <p className="text-[11px] text-gray-400">
-            Nomeie pessoas para habilitar busca por texto, mescle duplicatas ou oculte figurantes.
+            Nomeie pessoas para habilitar busca por texto, fixe protagonistas (VIP) ou corrija fotos individuais.
           </p>
 
           <div className="space-y-2">
@@ -594,6 +720,7 @@ export function FaceIndexManagerPanel({
               const isEditing = editingId === cluster.id;
               const isMergeSource = mergeSourceId === cluster.id;
               const isMergeCandidate = Boolean(mergeSourceId && mergeSourceId !== cluster.id);
+              const isBulkChecked = bulkSelectedIds.includes(cluster.id);
 
               const isInspecting = inspectClusterId === cluster.id;
               const clusterPhotos =
@@ -604,27 +731,55 @@ export function FaceIndexManagerPanel({
                       .filter((x): x is { url: string; driveFileId?: string } => Boolean(x))
                   : [];
 
+              const otherClusters = isInspecting
+                ? allClusters.filter((other) => other.id !== cluster.id && !other.hidden)
+                : [];
+
               return (
                 <div
                   key={cluster.id}
                   onClick={() => {
+                    if (bulkSelectMode) {
+                      setBulkSelectedIds((prev) =>
+                        prev.includes(cluster.id)
+                          ? prev.filter((x) => x !== cluster.id)
+                          : [...prev, cluster.id]
+                      );
+                      return;
+                    }
                     if (isMergeCandidate) {
                       handleMergeClick(cluster.id);
                     }
                   }}
                   className={`rounded-xl border bg-white transition-all overflow-hidden ${
-                    isMergeSource
-                      ? 'border-amber-500 bg-amber-50/40 ring-1 ring-amber-400'
-                      : isMergeCandidate
-                        ? 'border-dashed border-amber-400 hover:bg-amber-50/50 cursor-pointer'
-                        : cluster.hidden
-                          ? 'border-gray-200 opacity-60'
-                          : isInspecting
-                            ? 'border-[#D05634]/50 shadow-xs'
-                            : 'border-gray-200/90 hover:border-gray-300'
+                    bulkSelectMode && isBulkChecked
+                      ? 'border-[#D05634] bg-[#FFF8F5] ring-1 ring-[#D05634]/40 cursor-pointer'
+                      : bulkSelectMode
+                        ? 'border-gray-200 hover:border-[#D05634]/50 cursor-pointer'
+                        : isMergeSource
+                          ? 'border-amber-500 bg-amber-50/40 ring-1 ring-amber-400'
+                          : isMergeCandidate
+                            ? 'border-dashed border-amber-400 hover:bg-amber-50/50 cursor-pointer'
+                            : cluster.hidden
+                              ? 'border-gray-200 opacity-60'
+                              : isInspecting
+                                ? 'border-[#D05634]/50 shadow-xs'
+                                : 'border-gray-200/90 hover:border-gray-300'
                   }`}
                 >
                   <div className="flex items-center gap-3 p-2.5">
+                    {bulkSelectMode && (
+                      <span
+                        className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                          isBulkChecked
+                            ? 'bg-[#D05634] border-[#D05634] text-white'
+                            : 'border-gray-300 bg-white'
+                        }`}
+                      >
+                        {isBulkChecked && <Check className="w-3 h-3 stroke-[3]" />}
+                      </span>
+                    )}
+
                     <img
                       src={cluster.avatarDataUrl}
                       alt={cluster.name || 'Pessoa'}
@@ -666,7 +821,7 @@ export function FaceIndexManagerPanel({
                         <button
                           type="button"
                           onClick={(e) => {
-                            if (isMergeCandidate) return;
+                            if (isMergeCandidate || bulkSelectMode) return;
                             e.stopPropagation();
                             setEditingId(cluster.id);
                             setNameDraft(cluster.name || '');
@@ -674,8 +829,13 @@ export function FaceIndexManagerPanel({
                           className="text-left w-full group cursor-pointer"
                           title="Clique para nomear"
                         >
-                          <div className="text-xs font-semibold text-gray-900 truncate group-hover:text-[#D05634] transition-colors">
-                            {cluster.name?.trim() || 'Adicionar nome...'}
+                          <div className="text-xs font-semibold text-gray-900 truncate group-hover:text-[#D05634] transition-colors flex items-center gap-1">
+                            <span className="truncate">{cluster.name?.trim() || 'Adicionar nome...'}</span>
+                            {cluster.pinned && (
+                              <span className="px-1.5 py-0.2 rounded bg-[#FFF0EB] text-[#D05634] text-[9px] font-bold uppercase shrink-0">
+                                VIP
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] text-gray-400 tabular-nums">
                             {cluster.photoCount} {cluster.photoCount === 1 ? 'foto' : 'fotos'}
@@ -685,9 +845,9 @@ export function FaceIndexManagerPanel({
                       )}
                     </div>
 
-                    {!isEditing && (
+                    {!isEditing && !bulkSelectMode && (
                       <div
-                        className="flex items-center gap-1 shrink-0"
+                        className="flex items-center gap-0.5 shrink-0"
                         onClick={(e) => e.stopPropagation()}
                       >
                         {isMergeCandidate ? (
@@ -696,6 +856,20 @@ export function FaceIndexManagerPanel({
                           </span>
                         ) : (
                           <>
+                            <button
+                              type="button"
+                              disabled={saving}
+                              onClick={() => handleTogglePin(cluster.id)}
+                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                cluster.pinned
+                                  ? 'bg-[#FFF0EB] text-[#D05634]'
+                                  : 'text-gray-400 hover:text-gray-800 hover:bg-gray-100'
+                              }`}
+                              title={cluster.pinned ? 'Remover destaque VIP' : 'Fixar como destaque VIP (aparece primeiro na busca)'}
+                            >
+                              <Pin className="w-3.5 h-3.5" />
+                            </button>
+
                             <button
                               type="button"
                               onClick={() =>
@@ -748,7 +922,7 @@ export function FaceIndexManagerPanel({
                     )}
                   </div>
 
-                  {/* Expandable photo audit grid so photographer can verify or remove any wrong photo */}
+                  {/* Expandable photo audit grid so photographer can verify, remove, or reassign any wrong photo */}
                   {isInspecting && (
                     <div
                       className="px-2.5 pb-2.5 pt-2 border-t border-gray-100 bg-gray-50/70 space-y-2"
@@ -756,28 +930,49 @@ export function FaceIndexManagerPanel({
                     >
                       <div className="flex items-center justify-between text-[10px] text-gray-500">
                         <span>Fotos desta pessoa ({clusterPhotos.length})</span>
-                        <span>Clique no × para remover</span>
+                        <span>× remove · Mover corrige pessoa</span>
                       </div>
-                      <div className="grid grid-cols-3 gap-1.5 max-h-52 overflow-y-auto pr-0.5">
+                      <div className="grid grid-cols-3 gap-1.5 max-h-60 overflow-y-auto pr-0.5">
                         {clusterPhotos.map((item) => (
                           <div
                             key={item.url}
-                            className="relative aspect-square rounded-lg overflow-hidden bg-white border border-gray-200 group"
+                            className="relative flex flex-col rounded-lg overflow-hidden bg-white border border-gray-200 group"
                           >
-                            <EditorMediaThumb
-                              originalUrl={item.url}
-                              driveFileId={item.driveFileId}
-                              className="w-full h-full object-cover pointer-events-none"
-                            />
-                            <button
-                              type="button"
-                              disabled={saving}
-                              onClick={() => handleRemovePhotoFromPerson(item.url, cluster.id)}
-                              title="Remover foto desta pessoa"
-                              className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 hover:bg-red-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
+                            <div className="relative aspect-square overflow-hidden">
+                              <EditorMediaThumb
+                                originalUrl={item.url}
+                                driveFileId={item.driveFileId}
+                                className="w-full h-full object-cover pointer-events-none"
+                              />
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => handleRemovePhotoFromPerson(item.url, cluster.id)}
+                                title="Remover foto desta pessoa"
+                                className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 hover:bg-red-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </div>
+                            {otherClusters.length > 0 && (
+                              <select
+                                value=""
+                                disabled={saving}
+                                onChange={(e) => {
+                                  const toId = e.target.value;
+                                  if (toId) handleReassignPhoto(item.url, cluster.id, toId);
+                                }}
+                                title="Mover esta foto para outra pessoa"
+                                className="w-full px-1 py-0.5 text-[9.5px] bg-white border-t border-gray-100 text-gray-600 focus:outline-none cursor-pointer truncate"
+                              >
+                                <option value="">Mover para...</option>
+                                {otherClusters.map((target) => (
+                                  <option key={target.id} value={target.id}>
+                                    {target.name?.trim() || `${target.id} (${target.photoCount})`}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
                           </div>
                         ))}
                       </div>

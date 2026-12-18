@@ -10,14 +10,18 @@
 
 export const FACE_INDEX_VERSION = 3;
 
+export type FaceClusteringSensitivity = 'strict' | 'balanced' | 'broad';
+
 export interface FaceCluster {
   id: string;
   name?: string;
   avatarDataUrl: string;
   centroid: number[];
+  exemplars?: number[][];
   photoCount: number;
   sampleScore: number;
   hidden?: boolean;
+  pinned?: boolean;
 }
 
 export interface PhotoFaceRecord {
@@ -31,6 +35,7 @@ export interface GalleryFaceIndex {
   version: number;
   collectionId: string;
   enabled: boolean;
+  sensitivity?: FaceClusteringSensitivity;
   updatedAt: string;
   scannedPhotoCount: number;
   totalFaceCount: number;
@@ -192,6 +197,70 @@ export function computeCentroid(vectors: number[][]): number[] {
   return out;
 }
 
+export function selectDiverseExemplars(vectors: number[][], maxCount = 4): number[][] {
+  if (!vectors || vectors.length === 0) return [];
+  const valid = vectors.filter((v) => Array.isArray(v) && v.length > 0);
+  if (valid.length <= maxCount) return valid.map((v) => roundEmbedding(v));
+
+  const mean = computeCentroid(valid);
+  // Start with the vector closest to the cluster centroid
+  let firstIdx = 0;
+  let bestDist = Infinity;
+  for (let i = 0; i < valid.length; i++) {
+    const d = euclideanDistance(valid[i], mean);
+    if (d < bestDist) {
+      bestDist = d;
+      firstIdx = i;
+    }
+  }
+
+  const chosenIdxs = [firstIdx];
+  const chosenSet = new Set<number>([firstIdx]);
+
+  while (chosenIdxs.length < maxCount) {
+    let farthestIdx = -1;
+    let maxMinDist = -1;
+    for (let i = 0; i < valid.length; i++) {
+      if (chosenSet.has(i)) continue;
+      // Only consider plausible non-outlier exemplars
+      if (euclideanDistance(valid[i], mean) > 0.48) continue;
+      let minD = Infinity;
+      for (const cIdx of chosenIdxs) {
+        const d = euclideanDistance(valid[i], valid[cIdx]);
+        if (d < minD) minD = d;
+      }
+      if (minD > maxMinDist) {
+        maxMinDist = minD;
+        farthestIdx = i;
+      }
+    }
+    if (farthestIdx < 0) break;
+    chosenIdxs.push(farthestIdx);
+    chosenSet.add(farthestIdx);
+  }
+
+  return chosenIdxs.map((idx) => roundEmbedding(valid[idx]));
+}
+
+export function distanceToClusterReferences(queryVec: number[], cluster: FaceCluster): number {
+  const refs: number[][] = [];
+  if (cluster.centroid?.length > 0) refs.push(cluster.centroid);
+  if (Array.isArray(cluster.exemplars)) {
+    for (const ex of cluster.exemplars) {
+      if (Array.isArray(ex) && ex.length > 0) refs.push(ex);
+    }
+  }
+  if (refs.length === 0) return Infinity;
+  let minDist = Infinity;
+  for (const r of refs) {
+    const d = euclideanDistance(queryVec, r);
+    if (d < minDist) minDist = d;
+  }
+  const centroidDist = cluster.centroid?.length ? euclideanDistance(queryVec, cluster.centroid) : minDist;
+  // Blend closest multi-angle exemplar (70%) + centroid (30%) for high recall without drift
+  return minDist * 0.7 + centroidDist * 0.3;
+}
+
 // ============================================================================
 // 3. CORS-Safe Image Loading, Strict Landmark Gate & High-Precision Detection
 // ============================================================================
@@ -201,11 +270,11 @@ function buildCorsSafeScanUrl(rawUrl: string): string {
   if (!clean) return '';
   if (clean.startsWith('data:') || clean.startsWith('blob:')) return clean;
   if (clean.startsWith('/api/drive-media/')) {
-    return `/api/thumb-small?url=${encodeURIComponent(clean)}&w=1280`;
+    return `/api/thumb-small?url=${encodeURIComponent(clean)}&w=1600`;
   }
   if (clean.startsWith('/')) return clean;
-  // Route external, R2, and Google Drive URLs through same-origin /api/thumb-small (w=1280)
-  return `/api/thumb-small?url=${encodeURIComponent(clean)}&w=1280`;
+  // Route external, R2, and Google Drive URLs through same-origin /api/thumb-small (w=1600)
+  return `/api/thumb-small?url=${encodeURIComponent(clean)}&w=1600`;
 }
 
 function loadHtmlImage(src: string, timeoutMs = 16000): Promise<HTMLImageElement> {
@@ -504,10 +573,16 @@ async function detectAllFacesHighPrecision(
       });
 
       for (const rect of tileRects) {
-        tileCanvas.width = rect.w;
-        tileCanvas.height = rect.h;
-        tileCtx.clearRect(0, 0, rect.w, rect.h);
-        tileCtx.drawImage(img, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
+        const tileMax = Math.max(rect.w, rect.h);
+        const upscale = tileMax < 760 ? Math.min(2, 760 / Math.max(1, tileMax)) : 1;
+        const targetW = Math.round(rect.w * upscale);
+        const targetH = Math.round(rect.h * upscale);
+        tileCanvas.width = targetW;
+        tileCanvas.height = targetH;
+        tileCtx.clearRect(0, 0, targetW, targetH);
+        tileCtx.imageSmoothingEnabled = true;
+        tileCtx.imageSmoothingQuality = 'high';
+        tileCtx.drawImage(img, rect.x, rect.y, rect.w, rect.h, 0, 0, targetW, targetH);
 
         try {
           const tileResults = await faceapi
@@ -516,7 +591,13 @@ async function detectAllFacesHighPrecision(
             .withFaceDescriptors();
 
           for (const r of tileResults) {
-            const b = r.detection.box;
+            const rawBox = r.detection.box;
+            const b = {
+              x: rawBox.x / upscale,
+              y: rawBox.y / upscale,
+              width: rawBox.width / upscale,
+              height: rawBox.height / upscale
+            };
             if (Math.min(b.width, b.height) < minTileFacePx) continue;
 
             // Reject faces clipped on the inner edge of a zoom tile
@@ -526,9 +607,10 @@ async function detectAllFacesHighPrecision(
             const clippedBottom = rect.y + rect.h < naturalH && b.y + b.height > rect.h - 8;
             if (clippedLeft || clippedTop || clippedRight || clippedBottom) continue;
 
-            const geom = analyzeFaceLandmarks(r.landmarks, b, rect.x, rect.y);
+            // Analyze landmarks in scaled space then convert back if needed
+            const geom = analyzeFaceLandmarks(r.landmarks, rawBox, 0, 0);
             if (!geom.valid) continue;
-            if (geom.yawRatio > 1.0 && r.detection.score < 0.74) continue;
+            if (geom.yawRatio > 1.0 && r.detection.score < 0.72) continue;
 
             candidates.push({
               box: {
@@ -542,7 +624,11 @@ async function detectAllFacesHighPrecision(
               frontality: geom.frontality,
               yawRatio: geom.yawRatio,
               sourcePriority: 1.4,
-              landmarkCenter: geom.center
+              landmarkCenter: {
+                cx: geom.center.cx / upscale + rect.x,
+                eyeY: geom.center.eyeY / upscale + rect.y,
+                eyeSpan: geom.center.eyeSpan / upscale
+              }
             });
           }
         } catch {}
@@ -554,27 +640,83 @@ async function detectAllFacesHighPrecision(
 }
 
 // ============================================================================
-// 4. Constrained Complete/Average-Linkage Core Clustering (v3 Precision)
+// 4. Constrained Complete/Average-Linkage Core Clustering (v3.5 Multi-Exemplar)
 //    Eliminates DBSCAN single-linkage chaining & mean-face black-hole drift
-//    (Immich / PhotoPrism / LibrePhotos / Facet synthesis)
 // ============================================================================
 
-// Calibrated strict Euclidean thresholds on raw dlib ResNet-34 128-d vectors:
-const CORE_PAIR_DIST = 0.39;            // Strict mutual neighbor distance to seed a cluster
-const PROFILE_PAIR_DIST = 0.35;         // Even stricter when a face is angled/profile
-const MAX_CENTROID_JOIN_DIST = 0.39;    // Max distance to cluster's anchor-only centroid
-const MAX_AVG_LINK_DIST = 0.41;         // Average-linkage cap across cluster's anchor faces
-const MAX_COMPLETE_LINK_P90 = 0.45;     // 90th-percentile pairwise cap (prevents chaining!)
-const MAX_COMPLETE_LINK_HARD = 0.48;    // Absolute hard ceiling vs ANY anchor in the cluster
-const SECONDARY_CENTROID_DIST = 0.40;   // Strict secondary assignment to anchor centroid
-const SECONDARY_AVG_LINK_DIST = 0.42;   // Strict secondary average-linkage cap
-const SECONDARY_MAX_LINK_DIST = 0.46;   // Strict secondary complete-linkage cap
-const MERGE_CENTROID_DIST = 0.36;       // Conservative cross-cluster centroid consolidation
-const MERGE_CROSS_AVG_DIST = 0.40;      // Cross-cluster average pairwise anchor distance
-const MERGE_CROSS_MAX_DIST = 0.45;      // Cross-cluster max pairwise anchor distance
-const OUTLIER_PURIFY_DIST = 0.42;       // Post-clustering outlier eviction radius
-const EXISTING_MATCH_DIST = 0.39;       // Incremental match to existing clusters
-const SELFIE_MATCH_DIST = 0.50;         // Selfie query matching threshold
+interface ClusteringThresholds {
+  corePair: number;
+  profilePair: number;
+  maxCentroidJoin: number;
+  maxAvgLink: number;
+  maxCompleteP90: number;
+  maxCompleteHard: number;
+  secondaryCentroid: number;
+  secondaryAvgLink: number;
+  secondaryMaxLink: number;
+  mergeCentroid: number;
+  mergeCrossAvg: number;
+  mergeCrossMax: number;
+  outlierPurify: number;
+  existingMatch: number;
+}
+
+function getClusteringThresholds(sensitivity: FaceClusteringSensitivity = 'balanced'): ClusteringThresholds {
+  if (sensitivity === 'strict') {
+    return {
+      corePair: 0.37,
+      profilePair: 0.33,
+      maxCentroidJoin: 0.37,
+      maxAvgLink: 0.39,
+      maxCompleteP90: 0.43,
+      maxCompleteHard: 0.46,
+      secondaryCentroid: 0.38,
+      secondaryAvgLink: 0.40,
+      secondaryMaxLink: 0.44,
+      mergeCentroid: 0.34,
+      mergeCrossAvg: 0.38,
+      mergeCrossMax: 0.43,
+      outlierPurify: 0.40,
+      existingMatch: 0.37,
+    };
+  }
+  if (sensitivity === 'broad') {
+    return {
+      corePair: 0.44,
+      profilePair: 0.40,
+      maxCentroidJoin: 0.45,
+      maxAvgLink: 0.47,
+      maxCompleteP90: 0.50,
+      maxCompleteHard: 0.53,
+      secondaryCentroid: 0.46,
+      secondaryAvgLink: 0.48,
+      secondaryMaxLink: 0.51,
+      mergeCentroid: 0.40,
+      mergeCrossAvg: 0.44,
+      mergeCrossMax: 0.49,
+      outlierPurify: 0.46,
+      existingMatch: 0.44,
+    };
+  }
+  return {
+    corePair: 0.40,
+    profilePair: 0.36,
+    maxCentroidJoin: 0.41,
+    maxAvgLink: 0.43,
+    maxCompleteP90: 0.46,
+    maxCompleteHard: 0.49,
+    secondaryCentroid: 0.42,
+    secondaryAvgLink: 0.44,
+    secondaryMaxLink: 0.47,
+    mergeCentroid: 0.37,
+    mergeCrossAvg: 0.41,
+    mergeCrossMax: 0.46,
+    outlierPurify: 0.43,
+    existingMatch: 0.40,
+  };
+}
+
+const SELFIE_MATCH_DIST = 0.52; // Selfie query matching threshold
 
 interface TempCluster {
   memberIdxs: number[];
@@ -668,13 +810,14 @@ function evaluateCandidateClusterFit(
 function canSafelyMergeClusters(
   a: TempCluster,
   b: TempCluster,
-  detections: RawDetectedFace[]
+  detections: RawDetectedFace[],
+  th: ClusteringThresholds
 ): boolean {
   // HARD CANNOT-LINK: if two clusters appear together in even ONE photo, they are DIFFERENT people!
   if (hasSharedPhotoKey(a.photoKeys, b.photoKeys)) return false;
 
   const cDist = euclideanDistance(a.centroid, b.centroid);
-  if (cDist > MERGE_CENTROID_DIST) return false;
+  if (cDist > th.mergeCentroid) return false;
 
   const refsA = getClusterReferenceIndices(a);
   const refsB = getClusterReferenceIndices(b);
@@ -689,7 +832,7 @@ function canSafelyMergeClusters(
     const embA = detections[refsA[i]].embedding;
     for (let j = 0; j < refsB.length; j += stepB) {
       const d = euclideanDistance(embA, detections[refsB[j]].embedding);
-      if (d > MERGE_CROSS_MAX_DIST) return false;
+      if (d > th.mergeCrossMax) return false;
       sum += d;
       count += 1;
       if (d > maxD) maxD = d;
@@ -698,18 +841,24 @@ function canSafelyMergeClusters(
 
   if (count === 0) return false;
   const avgCross = sum / count;
-  return avgCross <= MERGE_CROSS_AVG_DIST && maxD <= MERGE_CROSS_MAX_DIST;
+  return avgCross <= th.mergeCrossAvg && maxD <= th.mergeCrossMax;
 }
 
 function clusterDetectionsHighPrecision(
   detections: RawDetectedFace[],
   existingIndex: GalleryFaceIndex | null,
-  collectionId: string
+  collectionId: string,
+  sensitivity: FaceClusteringSensitivity = 'balanced'
 ): GalleryFaceIndex {
+  const th = getClusteringThresholds(sensitivity);
   const nowIso = new Date().toISOString();
 
   const clusters: FaceCluster[] = existingIndex?.clusters
-    ? existingIndex.clusters.map((c) => ({ ...c, centroid: [...c.centroid] }))
+    ? existingIndex.clusters.map((c) => ({
+        ...c,
+        centroid: [...c.centroid],
+        exemplars: Array.isArray(c.exemplars) ? c.exemplars.map((v) => [...v]) : undefined
+      }))
     : [];
   const photosMap: Record<string, PhotoFaceRecord> = existingIndex?.photos
     ? { ...existingIndex.photos }
@@ -720,7 +869,13 @@ function clusterDetectionsHighPrecision(
   const clusterPhotoKeys = new Map<string, Set<string>>();
 
   for (const c of clusters) {
-    clusterAnchorVectors.set(c.id, [c.centroid]);
+    const initRefs: number[][] = [];
+    if (Array.isArray(c.exemplars) && c.exemplars.length > 0) {
+      initRefs.push(...c.exemplars);
+    } else if (c.centroid?.length > 0) {
+      initRefs.push(c.centroid);
+    }
+    clusterAnchorVectors.set(c.id, initRefs);
     clusterBestScore.set(c.id, c.sampleScore || 0);
     clusterPhotoKeys.set(c.id, new Set<string>());
   }
@@ -740,7 +895,7 @@ function clusterDetectionsHighPrecision(
   const assignments = new Map<number, string>();
   const unassignedIndices: number[] = [];
 
-  // Phase 1: Incremental match to existing clusters (strict distance + same-photo Cannot-Link)
+  // Phase 1: Incremental match to existing clusters using multi-exemplar + centroid distance + Cannot-Link
   if (clusters.length > 0) {
     const byPhoto = new Map<string, number[]>();
     for (let i = 0; i < detections.length; i++) {
@@ -755,11 +910,11 @@ function clusterDetectionsHighPrecision(
 
       for (const detIdx of detIdxs) {
         const det = detections[detIdx];
-        const maxDist = det.isAnchorQuality ? EXISTING_MATCH_DIST : EXISTING_MATCH_DIST - 0.03;
+        const maxDist = det.isAnchorQuality ? th.existingMatch : th.existingMatch - 0.03;
         for (const c of clusters) {
           if (!c.centroid || c.centroid.length === 0) continue;
           if (clusterPhotoKeys.get(c.id)?.has(pk)) continue;
-          const d = euclideanDistance(det.embedding, c.centroid);
+          const d = distanceToClusterReferences(det.embedding, c);
           if (d <= maxDist) {
             scoredPairs.push({ detIdx, clusterId: c.id, dist: d });
           }
@@ -777,12 +932,13 @@ function clusterDetectionsHighPrecision(
 
         const det = detections[pair.detIdx];
         const target = clusters.find((c) => c.id === pair.clusterId)!;
-        // Only high-quality anchor faces update the stored centroid (prevents drift!)
+        // Only high-quality anchor faces update the stored centroid & exemplars (prevents drift!)
         if (det.isAnchorQuality) {
           const vecs = clusterAnchorVectors.get(pair.clusterId) || [];
           vecs.push(det.embedding);
           clusterAnchorVectors.set(pair.clusterId, vecs);
           target.centroid = computeCentroid(vecs);
+          target.exemplars = selectDiverseExemplars(vecs, 4);
         }
         clusterPhotoKeys.get(pair.clusterId)?.add(pk);
 
@@ -812,7 +968,7 @@ function clusterDetectionsHighPrecision(
       const detJ = detections[unassignedIndices[j]];
       if (detI.photoKey === detJ.photoKey) continue; // Hard Cannot-Link
       const pairLimit =
-        detI.frontality < 0.60 || detJ.frontality < 0.60 ? PROFILE_PAIR_DIST : CORE_PAIR_DIST;
+        detI.frontality < 0.60 || detJ.frontality < 0.60 ? th.profilePair : th.corePair;
       if (euclideanDistance(detI.embedding, detJ.embedding) <= pairLimit) {
         tightNeighbors[i].push(j);
         tightNeighbors[j].push(i);
@@ -880,10 +1036,10 @@ function clusterDetectionsHighPrecision(
       const candDet = detections[candGlobal];
 
       const fit = evaluateCandidateClusterFit(candDet, cluster, detections, {
-        maxCentroid: MAX_CENTROID_JOIN_DIST,
-        maxAvg: MAX_AVG_LINK_DIST,
-        maxP90: MAX_COMPLETE_LINK_P90,
-        maxHard: MAX_COMPLETE_LINK_HARD
+        maxCentroid: th.maxCentroidJoin,
+        maxAvg: th.maxAvgLink,
+        maxP90: th.maxCompleteP90,
+        maxHard: th.maxCompleteHard
       });
 
       if (fit.ok) {
@@ -917,10 +1073,10 @@ function clusterDetectionsHighPrecision(
 
     for (let cIdx = 0; cIdx < newClustersTemp.length; cIdx++) {
       const fit = evaluateCandidateClusterFit(det, newClustersTemp[cIdx], detections, {
-        maxCentroid: SECONDARY_CENTROID_DIST,
-        maxAvg: SECONDARY_AVG_LINK_DIST,
-        maxP90: SECONDARY_MAX_LINK_DIST,
-        maxHard: MAX_COMPLETE_LINK_HARD
+        maxCentroid: th.secondaryCentroid,
+        maxAvg: th.secondaryAvgLink,
+        maxP90: th.secondaryMaxLink,
+        maxHard: th.maxCompleteHard
       });
       if (fit.ok && fit.scoreDist < bestScore) {
         bestScore = fit.scoreDist;
@@ -937,13 +1093,12 @@ function clusterDetectionsHighPrecision(
         target.centroid = recomputeAnchorCentroid(target, detections);
       }
     } else if (
-      det.confidence >= 0.66 &&
-      det.boxSize >= 38 &&
-      det.frontality >= 0.56 &&
+      det.confidence >= 0.65 &&
+      det.boxSize >= 36 &&
+      det.frontality >= 0.55 &&
       det.avatarDataUrl
     ) {
       // Crisp individual person in a single photo gets their own clean standalone cluster
-      // Blurry/tiny/profile noise detections are dropped instead of polluting real people!
       newClustersTemp.push({
         memberIdxs: [globalIdx],
         anchorIdxs: det.isAnchorQuality ? [globalIdx] : [],
@@ -959,7 +1114,7 @@ function clusterDetectionsHighPrecision(
     if (!mergedAlive[i]) continue;
     for (let j = i + 1; j < newClustersTemp.length; j++) {
       if (!mergedAlive[j]) continue;
-      if (canSafelyMergeClusters(newClustersTemp[i], newClustersTemp[j], detections)) {
+      if (canSafelyMergeClusters(newClustersTemp[i], newClustersTemp[j], detections, th)) {
         newClustersTemp[i].memberIdxs.push(...newClustersTemp[j].memberIdxs);
         newClustersTemp[i].anchorIdxs.push(...newClustersTemp[j].anchorIdxs);
         for (const pk of newClustersTemp[j].photoKeys) {
@@ -972,7 +1127,7 @@ function clusterDetectionsHighPrecision(
   }
 
   // Phase 5: Post-Clustering Outlier Purification Pass (PhotoPrism principle)
-  // Evicts any fringe member whose distance to the final Anchor Centroid exceeds OUTLIER_PURIFY_DIST
+  // Evicts any fringe member whose distance to the final Anchor Centroid exceeds outlierPurify
   for (let i = 0; i < newClustersTemp.length; i++) {
     if (!mergedAlive[i]) continue;
     const c = newClustersTemp[i];
@@ -980,7 +1135,7 @@ function clusterDetectionsHighPrecision(
 
     c.centroid = recomputeAnchorCentroid(c, detections);
     const keptMembers = c.memberIdxs.filter(
-      (idx) => euclideanDistance(detections[idx].embedding, c.centroid) <= OUTLIER_PURIFY_DIST
+      (idx) => euclideanDistance(detections[idx].embedding, c.centroid) <= th.outlierPurify
     );
     if (keptMembers.length > 0 && keptMembers.length < c.memberIdxs.length) {
       c.memberIdxs = keptMembers;
@@ -990,10 +1145,10 @@ function clusterDetectionsHighPrecision(
     }
   }
 
-  // Materialize new clusters
+  // Materialize new clusters with multi-exemplar representation (captures diverse head angles)
   for (let i = 0; i < newClustersTemp.length; i++) {
     if (!mergedAlive[i]) continue;
-    const { memberIdxs, centroid } = newClustersTemp[i];
+    const { memberIdxs, anchorIdxs, centroid } = newClustersTemp[i];
     if (memberIdxs.length === 0) continue;
 
     // Pick highest quality frontal face avatar
@@ -1005,14 +1160,22 @@ function clusterDetectionsHighPrecision(
     }
     if (!bestDet.avatarDataUrl) continue;
 
+    const refIdxs = anchorIdxs.length > 0 ? anchorIdxs : memberIdxs;
+    const exemplars = selectDiverseExemplars(
+      refIdxs.map((idx) => detections[idx].embedding),
+      4
+    );
+
     const id = `person_${nextPersonNum++}`;
     clusters.push({
       id,
       avatarDataUrl: bestDet.avatarDataUrl,
       centroid,
+      exemplars,
       photoCount: 0,
       sampleScore: Math.round(bestDet.avatarScore * 1000) / 1000,
-      hidden: false
+      hidden: false,
+      pinned: false
     });
     for (const idx of memberIdxs) {
       assignments.set(idx, id);
@@ -1045,6 +1208,7 @@ function clusterDetectionsHighPrecision(
     version: FACE_INDEX_VERSION,
     collectionId,
     enabled: existingIndex ? existingIndex.enabled : true,
+    sensitivity,
     updatedAt: nowIso,
     scannedPhotoCount: Object.keys(photosMap).length,
     totalFaceCount: Object.values(photosMap).reduce((sum, p) => sum + (p.faceCount || 0), 0),
@@ -1069,6 +1233,7 @@ export function recalculateClusterStats(index: GalleryFaceIndex): GalleryFaceInd
     }))
     .filter((c) => c.photoCount > 0)
     .sort((a, b) => {
+      if (Boolean(b.pinned) !== Boolean(a.pinned)) return b.pinned ? 1 : -1;
       if (b.photoCount !== a.photoCount) return b.photoCount - a.photoCount;
       return (b.sampleScore || 0) - (a.sampleScore || 0);
     });
@@ -1092,6 +1257,7 @@ export async function scanCollectionFaces(options: {
   mediaMetadata?: any[];
   existingIndex?: GalleryFaceIndex | null;
   forceFullRescan?: boolean;
+  sensitivity?: FaceClusteringSensitivity;
   signal?: AbortSignal;
   onProgress?: (progress: FaceScanProgress) => void;
 }): Promise<GalleryFaceIndex> {
@@ -1101,6 +1267,7 @@ export async function scanCollectionFaces(options: {
     mediaMetadata,
     existingIndex = null,
     forceFullRescan = false,
+    sensitivity = existingIndex?.sensitivity || 'balanced',
     signal,
     onProgress
   } = options;
@@ -1223,7 +1390,12 @@ export async function scanCollectionFaces(options: {
 
   await new Promise((r) => window.setTimeout(r, 30));
 
-  const nextIndex = clusterDetectionsHighPrecision(allDetections, baseIndex, collectionId);
+  const nextIndex = clusterDetectionsHighPrecision(
+    allDetections,
+    baseIndex,
+    collectionId,
+    sensitivity
+  );
 
   // Record scanned photos with 0 faces so incremental scans don't re-scan scenery/decor photos
   const nowIso = new Date().toISOString();
@@ -1254,13 +1426,39 @@ export async function matchSelfieToClusters(
   const visibleClusters = (faceIndex.clusters || []).filter((c) => !c.hidden && c.centroid?.length > 0);
   if (visibleClusters.length === 0) return [];
 
-  const detections = await faceapi
+  let detections = await faceapi
     .detectAllFaces(
       imageElement,
-      new faceapi.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 5 })
+      new faceapi.SsdMobilenetv1Options({ minConfidence: 0.42, maxResults: 5 })
     )
     .withFaceLandmarks()
     .withFaceDescriptors();
+
+  // Horizontal-flip fallback for front-camera mirrored selfies
+  if (!detections || detections.length === 0) {
+    try {
+      const w = imageElement instanceof HTMLVideoElement ? imageElement.videoWidth : imageElement.width;
+      const h = imageElement instanceof HTMLVideoElement ? imageElement.videoHeight : imageElement.height;
+      if (w > 0 && h > 0) {
+        const flipCanvas = document.createElement('canvas');
+        flipCanvas.width = w;
+        flipCanvas.height = h;
+        const fctx = flipCanvas.getContext('2d');
+        if (fctx) {
+          fctx.translate(w, 0);
+          fctx.scale(-1, 1);
+          fctx.drawImage(imageElement, 0, 0, w, h);
+          detections = await faceapi
+            .detectAllFaces(
+              flipCanvas,
+              new faceapi.SsdMobilenetv1Options({ minConfidence: 0.40, maxResults: 5 })
+            )
+            .withFaceLandmarks()
+            .withFaceDescriptors();
+        }
+      }
+    } catch {}
+  }
 
   if (!detections || detections.length === 0) return [];
 
@@ -1275,7 +1473,7 @@ export async function matchSelfieToClusters(
 
   const scored: SelfieMatchResult[] = visibleClusters
     .map((cluster) => {
-      const dist = euclideanDistance(queryVec, cluster.centroid);
+      const dist = distanceToClusterReferences(queryVec, cluster);
       const similarity = Math.max(0, Math.min(100, Math.round((1 - dist / 0.80) * 100)));
       return {
         clusterId: cluster.id,
@@ -1286,7 +1484,7 @@ export async function matchSelfieToClusters(
     .filter((r) => r.distance <= SELFIE_MATCH_DIST)
     .sort((a, b) => a.distance - b.distance);
 
-  return scored.slice(0, 3);
+  return scored.slice(0, 4);
 }
 
 // ============================================================================
@@ -1433,6 +1631,14 @@ export function mergeFaceClusters(
     };
   }
 
+  const combinedExemplars = selectDiverseExemplars(
+    [
+      ...(target.exemplars || [target.centroid]),
+      ...(source.exemplars || [source.centroid])
+    ].filter((v) => Array.isArray(v) && v.length > 0),
+    4
+  );
+
   const nextClusters = index.clusters
     .filter((c) => c.id !== sourceClusterId)
     .map((c) => {
@@ -1444,13 +1650,71 @@ export function mergeFaceClusters(
         name: target.name?.trim() || source.name?.trim() || undefined,
         avatarDataUrl: keepSourceAvatar ? source.avatarDataUrl : target.avatarDataUrl,
         sampleScore: Math.max(source.sampleScore || 0, target.sampleScore || 0),
-        centroid: mergedVec
+        centroid: mergedVec,
+        exemplars: combinedExemplars,
+        pinned: Boolean(target.pinned || source.pinned)
       };
     });
 
   return recalculateClusterStats({
     ...index,
     clusters: nextClusters,
+    photos: nextPhotos
+  });
+}
+
+export function mergeMultipleFaceClusters(
+  index: GalleryFaceIndex,
+  clusterIdsToMerge: string[]
+): GalleryFaceIndex {
+  const uniqueIds = Array.from(new Set(clusterIdsToMerge)).filter(Boolean);
+  if (uniqueIds.length < 2) return index;
+
+  // Pick cluster with name or highest photoCount as primary target
+  const candidates = uniqueIds
+    .map((id) => index.clusters.find((c) => c.id === id))
+    .filter((c): c is FaceCluster => Boolean(c));
+  if (candidates.length < 2) return index;
+
+  candidates.sort((a, b) => {
+    const aNamed = a.name?.trim() ? 1 : 0;
+    const bNamed = b.name?.trim() ? 1 : 0;
+    if (bNamed !== aNamed) return bNamed - aNamed;
+    return (b.photoCount || 0) - (a.photoCount || 0);
+  });
+
+  const targetId = candidates[0].id;
+  let current = index;
+  for (let i = 1; i < candidates.length; i++) {
+    current = mergeFaceClusters(current, candidates[i].id, targetId);
+  }
+  return current;
+}
+
+export function reassignPhotoCluster(
+  index: GalleryFaceIndex,
+  photoUrlOrKey: string,
+  fromClusterId: string,
+  toClusterId: string
+): GalleryFaceIndex {
+  if (!toClusterId || fromClusterId === toClusterId) return index;
+  const key = normalizePhotoKey(photoUrlOrKey) || photoUrlOrKey;
+  const existing = index.photos?.[key];
+  if (!existing) return index;
+
+  const filtered = (existing.clusterIds || []).filter((cid) => cid !== fromClusterId);
+  if (!filtered.includes(toClusterId)) filtered.push(toClusterId);
+
+  const nextPhotos: Record<string, PhotoFaceRecord> = {
+    ...index.photos,
+    [key]: {
+      ...existing,
+      clusterIds: filtered
+    }
+  };
+
+  return recalculateClusterStats({
+    ...index,
     photos: nextPhotos
   });
 }
@@ -1502,6 +1766,30 @@ export function toggleHideFaceCluster(
     ...index,
     clusters: index.clusters.map((c) =>
       c.id === clusterId ? { ...c, hidden: !c.hidden } : c
+    ),
+    updatedAt: new Date().toISOString()
+  };
+}
+
+export function togglePinFaceCluster(
+  index: GalleryFaceIndex,
+  clusterId: string
+): GalleryFaceIndex {
+  return recalculateClusterStats({
+    ...index,
+    clusters: index.clusters.map((c) =>
+      c.id === clusterId ? { ...c, pinned: !c.pinned } : c
+    )
+  });
+}
+
+export function hideSinglePhotoClusters(index: GalleryFaceIndex): GalleryFaceIndex {
+  return {
+    ...index,
+    clusters: index.clusters.map((c) =>
+      (c.photoCount || 0) <= 1 && !c.pinned && !c.name?.trim()
+        ? { ...c, hidden: true }
+        : c
     ),
     updatedAt: new Date().toISOString()
   };

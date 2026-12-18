@@ -1779,9 +1779,20 @@ async function startServer() {
         centroid: Array.isArray(c.centroid)
           ? c.centroid.slice(0, 128).map((v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0))
           : [],
+        ...(Array.isArray(c.exemplars) && c.exemplars.length > 0
+          ? {
+              exemplars: c.exemplars
+                .slice(0, 4)
+                .filter((vec: any) => Array.isArray(vec) && vec.length > 0)
+                .map((vec: any[]) =>
+                  vec.slice(0, 128).map((v: any) => (Number.isFinite(Number(v)) ? Number(v) : 0))
+                ),
+            }
+          : {}),
         photoCount: Math.max(0, Number(c.photoCount) || 0),
         sampleScore: Number.isFinite(Number(c.sampleScore)) ? Number(c.sampleScore) : 0,
         hidden: Boolean(c.hidden),
+        ...(c.pinned ? { pinned: true } : {}),
       })).filter((c: any) => Boolean(c.id));
 
       const safePhotos: Record<string, any> = {};
@@ -1803,6 +1814,9 @@ async function startServer() {
         version: Math.max(1, Number(incoming.version) || 1),
         collectionId: colId,
         enabled: incoming.enabled !== false,
+        ...(incoming.sensitivity === 'strict' || incoming.sensitivity === 'balanced' || incoming.sensitivity === 'broad'
+          ? { sensitivity: incoming.sensitivity }
+          : {}),
         updatedAt: new Date().toISOString(),
         scannedPhotoCount: Object.keys(safePhotos).length,
         totalFaceCount: Object.values(safePhotos).reduce((s: number, p: any) => s + (p.faceCount || 0), 0),

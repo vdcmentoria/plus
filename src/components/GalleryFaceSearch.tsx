@@ -27,55 +27,89 @@ export function GalleryFaceSearchBar({
   selectedClusterIds,
   isDarkTheme,
   onOpenDrawer,
+  onQuickClear,
   extraRightContent
 }: {
   faceIndex: GalleryFaceIndex;
   selectedClusterIds: string[];
   isDarkTheme?: boolean;
   onOpenDrawer: () => void;
+  onQuickClear?: () => void;
   extraRightContent?: React.ReactNode;
 }) {
-  const topFaces = useMemo(
-    () => (faceIndex.clusters || []).filter((c) => !c.hidden && c.avatarDataUrl).slice(0, 3),
-    [faceIndex.clusters]
-  );
+  const topFaces = useMemo(() => {
+    const visible = (faceIndex.clusters || []).filter((c) => !c.hidden && c.avatarDataUrl);
+    if (selectedClusterIds.length > 0) {
+      const selected = visible.filter((c) => selectedClusterIds.includes(c.id));
+      if (selected.length > 0) return selected.slice(0, 3);
+    }
+    return visible.slice(0, 3);
+  }, [faceIndex.clusters, selectedClusterIds]);
 
   if (topFaces.length === 0) return null;
 
   return (
     <div className="flex flex-col sm:flex-row sm:items-center gap-3.5 sm:gap-5 mb-6 sm:mb-8 w-full min-w-0">
-      <button
-        type="button"
-        onClick={onOpenDrawer}
-        className={`group inline-flex items-center justify-between gap-4 pl-4 pr-2 py-1.5 rounded-full transition-all duration-200 cursor-pointer border shrink-0 self-start sm:self-auto ${
-          isDarkTheme
-            ? 'bg-white/10 hover:bg-white/15 border-white/15 text-white/90'
-            : 'bg-[#F5F5F5] hover:bg-[#ECECEC] border-black/[0.06] text-zinc-700'
-        }`}
-        aria-label="Buscar fotos por rosto na galeria"
-      >
-        <span className="inline-flex items-center gap-2.5 text-[13px] font-normal tracking-tight whitespace-nowrap">
-          <Search className="w-4 h-4 opacity-60 group-hover:opacity-90 transition-opacity" />
-          <span>
-            {selectedClusterIds.length > 0
-              ? `${selectedClusterIds.length} ${selectedClusterIds.length === 1 ? 'rosto selecionado' : 'rostos selecionados'}`
-              : 'Buscar na galeria'}
+      <div className="inline-flex items-center gap-1.5 self-start sm:self-auto shrink-0">
+        <button
+          type="button"
+          onClick={onOpenDrawer}
+          className={`group inline-flex items-center justify-between gap-4 pl-4 pr-2 py-1.5 rounded-full transition-all duration-200 cursor-pointer border shrink-0 ${
+            selectedClusterIds.length > 0
+              ? isDarkTheme
+                ? 'bg-white text-zinc-900 border-white shadow-xs'
+                : 'bg-[#222222] text-white border-[#222222] shadow-xs'
+              : isDarkTheme
+                ? 'bg-white/10 hover:bg-white/15 border-white/15 text-white/90'
+                : 'bg-[#F5F5F5] hover:bg-[#ECECEC] border-black/[0.06] text-zinc-700'
+          }`}
+          aria-label="Buscar fotos por rosto na galeria"
+        >
+          <span className="inline-flex items-center gap-2.5 text-[13px] font-normal tracking-tight whitespace-nowrap">
+            <Search className="w-4 h-4 opacity-70 group-hover:opacity-100 transition-opacity" />
+            <span>
+              {selectedClusterIds.length > 0
+                ? `${selectedClusterIds.length} ${selectedClusterIds.length === 1 ? 'rosto selecionado' : 'rostos selecionados'}`
+                : 'Buscar na galeria'}
+            </span>
           </span>
-        </span>
 
-        <span className="flex items-center -space-x-2 pl-2">
-          {topFaces.map((face) => (
-            <img
-              key={face.id}
-              src={face.avatarDataUrl}
-              alt={face.name || 'Pessoa detectada'}
-              className={`w-7 h-7 rounded-full object-cover ring-2 transition-transform duration-200 group-hover:scale-105 ${
-                isDarkTheme ? 'ring-zinc-900' : 'ring-white'
-              }`}
-            />
-          ))}
-        </span>
-      </button>
+          <span className="flex items-center -space-x-2 pl-2">
+            {topFaces.map((face) => (
+              <img
+                key={face.id}
+                src={face.avatarDataUrl}
+                alt={face.name || 'Pessoa detectada'}
+                className={`w-7 h-7 rounded-full object-cover ring-2 transition-transform duration-200 group-hover:scale-105 ${
+                  selectedClusterIds.length > 0
+                    ? isDarkTheme
+                      ? 'ring-white'
+                      : 'ring-[#222222]'
+                    : isDarkTheme
+                      ? 'ring-zinc-900'
+                      : 'ring-white'
+                }`}
+              />
+            ))}
+          </span>
+        </button>
+
+        {selectedClusterIds.length > 0 && onQuickClear && (
+          <button
+            type="button"
+            onClick={onQuickClear}
+            title="Limpar filtro de rostos"
+            aria-label="Limpar filtro de rostos"
+            className={`p-1.5 rounded-full border transition-colors cursor-pointer ${
+              isDarkTheme
+                ? 'border-white/15 text-white/70 hover:text-white hover:bg-white/10'
+                : 'border-zinc-200 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100'
+            }`}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
 
       {extraRightContent && (
         <>
@@ -537,53 +571,79 @@ export function GalleryFaceSearchDrawer({
           <div className="border-t border-zinc-200/80" />
 
           {/* Faces Grid */}
-          <div className="space-y-4">
-            <h3 className="text-[15px] font-normal text-zinc-800">
-              Encontre você e outras pessoas
-            </h3>
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[15px] font-normal text-zinc-800">
+                Encontre você e outras pessoas
+              </h3>
+              <span className="text-[11px] text-zinc-400 tabular-nums">
+                {visibleClusters.length} {visibleClusters.length === 1 ? 'pessoa' : 'pessoas'}
+              </span>
+            </div>
 
-            <div className="grid grid-cols-4 gap-4">
+            <div className="grid grid-cols-4 gap-3.5">
               {/* Slot 1: Camera / Selfie Match */}
-              <button
-                type="button"
-                onClick={() => setShowSelfieModal(true)}
-                className="aspect-square rounded-full bg-zinc-900 hover:bg-zinc-800 text-white flex items-center justify-center transition-transform duration-200 hover:scale-105 cursor-pointer shadow-xs"
-                title="Encontre-se enviando uma selfie ou usando a câmera"
-                aria-label="Buscar por selfie"
-              >
-                <Camera className="w-6 h-6 stroke-[1.6]" />
-              </button>
+              <div className="flex flex-col items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setShowSelfieModal(true)}
+                  className="w-full aspect-square rounded-full bg-zinc-900 hover:bg-zinc-800 text-white flex flex-col items-center justify-center gap-0.5 transition-transform duration-200 hover:scale-105 cursor-pointer shadow-xs"
+                  title="Encontre-se enviando uma selfie ou usando a câmera"
+                  aria-label="Buscar por selfie"
+                >
+                  <Camera className="w-5 h-5 stroke-[1.7]" />
+                  <span className="text-[9px] font-medium tracking-tight opacity-85">Selfie</span>
+                </button>
+              </div>
 
               {/* Detected People */}
               {visibleClusters.map((face) => {
                 const isSelected = draftIds.includes(face.id);
                 return (
-                  <button
-                    key={face.id}
-                    type="button"
-                    onClick={() => toggleFace(face.id)}
-                    title={`${face.name ? `${face.name} • ` : ''}${face.photoCount} ${face.photoCount === 1 ? 'foto' : 'fotos'}`}
-                    className="group relative aspect-square rounded-full focus:outline-none cursor-pointer"
-                  >
-                    <div
-                      className={`w-full h-full rounded-full overflow-hidden transition-all duration-150 ${
-                        isSelected
-                          ? 'ring-2 ring-[#9E8058] ring-offset-2'
-                          : 'ring-1 ring-black/10 group-hover:ring-zinc-400'
-                      }`}
+                  <div key={face.id} className="flex flex-col items-center gap-1 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => toggleFace(face.id)}
+                      onDoubleClick={() => {
+                        onApplySearch({
+                          clusterIds: [face.id],
+                          keyword: draftKeyword.trim(),
+                          matchMode: draftMode
+                        });
+                        onClose();
+                      }}
+                      title={`${face.name ? `${face.name} • ` : ''}${face.photoCount} ${face.photoCount === 1 ? 'foto' : 'fotos'} (duplo clique filtra na hora)`}
+                      className="group relative w-full aspect-square rounded-full focus:outline-none cursor-pointer"
                     >
-                      <img
-                        src={face.avatarDataUrl}
-                        alt={face.name || 'Pessoa'}
-                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                    </div>
-                    {isSelected && (
-                      <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[#9E8058] text-white flex items-center justify-center ring-2 ring-white shadow-xs">
-                        <Check className="w-3 h-3 stroke-[3]" />
+                      <div
+                        className={`w-full h-full rounded-full overflow-hidden transition-all duration-150 ${
+                          isSelected
+                            ? 'ring-2 ring-[#9E8058] ring-offset-2'
+                            : 'ring-1 ring-black/10 group-hover:ring-zinc-400'
+                        }`}
+                      >
+                        <img
+                          src={face.avatarDataUrl}
+                          alt={face.name || 'Pessoa'}
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                      </div>
+                      {isSelected ? (
+                        <span className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-[#9E8058] text-white flex items-center justify-center ring-2 ring-white shadow-xs">
+                          <Check className="w-3 h-3 stroke-[3]" />
+                        </span>
+                      ) : face.photoCount > 1 ? (
+                        <span className="absolute -bottom-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-white/95 border border-zinc-200 text-zinc-700 text-[9px] font-semibold tabular-nums flex items-center justify-center shadow-2xs opacity-90 group-hover:opacity-100">
+                          {face.photoCount}
+                        </span>
+                      ) : null}
+                    </button>
+                    {face.name && (
+                      <span className="text-[10px] text-zinc-600 truncate max-w-full px-0.5 leading-tight">
+                        {face.name}
                       </span>
                     )}
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -674,28 +734,33 @@ export function GalleryFaceSearchDrawer({
           {/* Footer Buttons */}
           <div className="px-6 py-3.5 flex items-center justify-between gap-4">
             {hasSelection ? (
-              <button
-                type="button"
-                onClick={handleClear}
-                className="text-[13px] text-zinc-600 hover:text-zinc-900 underline underline-offset-2 cursor-pointer"
-              >
-                Limpar tudo
-              </button>
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={handleClear}
+                  className="text-[13px] text-zinc-600 hover:text-zinc-900 underline underline-offset-2 cursor-pointer shrink-0"
+                >
+                  Limpar
+                </button>
+                <span className="text-[11px] text-zinc-500 tabular-nums truncate">
+                  {liveMatchCount} {liveMatchCount === 1 ? 'foto' : 'fotos'}
+                </span>
+              </div>
             ) : (
-              <span />
+              <span className="text-[11px] text-zinc-400">Toque para selecionar rostos</span>
             )}
 
             <button
               type="button"
               disabled={!hasSelection}
               onClick={handleSubmit}
-              className={`px-7 py-2.5 rounded-full text-[13px] font-medium transition-all whitespace-nowrap ${
+              className={`px-6 py-2.5 rounded-full text-[13px] font-medium transition-all whitespace-nowrap ${
                 hasSelection
                   ? 'bg-[#222222] hover:bg-black text-white cursor-pointer shadow-xs'
                   : 'bg-zinc-200 text-zinc-400 cursor-not-allowed'
               }`}
             >
-              {draftIds.length > 0 ? `Buscar (${draftIds.length})` : 'Buscar'}
+              {hasSelection ? `Ver ${liveMatchCount} ${liveMatchCount === 1 ? 'foto' : 'fotos'}` : 'Buscar'}
             </button>
           </div>
         </div>

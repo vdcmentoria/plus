@@ -136,7 +136,7 @@ export function GalleryCategoryBanner({
           <h3
             className={`text-white uppercase leading-snug drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)] ${
               fontStyle === 'editorial'
-                ? 'text-sm sm:text-xl md:text-2xl font-normal tracking-[0.38em] sm:tracking-[0.52em] pl-[0.38em] sm:pl-[0.52em]'
+                ? 'text-sm sm:text-xl md:text-2xl font-normal tracking-[0.42em] sm:tracking-[0.58em] pl-[0.42em] sm:pl-[0.58em]'
                 : 'text-xs sm:text-base md:text-lg font-semibold tracking-[0.26em] sm:tracking-[0.36em] pl-[0.26em] sm:pl-[0.36em]'
             }`}
             style={{
