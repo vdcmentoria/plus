@@ -10,17 +10,73 @@ import {
   getGapWidthPx,
   getLayoutCells,
 } from './photobookTypes';
-import { getPrimaryPreviewImageUrl } from '../../lib/clientPreviewPreloader';
+import {
+  getClientPreviewCandidateUrls,
+  getPrimaryPreviewImageUrl,
+} from '../../lib/clientPreviewPreloader';
 
 // Cache loaded HTMLImageElements safely with CORS-clean proxy URLs so WebGL & PNG/PDF export never taint
 const imageCache = new Map<string, Promise<HTMLImageElement | null>>();
 const MAX_IMAGE_CACHE = 120;
 
-export function resolvePhotobookDisplayUrl(rawUrl: string, collection?: any): string {
+export function resolvePhotobookDisplayUrl(
+  rawUrl: string,
+  collection?: any,
+  preferredWidth = 1600
+): string {
   if (!rawUrl) return '';
   if (rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) return rawUrl;
-  const preview = getPrimaryPreviewImageUrl(rawUrl, collection, 1600);
+  const preview = getPrimaryPreviewImageUrl(rawUrl, collection, preferredWidth);
   return preview || rawUrl;
+}
+
+/**
+ * Returns resilient ordered display URL candidates for <img> tags inside the
+ * Photobook Studio (dock thumbs, spread slots, format preview). Falls back from
+ * Google's edge CDN to Drive thumbnail, same-origin /api/drive-media, and proxy
+ * routes so thumbnails never render as broken icons when a single CDN rate-limits.
+ */
+export function getPhotobookDisplayCandidates(
+  rawUrl: string,
+  collection?: any,
+  preferredWidth = 1600
+): string[] {
+  const clean = String(rawUrl || '').trim();
+  if (!clean) return [];
+  if (
+    clean.startsWith('data:') ||
+    clean.startsWith('blob:') ||
+    clean.startsWith('/api/media-vault/')
+  ) {
+    return [clean];
+  }
+
+  const out: string[] = [];
+  const push = (u?: string) => {
+    if (!u || out.includes(u)) return;
+    out.push(u);
+  };
+
+  const baseCandidates = getClientPreviewCandidateUrls(clean, collection, preferredWidth);
+  baseCandidates.forEach(push);
+
+  const extractId = (u: string) =>
+    u.match(/\/api\/drive-media\/([a-zA-Z0-9_-]{10,120})(?:\?|$)/)?.[1] ||
+    u.match(/\/d\/([a-zA-Z0-9_-]{10,120})/)?.[1] ||
+    u.match(/[?&]id=([a-zA-Z0-9_-]{10,120})/)?.[1];
+
+  const driveId = baseCandidates.map(extractId).find(Boolean) || extractId(clean);
+  if (driveId) {
+    const enc = encodeURIComponent(driveId);
+    push(`/api/drive-media/${enc}`);
+    push(`https://drive.google.com/thumbnail?id=${enc}&sz=w${Math.max(320, Math.min(1600, preferredWidth))}`);
+  }
+
+  if (clean.startsWith('http://') || clean.startsWith('https://')) {
+    push(`/api/download-media?url=${encodeURIComponent(clean)}`);
+  }
+  push(clean);
+  return out;
 }
 
 function buildSafeCorsCandidates(rawUrl: string, collection?: any): string[] {

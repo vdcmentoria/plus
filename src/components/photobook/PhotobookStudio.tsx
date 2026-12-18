@@ -82,6 +82,7 @@ import {
 import { PhotobookCoverGenerator } from './PhotobookCoverGenerator';
 import { Photobook3DViewer } from './Photobook3DViewer';
 import { Photobook2DPreview } from './Photobook2DPreview';
+import { PhotobookThumb } from './PhotobookThumb';
 
 export interface PhotobookStudioProps {
   images: string[];
@@ -1611,10 +1612,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
             isSelected ? 'ring-2 ring-[#0ab0c4] shadow-lg' : ''
           }`}
         >
-          <img
-            src={resolvePhotobookDisplayUrl(src, collection)}
+          <PhotobookThumb
+            src={src}
+            collection={collection}
+            preferredWidth={1600}
             alt=""
-            referrerPolicy="no-referrer"
             draggable={false}
             className={`w-full h-full pointer-events-none select-none transition-transform duration-150 ${
               transform.fit === 'contain' ? 'object-contain' : 'object-cover'
@@ -2167,10 +2169,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                     }}
                   >
                     {images[idx] ? (
-                      <img
-                        src={resolvePhotobookDisplayUrl(images[idx], collection)}
+                      <PhotobookThumb
+                        src={images[idx]}
+                        collection={collection}
+                        preferredWidth={900}
                         alt=""
-                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
                     ) : (
@@ -3209,11 +3212,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                       : 'border-transparent hover:border-[#D4AF37]'
                   }`}
                 >
-                  <img
-                    src={resolvePhotobookDisplayUrl(img, collection)}
+                  <PhotobookThumb
+                    src={img}
+                    collection={collection}
+                    preferredWidth={400}
                     className="w-full h-full object-cover pointer-events-none"
-                    referrerPolicy="no-referrer"
-                    loading="lazy"
                     alt=""
                   />
                   {/* Subtle orientation code */}

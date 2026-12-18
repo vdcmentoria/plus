@@ -186,40 +186,88 @@ function createEndpaperTexture(coverColor: string): THREE.CanvasTexture {
   return tex;
 }
 
+function easeInOutCubic(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
 /**
  * Generates curved turning-page geometry positioned on pivot at x=0 (spine).
+ * Deforms two offset surfaces (`frontGeo` facing +N and `backGeo` facing -N)
+ * so front/back faces never z-fight, never clip into either resting page block,
+ * and back-side left pages stay properly oriented left-to-right.
  * `curl` ranges from 0 (flat on right) to 1 (flat on left).
  */
 function deformTurningSheet(
-  geo: THREE.PlaneGeometry,
+  frontGeo: THREE.PlaneGeometry,
+  backGeo: THREE.PlaneGeometry,
   pageWidth: number,
-  curl: number
+  curl: number,
+  rightTopY: number,
+  leftTopY: number
 ) {
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const cols = (geo.parameters as any).widthSegments + 1;
-  const angle = curl * Math.PI; // 0 = right, PI = left
-  const bendAmp = Math.sin(curl * Math.PI) * (pageWidth * 0.14);
+  const posF = frontGeo.attributes.position as THREE.BufferAttribute;
+  const posB = backGeo.attributes.position as THREE.BufferAttribute;
+  const params = frontGeo.parameters as { widthSegments: number; heightSegments: number; height: number };
+  const cols = params.widthSegments + 1;
+  const rows = params.heightSegments + 1;
 
-  for (let i = 0; i < pos.count; i++) {
+  const t = easeInOutCubic(Math.max(0, Math.min(1, curl)));
+  const sinArc = Math.sin(t * Math.PI);
+  const clearance = 0.014;
+  const spineY = Math.max(rightTopY, leftTopY) + clearance;
+  const endY = THREE.MathUtils.lerp(rightTopY + clearance, leftTopY + clearance, t);
+  const angle = t * Math.PI; // 0 = right, PI = left
+  const bendAmp = sinArc * (pageWidth * 0.11);
+  const halfThick = 0.0022;
+
+  for (let i = 0; i < posF.count; i++) {
     const u = (i % cols) / (cols - 1); // 0 at spine -> 1 at fore-edge
-    // Flat rotation around Y combined with natural arch bend along arc
+    const row = Math.floor(i / cols);
+    const v = row / (rows - 1) - 0.5;
+    // Matches BoxGeometry top-face (+Y) orientation: row 0 (uv.y=1, top of image) sits at -Z
+    const z = v * params.height;
+
     const localX = u * pageWidth;
-    const arch = Math.sin(u * Math.PI) * bendAmp;
-    // Slight lifting sag during turn so the sheet never clips the resting blocks
-    const tipLag = Math.sin(curl * Math.PI) * (u * u) * 0.08;
+    // Gentle lag on fore-edge gives thick layflat board feel while staying strictly above the blocks
+    const tipLag = sinArc * (u * u) * 0.07;
     const effectiveAngle = Math.max(0, Math.min(Math.PI, angle - tipLag));
 
-    const x = Math.cos(effectiveAngle) * localX;
-    const y = Math.sin(effectiveAngle) * localX + arch * Math.abs(Math.cos(effectiveAngle)) + 0.015;
-    const row = Math.floor(i / cols);
-    const rows = (geo.parameters as any).heightSegments + 1;
-    const v = row / (rows - 1) - 0.5;
-    const z = -v * (geo.parameters as any).height;
+    const cosA = Math.cos(effectiveAngle);
+    const sinA = Math.sin(effectiveAngle);
+    const arch = Math.sin(u * Math.PI) * bendAmp;
+    const baseY = THREE.MathUtils.lerp(spineY, endY, u);
 
-    pos.setXYZ(i, x, y, z);
+    const x = cosA * localX;
+    let y = baseY + sinA * localX + arch * (0.45 + 0.55 * Math.abs(cosA)) + sinArc * u * 0.04;
+    // Hard safety floor: never dip into left or right resting page block
+    const floorY = (x >= 0 ? rightTopY : leftTopY) + 0.006;
+    if (y < floorY) y = floorY;
+
+    posF.setXYZ(i, x, y, z);
+    posB.setXYZ(i, x, y, z);
   }
-  pos.needsUpdate = true;
-  geo.computeVertexNormals();
+
+  posF.needsUpdate = true;
+  frontGeo.computeVertexNormals();
+  const nrm = frontGeo.attributes.normal as THREE.BufferAttribute;
+  const nrmB = backGeo.attributes.normal as THREE.BufferAttribute;
+
+  // Push front/back slightly apart along unit vertex normal to eliminate z-fighting
+  for (let i = 0; i < posF.count; i++) {
+    const nx = nrm.getX(i);
+    const ny = nrm.getY(i);
+    const nz = nrm.getZ(i);
+    const fx = posF.getX(i);
+    const fy = posF.getY(i);
+    const fz = posF.getZ(i);
+    posF.setXYZ(i, fx + nx * halfThick, fy + ny * halfThick, fz + nz * halfThick);
+    posB.setXYZ(i, fx - nx * halfThick, fy - ny * halfThick, fz - nz * halfThick);
+    nrmB.setXYZ(i, nx, ny, nz);
+  }
+
+  posF.needsUpdate = true;
+  posB.needsUpdate = true;
+  nrmB.needsUpdate = true;
 }
 
 export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
@@ -263,6 +311,9 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     turningProgress: 0,
     spreadIndex: Math.max(0, Math.min(Math.max(0, Math.ceil(pages.length / 2) - 1), initialSpread)),
     pendingSpread: null as number | null,
+    pendingLeftCanvas: null as HTMLCanvasElement | null,
+    pendingRightCanvas: null as HTMLCanvasElement | null,
+    spreadTexVersion: 0,
     cameraTargetPos: null as THREE.Vector3 | null,
     cameraTargetLook: null as THREE.Vector3 | null,
   });
@@ -385,7 +436,7 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     container.innerHTML = '';
@@ -412,6 +463,7 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     const roomEnv = new RoomEnvironment();
     const envTarget = pmrem.fromScene(roomEnv, 0.04);
     scene.environment = envTarget.texture;
+    scene.environmentIntensity = 0.25;
     roomEnv.dispose();
     pmrem.dispose();
 
@@ -428,12 +480,12 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     controls.target.set(0, 0.25, 0);
     controls.update();
 
-    // Lighting rig (warm key + cool fill + rim)
-    const hemiLight = new THREE.HemisphereLight(0xf6f8ff, 0x3b352d, darkStudio ? 0.72 : 1.05);
+    // Balanced studio lighting rig (calibrated against RoomEnvironment so photos keep natural sRGB exposure)
+    const hemiLight = new THREE.HemisphereLight(0xf6f8ff, 0x3b352d, darkStudio ? 0.56 : 0.72);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1dc, darkStudio ? 2.1 : 1.85);
-    keyLight.position.set(4.6, 8.2, 4.2);
+    const keyLight = new THREE.DirectionalLight(0xfff8ee, darkStudio ? 1.62 : 1.44);
+    keyLight.position.set(4.2, 8.8, 3.8);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(isSoftGl ? 1024 : 2048, isSoftGl ? 1024 : 2048);
     keyLight.shadow.camera.near = 2;
@@ -444,10 +496,11 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     keyLight.shadow.camera.top = d;
     keyLight.shadow.camera.bottom = -d;
     keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.02;
     keyLight.shadow.radius = 4;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xd9e6ff, darkStudio ? 0.85 : 0.45);
+    const rimLight = new THREE.DirectionalLight(0xd9e6ff, darkStudio ? 0.42 : 0.28);
     rimLight.position.set(-5.2, 3.8, -4.5);
     scene.add(rimLight);
 
@@ -455,8 +508,9 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     let tableTex = createTableTexture(darkStudio);
     const tableMat = new THREE.MeshStandardMaterial({
       map: tableTex,
-      roughness: 0.94,
-      metalness: 0.02,
+      roughness: 0.96,
+      metalness: 0.01,
+      envMapIntensity: 0.06,
     });
     const table = new THREE.Mesh(new THREE.CylinderGeometry(14, 14, 0.2, 64), tableMat);
     table.position.y = -0.105;
@@ -479,8 +533,9 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
         map: map || null,
         bumpMap: bumpTex,
         bumpScale: baseMaterialCfg.bumpScale,
-        roughness: baseMaterialCfg.roughness,
-        metalness: 0.03,
+        roughness: Math.max(0.76, baseMaterialCfg.roughness),
+        metalness: 0.02,
+        envMapIntensity: 0.05,
       });
 
     const frontOutsideMat = makeBoardMat(coverConfig.coverColor);
@@ -489,36 +544,48 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     const boardEdgeMat = makeBoardMat(coverConfig.coverColor);
     const endpaperMat = new THREE.MeshStandardMaterial({
       map: endpaperTex,
-      roughness: 0.92,
+      roughness: 0.94,
       metalness: 0,
+      envMapIntensity: 0.03,
     });
 
     const paperEdgeMat = new THREE.MeshStandardMaterial({
       map: edgeTex,
-      roughness: 0.88,
+      roughness: 0.92,
       metalness: 0,
+      envMapIntensity: 0.04,
     });
     const leftTopPageMat = new THREE.MeshStandardMaterial({
       color: bgColor || '#ffffff',
-      roughness: 0.82,
+      roughness: 0.94,
       metalness: 0,
+      envMapIntensity: 0.02,
     });
     const rightTopPageMat = new THREE.MeshStandardMaterial({
       color: bgColor || '#ffffff',
-      roughness: 0.82,
+      roughness: 0.94,
       metalness: 0,
+      envMapIntensity: 0.02,
     });
     const turnFrontMat = new THREE.MeshStandardMaterial({
       color: bgColor || '#ffffff',
-      roughness: 0.8,
+      roughness: 0.94,
       metalness: 0,
+      envMapIntensity: 0.02,
       side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
     const turnBackMat = new THREE.MeshStandardMaterial({
       color: bgColor || '#ffffff',
-      roughness: 0.8,
+      roughness: 0.94,
       metalness: 0,
+      envMapIntensity: 0.02,
       side: THREE.BackSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
 
     // Back cover board (hinged resting flat on right side x in [0, coverW])
@@ -539,8 +606,9 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     // Cloth headbands (top & bottom spine details)
     const headbandMat = new THREE.MeshStandardMaterial({
       color: coverConfig.foilColor || '#D4AF37',
-      roughness: 0.6,
-      metalness: 0.35,
+      roughness: 0.38,
+      metalness: 0.72,
+      envMapIntensity: 0.85,
     });
     const headbandGeo = new THREE.CylinderGeometry(0.032, 0.032, blockThick + 0.02, 12);
     const hbTop = new THREE.Mesh(headbandGeo, headbandMat);
@@ -615,13 +683,24 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     spineMesh.receiveShadow = true;
     bookGroup.add(spineMesh);
 
-    // Subdivided curved turning sheet (visible during page flip animation)
-    const turnGeo = new THREE.PlaneGeometry(pageW, pageH, 24, 2);
-    deformTurningSheet(turnGeo, pageW, 0);
+    // Subdivided dual-surface turning sheet (front & back offset with un-mirrored back UVs)
+    const turnFrontGeo = new THREE.PlaneGeometry(pageW, pageH, 28, 2);
+    const turnBackGeo = new THREE.PlaneGeometry(pageW, pageH, 28, 2);
+    const backUv = turnBackGeo.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < backUv.count; i++) {
+      backUv.setX(i, 1 - backUv.getX(i));
+    }
+    backUv.needsUpdate = true;
+
+    deformTurningSheet(turnFrontGeo, turnBackGeo, pageW, 0, boardThick + blockThick, boardThick);
     const turnGroup = new THREE.Group();
-    const turnFrontMesh = new THREE.Mesh(turnGeo, turnFrontMat);
-    const turnBackMesh = new THREE.Mesh(turnGeo, turnBackMat);
+    turnGroup.renderOrder = 2;
+    const turnFrontMesh = new THREE.Mesh(turnFrontGeo, turnFrontMat);
+    const turnBackMesh = new THREE.Mesh(turnBackGeo, turnBackMat);
     turnFrontMesh.castShadow = true;
+    turnBackMesh.castShadow = true;
+    turnFrontMesh.receiveShadow = true;
+    turnBackMesh.receiveShadow = true;
     turnGroup.add(turnFrontMesh, turnBackMesh);
     turnGroup.visible = false;
     bookGroup.add(turnGroup);
@@ -649,23 +728,29 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
       leftBlock.scale.y = Math.max(0.001, activeLeftH / blockThick);
       leftBlock.position.y = boardThick + activeLeftH / 2;
 
-      // Hinge front cover cleanly around spine
-      const hingeY = boardThick + Math.max(activeRightH, activeLeftH) * (1 - openT * 0.92);
-      frontCoverPivot.position.set(0, Math.max(boardThick, hingeY), 0);
+      const rightTopY = boardThick + activeRightH;
+      const leftTopY = boardThick + (leftBlock.visible ? activeLeftH : 0);
+
+      // Hinge front cover cleanly above resting pages so cover never intersects blocks
+      const hingeLift = openT < 0.9 ? Math.max(activeRightH, activeLeftH) + 0.008 : activeLeftH * 0.1;
+      const hingeY = boardThick + THREE.MathUtils.lerp(Math.max(activeRightH, activeLeftH) + 0.006, 0, Math.pow(openT, 1.8));
+      frontCoverPivot.position.set(0, Math.max(boardThick, Math.min(hingeY, boardThick + hingeLift)), 0);
       frontCoverPivot.rotation.z = openT * Math.PI;
 
-      // Flatten spine when open so pages lie flush (layflat album!)
+      // Flatten spine & hide headbands when open so layflat panoramic spreads look seamless
       spineMesh.visible = openT < 0.72;
       spineMesh.scale.y = Math.max(0.15, 1 - openT * 0.75);
       spineMesh.position.y = (blockThick * spineMesh.scale.y + boardThick * 2) / 2;
       spineMesh.position.x = -boardThick / 2 - openT * 0.04;
+      hbTop.visible = openT < 0.65;
+      hbBottom.visible = openT < 0.65;
 
-      // Turning sheet position
-      if (s.turningActive) {
+      // Turning sheet position: ALWAYS in bookGroup local origin (0,0,0), deformed strictly above both blocks
+      if (s.turningActive && openT > 0.25) {
         turnGroup.visible = true;
-        turnGroup.position.set(0, boardThick + Math.max(activeRightH, activeLeftH) * 0.96, 0);
+        turnGroup.position.set(0, 0, 0);
         const curlVal = s.turningDirection === 1 ? s.turningProgress : 1 - s.turningProgress;
-        deformTurningSheet(turnGeo, pageW, curlVal);
+        deformTurningSheet(turnFrontGeo, turnBackGeo, pageW, curlVal, rightTopY, leftTopY);
       } else {
         turnGroup.visible = false;
       }
@@ -724,17 +809,11 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
         needsRender = true;
       }
 
-      // Animate curved turning sheet
+      // Animate curved turning sheet with synchronous texture commit on completion (zero flash!)
       if (s.turningActive) {
-        s.turningProgress = Math.min(1, s.turningProgress + (isSoftGl ? 1 : dt * 2.15));
+        s.turningProgress = Math.min(1, s.turningProgress + (isSoftGl ? 1 : dt * 1.65));
         if (s.turningProgress >= 1) {
-          s.turningActive = false;
-          s.turningProgress = 0;
-          if (s.pendingSpread !== null) {
-            s.spreadIndex = s.pendingSpread;
-            s.pendingSpread = null;
-            updateSpreadTextures(s.spreadIndex);
-          }
+          finishActiveFlipSync();
         }
         animating = true;
         needsRender = true;
@@ -765,6 +844,25 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
       mat.color.setHex(0xffffff);
       mat.needsUpdate = true;
       if (prev && prev !== nextTex) prev.dispose();
+    };
+
+    const finishActiveFlipSync = () => {
+      const s = sceneStateRef.current;
+      s.turningActive = false;
+      s.turningProgress = 0;
+      if (s.pendingSpread !== null) {
+        s.spreadIndex = s.pendingSpread;
+        s.pendingSpread = null;
+      }
+      if (s.pendingLeftCanvas) {
+        setTextureSafe(leftTopPageMat, new THREE.CanvasTexture(s.pendingLeftCanvas));
+        s.pendingLeftCanvas = null;
+      }
+      if (s.pendingRightCanvas) {
+        setTextureSafe(rightTopPageMat, new THREE.CanvasTexture(s.pendingRightCanvas));
+        s.pendingRightCanvas = null;
+      }
+      turnGroup.visible = false;
     };
 
     const updateCoverTextures = async (cfg: PhotobookCoverConfig, matId: CoverMaterial) => {
@@ -808,11 +906,14 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     const updateSpreadTextures = async (idx: number) => {
       if (disposed) return;
       const safeIdx = Math.max(0, Math.min(totalSpreads - 1, idx));
+      const ver = ++sceneStateRef.current.spreadTexVersion;
       const [leftC, rightC] = await Promise.all([
         renderPageCanvasCached(safeIdx * 2, true),
         renderPageCanvasCached(safeIdx * 2 + 1, false),
       ]);
-      if (disposed) return;
+      if (disposed || ver !== sceneStateRef.current.spreadTexVersion || sceneStateRef.current.turningActive) {
+        return;
+      }
       setTextureSafe(leftTopPageMat, new THREE.CanvasTexture(leftC));
       setTextureSafe(rightTopPageMat, new THREE.CanvasTexture(rightC));
       requestRender();
@@ -821,8 +922,12 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     const triggerFlip = async (nextIdx: number) => {
       const s = sceneStateRef.current;
       const clamped = Math.max(0, Math.min(totalSpreads - 1, nextIdx));
-      if (clamped === s.spreadIndex || s.turningActive) return;
+      if (s.turningActive) {
+        finishActiveFlipSync();
+      }
+      if (clamped === s.spreadIndex) return;
 
+      const ver = ++s.spreadTexVersion;
       const dir: 1 | -1 = clamped > s.spreadIndex ? 1 : -1;
       const [oldL, oldR, newL, newR] = await Promise.all([
         renderPageCanvasCached(s.spreadIndex * 2, true),
@@ -830,24 +935,33 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
         renderPageCanvasCached(clamped * 2, true),
         renderPageCanvasCached(clamped * 2 + 1, false),
       ]);
-      if (disposed) return;
+      if (disposed || ver !== s.spreadTexVersion) return;
 
       if (dir === 1) {
-        // Turning right page leftward
+        // Turning right page leftward:
+        // Resting left stays oldL, resting right becomes newR immediately under the lifting sheet.
+        // Turning leaf shows oldR on front (facing up on right) and newL on back (facing up on left).
+        setTextureSafe(leftTopPageMat, new THREE.CanvasTexture(oldL));
+        setTextureSafe(rightTopPageMat, new THREE.CanvasTexture(newR));
         setTextureSafe(turnFrontMat, new THREE.CanvasTexture(oldR));
         setTextureSafe(turnBackMat, new THREE.CanvasTexture(newL));
-        setTextureSafe(rightTopPageMat, new THREE.CanvasTexture(newR));
       } else {
-        // Turning left page rightward
+        // Turning left page rightward:
+        // Resting right stays oldR, resting left becomes newL immediately under the lifting sheet.
+        // Turning leaf shows oldL on back (facing up on left) and newR on front (facing up on right).
+        setTextureSafe(leftTopPageMat, new THREE.CanvasTexture(newL));
+        setTextureSafe(rightTopPageMat, new THREE.CanvasTexture(oldR));
         setTextureSafe(turnFrontMat, new THREE.CanvasTexture(newR));
         setTextureSafe(turnBackMat, new THREE.CanvasTexture(oldL));
-        setTextureSafe(leftTopPageMat, new THREE.CanvasTexture(newL));
       }
 
       s.turningDirection = dir;
       s.turningProgress = 0;
       s.turningActive = true;
       s.pendingSpread = clamped;
+      s.pendingLeftCanvas = newL;
+      s.pendingRightCanvas = newR;
+      syncBookPose();
       requestRender();
     };
 
@@ -879,9 +993,9 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
       tableMat.map = nextTable;
       tableMat.needsUpdate = true;
       prevTable.dispose();
-      hemiLight.intensity = dark ? 0.72 : 1.05;
-      keyLight.intensity = dark ? 2.1 : 1.85;
-      rimLight.intensity = dark ? 0.85 : 0.45;
+      hemiLight.intensity = dark ? 0.56 : 0.72;
+      keyLight.intensity = dark ? 1.62 : 1.44;
+      rimLight.intensity = dark ? 0.42 : 0.28;
       requestRender();
     };
 

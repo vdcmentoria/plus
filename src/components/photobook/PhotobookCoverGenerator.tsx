@@ -29,6 +29,7 @@ import {
   renderFullWrapCoverToCanvas,
   resolvePhotobookDisplayUrl,
 } from './photobookCanvasRenderer';
+import { PhotobookThumb } from './PhotobookThumb';
 
 interface PhotobookCoverGeneratorProps {
   initialConfig: PhotobookCoverConfig;
@@ -449,11 +450,11 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                               : 'border-transparent hover:border-white/40'
                           }`}
                         >
-                          <img
-                            src={resolvePhotobookDisplayUrl(url, collection)}
+                          <PhotobookThumb
+                            src={url}
+                            collection={collection}
+                            preferredWidth={320}
                             className="w-full h-full object-cover"
-                            referrerPolicy="no-referrer"
-                            loading="lazy"
                             alt=""
                           />
                         </button>
@@ -490,10 +491,11 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                                   active ? 'border-[#D4AF37]' : 'border-transparent opacity-70 hover:opacity-100'
                                 }`}
                               >
-                                <img
-                                  src={resolvePhotobookDisplayUrl(url, collection)}
+                                <PhotobookThumb
+                                  src={url}
+                                  collection={collection}
+                                  preferredWidth={320}
                                   className="w-full h-full object-cover"
-                                  referrerPolicy="no-referrer"
                                   alt=""
                                 />
                               </button>

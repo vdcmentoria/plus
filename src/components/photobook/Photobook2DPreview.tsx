@@ -1,5 +1,4 @@
-import React, { useEffect, useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Box,
@@ -49,10 +48,20 @@ interface Photobook2DPreviewProps {
   onClose: () => void;
 }
 
+interface FlipState {
+  from: number;
+  to: number;
+  dir: 1 | -1;
+  active: boolean; // flips from false -> true on next rAF to trigger CSS transition
+}
+
+const FLIP_DURATION_MS = 620;
+const FLIP_EASING = 'cubic-bezier(0.32, 0.06, 0.18, 1)';
+
 /**
- * High-fidelity 2D flat-lay book preview (cover → spreads → back cover).
- * Renders via the exact same Canvas pipeline as 3D and 300 DPI PDF export
- * so clients see pixel-accurate framing before approving and paying.
+ * High-fidelity 2D book preview with realistic spine-hinged 3D CSS page-turn
+ * animation (front cover -> spreads -> back cover). Uses the exact same Canvas
+ * pipeline as 3D and 300 DPI PDF export.
  */
 export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
   coverConfig,
@@ -79,111 +88,476 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
   const totalSpreads = Math.max(1, Math.ceil(pages.length / 2));
   // Slide indices: 0 = Front Cover, 1..totalSpreads = Spreads, totalSpreads+1 = Back Cover
   const maxSlide = totalSpreads + 1;
+
   const [slide, setSlide] = useState(0);
   const [cache, setCache] = useState<Record<number, string>>({});
   const [isRendering, setIsRendering] = useState(false);
+  const [flip, setFlip] = useState<FlipState | null>(null);
+
+  const cacheRef = useRef<Record<number, string>>({});
+  const inFlightRef = useRef<Map<number, Promise<string>>>(new Map());
+  const flipTimerRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
   const dims = getPageDimensionsCm(albumSize);
   const totalPhotos = pages.flat().filter(Boolean).length;
+  const pageAspect = getPageAspectRatio(albumSize);
+  const spreadAspect = getSpreadAspectRatio(albumSize);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (flipTimerRef.current !== null) window.clearTimeout(flipTimerRef.current);
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
+
+  // Render a single slide to dataURL with deduplication & caching
+  const ensureSlideRendered = useCallback(
+    (target: number): Promise<string> => {
+      const safe = Math.max(0, Math.min(maxSlide, target));
+      if (cacheRef.current[safe]) return Promise.resolve(cacheRef.current[safe]);
+      const existing = inFlightRef.current.get(safe);
+      if (existing) return existing;
+
+      const task = (async () => {
+        try {
+          const canvas = document.createElement('canvas');
+          let url = '';
+          if (safe === 0) {
+            const h = 980;
+            const w = Math.round(h * pageAspect);
+            await renderCoverFrontToCanvas(canvas, coverConfig, collection, { width: w, height: h });
+            url = canvas.toDataURL('image/jpeg', 0.9);
+          } else if (safe === maxSlide) {
+            const h = 980;
+            const w = Math.round(h * pageAspect);
+            await renderCoverBackToCanvas(canvas, coverConfig, collection, { width: w, height: h });
+            url = canvas.toDataURL('image/jpeg', 0.9);
+          } else {
+            const sIdx = safe - 1;
+            const h = 900;
+            const w = Math.round(h * spreadAspect);
+            const isPano = panoSpreads.includes(sIdx);
+            await renderSpreadToCanvas(
+              canvas,
+              {
+                leftImages: pages[sIdx * 2] || [],
+                rightImages: pages[sIdx * 2 + 1] || [],
+                leftLayoutIdx: pageLayouts[sIdx * 2] || 0,
+                rightLayoutIdx: pageLayouts[sIdx * 2 + 1] || 0,
+                leftCustomCells: customCells[sIdx * 2],
+                rightCustomCells: customCells[sIdx * 2 + 1],
+                leftCaption: captions[sIdx * 2],
+                rightCaption: captions[sIdx * 2 + 1],
+                isPanoramic: isPano,
+                pageNumberStart: sIdx * 2 + 1,
+                bgColor,
+                borderType,
+                borderColor,
+                gapSize,
+                slotTransforms,
+                collection,
+                includePageNumbers: !isPano && showPageNumbers,
+                includeCreaseShadow: true,
+              },
+              { width: w, height: h }
+            );
+            url = canvas.toDataURL('image/jpeg', 0.9);
+          }
+          if (url) {
+            cacheRef.current = { ...cacheRef.current, [safe]: url };
+            if (mountedRef.current) {
+              setCache((prev) => (prev[safe] === url ? prev : { ...prev, [safe]: url }));
+            }
+          }
+          return url;
+        } finally {
+          inFlightRef.current.delete(safe);
+        }
+      })();
+
+      inFlightRef.current.set(safe, task);
+      return task;
+    },
+    [
+      maxSlide,
+      pageAspect,
+      spreadAspect,
+      coverConfig,
+      collection,
+      panoSpreads,
+      pages,
+      pageLayouts,
+      customCells,
+      captions,
+      bgColor,
+      borderType,
+      borderColor,
+      gapSize,
+      slotTransforms,
+      showPageNumbers,
+    ]
+  );
+
+  // Render active slide immediately and silently pre-render neighbors so flips never stall
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      if (!cacheRef.current[slide]) {
+        setIsRendering(true);
+        await ensureSlideRendered(slide);
+        if (!cancelled) setIsRendering(false);
+      }
+      // Pre-warm neighbors quietly
+      if (!cancelled && slide + 1 <= maxSlide) ensureSlideRendered(slide + 1);
+      if (!cancelled && slide - 1 >= 0) ensureSlideRendered(slide - 1);
+    };
+    run();
+    return () => {
+      cancelled = true;
+    };
+  }, [slide, maxSlide, ensureSlideRendered]);
+
+  const navigateTo = useCallback(
+    async (rawTarget: number) => {
+      const target = Math.max(0, Math.min(maxSlide, rawTarget));
+      if (target === slide && !flip) return;
+      if (flip && target === flip.to) return;
+
+      // Cancel any running flip timer cleanly before starting the next
+      if (flipTimerRef.current !== null) {
+        window.clearTimeout(flipTimerRef.current);
+        flipTimerRef.current = null;
+      }
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+
+      const fromSlide = flip ? flip.to : slide;
+      if (target === fromSlide) {
+        setSlide(target);
+        setFlip(null);
+        return;
+      }
+
+      if (!cacheRef.current[target]) {
+        setIsRendering(true);
+        await ensureSlideRendered(target);
+        if (!mountedRef.current) return;
+        setIsRendering(false);
+      }
+      if (!cacheRef.current[fromSlide]) {
+        await ensureSlideRendered(fromSlide);
+        if (!mountedRef.current) return;
+      }
+
+      const dir: 1 | -1 = target > fromSlide ? 1 : -1;
+      setSlide(fromSlide);
+      setFlip({ from: fromSlide, to: target, dir, active: false });
+
+      rafRef.current = requestAnimationFrame(() => {
+        rafRef.current = requestAnimationFrame(() => {
+          if (!mountedRef.current) return;
+          setFlip((prev) => (prev && prev.to === target ? { ...prev, active: true } : prev));
+        });
+      });
+
+      flipTimerRef.current = window.setTimeout(() => {
+        flipTimerRef.current = null;
+        if (!mountedRef.current) return;
+        setSlide(target);
+        setFlip(null);
+      }, FLIP_DURATION_MS + 30);
+    },
+    [maxSlide, slide, flip, ensureSlideRendered]
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowRight') setSlide((s) => Math.min(maxSlide, s + 1));
-      else if (e.key === 'ArrowLeft') setSlide((s) => Math.max(0, s - 1));
+      if (e.key === 'ArrowRight') navigateTo((flip ? flip.to : slide) + 1);
+      else if (e.key === 'ArrowLeft') navigateTo((flip ? flip.to : slide) - 1);
       else if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [maxSlide, onClose]);
+  }, [slide, flip, navigateTo, onClose]);
 
-  useEffect(() => {
-    let cancelled = false;
-    const renderCurrent = async () => {
-      if (cache[slide]) return;
-      setIsRendering(true);
-      try {
-        const canvas = document.createElement('canvas');
-        let url = '';
-        if (slide === 0) {
-          const h = 980;
-          const w = Math.round(h * getPageAspectRatio(albumSize));
-          await renderCoverFrontToCanvas(canvas, coverConfig, collection, { width: w, height: h });
-          url = canvas.toDataURL('image/jpeg', 0.9);
-        } else if (slide === maxSlide) {
-          const h = 980;
-          const w = Math.round(h * getPageAspectRatio(albumSize));
-          await renderCoverBackToCanvas(canvas, coverConfig, collection, { width: w, height: h });
-          url = canvas.toDataURL('image/jpeg', 0.9);
-        } else {
-          const sIdx = slide - 1;
-          const h = 900;
-          const w = Math.round(h * getSpreadAspectRatio(albumSize));
-          const isPano = panoSpreads.includes(sIdx);
-          await renderSpreadToCanvas(
-            canvas,
-            {
-              leftImages: pages[sIdx * 2] || [],
-              rightImages: pages[sIdx * 2 + 1] || [],
-              leftLayoutIdx: pageLayouts[sIdx * 2] || 0,
-              rightLayoutIdx: pageLayouts[sIdx * 2 + 1] || 0,
-              leftCustomCells: customCells[sIdx * 2],
-              rightCustomCells: customCells[sIdx * 2 + 1],
-              leftCaption: captions[sIdx * 2],
-              rightCaption: captions[sIdx * 2 + 1],
-              isPanoramic: isPano,
-              pageNumberStart: sIdx * 2 + 1,
-              bgColor,
-              borderType,
-              borderColor,
-              gapSize,
-              slotTransforms,
-              collection,
-              includePageNumbers: !isPano && showPageNumbers,
-              includeCreaseShadow: true,
-            },
-            { width: w, height: h }
-          );
-          url = canvas.toDataURL('image/jpeg', 0.9);
-        }
-        if (!cancelled && url) {
-          setCache((prev) => ({ ...prev, [slide]: url }));
-        }
-      } finally {
-        if (!cancelled) setIsRendering(false);
-      }
-    };
-    renderCurrent();
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    slide,
-    maxSlide,
-    cache,
-    albumSize,
-    coverConfig,
-    collection,
-    pages,
-    pageLayouts,
-    customCells,
-    captions,
-    panoSpreads,
-    bgColor,
-    borderType,
-    borderColor,
-    gapSize,
-    showPageNumbers,
-    slotTransforms,
-  ]);
-
+  const activeDisplaySlide = flip ? flip.to : slide;
   const slideLabel =
-    slide === 0
+    activeDisplaySlide === 0
       ? 'Capa Frontal'
-      : slide === maxSlide
+      : activeDisplaySlide === maxSlide
       ? 'Contracapa'
-      : `Lâmina ${slide} · Páginas ${slide * 2 - 1}–${slide * 2}`;
+      : `Lâmina ${activeDisplaySlide} · Páginas ${activeDisplaySlide * 2 - 1}–${activeDisplaySlide * 2}`;
 
-  const isSingle = slide === 0 || slide === maxSlide;
+  const isSingle = (s: number) => s === 0 || s === maxSlide;
+
+  // CSS background styling for left/right halves of a spread or a full single cover
+  const halfBgStyle = (url: string | undefined, side: 'left' | 'right', singleCover: boolean): React.CSSProperties => {
+    if (!url) return { backgroundColor: bgColor || '#ffffff' };
+    if (singleCover) {
+      return {
+        backgroundColor: bgColor || '#ffffff',
+        backgroundImage: `url("${url}")`,
+        backgroundSize: '100% 100%',
+        backgroundPosition: 'center center',
+        backgroundRepeat: 'no-repeat',
+      };
+    }
+    return {
+      backgroundColor: bgColor || '#ffffff',
+      backgroundImage: `url("${url}")`,
+      backgroundSize: '200% 100%',
+      backgroundPosition: side === 'left' ? 'left center' : 'right center',
+      backgroundRepeat: 'no-repeat',
+    };
+  };
+
+  // Determine spread layout proportions so the stage always frames the book cleanly
+  const spreadStageStyle: React.CSSProperties = {
+    aspectRatio: String(spreadAspect),
+    width: `min(100%, 1160px, calc((100vh - 205px) * ${spreadAspect}))`,
+    perspective: '2200px',
+  };
+
+  const singleStageStyle: React.CSSProperties = {
+    aspectRatio: String(pageAspect),
+    height: 'calc(100vh - 205px)',
+    maxWidth: '92%',
+    maxHeight: '760px',
+    perspective: '2200px',
+  };
+
+  const renderSpreadFlipStage = () => {
+    if (!flip) {
+      const url = cache[slide];
+      if (isSingle(slide)) {
+        return (
+          <div className="relative flex items-center justify-center" style={singleStageStyle}>
+            {url ? (
+              <div className="w-full h-full rounded-[3px] overflow-hidden shadow-[0_38px_90px_rgba(0,0,0,0.68)] bg-white">
+                <img src={url} alt={slideLabel} className="w-full h-full object-contain block" />
+              </div>
+            ) : (
+              <div className="text-xs text-neutral-400 tracking-wide">
+                {isRendering ? 'Renderizando visualização 2D...' : 'Carregando lâmina...'}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      return (
+        <div className="relative" style={spreadStageStyle}>
+          {url ? (
+            <div className="relative w-full h-full rounded-[3px] overflow-hidden shadow-[0_38px_90px_rgba(0,0,0,0.68)] bg-white">
+              <img src={url} alt={slideLabel} className="w-full h-full object-cover block" />
+            </div>
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-xs text-neutral-400 tracking-wide">
+              {isRendering ? 'Renderizando visualização 2D...' : 'Carregando lâmina...'}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const fromUrl = cache[flip.from];
+    const toUrl = cache[flip.to];
+    const fromSingle = isSingle(flip.from);
+    const toSingle = isSingle(flip.to);
+    const transition = `transform ${FLIP_DURATION_MS}ms ${FLIP_EASING}`;
+    const fadeTransition = `opacity ${FLIP_DURATION_MS}ms ${FLIP_EASING}`;
+
+    // Static faces during flip:
+    // Forward (from -> to):
+    //   left static = from.left (empty paper if opening from Front Cover)
+    //   right static = to.right (empty paper if closing to Back Cover)
+    //   flipping leaf hinged at spine (left edge of right half):
+    //     front = from.right (or Front Cover image when from===0)
+    //     back = to.left (or Back Cover when to===maxSlide)
+    // Backward (from -> to):
+    //   left static = to.left (empty paper if closing back to Front Cover)
+    //   right static = from.right (empty paper if opening back from Back Cover)
+    //   flipping leaf hinged at spine (right edge of left half):
+    //     front = from.left (or Back Cover when from===maxSlide)
+    //     back = to.right (or Front Cover when to===0)
+
+    const isForward = flip.dir === 1;
+    const hideLeftBase =
+      (isForward && flip.from === 0) || (!isForward && flip.to === 0);
+    const hideRightBase =
+      (isForward && flip.to === maxSlide) || (!isForward && flip.from === maxSlide);
+
+    const leftBaseStyle: React.CSSProperties = hideLeftBase
+      ? { backgroundColor: 'transparent' }
+      : halfBgStyle(isForward ? fromUrl : toUrl, 'left', false);
+
+    const rightBaseStyle: React.CSSProperties = hideRightBase
+      ? { backgroundColor: 'transparent' }
+      : halfBgStyle(isForward ? toUrl : fromUrl, 'right', false);
+
+    const leafFrontStyle: React.CSSProperties = isForward
+      ? halfBgStyle(fromUrl, 'right', fromSingle && flip.from === 0)
+      : halfBgStyle(fromUrl, 'left', fromSingle && flip.from === maxSlide);
+
+    const leafBackStyle: React.CSSProperties = isForward
+      ? halfBgStyle(toUrl, 'left', toSingle && flip.to === maxSlide)
+      : halfBgStyle(toUrl, 'right', toSingle && flip.to === 0);
+
+    return (
+      <div className="relative" style={spreadStageStyle}>
+        <div
+          className="relative w-full h-full flex"
+          style={{ transformStyle: 'preserve-3d' }}
+        >
+          {/* Left base half */}
+          <div
+            className={`relative w-1/2 h-full overflow-hidden rounded-l-[3px] ${
+              hideLeftBase ? '' : 'shadow-[0_34px_80px_rgba(0,0,0,0.62)]'
+            }`}
+            style={leftBaseStyle}
+          >
+            {!hideLeftBase && (
+              <>
+                <div
+                  className="pointer-events-none absolute inset-y-0 right-0 w-10"
+                  style={{
+                    background:
+                      'linear-gradient(to left, rgba(0,0,0,0.16), rgba(0,0,0,0.03) 55%, transparent)',
+                  }}
+                />
+                {/* Cast shadow when flipping backward reveals left base */}
+                {!isForward && (
+                  <div
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      background:
+                        'linear-gradient(to left, rgba(0,0,0,0.28), rgba(0,0,0,0.05) 55%, transparent)',
+                      opacity: flip.active ? 0 : 1,
+                      transition: fadeTransition,
+                    }}
+                  />
+                )}
+              </>
+            )}
+          </div>
+
+          {/* Right base half */}
+          <div
+            className={`relative w-1/2 h-full overflow-hidden rounded-r-[3px] ${
+              hideRightBase ? '' : 'shadow-[0_34px_80px_rgba(0,0,0,0.62)]'
+            }`}
+            style={rightBaseStyle}
+          >
+            {!hideRightBase && (
+              <>
+                <div
+                  className="pointer-events-none absolute inset-y-0 left-0 w-10"
+                  style={{
+                    background:
+                      'linear-gradient(to right, rgba(0,0,0,0.16), rgba(0,0,0,0.03) 55%, transparent)',
+                  }}
+                />
+                {/* Cast shadow when flipping forward reveals right base */}
+                {isForward && (
+                  <div
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      background:
+                        'linear-gradient(to right, rgba(0,0,0,0.28), rgba(0,0,0,0.05) 55%, transparent)',
+                      opacity: flip.active ? 0 : 1,
+                      transition: fadeTransition,
+                    }}
+                  />
+                )}
+              </>
+            )}
+          </div>
+
+          {/* Center spine-hinged flipping leaf */}
+          <div
+            className={`absolute top-0 h-full w-1/2 z-20 ${
+              isForward ? 'left-1/2' : 'left-0'
+            }`}
+            style={{
+              transformStyle: 'preserve-3d',
+              transformOrigin: isForward ? 'left center' : 'right center',
+              transform: isForward
+                ? flip.active
+                  ? 'rotateY(-180deg)'
+                  : 'rotateY(0deg)'
+                : flip.active
+                ? 'rotateY(180deg)'
+                : 'rotateY(0deg)',
+              transition,
+            }}
+          >
+            {/* Front side of turning sheet */}
+            <div
+              className={`absolute inset-0 overflow-hidden shadow-[0_24px_54px_rgba(0,0,0,0.42)] ${
+                isForward ? 'rounded-r-[3px]' : 'rounded-l-[3px]'
+              }`}
+              style={{
+                ...leafFrontStyle,
+                backfaceVisibility: 'hidden',
+                WebkitBackfaceVisibility: 'hidden',
+              }}
+            >
+              <div
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background: isForward
+                    ? 'linear-gradient(to left, rgba(0,0,0,0.34), rgba(0,0,0,0.06) 40%, rgba(255,255,255,0.08) 80%, transparent)'
+                    : 'linear-gradient(to right, rgba(0,0,0,0.34), rgba(0,0,0,0.06) 40%, rgba(255,255,255,0.08) 80%, transparent)',
+                  opacity: flip.active ? 1 : 0,
+                  transition: fadeTransition,
+                }}
+              />
+            </div>
+
+            {/* Back side of turning sheet (revealed on landing side) */}
+            <div
+              className={`absolute inset-0 overflow-hidden shadow-[0_24px_54px_rgba(0,0,0,0.42)] ${
+                isForward ? 'rounded-l-[3px]' : 'rounded-r-[3px]'
+              }`}
+              style={{
+                ...leafBackStyle,
+                transform: 'rotateY(180deg)',
+                backfaceVisibility: 'hidden',
+                WebkitBackfaceVisibility: 'hidden',
+              }}
+            >
+              <div
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background: isForward
+                    ? 'linear-gradient(to right, rgba(0,0,0,0.22), rgba(0,0,0,0.03) 45%, transparent)'
+                    : 'linear-gradient(to left, rgba(0,0,0,0.22), rgba(0,0,0,0.03) 45%, transparent)',
+                  opacity: flip.active ? 0 : 1,
+                  transition: fadeTransition,
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Center binding crease line */}
+          <div
+            className="pointer-events-none absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-[3px] z-30"
+            style={{
+              background:
+                'linear-gradient(to right, rgba(0,0,0,0.26), rgba(255,255,255,0.16), rgba(0,0,0,0.26))',
+              opacity: hideLeftBase || hideRightBase ? 0 : 0.7,
+            }}
+          />
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="fixed inset-0 z-[150] bg-[#161618] text-white flex flex-col select-none">
@@ -264,53 +638,21 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
       <div className="flex-1 relative flex items-center justify-center p-6 md:p-10 bg-[radial-gradient(circle_at_50%_40%,#2c2c30_0%,#141416_80%)] overflow-hidden">
         <button
           type="button"
-          onClick={() => setSlide((s) => Math.max(0, s - 1))}
-          disabled={slide === 0}
-          className="absolute left-4 md:left-8 p-3 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 transition-all z-20 cursor-pointer"
+          onClick={() => navigateTo(activeDisplaySlide - 1)}
+          disabled={activeDisplaySlide === 0}
+          className="absolute left-4 md:left-8 p-3 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 transition-all z-40 cursor-pointer"
           aria-label="Página anterior"
         >
           <ChevronLeft className="w-6 h-6" />
         </button>
 
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={slide}
-            initial={{ opacity: 0, scale: 0.985, y: 6 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.985, y: -6 }}
-            transition={{ duration: 0.18 }}
-            className="flex items-center justify-center w-full h-full max-w-[1160px]"
-          >
-            {cache[slide] ? (
-              <div
-                className="relative shadow-[0_38px_90px_rgba(0,0,0,0.68)] rounded-[3px] overflow-hidden bg-white"
-                style={{
-                  aspectRatio: String(
-                    isSingle ? getPageAspectRatio(albumSize) : getSpreadAspectRatio(albumSize)
-                  ),
-                  maxHeight: 'calc(100vh - 205px)',
-                  maxWidth: '100%',
-                }}
-              >
-                <img
-                  src={cache[slide]}
-                  alt={slideLabel}
-                  className="w-full h-full object-contain block"
-                />
-              </div>
-            ) : (
-              <div className="text-xs text-neutral-400 tracking-wide">
-                {isRendering ? 'Renderizando visualização 2D...' : 'Carregando lâmina...'}
-              </div>
-            )}
-          </motion.div>
-        </AnimatePresence>
+        {renderSpreadFlipStage()}
 
         <button
           type="button"
-          onClick={() => setSlide((s) => Math.min(maxSlide, s + 1))}
-          disabled={slide === maxSlide}
-          className="absolute right-4 md:right-8 p-3 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 transition-all z-20 cursor-pointer"
+          onClick={() => navigateTo(activeDisplaySlide + 1)}
+          disabled={activeDisplaySlide === maxSlide}
+          className="absolute right-4 md:right-8 p-3 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 transition-all z-40 cursor-pointer"
           aria-label="Próxima página"
         >
           <ChevronRight className="w-6 h-6" />
@@ -320,18 +662,18 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
       {/* Bottom Scrubber */}
       <div className="px-5 py-3 bg-[#111113] border-t border-white/10 flex flex-col items-center gap-2 shrink-0">
         <div className="text-[11px] text-neutral-300 font-medium tabular-nums">
-          {slideLabel} <span className="text-neutral-500">· {slide + 1} / {maxSlide + 1}</span>
+          {slideLabel} <span className="text-neutral-500">· {activeDisplaySlide + 1} / {maxSlide + 1}</span>
         </div>
         <div className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5 custom-scrollbar">
           {Array.from({ length: maxSlide + 1 }).map((_, idx) => {
-            const active = idx === slide;
+            const active = idx === activeDisplaySlide;
             const label =
               idx === 0 ? 'Capa' : idx === maxSlide ? 'Contra' : `L${idx}`;
             return (
               <button
                 key={idx}
                 type="button"
-                onClick={() => setSlide(idx)}
+                onClick={() => navigateTo(idx)}
                 className={`px-2.5 py-1 rounded text-[10px] font-semibold tabular-nums whitespace-nowrap transition-all cursor-pointer border ${
                   active
                     ? 'bg-white text-black border-white'
