@@ -47,7 +47,10 @@ export function getCategoriesForPhoto(
 ): GalleryCategory[] {
   const key = getCategoryPhotoKey(url);
   if (!key || !Array.isArray(categories) || categories.length === 0) return [];
-  return categories.filter((c) => Array.isArray(c.photoKeys) && c.photoKeys.includes(key));
+  return categories.filter((c) =>
+    Array.isArray(c.photoKeys) &&
+    c.photoKeys.some((k) => k === url || k === key || getCategoryPhotoKey(k) === key)
+  );
 }
 
 export function getMediaForCategory(
@@ -55,8 +58,14 @@ export function getMediaForCategory(
   category: GalleryCategory
 ): string[] {
   if (!Array.isArray(media) || !category || !Array.isArray(category.photoKeys)) return [];
-  const keySet = new Set(category.photoKeys);
-  return media.filter((url) => keySet.has(getCategoryPhotoKey(url)));
+  const keySet = new Set<string>();
+  for (const k of category.photoKeys) {
+    if (!k) continue;
+    keySet.add(k);
+    const norm = getCategoryPhotoKey(k);
+    if (norm) keySet.add(norm);
+  }
+  return media.filter((url) => keySet.has(url) || keySet.has(getCategoryPhotoKey(url)));
 }
 
 export function getUncategorizedMedia(
@@ -66,9 +75,14 @@ export function getUncategorizedMedia(
   if (!Array.isArray(media)) return [];
   const assigned = new Set<string>();
   for (const cat of categories || []) {
-    for (const k of cat.photoKeys || []) assigned.add(k);
+    for (const k of cat.photoKeys || []) {
+      if (!k) continue;
+      assigned.add(k);
+      const norm = getCategoryPhotoKey(k);
+      if (norm) assigned.add(norm);
+    }
   }
-  return media.filter((url) => !assigned.has(getCategoryPhotoKey(url)));
+  return media.filter((url) => !assigned.has(url) && !assigned.has(getCategoryPhotoKey(url)));
 }
 
 function resolveCategoryBannerHeightClass(height?: GalleryCategoryBannerHeight): string {

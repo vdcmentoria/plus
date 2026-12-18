@@ -3204,15 +3204,37 @@ async function startServer() {
       };
     }
 
+    const normalizeServerPhotoKey = (raw: string): string => {
+      const clean = String(raw || '').trim();
+      if (!clean) return '';
+      const dId = extractDriveIdServer(clean);
+      if (dId) return `gdrive:${dId}`;
+      try {
+        if (clean.startsWith('http://') || clean.startsWith('https://')) {
+          const u = new URL(clean);
+          return `${u.origin}${u.pathname}`;
+        }
+      } catch {}
+      return clean.split('?')[0];
+    };
+
     const mediaArr: string[] = Array.isArray(col.media) ? col.media : [];
     const metaArr: any[] = Array.isArray(col.mediaMetadata) ? col.mediaMetadata : [];
     const urlMap = new Map<string, string>();
+    const normalizedUrlMap = new Map<string, string>();
 
     const encryptedMedia = mediaArr.map((rawUrl: string, idx: number) => {
       const meta = metaArr.find((m: any) => m?.url === rawUrl) || metaArr[idx];
       if (isLikelyVideoMedia(rawUrl, meta)) return rawUrl;
       const vaultUrl = encryptMediaVaultUrl(String(col.id), idx, rawUrl);
-      if (rawUrl) urlMap.set(rawUrl, vaultUrl);
+      if (rawUrl) {
+        urlMap.set(rawUrl, vaultUrl);
+        const normKey = normalizeServerPhotoKey(rawUrl);
+        if (normKey) normalizedUrlMap.set(normKey, vaultUrl);
+      }
+      if (meta?.driveFileId) {
+        normalizedUrlMap.set(`gdrive:${String(meta.driveFileId)}`, vaultUrl);
+      }
       return vaultUrl;
     });
 
@@ -3232,11 +3254,26 @@ async function startServer() {
         })
       : col.mediaMetadata;
 
+    const sanitizedCategories = Array.isArray(col.galleryCategories)
+      ? col.galleryCategories.map((cat: any) => {
+          if (!cat || !Array.isArray(cat.photoKeys)) return cat;
+          const remappedKeys = cat.photoKeys.map((k: string) => {
+            if (!k) return k;
+            const direct = urlMap.get(k);
+            if (direct) return direct;
+            const norm = normalizeServerPhotoKey(k);
+            return normalizedUrlMap.get(norm) || k;
+          });
+          return { ...cat, photoKeys: remappedKeys };
+        })
+      : col.galleryCategories;
+
     return {
       ...col,
       paymentConfigured,
       media: encryptedMedia,
       mediaMetadata: sanitizedMeta,
+      galleryCategories: sanitizedCategories,
     };
   }
 
@@ -10293,6 +10330,343 @@ ${urls.map(u => `  <url>
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // Dynamic Gallery / Folder Social Preview Thumbnail (200px max quality JPEG)
+  // & Server-Side OpenGraph / <title> Meta Injection (WhatsApp, Instagram, etc.)
+  // ---------------------------------------------------------------------------
+  const ogThumbCache = new Map<string, { buf: Buffer; width: number; height: number }>();
+
+  const slugifyServerText = (text: string): string =>
+    String(text || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '');
+
+  const escapeHtmlAttr = (str: string): string =>
+    String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+
+  const resolvePublicGalleryOrFolderBySlug = (rawGalleryParam: string): any | null => {
+    const raw = String(rawGalleryParam || '').trim();
+    if (!raw) return null;
+    const allCollections = readCollections();
+    if (!Array.isArray(allCollections) || allCollections.length === 0) return null;
+
+    let decoded = raw;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {}
+
+    const findFolder = (slugStr: string) => {
+      const target = slugStr.replace(/^folder\//i, '').trim().toLowerCase();
+      const targetNorm = slugifyServerText(target);
+      if (!target) return null;
+      const matches = allCollections.filter((c: any) => {
+        if (!c || c.type !== 'folder') return false;
+        const idStr = String(c.id ?? '').toLowerCase();
+        const slugRaw = String(c.slug ?? '').trim().replace(/^folder\//i, '').toLowerCase();
+        const slugNorm = slugifyServerText(slugRaw);
+        const titleNorm = slugifyServerText(c.title || '');
+        return (
+          idStr === target ||
+          (slugRaw && (slugRaw === target || slugRaw === `${target}-folder`)) ||
+          (slugNorm && targetNorm && (slugNorm === targetNorm || slugNorm === `${targetNorm}-folder`)) ||
+          (titleNorm && targetNorm && titleNorm === targetNorm)
+        );
+      });
+      matches.sort((a: any, b: any) => {
+        const aIsReal = Boolean(a.ownerId || String(a.id ?? '').startsWith('col_'));
+        const bIsReal = Boolean(b.ownerId || String(b.id ?? '').startsWith('col_'));
+        if (aIsReal && !bIsReal) return -1;
+        if (!aIsReal && bIsReal) return 1;
+        return new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime();
+      });
+      return matches[0] || null;
+    };
+
+    if (decoded.toLowerCase().startsWith('folder/')) {
+      return findFolder(decoded);
+    }
+
+    const norm = slugifyServerText(decoded);
+    const galleryMatches = allCollections.filter((c: any) => {
+      if (!c || c.type === 'folder') return false;
+      const idStr = String(c.id ?? '');
+      const slugRaw = String(c.slug ?? '').trim().toLowerCase();
+      const titleNorm = slugifyServerText(c.title || '');
+      return (
+        idStr === decoded ||
+        (slugRaw && slugRaw === decoded.toLowerCase()) ||
+        (titleNorm && norm && titleNorm === norm)
+      );
+    });
+
+    galleryMatches.sort((a: any, b: any) => {
+      if (String(a.id ?? '') === decoded) return -1;
+      if (String(b.id ?? '') === decoded) return 1;
+      const aIsReal = Boolean(a.ownerId || String(a.id ?? '').startsWith('col_'));
+      const bIsReal = Boolean(b.ownerId || String(b.id ?? '').startsWith('col_'));
+      if (aIsReal && !bIsReal) return -1;
+      if (!aIsReal && bIsReal) return 1;
+      const aLen = Array.isArray(a.media) ? a.media.length : 0;
+      const bLen = Array.isArray(b.media) ? b.media.length : 0;
+      if (aLen !== bLen) return bLen - aLen;
+      return new Date(b.updatedAt || b.createdAt || 0).getTime() - new Date(a.updatedAt || a.createdAt || 0).getTime();
+    });
+
+    return galleryMatches[0] || findFolder(decoded);
+  };
+
+  const resolveCollectionCoverUrl = (col: any): string => {
+    if (!col) return '';
+    const directCover = String(col.image || '').trim();
+    if (directCover && !isLikelyVideoMedia(directCover)) return directCover;
+    const mediaArr = Array.isArray(col.media) ? col.media : [];
+    const metaArr = Array.isArray(col.mediaMetadata) ? col.mediaMetadata : [];
+    for (let i = 0; i < mediaArr.length; i++) {
+      const u = String(mediaArr[i] || '').trim();
+      if (!u) continue;
+      const meta = metaArr.find((m: any) => m?.url === u) || metaArr[i];
+      if (!isLikelyVideoMedia(u, meta)) return u;
+    }
+    return '';
+  };
+
+  const fetchRawCoverBytes = async (coverUrl: string): Promise<Buffer | null> => {
+    const cleanUrl = String(coverUrl || '').trim();
+    if (!cleanUrl) return null;
+
+    // 1. Base64 data URI
+    if (cleanUrl.startsWith('data:image/')) {
+      const commaIdx = cleanUrl.indexOf(',');
+      if (commaIdx > 0) {
+        return Buffer.from(cleanUrl.slice(commaIdx + 1), 'base64');
+      }
+      return null;
+    }
+
+    // 2. Local /uploads/... file (path-traversal safe)
+    if (cleanUrl.startsWith('/uploads/')) {
+      const rel = decodeURIComponent(cleanUrl.slice('/uploads/'.length).split('?')[0]);
+      const resolved = path.resolve(publicUploadsDir, rel);
+      if (resolved.startsWith(publicUploadsDir) && fs.existsSync(resolved)) {
+        return fs.promises.readFile(resolved);
+      }
+    }
+
+    // 3. Cloudflare R2 fast internal read
+    const r2Prefix = String(process.env.R2_PUBLIC_URL_PREFIX || 'https://cdn.plus.framepro.click').replace(/\/+$/, '');
+    if (cleanUrl.startsWith(r2Prefix + '/') && checkR2CredsAvailable()) {
+      try {
+        const parsedR2 = new URL(cleanUrl);
+        const r2Key = decodeURIComponent(parsedR2.pathname.replace(/^\/+/, ''));
+        const client = getS3Client();
+        const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
+        const r2Res = await client.send(new GetObjectCommand({ Bucket: bucketName, Key: r2Key }));
+        if (r2Res.Body) {
+          return Buffer.from(await (r2Res.Body as any).transformToByteArray());
+        }
+      } catch {}
+    }
+
+    // 4. Google Drive cover URL (/api/drive-media/:fileId or drive.google.com / lh3)
+    const driveId = extractDriveIdServer(cleanUrl);
+    if (driveId) {
+      const fid = encodeURIComponent(driveId);
+      const candidates = [
+        `https://lh3.googleusercontent.com/d/${fid}=w1200`,
+        `https://drive.google.com/thumbnail?id=${fid}&sz=w1200`,
+        `https://drive.usercontent.google.com/download?id=${fid}&export=download&confirm=t`,
+      ];
+      for (const candidateUrl of candidates) {
+        try {
+          const resp = await fetch(candidateUrl, {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (compatible; FramePlusOG/1.0)',
+              Accept: 'image/jpeg,image/png,image/webp,image/*,*/*;q=0.8',
+            },
+            redirect: 'follow',
+          });
+          const ct = (resp.headers.get('content-type') || '').toLowerCase();
+          if (resp.ok && !ct.includes('text/html')) {
+            const arrBuf = await resp.arrayBuffer();
+            if (arrBuf.byteLength > 0) return Buffer.from(arrBuf);
+          }
+        } catch {}
+      }
+      return null;
+    }
+
+    // 5. External HTTP/HTTPS cover URL (SSRF-protected)
+    let parsedTarget: URL;
+    try {
+      parsedTarget = new URL(cleanUrl);
+    } catch {
+      return null;
+    }
+    if (parsedTarget.protocol !== 'http:' && parsedTarget.protocol !== 'https:') return null;
+    const hostLower = parsedTarget.hostname.toLowerCase();
+    if (
+      hostLower === 'localhost' ||
+      hostLower.endsWith('.local') ||
+      hostLower.endsWith('.internal') ||
+      isPrivateOrLoopbackIp(hostLower)
+    ) {
+      return null;
+    }
+    try {
+      const resolvedIps = await dns.lookup(hostLower, { all: true });
+      if (resolvedIps.some((entry) => isPrivateOrLoopbackIp(entry.address))) return null;
+      const resp = await fetch(parsedTarget.toString(), {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; FramePlusOG/1.0)',
+          Accept: 'image/jpeg,image/png,image/webp,image/*,*/*;q=0.8',
+        },
+        redirect: 'follow',
+      });
+      if (!resp.ok) return null;
+      const arrBuf = await resp.arrayBuffer();
+      return arrBuf.byteLength > 0 ? Buffer.from(arrBuf) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  app.get('/api/og-image/:collectionId', async (req, res) => {
+    try {
+      const idParam = String(req.params.collectionId || '').trim();
+      const allCollections = readCollections();
+      const col =
+        allCollections.find((c: any) => String(c?.id) === idParam) ||
+        resolvePublicGalleryOrFolderBySlug(idParam);
+
+      if (!col) {
+        return res.status(404).end();
+      }
+
+      const coverUrl = resolveCollectionCoverUrl(col);
+      if (!coverUrl) {
+        return res.redirect(302, 'https://cdn.plus.framepro.click/uploads/m30bw01epp9ab69/1778538219920-favicon%20fplus.webp');
+      }
+
+      const coverHash = crypto.createHash('md5').update(coverUrl).digest('hex').slice(0, 12);
+      const cacheKey = `${col.id}:${coverHash}`;
+
+      let cached = ogThumbCache.get(cacheKey);
+      if (!cached) {
+        const rawBytes = await fetchRawCoverBytes(coverUrl);
+        if (!rawBytes || rawBytes.length === 0) {
+          return res.redirect(302, 'https://cdn.plus.framepro.click/uploads/m30bw01epp9ab69/1778538219920-favicon%20fplus.webp');
+        }
+
+        // Exact replica of the main cover photo resized to 200px at maximum JPEG quality (4:4:4)
+        const { data, info } = await sharp(rawBytes)
+          .rotate()
+          .resize({
+            width: 200,
+            height: 200,
+            fit: 'inside',
+            withoutEnlargement: false,
+          })
+          .jpeg({
+            quality: 100,
+            chromaSubsampling: '4:4:4',
+          })
+          .toBuffer({ resolveWithObject: true });
+
+        cached = {
+          buf: data,
+          width: info.width || 200,
+          height: info.height || 200,
+        };
+        ogThumbCache.set(cacheKey, cached);
+        while (ogThumbCache.size > 150) {
+          const oldestKey = ogThumbCache.keys().next().value;
+          if (!oldestKey) break;
+          ogThumbCache.delete(oldestKey);
+        }
+      }
+
+      res.status(200);
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Content-Length', String(cached.buf.length));
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      return res.send(cached.buf);
+    } catch (err) {
+      console.error('[OG-Image] Failed to build gallery cover thumbnail:', err);
+      return res.redirect(302, 'https://cdn.plus.framepro.click/uploads/m30bw01epp9ab69/1778538219920-favicon%20fplus.webp');
+    }
+  });
+
+  const injectGalleryMetaIntoHtml = (html: string, req: express.Request): string => {
+    const galleryParam = typeof req.query.gallery === 'string' ? req.query.gallery.trim() : '';
+    if (!galleryParam) return html;
+
+    const doc = resolvePublicGalleryOrFolderBySlug(galleryParam);
+    if (!doc) return html;
+
+    const title = String(doc.title || 'Galeria').trim() || 'Galeria';
+    const host = req.get('x-forwarded-host') || req.get('host') || `localhost:${PORT}`;
+    const protoHeader = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
+    const proto = protoHeader || req.protocol || 'https';
+    const origin = `${proto}://${host}`;
+    const canonicalUrl = `${origin}${req.originalUrl}`;
+
+    let ownerStudio = '';
+    try {
+      const usersMap = readUsers();
+      const ownerRec = findExistingUser(usersMap, doc.ownerId, doc.ownerEmail)?.record;
+      ownerStudio = String(ownerRec?.studioName || ownerRec?.displayName || '').trim();
+    } catch {}
+
+    const dateStr = String(doc.date || '').trim();
+    const descParts = [
+      doc.type === 'folder' ? `Pasta de galerias ${title}` : `Galeria de fotos ${title}`,
+      dateStr ? dateStr : '',
+      ownerStudio ? `por ${ownerStudio}` : '',
+    ].filter(Boolean);
+    const description = descParts.join(' · ');
+
+    const coverUrl = resolveCollectionCoverUrl(doc);
+    const coverHash = crypto.createHash('md5').update(coverUrl || String(doc.updatedAt || doc.id)).digest('hex').slice(0, 12);
+    const ogImageUrl = `${origin}/api/og-image/${encodeURIComponent(String(doc.id))}?v=${coverHash}`;
+
+    const safeTitle = escapeHtmlAttr(title);
+    const safeDesc = escapeHtmlAttr(description);
+    const safeCanonical = escapeHtmlAttr(canonicalUrl);
+    const safeImage = escapeHtmlAttr(ogImageUrl);
+
+    const metaBlock = `
+    <meta name="description" content="${safeDesc}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="${safeTitle}" />
+    <meta property="og:description" content="${safeDesc}" />
+    <meta property="og:url" content="${safeCanonical}" />
+    <meta property="og:image" content="${safeImage}" />
+    <meta property="og:image:secure_url" content="${safeImage}" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="200" />
+    <meta property="og:image:alt" content="${safeTitle}" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="${safeTitle}" />
+    <meta name="twitter:description" content="${safeDesc}" />
+    <meta name="twitter:image" content="${safeImage}" />`;
+
+    let out = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`);
+    if (out.includes('</head>')) {
+      out = out.replace('</head>', `${metaBlock}\n  </head>`);
+    }
+    return out;
+  };
+
   // Global Error Handler for Express to prevent HTML fallback and handle Multer errors beautifully
   app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
     console.error('Express Error caught:', err);
@@ -10307,13 +10681,53 @@ ${urls.map(u => `  <url>
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    // Inject dynamic gallery <title> & 200px og:image on gallery requests in dev too
+    app.get('/', async (req, res, next) => {
+      if (typeof req.query.gallery !== 'string' || !req.query.gallery.trim()) {
+        return next();
+      }
+      try {
+        const indexPath = path.join(process.cwd(), 'index.html');
+        let html = await fs.promises.readFile(indexPath, 'utf-8');
+        html = await vite.transformIndexHtml(req.originalUrl, html);
+        html = injectGalleryMetaIntoHtml(html, req);
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(html);
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), 'dist');
+    const distIndexPath = path.join(distPath, 'index.html');
+
+    // Intercept root gallery requests BEFORE express.static so WhatsApp/Instagram crawlers receive dynamic <title> & 200px og:image
+    app.get('/', async (req, res, next) => {
+      if (typeof req.query.gallery !== 'string' || !req.query.gallery.trim()) {
+        return next();
+      }
+      try {
+        const rawHtml = await fs.promises.readFile(distIndexPath, 'utf-8');
+        const html = injectGalleryMetaIntoHtml(rawHtml, req);
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(html);
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(express.static(distPath));
     // SPA routing logic
-    app.get('*', (req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    app.get('*', async (req, res) => {
+      try {
+        if (typeof req.query.gallery === 'string' && req.query.gallery.trim()) {
+          const rawHtml = await fs.promises.readFile(distIndexPath, 'utf-8');
+          const html = injectGalleryMetaIntoHtml(rawHtml, req);
+          return res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).send(html);
+        }
+      } catch {}
+      res.sendFile(distIndexPath);
     });
   }
 

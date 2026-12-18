@@ -643,7 +643,7 @@ export function GalleryEditorialHeader({
               {isMergedCompact && (
                 <div className="shrink-0 pl-2">
                   {renderRightActions({
-                    showBrand: false,
+                    showBrand: true,
                     compact: true,
                     bindMenuRef: isActiveInstance && isMergedCompact,
                   })}
@@ -651,14 +651,40 @@ export function GalleryEditorialHeader({
               )}
             </div>
 
-            {/* Mobile Row (mirrors Pic-Time client-gallery__bottom-mobile) */}
+            {/* Mobile Row (keeps categories ALWAYS accessible when floating) */}
             <div className="flex sm:hidden flex-col gap-2.5">
               {isMergedCompact ? (
                 <div className="flex items-center justify-between gap-2 min-w-0">
                   <div className="flex items-center gap-2 min-w-0 flex-1">
-                    {hasVisibleFaces
-                      ? renderSearchPill(true)
-                      : renderMobileCategoryDropdown(isActiveInstance)}
+                    {hasCategories && renderMobileCategoryDropdown(isActiveInstance)}
+                    {hasVisibleFaces &&
+                      (hasCategories ? (
+                        <button
+                          type="button"
+                          onClick={onOpenFaceDrawer}
+                          aria-label="Buscar fotos por rosto"
+                          className={`inline-flex items-center gap-1 rounded-full pl-2 pr-1 py-0.5 border shrink-0 cursor-pointer transition-colors ${
+                            selectedFaceIds.length > 0
+                              ? themeVars.isDark
+                                ? 'bg-white text-zinc-900 border-white'
+                                : 'bg-[#222222] text-white border-[#222222]'
+                              : themeVars.isDark
+                                ? 'bg-white/10 border-white/15 text-white/90'
+                                : 'bg-[#F5F5F5] border-black/[0.08] text-zinc-700'
+                          }`}
+                        >
+                          <Search className="w-3.5 h-3.5 shrink-0" />
+                          {topFaces[0] && (
+                            <img
+                              src={topFaces[0].avatarDataUrl}
+                              alt=""
+                              className="w-5 h-5 rounded-full object-cover"
+                            />
+                          )}
+                        </button>
+                      ) : (
+                        renderSearchPill(true)
+                      ))}
                   </div>
                   {renderRightActions({
                     showBrand: false,

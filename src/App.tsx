@@ -12863,6 +12863,17 @@ function PublicFolderView({
 }) {
   const [copiedLink, setCopiedLink] = useState(false);
 
+  useEffect(() => {
+    const prevTitle = document.title;
+    const nextTitle = String(folder?.title || '').trim();
+    if (nextTitle) {
+      document.title = nextTitle;
+    }
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [folder?.title]);
+
   const subFolders = useMemo(
     () => (collections || []).filter((c: any) => c?.type === 'folder'),
     [collections]
@@ -13589,7 +13600,45 @@ function PublicGalleryView({
     };
   }, [collection?.id, previewFaceIndex]);
 
-  // Track visible category section while scrolling when categoryDisplayMode === 'sections'
+  // Sync browser tab title & social preview meta tags with the gallery's title and 200px cover thumbnail
+  useEffect(() => {
+    if (isEditorPreview) return;
+    const prevTitle = document.title;
+    const galleryTitle = String(collection?.title || '').trim();
+    if (galleryTitle) {
+      document.title = galleryTitle;
+    }
+
+    const upsertMeta = (attr: 'property' | 'name', key: string, content: string) => {
+      if (!content) return;
+      let el = document.head.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.setAttribute('content', content);
+    };
+
+    if (galleryTitle) {
+      upsertMeta('property', 'og:title', galleryTitle);
+      upsertMeta('name', 'twitter:title', galleryTitle);
+    }
+    if (collection?.id) {
+      const coverKey = encodeURIComponent(String(collection?.image || collection?.updatedAt || collection.id).slice(-24));
+      const ogImg = `${window.location.origin}/api/og-image/${encodeURIComponent(String(collection.id))}?v=${coverKey}`;
+      upsertMeta('property', 'og:image', ogImg);
+      upsertMeta('property', 'og:image:secure_url', ogImg);
+      upsertMeta('property', 'og:image:width', '200');
+      upsertMeta('name', 'twitter:image', ogImg);
+    }
+
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [isEditorPreview, collection?.id, collection?.title, collection?.image, collection?.updatedAt]);
+
+  // Track visible category section while scrolling down OR up when categoryDisplayMode === 'sections'
   useEffect(() => {
     const cats: GalleryCategory[] = Array.isArray(collection?.galleryCategories)
       ? collection.galleryCategories
@@ -13598,27 +13647,42 @@ function PublicGalleryView({
       collection?.categoryDisplayMode === 'filter' ? 'filter' : 'sections';
     if (mode !== 'sections' || cats.length === 0) return;
 
-    const elements = cats
-      .map((c) => ({ id: c.id, el: document.getElementById(`gallery-cat-${c.id}`) }))
-      .filter((entry): entry is { id: string; el: HTMLElement } => Boolean(entry.el));
-    if (elements.length === 0) return;
+    let rafId: number | null = null;
+    const syncActiveCategory = () => {
+      rafId = null;
+      const elements = cats
+        .map((c) => ({ id: c.id, el: document.getElementById(`gallery-cat-${c.id}`) }))
+        .filter((entry): entry is { id: string; el: HTMLElement } => Boolean(entry.el));
+      if (elements.length === 0) return;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((e) => e.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        if (visible.length > 0) {
-          const hitId = visible[0].target.getAttribute('data-category-id');
-          if (hitId) setActivePublicCategoryId(hitId);
+      const anchorLine = 135;
+      let currentId = elements[0].id;
+      for (const entry of elements) {
+        const top = entry.el.getBoundingClientRect().top;
+        if (top <= anchorLine) {
+          currentId = entry.id;
+        } else {
+          break;
         }
-      },
-      { rootMargin: '-18% 0px -65% 0px', threshold: 0.01 }
-    );
+      }
+      setActivePublicCategoryId(currentId);
+    };
 
-    for (const item of elements) observer.observe(item.el);
-    return () => observer.disconnect();
-  }, [collection?.id, collection?.galleryCategories, collection?.categoryDisplayMode]);
+    const onScroll = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(syncActiveCategory);
+      }
+    };
+
+    syncActiveCategory();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [collection?.id, collection?.galleryCategories, collection?.categoryDisplayMode, collection?.media?.length]);
 
   // Try to load cached identification & remembered store/gallery access on mount (checks both localStorage & sessionStorage)
   useEffect(() => {
