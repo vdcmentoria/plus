@@ -514,15 +514,74 @@ async function startServer() {
         return winner;
       };
 
+      const isHollowCollection = (obj: any) =>
+        Boolean(options?.isCollections && obj && typeof obj === 'object' && !obj.title && !obj.type);
+
+      const mergeCollectionFields = (winner: any, loser: any) => {
+        if (!options?.isCollections) return winner;
+        const winnerIsHollow = isHollowCollection(winner);
+        const loserIsHollow = isHollowCollection(loser);
+
+        // Never let a corrupt hollow stub overwrite a healthy collection's metadata
+        if (winnerIsHollow && !loserIsHollow) {
+          return {
+            ...loser,
+            ...(winner.parentId !== undefined ? { parentId: winner.parentId } : {}),
+            updatedAt: winner.updatedAt || loser.updatedAt,
+          };
+        }
+
+        const merged: Record<string, any> = { ...loser, ...winner };
+
+        // Preserve critical metadata when newer payload omits or blanks it out unintentionally
+        for (const key of [
+          'title',
+          'type',
+          'slug',
+          'status',
+          'linkPrefix',
+          'linkName',
+          'driveFolderId',
+          'driveFolderName',
+          'lowResDriveFolderId',
+          'lowResDriveFolderName',
+          'ownerId',
+          'ownerEmail',
+        ]) {
+          const wVal = winner?.[key];
+          const lVal = loser?.[key];
+          if ((wVal === undefined || wVal === null || wVal === '') && lVal !== undefined && lVal !== null && lVal !== '') {
+            merged[key] = lVal;
+          }
+        }
+
+        if (Array.isArray(loser?.media) && loser.media.length > 0 && (!Array.isArray(winner?.media) || winner.media.length === 0)) {
+          merged.media = loser.media;
+          if (!merged.image && loser.image) merged.image = loser.image;
+        }
+        if (!merged.image && loser?.image) {
+          merged.image = loser.image;
+        }
+
+        for (const objKey of ['mediaMetadata', 'mediaSizes', 'mediaThumbnails']) {
+          const wObj = winner?.[objKey];
+          const lObj = loser?.[objKey];
+          const wLen = wObj && typeof wObj === 'object' ? Object.keys(wObj).length : 0;
+          const lLen = lObj && typeof lObj === 'object' ? Object.keys(lObj).length : 0;
+          if (wLen === 0 && lLen > 0) {
+            merged[objKey] = lObj;
+          }
+        }
+
+        if (Array.isArray(loser?.galleryCategories) && loser.galleryCategories.length > 0 && (!Array.isArray(winner?.galleryCategories) || winner.galleryCategories.length === 0)) {
+          merged.galleryCategories = loser.galleryCategories;
+        }
+
+        return merged;
+      };
+
       if (candidateMs > existingMs) {
-        // Preserve non-empty media if newer lacks it unintentionally
-        let mergedWinner =
-          options?.isCollections &&
-          Array.isArray(existing.media) &&
-          existing.media.length > 0 &&
-          (!Array.isArray(rawItem.media) || rawItem.media.length === 0)
-            ? { ...rawItem, media: existing.media, image: rawItem.image || existing.image }
-            : rawItem;
+        let mergedWinner = mergeCollectionFields(rawItem, existing);
         mergedWinner = pickWinningPricing(mergedWinner, existing);
         byId.set(idStr, mergedWinner);
       } else if (
@@ -531,9 +590,13 @@ async function startServer() {
         Array.isArray(rawItem.media) &&
         rawItem.media.length > (Array.isArray(existing.media) ? existing.media.length : 0)
       ) {
-        byId.set(idStr, pickWinningPricing(rawItem, existing));
+        byId.set(idStr, pickWinningPricing(mergeCollectionFields(rawItem, existing), existing));
       } else {
-        const refreshedExisting = pickWinningPricing(existing, rawItem);
+        const base =
+          options?.isCollections && isHollowCollection(existing) && !isHollowCollection(rawItem)
+            ? mergeCollectionFields(existing, rawItem)
+            : existing;
+        const refreshedExisting = pickWinningPricing(base, rawItem);
         if (refreshedExisting !== existing) {
           byId.set(idStr, refreshedExisting);
         }
@@ -802,6 +865,9 @@ async function startServer() {
         }
         tombstonesCache = mergedTombstones;
         atomicWriteJson(tombstonesFile, mergedTombstones);
+        if (JSON.stringify(mergedTombstones) !== JSON.stringify(remoteTombstones)) {
+          scheduleR2DbSync('tombstones', () => tombstonesCache);
+        }
       }
 
       const tombstones = readTombstones();
@@ -4036,17 +4102,92 @@ async function startServer() {
     }
   });
 
+  // Atomically move a collection or folder into another folder (or root) without ever creating hollow stubs
+  app.post('/api/collections/move', async (req, res) => {
+    try {
+      const rawId = req.body?.id;
+      const idStr = rawId !== undefined && rawId !== null ? String(rawId).trim() : '';
+      if (!idStr) {
+        return res.status(400).json({ error: 'ID é obrigatório para mover o item.' });
+      }
+
+      const rawParent = req.body?.parentId;
+      const nextParentId =
+        rawParent === null || rawParent === undefined || String(rawParent).trim() === ''
+          ? null
+          : String(rawParent).trim();
+
+      if (nextParentId === idStr) {
+        return res.status(400).json({ error: 'Não é possível mover uma pasta para dentro de si mesma.' });
+      }
+
+      const collections = [...readCollections()];
+      const index = collections.findIndex((c: any) => String(c?.id || '') === idStr);
+      if (index === -1) {
+        return res.status(404).json({ error: 'Item não encontrado para mover.' });
+      }
+
+      const targetItem = collections[index];
+      const callerUid = typeof req.headers['x-user-id'] === 'string' ? req.headers['x-user-id'].trim() : '';
+      const callerEmail = typeof req.headers['x-user-email'] === 'string' ? req.headers['x-user-email'].trim().toLowerCase() : '';
+      const usersMap = readUsers();
+      const callerIsAdmin = isRequestFromAdmin(req, usersMap);
+      if ((callerUid || callerEmail) && !callerIsAdmin) {
+        const hasOwner = Boolean((targetItem.ownerId && targetItem.ownerId !== 'default') || targetItem.ownerEmail);
+        if (hasOwner) {
+          const { ids, normalizedEmails } = resolveLinkedOwnerIds(callerUid || callerEmail, callerEmail);
+          if (!recordMatchesOwner(targetItem, ids, normalizedEmails)) {
+            return res.status(403).json({ error: 'Sem permissão para mover este item.' });
+          }
+        }
+      }
+
+      if (nextParentId !== null) {
+        const targetFolder = collections.find((c: any) => String(c?.id || '') === nextParentId);
+        if (!targetFolder || targetFolder.type !== 'folder') {
+          return res.status(404).json({ error: 'Pasta de destino não encontrada.' });
+        }
+        // Prevent cycles when moving a folder into one of its descendants
+        const visited = new Set<string>([idStr]);
+        let cursorParent: any = targetFolder.parentId;
+        while (cursorParent !== null && cursorParent !== undefined && String(cursorParent).trim() !== '') {
+          const cursorStr = String(cursorParent).trim();
+          if (visited.has(cursorStr)) {
+            return res.status(400).json({ error: 'Não é possível mover uma pasta para dentro de uma subpasta própria.' });
+          }
+          visited.add(cursorStr);
+          const parentObj = collections.find((c: any) => String(c?.id || '') === cursorStr);
+          cursorParent = parentObj ? parentObj.parentId : null;
+        }
+      }
+
+      const updatedItem = {
+        ...targetItem,
+        parentId: nextParentId,
+        updatedAt: new Date().toISOString(),
+      };
+      collections[index] = updatedItem;
+      writeCollections(collections);
+      await flushDbSyncNow('collections', () => collectionsCache);
+      return res.json(updatedItem);
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao mover item.' });
+    }
+  });
+
   app.post('/api/collections', async (req, res) => {
     try {
       let collectionData = { ...(req.body || {}) };
       const isFromRecovery = Boolean(collectionData.__fromFirestoreRecovery || collectionData.__fromLocalRecovery);
       const isExplicitMediaUpdate = Boolean(collectionData.__mediaUpdate || collectionData.__allowEmptyMedia);
       const isExplicitPriceUpdate = Boolean(collectionData.__explicitPriceUpdate);
+      const isPartialUpdate = Boolean(collectionData.__partialUpdate);
       delete collectionData.__fromFirestoreRecovery;
       delete collectionData.__fromLocalRecovery;
       delete collectionData.__mediaUpdate;
       delete collectionData.__allowEmptyMedia;
       delete collectionData.__explicitPriceUpdate;
+      delete collectionData.__partialUpdate;
 
       if (isFromRecovery && collectionData.id) {
         const tombstones = readTombstones();
@@ -4145,6 +4286,27 @@ async function startServer() {
       }
 
       if (!collectionData.id) {
+        if (!String(collectionData.title || '').trim()) {
+          return res.status(400).json({ error: 'Título é obrigatório para criar uma coleção ou pasta.' });
+        }
+        // Prevent duplicate collection creation when same owner + slug + driveFolderId already exists
+        if (targetType !== 'folder' && collectionData.driveFolderId && collectionData.slug) {
+          const dupExisting = collections.find((c: any) =>
+            c &&
+            c.type !== 'folder' &&
+            c.title &&
+            String(c.ownerId || '') === String(collectionData.ownerId || '') &&
+            String(c.driveFolderId || '') === String(collectionData.driveFolderId) &&
+            String(c.slug || '') === String(collectionData.slug)
+          );
+          if (dupExisting) {
+            return res.status(409).json({
+              error: 'Esta galeria já existe para este link e pasta do Drive.',
+              code: 'DUPLICATE_COLLECTION',
+              existingId: dupExisting.id,
+            });
+          }
+        }
         // Create new collection
         collectionData.id = `col_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
         collectionData.createdAt = typeof collectionData.createdAt === 'string' ? collectionData.createdAt : new Date().toISOString();
@@ -4213,7 +4375,29 @@ async function startServer() {
           }
           collectionData = collections[index];
         } else {
-          // Fallback - add if ID provided but mismatch
+          // NEVER create hollow stub records from partial updates (e.g. move/cover/title patches)
+          const hasCoreMetadata = Boolean(String(collectionData.title || '').trim() && String(collectionData.type || '').trim());
+          if (isPartialUpdate || isPublicClientSelectionOnly || !hasCoreMetadata) {
+            return res.status(404).json({
+              error: 'Coleção não encontrada para atualização parcial.',
+              code: 'COLLECTION_NOT_FOUND',
+            });
+          }
+          // Skip recovery resurrection if an intact collection with the same owner + slug + driveFolderId already exists
+          if (isFromRecovery && collectionData.type !== 'folder' && collectionData.driveFolderId && collectionData.slug) {
+            const dupExisting = collections.find((c: any) =>
+              c &&
+              c.type !== 'folder' &&
+              c.title &&
+              String(c.ownerEmail || '').toLowerCase() === String(collectionData.ownerEmail || '').toLowerCase() &&
+              String(c.driveFolderId || '') === String(collectionData.driveFolderId) &&
+              String(c.slug || '') === String(collectionData.slug)
+            );
+            if (dupExisting) {
+              return res.json({ skipped: true, reason: 'duplicate_existing', id: dupExisting.id });
+            }
+          }
+          // Fallback - add only if full valid collection payload was provided
           collectionData.createdAt = typeof collectionData.createdAt === 'string' ? collectionData.createdAt : new Date().toISOString();
           collectionData.updatedAt = new Date().toISOString();
           collectionData.media = Array.isArray(collectionData.media) ? collectionData.media : [];

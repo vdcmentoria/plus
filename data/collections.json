@@ -4247,7 +4247,7 @@
     "ownerEmail": "mariaisabelsocial@gmail.com",
     "crmId": "587f0858-d609-4def-9829-a4579ea35c1b",
     "createdAt": "2026-12-17T19:44:36.103Z",
-    "updatedAt": "2026-12-18T15:32:32.535Z",
+    "updatedAt": "2026-12-18T23:11:08.994Z",
     "mediaSizes": {
       "https://drive.google.com/thumbnail?id=15f3mq47037si14QUMYVNR0QzNImDytCY&sz=w2048": 0,
       "https://drive.google.com/thumbnail?id=1TI5OFRArZc7_O-hIywKGHllHsijQoWWB&sz=w2048": 0,
@@ -20797,7 +20797,7 @@
     "ownerEmail": "mariaisabelsocial@gmail.com",
     "crmId": "587f0858-d609-4def-9829-a4579ea35c1b",
     "createdAt": "2026-12-18T14:15:28.494Z",
-    "updatedAt": "2026-12-18T14:36:55.549Z",
+    "updatedAt": "2026-12-18T23:11:08.994Z",
     "mediaSizes": {
       "https://drive.google.com/thumbnail?id=1-CNBgh0eYGSIHQuSdFOVtrb_h159Qc4Z&sz=w2048": 0,
       "https://drive.google.com/thumbnail?id=1Mf_3dm_uNpIG3LPJ_R-XkibB-mRADZ2F&sz=w2048": 0,
@@ -21761,7 +21761,9 @@
       {
         "images": []
       }
-    ]
+    ],
+    "lowResDriveFolderId": "1ANjqogOH8KgNCLyIvmOnIdVmCstDKwJ9",
+    "lowResDriveFolderName": "fotos em baixa"
   },
   {
     "id": "1",
@@ -21832,5 +21834,24 @@
     "ownerEmail": "filipenakazato@gmail.com",
     "createdAt": "2026-12-18T17:18:57.447Z",
     "updatedAt": "2026-12-18T17:18:57.447Z"
+  },
+  {
+    "title": "Lilian e Paulo",
+    "date": "18/12/2026",
+    "status": "Pública",
+    "tags": [
+      "Pasta"
+    ],
+    "image": "",
+    "type": "folder",
+    "slug": "lilian-e-paulo",
+    "parentId": null,
+    "ownerId": "admin_mariaisabelsocial",
+    "ownerEmail": "mariaisabelsocial@gmail.com",
+    "crmId": "587f0858-d609-4def-9829-a4579ea35c1b",
+    "createdAt": "2026-12-18T23:02:40.867Z",
+    "updatedAt": "2026-12-18T23:02:41.648Z",
+    "id": "col_1797634961647_ebd4cf8a",
+    "media": []
   }
 ]

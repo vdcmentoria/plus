@@ -2665,6 +2665,7 @@ function CollectionsView({
             title: trimmed,
             ownerId: item.ownerId || user?.uid,
             ...(ownerEmail ? { ownerEmail } : {}),
+            __partialUpdate: true,
           }),
           keepalive: true,
         }).catch(() => {});
@@ -3209,7 +3210,7 @@ function CollectionsView({
     if (user) {
       const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
       try {
-        const response = await fetch('/api/collections', {
+        const response = await fetch('/api/collections/move', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -3219,8 +3220,6 @@ function CollectionsView({
           body: JSON.stringify({
             id: idStr,
             parentId: null,
-            ownerId: item.ownerId || user?.uid,
-            ...(ownerEmail ? { ownerEmail } : {}),
           }),
           keepalive: true,
         });
@@ -3228,7 +3227,7 @@ function CollectionsView({
           throw new Error(`HTTP ${response.status} moving item to root`);
         }
         const savedDoc = await response.json().catch(() => null);
-        if (savedDoc && savedDoc.id) {
+        if (savedDoc && savedDoc.id && (savedDoc.title || savedDoc.type)) {
           setCollections((prev: any[]) =>
             Array.isArray(prev)
               ? prev.map((c) => (c.id.toString() === idStr ? { ...c, ...savedDoc, parentId: null } : c))
@@ -3290,6 +3289,19 @@ function CollectionsView({
     const prevParentId = item.parentId ?? null;
     const nextParentId = targetFolder.id;
 
+    // Prevent cycles when moving a folder into its own descendant
+    if (item.type === 'folder') {
+      const visited = new Set<string>([itemId]);
+      let cursor: any = targetFolder.parentId;
+      while (cursor !== null && cursor !== undefined && String(cursor).trim() !== '') {
+        const cursorStr = String(cursor).trim();
+        if (visited.has(cursorStr)) return;
+        visited.add(cursorStr);
+        const parentObj = collections.find((c: any) => c.id?.toString() === cursorStr);
+        cursor = parentObj ? parentObj.parentId : null;
+      }
+    }
+
     setCollections((prev: any) => {
       if (!prev) return prev;
       return prev.map((c: any) => c.id.toString() === itemId ? { ...c, parentId: nextParentId } : c);
@@ -3298,7 +3310,7 @@ function CollectionsView({
     if (user) {
       const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
       try {
-        const response = await fetch('/api/collections', {
+        const response = await fetch('/api/collections/move', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -3308,8 +3320,6 @@ function CollectionsView({
           body: JSON.stringify({
             id: itemId,
             parentId: nextParentId,
-            ownerId: item.ownerId || user?.uid,
-            ...(ownerEmail ? { ownerEmail } : {}),
           }),
           keepalive: true,
         });
@@ -3317,7 +3327,7 @@ function CollectionsView({
           throw new Error(`HTTP ${response.status} moving collection to folder`);
         }
         const savedDoc = await response.json().catch(() => null);
-        if (savedDoc && savedDoc.id) {
+        if (savedDoc && savedDoc.id && (savedDoc.title || savedDoc.type)) {
           setCollections((prev: any) => {
             if (!Array.isArray(prev)) return prev;
             return prev.map((c: any) =>
@@ -3325,7 +3335,7 @@ function CollectionsView({
             );
           });
         }
-        setFolderToast(`"${item.title}" movida para "${targetFolder.title}"`);
+        setFolderToast(`"${item.title || 'Galeria'}" movida para "${targetFolder.title}"`);
         window.setTimeout(() => setFolderToast(null), 2600);
       } catch (err) {
         console.error("[DropToFolder] Error:", err);
@@ -4547,6 +4557,7 @@ function CollectionsView({
                                 image: url,
                                 ownerId: selectedFolderForCover.ownerId || user?.uid,
                                 ...(ownerEmail ? { ownerEmail } : {}),
+                                __partialUpdate: true,
                               }),
                               keepalive: true,
                             }).catch(err => console.error(err));
