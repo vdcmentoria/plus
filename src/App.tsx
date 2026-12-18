@@ -8410,22 +8410,64 @@ function EditorView({
                 </p>
 
                 {collection?.gridWidth === 'full' && (
-                  <div className="mt-4 pt-4 border-t border-gray-100">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-semibold text-gray-700">Margem Lateral (Tela Inteira)</span>
-                      <span className="text-xs font-semibold text-[#D05634] tabular-nums">
-                        {collection?.gridFullWidthMargin ?? 12}px
-                      </span>
+                  <div className="mt-4 pt-4 border-t border-gray-100 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-gray-800">Margem</span>
+                      <div className="flex items-center gap-1 bg-gray-50 border border-gray-200 rounded-lg px-1 py-0.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateCollection(collection.id, {
+                              gridFullWidthMargin: Math.max(0, Number(collection?.gridFullWidthMargin ?? 12) - 8),
+                            })
+                          }
+                          aria-label="Diminuir margem"
+                          className="w-5 h-5 flex items-center justify-center rounded text-xs font-bold text-gray-600 hover:bg-gray-200/70 transition-colors cursor-pointer"
+                        >
+                          −
+                        </button>
+                        <input
+                          type="number"
+                          min={0}
+                          max={600}
+                          step={4}
+                          aria-label="Margem lateral em pixels"
+                          value={collection?.gridFullWidthMargin ?? 12}
+                          onChange={(e) => {
+                            const raw = Number(e.target.value);
+                            const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(600, raw)) : 0;
+                            onUpdateCollection(collection.id, { gridFullWidthMargin: clamped });
+                          }}
+                          className="w-12 text-center text-xs font-semibold text-[#D05634] bg-transparent focus:outline-none tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        />
+                        <span className="text-[10px] font-medium text-gray-400 pr-0.5">px</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateCollection(collection.id, {
+                              gridFullWidthMargin: Math.min(600, Number(collection?.gridFullWidthMargin ?? 12) + 8),
+                            })
+                          }
+                          aria-label="Aumentar margem"
+                          className="w-5 h-5 flex items-center justify-center rounded text-xs font-bold text-gray-600 hover:bg-gray-200/70 transition-colors cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
                     </div>
                     <input
                       type="range"
-                      min="0"
-                      max="48"
-                      step="4"
-                      value={collection?.gridFullWidthMargin ?? 12}
+                      min={0}
+                      max={360}
+                      step={4}
+                      aria-label="Dial de margem lateral"
+                      value={Math.min(360, Number(collection?.gridFullWidthMargin ?? 12))}
                       onChange={(e) => onUpdateCollection(collection.id, { gridFullWidthMargin: Number(e.target.value) })}
                       className="w-full accent-[#D05634] h-1.5 bg-gray-200 rounded-lg appearance-none cursor-pointer"
                     />
+                    <p className="text-[10px] text-gray-400 leading-snug">
+                      Ajuste o respiro lateral da galeria em Tela Inteira (0px = ponta a ponta).
+                    </p>
                   </div>
                 )}
               </div>
@@ -14170,14 +14212,13 @@ function PublicGalleryView({
         >
           <div
             className={`${
-              collection.gridWidth === 'full' ? 'w-full max-w-none' : 'max-w-7xl mx-auto px-3 sm:px-8'
+              collection.gridWidth === 'full' ? 'w-full max-w-none px-3 sm:px-[var(--full-margin)]' : 'max-w-7xl mx-auto px-3 sm:px-8'
             } h-14 sm:h-16 flex items-center justify-between gap-4`}
             style={
               collection.gridWidth === 'full'
-                ? {
-                    paddingLeft: `clamp(12px, 2vw, ${collection?.gridFullWidthMargin ?? 12}px)`,
-                    paddingRight: `clamp(12px, 2vw, ${collection?.gridFullWidthMargin ?? 12}px)`,
-                  }
+                ? ({
+                    '--full-margin': `${Math.max(0, Number(collection?.gridFullWidthMargin ?? 12))}px`,
+                  } as React.CSSProperties)
                 : undefined
             }
           >
@@ -14321,13 +14362,12 @@ function PublicGalleryView({
 
       <div
         ref={galleryContentStartRef}
-        className={`${collection.gridWidth === 'full' ? 'w-full max-w-none' : 'max-w-7xl mx-auto px-2 sm:px-8'} ${(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) ? 'py-0 pb-16' : 'py-16'}`}
+        className={`${collection.gridWidth === 'full' ? 'w-full max-w-none px-2 sm:px-[var(--full-margin)]' : 'max-w-7xl mx-auto px-2 sm:px-8'} ${(collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)) ? 'py-0 pb-16' : 'py-16'}`}
         style={
           collection.gridWidth === 'full'
-            ? {
-                paddingLeft: `clamp(8px, 1.8vw, ${collection?.gridFullWidthMargin ?? 12}px)`,
-                paddingRight: `clamp(8px, 1.8vw, ${collection?.gridFullWidthMargin ?? 12}px)`,
-              }
+            ? ({
+                '--full-margin': `${Math.max(0, Number(collection?.gridFullWidthMargin ?? 12))}px`,
+              } as React.CSSProperties)
             : undefined
         }
       >
