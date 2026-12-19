@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   Download,
+  Heart,
   LogOut,
   Menu,
   Play,
@@ -25,8 +26,8 @@ export interface GalleryEditorialHeaderProps {
     isDark: boolean;
     primary: string;
   };
-  activeGalleryTab: 'all' | 'album' | 'purchased';
-  onChangeGalleryTab: (tab: 'all' | 'album' | 'purchased') => void;
+  activeGalleryTab: 'all' | 'favorites' | 'album' | 'purchased';
+  onChangeGalleryTab: (tab: 'all' | 'favorites' | 'album' | 'purchased') => void;
   onFotolivroClick: () => void;
   onOpenCart: () => void;
   storeEnabled: boolean;
@@ -34,6 +35,8 @@ export interface GalleryEditorialHeaderProps {
   allowDownload: boolean;
   purchasedCount: number;
   selectionCount: number;
+  favoriteCount?: number;
+  showFavoriteIcon?: boolean;
   quickSelectHint: boolean;
   onToggleQuickSelect: () => void;
   onDownloadAll: () => void;
@@ -72,6 +75,8 @@ export function GalleryEditorialHeader({
   allowDownload,
   purchasedCount,
   selectionCount,
+  favoriteCount = 0,
+  showFavoriteIcon = true,
   quickSelectHint,
   onToggleQuickSelect,
   onDownloadAll,
@@ -253,6 +258,29 @@ export function GalleryEditorialHeader({
     bindMenuRef?: boolean;
   }) => (
     <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
+      {showFavoriteIcon && (
+        <button
+          type="button"
+          onClick={() => onChangeGalleryTab(activeGalleryTab === 'favorites' ? 'all' : 'favorites')}
+          title="Ver fotos favoritas"
+          aria-label="Fotos favoritas"
+          className={`inline-flex items-center gap-1.5 px-2 py-1 text-xs sm:text-[13px] font-normal tracking-tight cursor-pointer transition-opacity whitespace-nowrap ${
+            activeGalleryTab === 'favorites'
+              ? 'opacity-100 font-medium underline underline-offset-4'
+              : 'opacity-80 hover:opacity-100'
+          }`}
+        >
+          <Heart className={`w-[15px] h-[15px] stroke-[1.6] ${activeGalleryTab === 'favorites' ? 'fill-current' : ''}`} />
+          <span>Favoritos</span>
+          {favoriteCount > 0 && (
+            <span
+              className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
+              aria-label={`${favoriteCount} favoritas`}
+            />
+          )}
+        </button>
+      )}
+
       {(storeEnabled || albumEnabled) && (
         <button
           type="button"
@@ -368,6 +396,26 @@ export function GalleryEditorialHeader({
             >
               Galeria
             </button>
+            {showFavoriteIcon && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onChangeGalleryTab(activeGalleryTab === 'favorites' ? 'all' : 'favorites');
+                }}
+                className={`w-full text-left px-4 py-2 text-[13px] flex items-center justify-between transition-colors cursor-pointer ${
+                  themeVars.isDark ? 'hover:bg-white/10' : 'hover:bg-zinc-50'
+                }`}
+              >
+                <span>Favoritos</span>
+                {favoriteCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] opacity-70 tabular-nums">
+                    {favoriteCount}
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                  </span>
+                )}
+              </button>
+            )}
             {!storeEnabled && albumEnabled && (
               <button
                 type="button"

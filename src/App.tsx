@@ -91,7 +91,9 @@ import {
   ShoppingBag,
   LogOut,
   Play,
-  Film
+  Film,
+  Heart,
+  Send
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import JSZip from 'jszip';
@@ -173,6 +175,52 @@ import {
 import { EditorMediaThumb, EditorLightboxImage } from './components/EditorThumbTile';
 import { GalleryEditorialHeader } from './components/GalleryEditorialHeader';
 import { GallerySlideshow } from './components/GallerySlideshow';
+import { NotificationsBell } from './components/NotificationsBell';
+
+async function dispatchGalleryNotification(payload: {
+  type: 'download_all' | 'download_single' | 'purchase';
+  collection: any;
+  clientName?: string;
+  clientEmail?: string;
+  photoCount?: number;
+  amount?: number;
+  orderCode?: string;
+  isAlbum?: boolean;
+  dedupeKey?: string;
+}) {
+  try {
+    const colId = String(payload.collection?.id || '').trim();
+    if (!colId) return;
+    let fallbackName = '';
+    try {
+      fallbackName = localStorage.getItem(`client_name_${colId}`) || '';
+    } catch {}
+    await fetch('/api/notifications', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: payload.type,
+        collectionId: colId,
+        collectionTitle: payload.collection?.title || 'Galeria',
+        ownerId: payload.collection?.ownerId || '',
+        clientName:
+          payload.clientName ||
+          fallbackName ||
+          (payload.clientEmail ? payload.clientEmail.split('@')[0] : '') ||
+          'Um cliente',
+        clientEmail: payload.clientEmail || '',
+        photoCount: payload.photoCount,
+        amount: payload.amount,
+        orderCode: payload.orderCode,
+        isAlbum: payload.isAlbum,
+        dedupeKey: payload.dedupeKey,
+      }),
+    });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('frameplus:notification-created'));
+    }
+  } catch {}
+}
 import {
   preloadSlideshowAudioResources,
   resolveGallerySlideshowPlaylist,
@@ -696,7 +744,8 @@ function Navbar({
   onLogout,
   globalTheme,
   onToggleGlobalTheme,
-  hiddenNavMenus = []
+  hiddenNavMenus = [],
+  onOpenCollectionFromNotification
 }: { 
   activeTab: string; 
   setActiveTab: (t: string) => void; 
@@ -708,6 +757,7 @@ function Navbar({
   globalTheme?: 'light' | 'dark';
   onToggleGlobalTheme?: () => void;
   hiddenNavMenus?: string[];
+  onOpenCollectionFromNotification?: (collectionId: string) => void;
 }) {
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isDriveMenuOpen, setIsDriveMenuOpen] = useState(false);
@@ -921,6 +971,15 @@ function Navbar({
               )}
             </AnimatePresence>
           </div>
+        )}
+
+        {/* FramePlus Bell Notifications (Downloads & Purchases) */}
+        {user && (
+          <NotificationsBell
+            user={user}
+            userProfile={userProfile}
+            onOpenCollection={onOpenCollectionFromNotification}
+          />
         )}
 
         {/* Global Dark / Light Mode Toggle */}
@@ -4719,6 +4778,8 @@ const COVER_FONT_OPTIONS: Array<{ value: string; label: string; stack: string }>
   { value: 'Cinzel', label: 'Cinzel (Clássica Luxo)', stack: "'Cinzel', serif" },
   { value: 'Lora', label: 'Lora (Serifada)', stack: "'Lora', serif" },
   { value: 'Great Vibes', label: 'Great Vibes (Caligráfica)', stack: "'Great Vibes', cursive" },
+  { value: 'Alex Brush', label: 'Alex Brush (Assinatura Script)', stack: "'Alex Brush', cursive" },
+  { value: 'Mrs Saint Delafield', label: 'Mrs Saint Delafield (Autógrafo)', stack: "'Mrs Saint Delafield', cursive" },
 ];
 
 function resolveCoverFontStack(fontName?: string): string {
@@ -4732,6 +4793,14 @@ function getDefaultCoverFontSizes(coverLayout?: string) {
       return { titleDesktop: 52, titleMobile: 32, dateDesktop: 12, dateMobile: 10 };
     case 'dividida':
       return { titleDesktop: 64, titleMobile: 32, dateDesktop: 14, dateMobile: 11 };
+    case 'passepartout_duplo':
+      return { titleDesktop: 44, titleMobile: 28, dateDesktop: 11, dateMobile: 10 };
+    case 'moldura_fina':
+      return { titleDesktop: 56, titleMobile: 32, dateDesktop: 12, dateMobile: 10 };
+    case 'atelier_central':
+      return { titleDesktop: 50, titleMobile: 28, dateDesktop: 12, dateMobile: 10 };
+    case 'assinatura_script':
+      return { titleDesktop: 84, titleMobile: 48, dateDesktop: 13, dateMobile: 10 };
     case 'contorno':
       return { titleDesktop: 68, titleMobile: 30, dateDesktop: 16, dateMobile: 12 };
     case 'novela':
@@ -8547,6 +8616,10 @@ function EditorView({
                         contorno: 'Contorno',
                         dividida: 'Dividida (50/50)',
                         editorial: 'Editorial (Foto + Texto)',
+                        moldura_fina: 'Moldura Fina',
+                        atelier_central: 'Atelier Central',
+                        passepartout_duplo: 'Passe-Partout',
+                        assinatura_script: 'Assinatura Script',
                       } as Record<string, string>)[collection?.coverLayout || 'centered'] || 'Centralizado'
                     }
                     isOpen={Boolean(openDesignSections['cover_layout'])}
@@ -8585,6 +8658,85 @@ function EditorView({
                             <div className="w-1/2 h-full bg-current/35"></div>
                           </div>
                           <span className="text-xs font-medium">Dividida (50/50)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateCollection(collection.id, {
+                              coverLayout: 'moldura_fina',
+                              coverTitleFont: collection?.coverTitleFont && collection.coverTitleFont !== 'Poppins' ? collection.coverTitleFont : 'Cormorant Garamond',
+                              coverEyebrow: collection?.coverEyebrow ?? 'FOTOGRAFIA EDITORIAL',
+                              coverOverlayOpacity: collection?.coverOverlayOpacity ?? 25,
+                            })
+                          }
+                          className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'moldura_fina' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}
+                        >
+                          <div className="w-8 h-6 border-2 border-current rounded p-0.5 flex flex-col items-center justify-between shadow-sm">
+                            <div className="w-full h-full border border-current/70 flex flex-col items-center justify-between py-0.5">
+                              <div className="w-3 h-[1px] bg-current/70"></div>
+                              <div className="w-4 h-1 bg-current rounded-xs"></div>
+                            </div>
+                          </div>
+                          <span className="text-xs font-medium">Moldura Fina</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateCollection(collection.id, {
+                              coverLayout: 'atelier_central',
+                              coverTitleFont: collection?.coverTitleFont && collection.coverTitleFont !== 'Poppins' ? collection.coverTitleFont : 'Montserrat',
+                              coverOverlayOpacity: collection?.coverOverlayOpacity ?? 20,
+                            })
+                          }
+                          className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'atelier_central' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}
+                        >
+                          <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-center gap-0.5 shadow-sm">
+                            <div className="w-4 h-1 bg-current rounded-xs"></div>
+                            <div className="w-3 h-1.5 border border-current"></div>
+                          </div>
+                          <span className="text-xs font-medium">Atelier Central</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateCollection(collection.id, {
+                              coverLayout: 'passepartout_duplo',
+                              coverBgColor: '#FAF8F4',
+                              coverTextColor: '#24221F',
+                              coverTitleFont: collection?.coverTitleFont && collection.coverTitleFont !== 'Poppins' ? collection.coverTitleFont : 'Cormorant Garamond',
+                              coverOverlayOpacity: 0,
+                            })
+                          }
+                          className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'passepartout_duplo' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}
+                        >
+                          <div className="w-8 h-6 border-2 border-current rounded flex gap-0.5 p-0.5 shadow-sm">
+                            <div className="w-1/2 h-full border border-current/50 flex flex-col items-center justify-center gap-0.5">
+                              <div className="w-1 h-1 bg-current/60"></div>
+                              <div className="w-2.5 h-0.5 bg-current"></div>
+                            </div>
+                            <div className="w-1/2 h-full bg-current/35 p-0.5"></div>
+                          </div>
+                          <span className="text-xs font-medium">Passe-Partout</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateCollection(collection.id, {
+                              coverLayout: 'assinatura_script',
+                              coverTitleFont: 'Alex Brush',
+                              coverEyebrow: collection?.coverEyebrow?.trim() ? collection.coverEyebrow : 'FOTOGRAFIA ARTÍSTICA',
+                              coverTitleSizeDesktop: 84,
+                              coverTitleSizeMobile: 48,
+                              coverOverlayOpacity: collection?.coverOverlayOpacity ?? 20,
+                            })
+                          }
+                          className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'assinatura_script' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}
+                        >
+                          <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-center gap-0.5 shadow-sm">
+                            <span className="text-[10px] leading-none" style={{ fontFamily: "'Alex Brush', cursive" }}>Aa</span>
+                            <div className="w-4 h-[1px] bg-current/70"></div>
+                          </div>
+                          <span className="text-xs font-medium">Assinatura Script</span>
                         </button>
                         <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'novela' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'novela' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
                           <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-end pb-1 shadow-sm">
@@ -8647,6 +8799,97 @@ function EditorView({
                           <span className="text-xs font-medium">Contorno</span>
                         </button>
                       </div>
+
+                      {['moldura_fina', 'atelier_central', 'assinatura_script'].includes(collection?.coverLayout) && (
+                        <div className="p-3 rounded-xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-200/80 dark:border-zinc-700 space-y-2.5">
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-1">
+                              {collection?.coverLayout === 'assinatura_script'
+                                ? 'Subtítulo abaixo da assinatura'
+                                : collection?.coverLayout === 'atelier_central'
+                                ? 'Assinatura inferior (estúdio)'
+                                : 'Subtítulo superior (acima do título)'}
+                            </label>
+                            <input
+                              type="text"
+                              value={collection?.coverEyebrow ?? ''}
+                              onChange={(e) => onUpdateCollection(collection.id, { coverEyebrow: e.target.value })}
+                              placeholder={
+                                collection?.coverLayout === 'assinatura_script'
+                                  ? 'Ex.: FOTOGRAFIA ARTÍSTICA'
+                                  : 'Ex.: STUDIO FOTOGRAFIA'
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs text-gray-800 dark:text-zinc-100 focus:outline-none focus:border-[#D05634]"
+                            />
+                          </div>
+                          {collection?.coverLayout !== 'assinatura_script' && (
+                            <div>
+                              <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-1">
+                                Texto do botão da capa
+                              </label>
+                              <input
+                                type="text"
+                                value={collection?.coverFullScreenCueLabel ?? 'VER GALERIA'}
+                                onChange={(e) => onUpdateCollection(collection.id, { coverFullScreenCueLabel: e.target.value })}
+                                placeholder="Ex.: VER GALERIA"
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs text-gray-800 dark:text-zinc-100 focus:outline-none focus:border-[#D05634]"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {collection?.coverLayout === 'passepartout_duplo' && (
+                        <div className="p-3 rounded-xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-200/80 dark:border-zinc-700 space-y-2.5">
+                          <span className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
+                            Capa Passe-Partout (50/50)
+                          </span>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-1">
+                              Texto acima do título (estúdio)
+                            </label>
+                            <input
+                              type="text"
+                              value={collection?.coverEyebrow ?? ''}
+                              onChange={(e) => onUpdateCollection(collection.id, { coverEyebrow: e.target.value })}
+                              placeholder="Ex.: ALEX MICHELE PHOTOGRAPHY"
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs text-gray-800 dark:text-zinc-100 focus:outline-none focus:border-[#D05634]"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-1">
+                              Botão de ação
+                            </label>
+                            <input
+                              type="text"
+                              value={collection?.coverFullScreenCueLabel ?? 'VER GALERIA'}
+                              onChange={(e) => onUpdateCollection(collection.id, { coverFullScreenCueLabel: e.target.value })}
+                              placeholder="Ex.: VER GALERIA"
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs text-gray-800 dark:text-zinc-100 focus:outline-none focus:border-[#D05634]"
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-2 pt-1">
+                            <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-[11px]">
+                              <span className="text-gray-600 dark:text-zinc-300 font-medium">Fundo</span>
+                              <input
+                                type="color"
+                                value={collection?.coverBgColor || '#FAF8F4'}
+                                onChange={(e) => onUpdateCollection(collection.id, { coverBgColor: e.target.value })}
+                                className="w-5 h-5 rounded border-0 p-0 bg-transparent cursor-pointer"
+                              />
+                            </label>
+                            <label className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700 text-[11px]">
+                              <span className="text-gray-600 dark:text-zinc-300 font-medium">Texto</span>
+                              <input
+                                type="color"
+                                value={collection?.coverTextColor || '#24221F'}
+                                onChange={(e) => onUpdateCollection(collection.id, { coverTextColor: e.target.value })}
+                                className="w-5 h-5 rounded border-0 p-0 bg-transparent cursor-pointer"
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      )}
 
                       {collection?.coverLayout === 'editorial' && (
                         <div className="p-3 rounded-xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-200/80 dark:border-zinc-700 space-y-3">
@@ -9703,6 +9946,80 @@ function EditorView({
                   </button>
                 ))}
               </div>
+
+              {/* Ações nas Fotos: Favoritos, Compartilhar Link da Foto, Download Rápido */}
+              <div className="pt-6 border-t border-gray-100 space-y-4">
+                <div>
+                  <h4 className="text-xs font-black uppercase tracking-wider text-gray-800">
+                    Ações nas Fotos
+                  </h4>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Controle quais ícones ficam visíveis para seus clientes nas fotos da galeria.
+                  </p>
+                </div>
+
+                <div className="space-y-2.5">
+                  {[
+                    {
+                      key: 'showFavoriteIcon',
+                      label: 'Fotos favoritas',
+                      description: 'Exibe o coração nas fotos e o filtro Favoritos no topo',
+                      icon: <Heart className="w-4 h-4 text-[#D05634]" />,
+                      enabled: collection?.showFavoriteIcon !== false,
+                    },
+                    {
+                      key: 'showSharePhotoIcon',
+                      label: 'Enviar link da foto',
+                      description: 'Permite copiar o link direto de uma foto específica',
+                      icon: <Send className="w-4 h-4 text-[#D05634]" />,
+                      enabled: collection?.showSharePhotoIcon !== false,
+                    },
+                    {
+                      key: 'showDownloadPhotoIcon',
+                      label: 'Ícone de download na foto',
+                      description: 'Mostra o botão rápido de download ao passar o mouse na foto',
+                      icon: <Download className="w-4 h-4 text-[#D05634]" />,
+                      enabled: collection?.showDownloadPhotoIcon !== false,
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.key}
+                      className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-gray-100 bg-white shadow-2xs"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-xl bg-[#FFF0EB] flex items-center justify-center shrink-0">
+                          {item.icon}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-gray-900 truncate">{item.label}</p>
+                          <p className="text-[10px] text-gray-500 leading-snug">{item.description}</p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`text-[10px] font-bold uppercase tracking-wider ${
+                            item.enabled ? 'text-emerald-600' : 'text-gray-400'
+                          }`}
+                        >
+                          {item.enabled ? 'Ativado' : 'Desativado'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateCollection(collection.id, { [item.key]: !item.enabled })
+                          }
+                          aria-pressed={item.enabled}
+                          className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer flex items-center ${
+                            item.enabled ? 'bg-emerald-500 justify-end' : 'bg-gray-200 justify-start'
+                          }`}
+                        >
+                          <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           ) : editorTab === 'loja' ? (
             <LojaSidebar collection={collection} onUpdateCollection={onUpdateCollection} userProfile={userProfile} requestedTab={requestedLojaTab} />
@@ -10025,6 +10342,9 @@ const ImageWrap = React.memo(function ImageWrap({
   isPriority = false,
   isHighFetchPriority = false,
   onAspectMeasure,
+  isFavorite = false,
+  onToggleFavorite,
+  onSharePhoto,
 }: {
   url: string,
   displayUrl?: string,
@@ -10043,9 +10363,15 @@ const ImageWrap = React.memo(function ImageWrap({
   isPriority?: boolean,
   isHighFetchPriority?: boolean,
   onAspectMeasure?: (url: string, ratio: number) => void,
+  isFavorite?: boolean,
+  onToggleFavorite?: (url: string) => void,
+  onSharePhoto?: (url: string, itemIndex: number) => void,
 }) {
   const isSelected = photobookSelection?.includes(url);
   const showIcon = photobookSelection !== undefined && (Boolean(collection?.storeEnabled) || Boolean(collection?.albumEnabled));
+  const showFavoriteBtn = Boolean(onToggleFavorite) && collection?.showFavoriteIcon !== false;
+  const showSharePhotoBtn = Boolean(onSharePhoto) && collection?.showSharePhotoIcon !== false;
+  const showDownloadPhotoBtn = collection?.showDownloadPhotoIcon !== false;
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
 
@@ -10242,7 +10568,23 @@ const ImageWrap = React.memo(function ImageWrap({
         </div>
       )}
 
-      {isPurchased && collection?.storeEnabled && (
+      {showFavoriteBtn && isFavorite && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onToggleFavorite?.(url);
+          }}
+          title="Remover dos favoritos"
+          aria-label="Foto favoritada"
+          className={`absolute top-3 ${isPurchased ? 'right-3' : 'left-3'} z-10 w-7 h-7 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center backdrop-blur-sm shadow-sm transition-all cursor-pointer`}
+        >
+          <Heart className="w-3.5 h-3.5 fill-white text-white" />
+        </button>
+      )}
+
+      {isPurchased && collection?.storeEnabled && showDownloadPhotoBtn && (
         <button
           type="button"
           onClick={async (e) => {
@@ -10261,6 +10603,12 @@ const ImageWrap = React.memo(function ImageWrap({
               askDirectory: false,
               clientEmail,
             });
+            dispatchGalleryNotification({
+              type: 'download_single',
+              collection,
+              clientEmail,
+              photoCount: 1,
+            });
           }}
           title="Baixar foto em alta resolução"
           className="absolute bottom-3 left-3 px-2.5 py-1.5 bg-emerald-600/90 hover:bg-emerald-700 text-white rounded-full text-[10px] font-bold flex items-center gap-1 shadow-md backdrop-blur-sm z-10 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
@@ -10270,20 +10618,100 @@ const ImageWrap = React.memo(function ImageWrap({
         </button>
       )}
 
-      {showIcon && (
-        <button 
-          onClick={(e) => { 
-            e.preventDefault(); 
-            e.stopPropagation(); 
-            togglePhotobookSelection && togglePhotobookSelection(url); 
-          }}
-          className={`absolute bottom-3 right-3 p-2 bg-black/40 rounded-full hover:bg-black/60 transition-colors shadow-sm backdrop-blur-sm z-10 ${isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
-        >
-          <IconComponent
-            className="w-5 h-5 transition-colors"
-            style={isSelected ? { color: accentColor, fill: accentColor } : { color: 'rgba(255,255,255,0.9)' }}
-          />
-        </button>
+      {(showFavoriteBtn || (!collection?.storeEnabled && collection?.allowDownload !== false && showDownloadPhotoBtn) || showSharePhotoBtn || showIcon) && (
+        <div className="absolute bottom-2.5 right-2.5 z-10 flex items-center gap-1.5">
+          {showFavoriteBtn && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onToggleFavorite?.(url);
+              }}
+              title={isFavorite ? 'Remover dos favoritos' : 'Favoritar foto'}
+              aria-label={isFavorite ? 'Remover dos favoritos' : 'Favoritar foto'}
+              className={`p-2 rounded-full bg-black/45 hover:bg-black/65 text-white backdrop-blur-sm shadow-sm transition-all cursor-pointer ${
+                isFavorite ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+              }`}
+            >
+              <Heart className={`w-4 h-4 ${isFavorite ? 'fill-white text-white' : 'text-white/95'}`} />
+            </button>
+          )}
+
+          {!collection?.storeEnabled && collection?.allowDownload !== false && showDownloadPhotoBtn && (
+            <button
+              type="button"
+              onClick={async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (collection?.downloadPinEnabled) {
+                  const pin = prompt('Digite o PIN de download:');
+                  if (pin !== collection.downloadPin) {
+                    alert('PIN incorreto!');
+                    return;
+                  }
+                }
+                const metaItem = Array.isArray(collection?.mediaMetadata)
+                  ? collection.mediaMetadata.find((m: any) => m?.url === url)
+                  : null;
+                const fileName =
+                  metaItem?.name ||
+                  getFilenameFromUrl(url, itemIsVideo ? 'video' : 'foto', imageIndex >= 0 ? imageIndex : 0);
+                await downloadMediaToDevice({
+                  url,
+                  fileName,
+                  metadata: collection?.mediaMetadata,
+                  askDirectory: false,
+                  clientEmail,
+                });
+                dispatchGalleryNotification({
+                  type: 'download_single',
+                  collection,
+                  clientEmail,
+                  photoCount: 1,
+                });
+              }}
+              title="Baixar foto"
+              aria-label="Baixar foto"
+              className="p-2 rounded-full bg-black/45 hover:bg-black/65 text-white backdrop-blur-sm shadow-sm opacity-0 group-hover:opacity-100 transition-all cursor-pointer"
+            >
+              <Download className="w-4 h-4 text-white/95" />
+            </button>
+          )}
+
+          {showSharePhotoBtn && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onSharePhoto?.(url, imageIndex >= 0 ? imageIndex : 0);
+              }}
+              title="Enviar link desta foto"
+              aria-label="Enviar link desta foto"
+              className="p-2 rounded-full bg-black/45 hover:bg-black/65 text-white backdrop-blur-sm shadow-sm opacity-0 group-hover:opacity-100 transition-all cursor-pointer"
+            >
+              <Send className="w-4 h-4 text-white/95" />
+            </button>
+          )}
+
+          {showIcon && (
+            <button 
+              type="button"
+              onClick={(e) => { 
+                e.preventDefault(); 
+                e.stopPropagation(); 
+                togglePhotobookSelection && togglePhotobookSelection(url); 
+              }}
+              className={`p-2 bg-black/45 rounded-full hover:bg-black/65 transition-all shadow-sm backdrop-blur-sm cursor-pointer ${isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+            >
+              <IconComponent
+                className="w-4 h-4 transition-colors"
+                style={isSelected ? { color: accentColor, fill: accentColor } : { color: 'rgba(255,255,255,0.95)' }}
+              />
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -10341,14 +10769,20 @@ function GalleryGrid({
   photobookSelection,
   togglePhotobookSelection,
   onImageClick,
-  clientEmail
+  clientEmail,
+  favoriteUrls,
+  onToggleFavorite,
+  onSharePhoto
 }: { 
   collection: any, 
   media: string[],
   photobookSelection?: string[],
   togglePhotobookSelection?: (url: string) => void,
   onImageClick?: (index: number) => void,
-  clientEmail?: string
+  clientEmail?: string,
+  favoriteUrls?: string[],
+  onToggleFavorite?: (url: string) => void,
+  onSharePhoto?: (url: string, itemIndex: number) => void
 }) {
   const isMobileGrid = typeof window !== 'undefined' && window.innerWidth <= 768;
   const INITIAL_BATCH = isMobileGrid ? 24 : 44;
@@ -10562,6 +10996,9 @@ function GalleryGrid({
       photobookSelection,
       togglePhotobookSelection,
       clientEmail,
+      isFavorite: Array.isArray(favoriteUrls) ? favoriteUrls.includes(url) : false,
+      onToggleFavorite,
+      onSharePhoto,
       onAspectMeasure: layout === 'mosaico' ? handleAspectMeasure : undefined,
       onClick: () => onImageClick?.(idx),
     };
@@ -11134,6 +11571,15 @@ function StoreCartModal({
       setProcessingPayment(false);
       setPaymentSuccess(true);
       syncUnlockedPhotosLocally(currentIndices);
+      dispatchGalleryNotification({
+        type: 'purchase',
+        collection: galleryCollection,
+        clientName: albumDetails.nome || (finalEmail ? finalEmail.split('@')[0] : ''),
+        clientEmail: finalEmail,
+        photoCount: images.length,
+        amount: totalPrice,
+        isAlbum,
+      });
     }, 1500);
   };
 
@@ -11148,6 +11594,15 @@ function StoreCartModal({
       }
 
       syncUnlockedPhotosLocally(currentIndices);
+      dispatchGalleryNotification({
+        type: 'purchase',
+        collection: galleryCollection,
+        clientName: albumDetails.nome || (finalEmail ? finalEmail.split('@')[0] : ''),
+        clientEmail: finalEmail,
+        photoCount: images.length,
+        amount: totalPrice,
+        isAlbum: false,
+      });
 
       for (let i = 0; i < images.length; i++) {
         const url = images[i];
@@ -11408,15 +11863,22 @@ function StoreCartModal({
                                 </div>
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    downloadMediaToDevice({
+                                  onClick={async () => {
+                                    await downloadMediaToDevice({
                                       url,
                                       fileName,
                                       metadata: galleryCollection?.mediaMetadata,
                                       askDirectory: false,
                                       clientEmail: finalEmail,
-                                    })
-                                  }
+                                    });
+                                    dispatchGalleryNotification({
+                                      type: 'download_single',
+                                      collection: galleryCollection,
+                                      clientName: albumDetails.nome || (finalEmail ? finalEmail.split('@')[0] : ''),
+                                      clientEmail: finalEmail,
+                                      photoCount: 1,
+                                    });
+                                  }}
                                   className="py-2 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[10px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
                                 >
                                   <Download className="w-3 h-3" /> Baixar em Alta
@@ -12527,6 +12989,92 @@ function PublicFolderView({
       );
     }
 
+    if (folderLayout === 'passepartout_duplo') {
+      const ppBg = folder?.coverBgColor || '#FAF8F4';
+      const ppText = folder?.coverTextColor || '#24221F';
+      return (
+        <div
+          className={`w-full mb-10 sm:mb-14 shadow-xs ${
+            folderFullScreen ? 'h-[100dvh] min-h-[100svh]' : 'min-h-[480px] sm:min-h-[560px] lg:h-[74vh] lg:max-h-[760px]'
+          }`}
+          style={{
+            backgroundColor: folderFullScreenMargin > 0 ? folderFullScreenFrameBg : ppBg,
+            padding: folderFullScreenMargin > 0 ? `clamp(8px, 2.5vw, ${folderFullScreenMargin}px)` : undefined,
+          }}
+        >
+          <div className="w-full h-full grid grid-cols-1 md:grid-cols-2" style={{ backgroundColor: ppBg, color: ppText }}>
+            <div className="p-5 sm:p-10 lg:p-12 flex items-center justify-center min-h-[300px]">
+              <div className="w-full h-full border border-black/10 flex flex-col items-center justify-center text-center px-6 py-10 sm:px-10">
+                <img
+                  src={folder.image}
+                  alt={folderDisplayTitle}
+                  className="w-11 h-11 rounded-xs object-cover border border-black/10 shadow-xs mb-3.5"
+                  referrerPolicy="no-referrer"
+                />
+                {folderEyebrow && (
+                  <p
+                    style={{ fontFamily: folderDateFont }}
+                    className="text-[9px] sm:text-[10px] font-medium uppercase tracking-[0.24em] opacity-65 mb-2"
+                  >
+                    {folderEyebrow}
+                  </p>
+                )}
+                {folder?.showTitleOnCover !== false && (
+                  <h1
+                    style={{
+                      fontFamily: folderTitleFont,
+                      letterSpacing: folderTitleTracking,
+                      ['--fs-mob' as any]: `${folderTitleMob}px`,
+                      ['--fs-desk' as any]: `${folderTitleDesk}px`,
+                    }}
+                    className="font-normal leading-[1.08] break-words [text-wrap:balance] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                  >
+                    {folderDisplayTitle}
+                  </h1>
+                )}
+                {folder?.showDateOnCover !== false && folderDisplayDate && (
+                  <p
+                    style={{
+                      fontFamily: folderDateFont,
+                      ['--fs-mob' as any]: `${folderDateMob}px`,
+                      ['--fs-desk' as any]: `${folderDateDesk}px`,
+                    }}
+                    className="mt-3 uppercase tracking-[0.22em] opacity-60 text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                  >
+                    {folderDisplayDate}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => folderContentRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                  className="mt-7 px-6 py-2.5 bg-[#8E7B52] hover:bg-[#7A6843] text-white text-[10px] font-medium uppercase tracking-[0.22em] transition-colors cursor-pointer"
+                >
+                  VER GALERIAS
+                </button>
+              </div>
+            </div>
+            <div className="p-5 sm:p-10 lg:p-12 flex items-center justify-center min-h-[280px]" style={{ backgroundColor: ppBg }}>
+              <CoverHeroMedia
+                imageUrl={folder.image}
+                alt={folderDisplayTitle}
+                posX={folderPosX}
+                posY={folderPosY}
+                zoom={folderZoom}
+                effect={folderEffect}
+                intensity={folderEffectIntensity}
+                overlayOpacity={folder?.coverOverlayOpacity ?? 0}
+                grainEnabled={folderGrainEnabled}
+                grainIntensity={folderGrainIntensity}
+                fullScreen={false}
+                showScrollCue={false}
+                className="w-full h-full min-h-[260px]"
+              />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     const heroEl = (
       <CoverHeroMedia
         imageUrl={folder.image}
@@ -12545,7 +13093,10 @@ function PublicFolderView({
         pageBgColor="#FAFAFA"
         scrollCueDarkInk={Boolean(folder?.coverHeroTextColor && !isLightHexColor(folder?.coverHeroTextColor))}
         fullScreen={folderFullScreen}
-        showScrollCue={folderFullScreen}
+        showScrollCue={
+          folderFullScreen &&
+          !['moldura_fina', 'atelier_central'].includes(folderLayout)
+        }
         scrollCueLabel="Ver Galerias"
         onScrollToGallery={() => {
           folderContentRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -12558,6 +13109,109 @@ function PublicFolderView({
             : `w-full aspect-[4/5] min-h-[340px] sm:min-h-0 sm:aspect-[896/500] max-h-[68vh] mb-12 ${folder?.coverBottomFadeMode && folder.coverBottomFadeMode !== 'none' ? '' : 'shadow-md'}`
         }
       >
+        {folderLayout === 'moldura_fina' ? (
+          <div className="absolute inset-0 z-20 p-5 sm:p-10 flex flex-col items-center justify-between text-center text-white">
+            <div className="absolute inset-3 sm:inset-6 border border-white/65 pointer-events-none" />
+            <p
+              style={{ fontFamily: folderDateFont, ...(folder?.coverHeroTextColor ? { color: folder.coverHeroTextColor } : {}) }}
+              className="relative pt-3 sm:pt-5 text-[10px] sm:text-xs font-medium uppercase tracking-[0.28em] opacity-90"
+            >
+              {folderEyebrow || 'FOTOGRAFIA'}
+            </p>
+            <div className="relative flex flex-col items-center pb-4 sm:pb-8 max-w-4xl">
+              {folder?.showTitleOnCover !== false && (
+                <h1
+                  style={{
+                    fontFamily: folderTitleFont,
+                    letterSpacing: folderTitleTracking,
+                    ...(folder?.coverHeroTextColor ? { color: folder.coverHeroTextColor } : {}),
+                    ['--fs-mob' as any]: `${folderTitleMob}px`,
+                    ['--fs-desk' as any]: `${folderTitleDesk}px`,
+                  }}
+                  className="font-normal leading-[1.06] break-words [text-wrap:balance] drop-shadow-[0_2px_12px_rgba(0,0,0,0.35)] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                >
+                  {folderDisplayTitle}
+                </h1>
+              )}
+              {folder?.showDateOnCover !== false && folderDisplayDate && (
+                <p
+                  style={{
+                    fontFamily: folderDateFont,
+                    ['--fs-mob' as any]: `${folderDateMob}px`,
+                    ['--fs-desk' as any]: `${folderDateDesk}px`,
+                  }}
+                  className="mt-2 sm:mt-3 uppercase tracking-[0.24em] opacity-90 text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                >
+                  {folderDisplayDate}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => folderContentRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                className="mt-6 sm:mt-8 flex flex-col items-center gap-2 text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.26em] opacity-90 hover:opacity-100 transition-opacity cursor-pointer"
+              >
+                <span>VER GALERIAS</span>
+                <span className="w-12 h-px bg-current opacity-80" />
+              </button>
+            </div>
+          </div>
+        ) : folderLayout === 'atelier_central' ? (
+          <div className="absolute inset-0 z-20 p-6 sm:p-10 flex flex-col items-center justify-between text-center text-white">
+            <div />
+            <div className="flex flex-col items-center max-w-4xl">
+              {folder?.showTitleOnCover !== false && (
+                <h1
+                  style={{
+                    fontFamily: folderTitleFont,
+                    letterSpacing: folderTitleTracking || '0.14em',
+                    ...(folder?.coverHeroTextColor ? { color: folder.coverHeroTextColor } : {}),
+                    ['--fs-mob' as any]: `${folderTitleMob}px`,
+                    ['--fs-desk' as any]: `${folderTitleDesk}px`,
+                  }}
+                  className="font-bold uppercase leading-[1.08] break-words [text-wrap:balance] drop-shadow-[0_2px_12px_rgba(0,0,0,0.35)] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                >
+                  {folderDisplayTitle}
+                </h1>
+              )}
+              <button
+                type="button"
+                onClick={() => folderContentRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                className="mt-5 px-6 py-2.5 border border-white/75 hover:bg-white/15 text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.24em] transition-colors cursor-pointer"
+              >
+                VER GALERIAS
+              </button>
+            </div>
+            <p
+              style={{ fontFamily: folderDateFont }}
+              className="text-xs sm:text-sm font-light uppercase tracking-[0.3em] opacity-85 pb-1"
+            >
+              {folderEyebrow}
+            </p>
+          </div>
+        ) : folderLayout === 'assinatura_script' ? (
+          <div className="absolute inset-0 z-20 p-6 sm:p-12 flex flex-col items-center justify-center text-center text-white">
+            {folder?.showTitleOnCover !== false && (
+              <h1
+                style={{
+                  fontFamily: folder?.coverTitleFont ? folderTitleFont : "'Alex Brush', cursive",
+                  letterSpacing: '0em',
+                  ...(folder?.coverHeroTextColor ? { color: folder.coverHeroTextColor } : {}),
+                  ['--fs-mob' as any]: `${Math.max(folderTitleMob, 44)}px`,
+                  ['--fs-desk' as any]: `${Math.max(folderTitleDesk, 76)}px`,
+                }}
+                className="font-normal leading-[0.98] break-words drop-shadow-[0_3px_18px_rgba(0,0,0,0.45)] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+              >
+                {folderDisplayTitle}
+              </h1>
+            )}
+            <p
+              style={{ fontFamily: folderDateFont }}
+              className="mt-2 sm:mt-3 text-[11px] sm:text-xs font-normal uppercase tracking-[0.32em] opacity-95 drop-shadow-[0_2px_8px_rgba(0,0,0,0.55)]"
+            >
+              {folderEyebrow || 'FOTOGRAFIA ARTÍSTICA'}
+            </p>
+          </div>
+        ) : (
         <div
           className={`absolute inset-0 flex flex-col ${
             folderLayout === 'left-aligned'
@@ -12694,6 +13348,7 @@ function PublicFolderView({
             </button>
           </div>
         </div>
+        )}
       </CoverHeroMedia>
     );
 
@@ -13098,6 +13753,17 @@ function PublicGalleryView({
   const [errorInput, setErrorInput] = useState(false);
   const [clientError, setClientError] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [favoriteUrls, setFavoriteUrls] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(`favorites_${collection?.id}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [photoShareToast, setPhotoShareToast] = useState<string | null>(null);
+  const deepLinkedPhotoAppliedRef = useRef<string | null>(null);
   const [isDownloadingSingle, setIsDownloadingSingle] = useState(false);
   const [singleDownloadNotice, setSingleDownloadNotice] = useState<string | null>(null);
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
@@ -13789,6 +14455,19 @@ function PublicGalleryView({
             ? `Download concluído (${result.completed} de ${items.length} arquivos salvos).`
             : `Download concluído! ${result.completed} ${result.completed === 1 ? 'arquivo salvo' : 'arquivos salvos'}.`
         );
+        if (result.completed > 0) {
+          let cachedClientName = '';
+          try {
+            cachedClientName = localStorage.getItem(`client_name_${collection.id}`) || '';
+          } catch {}
+          dispatchGalleryNotification({
+            type: 'download_all',
+            collection,
+            clientName: cachedClientName || (clientEmail ? clientEmail.split('@')[0] : '') || 'Um cliente',
+            clientEmail,
+            photoCount: result.completed,
+          });
+        }
         window.setTimeout(() => {
           setDownloadDoneNotice(null);
         }, 4500);
@@ -13955,13 +14634,81 @@ function PublicGalleryView({
   const downloadedIndices = Array.from(new Set([...firestoreDownloadedIndices, ...localDownloadedIndices]));
   const purchasedPhotosUrls = downloadedIndices.map(idx => collection.media[idx]).filter(Boolean);
 
-  const [activeGalleryTab, setActiveGalleryTab] = useState<'all' | 'purchased' | 'album'>('all');
+  const [activeGalleryTab, setActiveGalleryTab] = useState<'all' | 'favorites' | 'purchased' | 'album'>('all');
   const [copied, setCopied] = useState(false);
+
+  // Persist & hydrate favorites cleanly per collection
+  useEffect(() => {
+    if (!collection?.id) return;
+    try {
+      const raw = localStorage.getItem(`favorites_${collection.id}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        setFavoriteUrls(parsed);
+      } else {
+        setFavoriteUrls([]);
+      }
+    } catch {
+      setFavoriteUrls([]);
+    }
+  }, [collection?.id]);
+
+  // Open specific photo from ?photo=<index> shared link
+  useEffect(() => {
+    if (!collection?.id || !Array.isArray(collection?.media) || collection.media.length === 0) return;
+    const key = String(collection.id);
+    if (deepLinkedPhotoAppliedRef.current === key) return;
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const rawPhoto = sp.get('photo');
+      if (rawPhoto !== null) {
+        const idx = Number.parseInt(rawPhoto, 10);
+        if (Number.isFinite(idx) && idx >= 0 && idx < collection.media.length) {
+          deepLinkedPhotoAppliedRef.current = key;
+          setLightboxIndex(idx);
+        }
+      }
+    } catch {}
+  }, [collection?.id, collection?.media?.length]);
+
+  const toggleFavoriteUrl = useCallback(
+    (url: string) => {
+      if (!url || !collection?.id) return;
+      setFavoriteUrls((prev) => {
+        const next = prev.includes(url) ? prev.filter((u) => u !== url) : [...prev, url];
+        try {
+          localStorage.setItem(`favorites_${collection.id}`, JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+    },
+    [collection?.id]
+  );
+
+  const handleSharePhotoLink = useCallback(
+    (url: string, itemIdx: number) => {
+      try {
+        const resolvedIdx =
+          itemIdx >= 0
+            ? itemIdx
+            : Array.isArray(collection?.media)
+              ? collection.media.indexOf(url)
+              : 0;
+        const linkUrl = new URL(window.location.href);
+        linkUrl.searchParams.set('photo', String(Math.max(0, resolvedIdx)));
+        navigator.clipboard.writeText(linkUrl.toString());
+        setPhotoShareToast('Link da foto copiado!');
+        window.setTimeout(() => setPhotoShareToast(null), 2600);
+      } catch {}
+    },
+    [collection?.media]
+  );
 
   const handleShareClick = () => {
     try {
-      const url = window.location.href;
-      navigator.clipboard.writeText(url);
+      const shareUrl = new URL(window.location.href);
+      shareUrl.searchParams.delete('photo');
+      navigator.clipboard.writeText(shareUrl.toString());
       setCopied(true);
       setTimeout(() => setCopied(false), 3000);
     } catch (err) {
@@ -14324,9 +15071,11 @@ function PublicGalleryView({
   const baseGalleryMedia: string[] =
     activeGalleryTab === 'album'
       ? photobookSelection
-      : activeGalleryTab === 'all'
-        ? collection.media || []
-        : purchasedPhotosUrls;
+      : activeGalleryTab === 'favorites'
+        ? (collection.media || []).filter((u: string) => favoriteUrls.includes(u))
+        : activeGalleryTab === 'all'
+          ? collection.media || []
+          : purchasedPhotosUrls;
 
   const hasVisibleFaces = Boolean(
     faceIndex &&
@@ -14827,6 +15576,103 @@ function PublicGalleryView({
           );
         }
 
+        if (collection?.coverLayout === 'passepartout_duplo') {
+          const ppBg = collection?.coverBgColor || '#FAF8F4';
+          const ppText = collection?.coverTextColor || '#24221F';
+          const studioAvatar = brandLogoUrl || heroCoverCandidates[0] || collection.image;
+          return (
+            <div
+              className={`w-full transition-all ${
+                isPublicFullScreen ? 'h-[100dvh] min-h-[100svh]' : 'min-h-[480px] sm:min-h-[560px] lg:h-[78vh] lg:max-h-[780px]'
+              } ${hasEditorialHeader ? 'mb-0' : 'mb-10 sm:mb-16'}`}
+              style={{
+                backgroundColor: fullScreenMarginPx > 0 ? fullScreenFrameBg : ppBg,
+                padding: fullScreenMarginPx > 0 ? `clamp(8px, 2.5vw, ${fullScreenMarginPx}px)` : undefined,
+              }}
+            >
+              <div className="relative w-full h-full grid grid-cols-1 md:grid-cols-2 overflow-hidden" style={{ backgroundColor: ppBg, color: ppText }}>
+                {coverFloatingButtons}
+                <div className="p-6 sm:p-10 lg:p-14 flex items-center justify-center min-h-[320px]">
+                  <div className="w-full h-full border border-black/10 flex flex-col items-center justify-center text-center px-6 py-10 sm:px-10">
+                    {studioAvatar && (
+                      <img
+                        src={studioAvatar}
+                        alt={brandLabel || collection.title}
+                        className="w-11 h-11 rounded-xs object-cover border border-black/10 shadow-xs mb-4"
+                        referrerPolicy="no-referrer"
+                      />
+                    )}
+                    {(collection?.coverEyebrow?.trim() || brandLabel) && (
+                      <p
+                        style={{ fontFamily: pubDateFont }}
+                        className="text-[9px] sm:text-[10px] font-medium uppercase tracking-[0.24em] opacity-65 mb-2.5"
+                      >
+                        {collection?.coverEyebrow?.trim() || brandLabel}
+                      </p>
+                    )}
+                    {collection.showTitleOnCover !== false && (
+                      <h1
+                        style={{
+                          fontFamily: pubTitleFont,
+                          letterSpacing: pubTitleTracking,
+                          ['--fs-mob' as any]: `${pubTitleMob}px`,
+                          ['--fs-desk' as any]: `${pubTitleDesk}px`,
+                        }}
+                        className="font-normal leading-[1.08] break-words [text-wrap:balance] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                      >
+                        {(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
+                      </h1>
+                    )}
+                    {collection.showDateOnCover !== false && ((collection.coverDateText && collection.coverDateText.trim()) || collection.date) && (
+                      <p
+                        style={{
+                          fontFamily: pubDateFont,
+                          ['--fs-mob' as any]: `${pubDateMob}px`,
+                          ['--fs-desk' as any]: `${pubDateDesk}px`,
+                        }}
+                        className="mt-3 uppercase tracking-[0.22em] opacity-60 text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                      >
+                        {(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => galleryContentStartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                      className="mt-7 px-7 py-2.5 bg-[#8E7B52] hover:bg-[#7A6843] text-white text-[10px] font-medium uppercase tracking-[0.22em] transition-colors cursor-pointer"
+                    >
+                      {collection?.coverFullScreenCueLabel ?? 'VER GALERIA'}
+                    </button>
+                  </div>
+                </div>
+                <div className="p-6 sm:p-10 lg:p-14 flex items-center justify-center min-h-[300px]" style={{ backgroundColor: ppBg }}>
+                  <CoverHeroMedia
+                    imageUrl={heroCoverCandidates[0] || collection.image}
+                    fallbackUrls={heroCoverCandidates.slice(1)}
+                    videoUrl={collection.coverVideoUrl}
+                    mediaType={collection?.coverMediaType === 'video' ? 'video' : 'image'}
+                    fullScreen={false}
+                    showScrollCue={false}
+                    allowAudioToggle={collection?.coverVideoAllowAudio !== false}
+                    alt={collection.title || 'Capa da galeria'}
+                    posX={collection?.coverPositionX ?? 50}
+                    posY={collection?.coverPositionY ?? 50}
+                    effect={(collection?.coverEffect as CoverHeroEffectId) || 'none'}
+                    intensity={collection?.coverEffectIntensity || 'medio'}
+                    overlayOpacity={collection?.coverOverlayOpacity ?? 0}
+                    grainEnabled={Boolean(collection?.coverGrainEnabled)}
+                    grainIntensity={collection?.coverGrainIntensity ?? 32}
+                    bottomFadeMode={(collection?.coverBottomFadeMode as CoverBottomFadeMode) || 'none'}
+                    bottomFadeColor={collection?.coverBottomFadeColor}
+                    bottomFadeHeight={collection?.coverBottomFadeHeight ?? 48}
+                    pageBgColor={themeVars.bg}
+                    className="w-full h-full min-h-[280px]"
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        }
+
         const hasPublicBottomFade =
           Boolean(collection?.coverBottomFadeMode) && collection?.coverBottomFadeMode !== 'none';
         const customHeroTextColor = collection?.coverHeroTextColor?.trim() || '';
@@ -14838,7 +15684,10 @@ function PublicGalleryView({
             videoUrl={collection.coverVideoUrl}
             mediaType={collection?.coverMediaType === 'video' ? 'video' : 'image'}
             fullScreen={isPublicFullScreen}
-            showScrollCue={collection?.coverFullScreenShowScrollCue !== false}
+            showScrollCue={
+              collection?.coverFullScreenShowScrollCue !== false &&
+              !['moldura_fina', 'atelier_central'].includes(collection?.coverLayout || '')
+            }
             scrollCueLabel={collection?.coverFullScreenCueLabel ?? 'Ver Galeria'}
             allowAudioToggle={collection?.coverVideoAllowAudio !== false}
             onScrollToGallery={() => {
@@ -14866,6 +15715,112 @@ function PublicGalleryView({
             }
           >
             {coverFloatingButtons}
+            {collection.coverLayout === 'moldura_fina' ? (
+              <div className="absolute inset-0 z-20 p-5 sm:p-10 flex flex-col items-center justify-between text-center text-white">
+                <div className="absolute inset-3 sm:inset-6 border border-white/65 pointer-events-none" />
+                <p
+                  style={{ fontFamily: pubDateFont, ...(customHeroTextColor ? { color: customHeroTextColor } : {}) }}
+                  className="relative pt-3 sm:pt-5 text-[10px] sm:text-xs font-medium uppercase tracking-[0.28em] opacity-90"
+                >
+                  {collection?.coverEyebrow?.trim() || brandLabel || 'FOTOGRAFIA'}
+                </p>
+                <div className="relative flex flex-col items-center pb-4 sm:pb-8 max-w-4xl">
+                  {collection.showTitleOnCover !== false && (
+                    <h1
+                      style={{
+                        fontFamily: pubTitleFont,
+                        letterSpacing: pubTitleTracking,
+                        ...(customHeroTextColor ? { color: customHeroTextColor } : {}),
+                        ['--fs-mob' as any]: `${pubTitleMob}px`,
+                        ['--fs-desk' as any]: `${pubTitleDesk}px`,
+                      }}
+                      className="font-normal leading-[1.06] break-words [text-wrap:balance] drop-shadow-[0_2px_12px_rgba(0,0,0,0.35)] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                    >
+                      {(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
+                    </h1>
+                  )}
+                  {collection.showDateOnCover !== false && ((collection.coverDateText && collection.coverDateText.trim()) || collection.date) && (
+                    <p
+                      style={{
+                        fontFamily: pubDateFont,
+                        ...(customHeroTextColor ? { color: customHeroTextColor } : {}),
+                        ['--fs-mob' as any]: `${pubDateMob}px`,
+                        ['--fs-desk' as any]: `${pubDateDesk}px`,
+                      }}
+                      className="mt-2 sm:mt-3 uppercase tracking-[0.24em] opacity-90 text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                    >
+                      {(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
+                    </p>
+                  )}
+                  {collection?.coverFullScreenShowScrollCue !== false && (
+                    <button
+                      type="button"
+                      onClick={() => galleryContentStartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                      className="mt-6 sm:mt-8 flex flex-col items-center gap-2 text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.26em] opacity-90 hover:opacity-100 transition-opacity cursor-pointer"
+                    >
+                      <span>{collection?.coverFullScreenCueLabel ?? 'VER GALERIA'}</span>
+                      <span className="w-12 h-px bg-current opacity-80" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : collection.coverLayout === 'atelier_central' ? (
+              <div className="absolute inset-0 z-20 p-6 sm:p-10 flex flex-col items-center justify-between text-center text-white">
+                <div />
+                <div className="flex flex-col items-center max-w-4xl">
+                  {collection.showTitleOnCover !== false && (
+                    <h1
+                      style={{
+                        fontFamily: pubTitleFont,
+                        letterSpacing: pubTitleTracking || '0.14em',
+                        ...(customHeroTextColor ? { color: customHeroTextColor } : {}),
+                        ['--fs-mob' as any]: `${pubTitleMob}px`,
+                        ['--fs-desk' as any]: `${pubTitleDesk}px`,
+                      }}
+                      className="font-bold uppercase leading-[1.08] break-words [text-wrap:balance] drop-shadow-[0_2px_12px_rgba(0,0,0,0.35)] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                    >
+                      {(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
+                    </h1>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => galleryContentStartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                    className="mt-5 px-6 py-2.5 border border-white/75 hover:bg-white/15 text-[10px] sm:text-[11px] font-medium uppercase tracking-[0.24em] transition-colors cursor-pointer"
+                  >
+                    {collection?.coverFullScreenCueLabel ?? 'VER GALERIA'}
+                  </button>
+                </div>
+                <p
+                  style={{ fontFamily: pubDateFont, ...(customHeroTextColor ? { color: customHeroTextColor } : {}) }}
+                  className="text-xs sm:text-sm font-light uppercase tracking-[0.3em] opacity-85 pb-1"
+                >
+                  {collection?.coverEyebrow?.trim() || brandLabel}
+                </p>
+              </div>
+            ) : collection.coverLayout === 'assinatura_script' ? (
+              <div className="absolute inset-0 z-20 p-6 sm:p-12 flex flex-col items-center justify-center text-center text-white">
+                {collection.showTitleOnCover !== false && (
+                  <h1
+                    style={{
+                      fontFamily: collection?.coverTitleFont ? pubTitleFont : "'Alex Brush', cursive",
+                      letterSpacing: '0em',
+                      ...(customHeroTextColor ? { color: customHeroTextColor } : {}),
+                      ['--fs-mob' as any]: `${Math.max(pubTitleMob, 44)}px`,
+                      ['--fs-desk' as any]: `${Math.max(pubTitleDesk, 78)}px`,
+                    }}
+                    className="font-normal leading-[0.98] break-words drop-shadow-[0_3px_18px_rgba(0,0,0,0.45)] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                  >
+                    {(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
+                  </h1>
+                )}
+                <p
+                  style={{ fontFamily: pubDateFont, ...(customHeroTextColor ? { color: customHeroTextColor } : {}) }}
+                  className="mt-2 sm:mt-3 text-[11px] sm:text-xs font-normal uppercase tracking-[0.32em] opacity-95 drop-shadow-[0_2px_8px_rgba(0,0,0,0.55)]"
+                >
+                  {collection?.coverEyebrow?.trim() || 'FOTOGRAFIA ARTÍSTICA'}
+                </p>
+              </div>
+            ) : (
             <div className={`absolute inset-0 z-20 flex flex-col ${
               collection.coverLayout === 'left-aligned' ? 'items-start justify-center px-6 sm:px-16 lg:px-32' :
               collection.coverLayout === 'novela'
@@ -14992,6 +15947,7 @@ function PublicGalleryView({
                 )}
               </div>
             </div>
+            )}
           </CoverHeroMedia>
         );
 
@@ -15029,6 +15985,8 @@ function PublicGalleryView({
           allowDownload={collection?.videoGalleryMode === 'videos_only' ? false : collection.allowDownload !== false}
           purchasedCount={purchasedPhotosUrls.length}
           selectionCount={photobookSelection.length}
+          favoriteCount={favoriteUrls.length}
+          showFavoriteIcon={collection?.showFavoriteIcon !== false}
           quickSelectHint={quickSelectHint}
           onToggleQuickSelect={() => {
             setQuickSelectHint((v) => !v);
@@ -15132,6 +16090,24 @@ function PublicGalleryView({
                   >
                     <Play className="w-4 h-4" />
                     <span>Slideshow</span>
+                  </button>
+                )}
+
+                {collection?.showFavoriteIcon !== false && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveGalleryTab(activeGalleryTab === 'favorites' ? 'all' : 'favorites')}
+                    className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider border transition-all cursor-pointer ${
+                      activeGalleryTab === 'favorites'
+                        ? 'bg-[#D05634] text-white border-[#D05634] shadow-md'
+                        : 'border-gray-300 dark:border-neutral-700 bg-transparent hover:bg-gray-50'
+                    }`}
+                  >
+                    <Heart className={`w-4 h-4 ${activeGalleryTab === 'favorites' ? 'fill-white' : ''}`} />
+                    <span>Favoritos</span>
+                    {favoriteUrls.length > 0 && (
+                      <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    )}
                   </button>
                 )}
 
@@ -15567,6 +16543,9 @@ function PublicGalleryView({
                               photobookSelection={photobookSelection}
                               togglePhotobookSelection={togglePhotobookSelection}
                               clientEmail={clientEmail}
+                              favoriteUrls={favoriteUrls}
+                              onToggleFavorite={toggleFavoriteUrl}
+                              onSharePhoto={handleSharePhotoLink}
                               onImageClick={(index) => openLightboxForUrl(catMedia[index], index)}
                             />
                           </section>
@@ -15596,6 +16575,9 @@ function PublicGalleryView({
                           photobookSelection={photobookSelection}
                           togglePhotobookSelection={togglePhotobookSelection}
                           clientEmail={clientEmail}
+                          favoriteUrls={favoriteUrls}
+                          onToggleFavorite={toggleFavoriteUrl}
+                          onSharePhoto={handleSharePhotoLink}
                           onImageClick={(index) =>
                             openLightboxForUrl(uncategorizedPublicMedia[index], index)
                           }
@@ -15699,6 +16681,9 @@ function PublicGalleryView({
                               photobookSelection={photobookSelection}
                               togglePhotobookSelection={togglePhotobookSelection}
                               clientEmail={clientEmail}
+                              favoriteUrls={favoriteUrls}
+                              onToggleFavorite={toggleFavoriteUrl}
+                              onSharePhoto={handleSharePhotoLink}
                               onImageClick={(index) =>
                                 openLightboxForUrl(seg.media[index], seg.offset + index)
                               }
@@ -15786,6 +16771,44 @@ function PublicGalleryView({
                 </span>
               </button>
             )}
+            {collection?.showFavoriteIcon !== false && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleFavoriteUrl(collection.media[lightboxIndex]);
+                }}
+                title={
+                  favoriteUrls.includes(collection.media[lightboxIndex])
+                    ? 'Remover dos favoritos'
+                    : 'Favoritar foto'
+                }
+                className={`p-3 rounded-full transition-colors backdrop-blur-md cursor-pointer ${
+                  favoriteUrls.includes(collection.media[lightboxIndex])
+                    ? 'bg-white text-zinc-900'
+                    : 'bg-white/10 hover:bg-white/20 text-white'
+                }`}
+              >
+                <Heart
+                  className={`w-6 h-6 ${
+                    favoriteUrls.includes(collection.media[lightboxIndex]) ? 'fill-current' : ''
+                  }`}
+                />
+              </button>
+            )}
+            {collection?.showSharePhotoIcon !== false && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleSharePhotoLink(collection.media[lightboxIndex], lightboxIndex);
+                }}
+                title="Enviar link desta foto"
+                className="p-3 bg-white/10 hover:bg-white/20 text-white rounded-full transition-colors backdrop-blur-md cursor-pointer"
+              >
+                <Send className="w-6 h-6" />
+              </button>
+            )}
             {((!collection.storeEnabled && collection.allowDownload !== false) || (collection.storeEnabled && downloadedIndices.includes(lightboxIndex))) && (
               <button 
                  type="button"
@@ -15820,6 +16843,15 @@ function PublicGalleryView({
                        clientEmail,
                        onDownloadStart: () => setIsDownloadingSingle(true),
                      });
+
+                     if (result.status === 'saved-directory' || result.status === 'saved-file' || result.status === 'downloaded') {
+                       dispatchGalleryNotification({
+                         type: 'download_single',
+                         collection,
+                         clientEmail,
+                         photoCount: 1,
+                       });
+                     }
 
                      if (result.status === 'saved-directory' || result.status === 'saved-file') {
                        setSingleDownloadNotice('Salvo na pasta selecionada!');
@@ -16018,6 +17050,12 @@ function PublicGalleryView({
                 clientEmail,
                 onDownloadStart: () => setIsDownloadingSingle(true),
               });
+              dispatchGalleryNotification({
+                type: 'download_single',
+                collection,
+                clientEmail,
+                photoCount: 1,
+              });
             } catch (err) {
               console.error('Erro ao baixar foto no slideshow:', err);
             } finally {
@@ -16032,6 +17070,13 @@ function PublicGalleryView({
           themeVars={themeVars}
           onClose={() => setIsSlideshowOpen(false)}
         />
+      )}
+
+      {photoShareToast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[220] px-4 py-2 rounded-full bg-zinc-900 text-white text-xs font-semibold shadow-xl border border-white/10 flex items-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-200">
+          <Check className="w-3.5 h-3.5 text-emerald-400" />
+          <span>{photoShareToast}</span>
+        </div>
       )}
 
       {photobookSelection.length > 0 && (Boolean(collection.storeEnabled) || Boolean(collection.albumEnabled)) && (
@@ -20287,6 +21332,10 @@ function MainApp() {
           globalTheme={globalTheme}
           onToggleGlobalTheme={toggleGlobalTheme}
           hiddenNavMenus={hiddenNavMenus}
+          onOpenCollectionFromNotification={(collectionId) => {
+            setCurrentCollectionId(collectionId);
+            setActiveTab('editor');
+          }}
         />
       )}
       

@@ -30,6 +30,10 @@ export type FolderCoverLayoutId =
   | 'left-aligned'
   | 'editorial'
   | 'dividida'
+  | 'moldura_fina'
+  | 'atelier_central'
+  | 'passepartout_duplo'
+  | 'assinatura_script'
   | 'novela'
   | 'vintage'
   | 'moldura'
@@ -119,6 +123,8 @@ const COVER_FONT_OPTIONS: Array<{ value: string; label: string; stack: string }>
   { value: 'Cinzel', label: 'Cinzel (Clássica Luxo)', stack: "'Cinzel', serif" },
   { value: 'Lora', label: 'Lora (Serifada)', stack: "'Lora', serif" },
   { value: 'Great Vibes', label: 'Great Vibes (Caligráfica)', stack: "'Great Vibes', cursive" },
+  { value: 'Alex Brush', label: 'Alex Brush (Assinatura Script)', stack: "'Alex Brush', cursive" },
+  { value: 'Mrs Saint Delafield', label: 'Mrs Saint Delafield (Autógrafo)', stack: "'Mrs Saint Delafield', cursive" },
 ];
 
 const EDITORIAL_PALETTES = [
@@ -142,6 +148,10 @@ const LAYOUT_OPTIONS: Array<{ id: FolderCoverLayoutId; label: string }> = [
   { id: 'left-aligned', label: 'Esquerda' },
   { id: 'editorial', label: 'Editorial' },
   { id: 'dividida', label: 'Dividida (50/50)' },
+  { id: 'moldura_fina', label: 'Moldura Fina' },
+  { id: 'atelier_central', label: 'Atelier Central' },
+  { id: 'passepartout_duplo', label: 'Passe-Partout' },
+  { id: 'assinatura_script', label: 'Assinatura Script' },
   { id: 'novela', label: 'Novela' },
   { id: 'vintage', label: 'Vintage' },
   { id: 'moldura', label: 'Moldura' },
@@ -453,6 +463,26 @@ export function FolderCoverEditorModal({
       if (!bgColor || bgColor === '#FFFFFF') setBgColor('#DFCF95');
       if (!textColor || textColor === '#4A4A4A') setTextColor('#3B4728');
       setOverlayOpacity(0);
+    } else if (layoutId === 'passepartout_duplo') {
+      setBgColor('#FAF8F4');
+      setTextColor('#24221F');
+      setOverlayOpacity(0);
+      if (!coverTitleFont || coverTitleFont === 'Poppins') {
+        setCoverTitleFont('Cormorant Garamond');
+      }
+    } else if (layoutId === 'assinatura_script') {
+      setCoverTitleFont('Alex Brush');
+      if (!coverEyebrow.trim()) setCoverEyebrow('FOTOGRAFIA ARTÍSTICA');
+      setTitleSizeDesktop(82);
+      setTitleSizeMobile(46);
+      setOverlayOpacity(20);
+    } else if (layoutId === 'moldura_fina') {
+      setCoverTitleFont('Cormorant Garamond');
+      if (!coverEyebrow.trim()) setCoverEyebrow('FOTOGRAFIA EDITORIAL');
+      setOverlayOpacity(25);
+    } else if (layoutId === 'atelier_central') {
+      setCoverTitleFont('Montserrat');
+      setOverlayOpacity(22);
     }
   };
 
@@ -719,6 +749,62 @@ export function FolderCoverEditorModal({
                     {renderPreviewImage()}
                   </div>
                 </div>
+              ) : coverLayout === 'passepartout_duplo' ? (
+                <div
+                  className="w-full h-full grid grid-cols-2 p-3 gap-3"
+                  style={{ backgroundColor: bgColor || '#FAF8F4', color: textColor || '#24221F' }}
+                >
+                  <div className="border border-black/10 flex flex-col items-center justify-center text-center px-3 py-2">
+                    {(userProfile?.photoURL || userProfile?.avatar_url || image) && (
+                      <img
+                        src={userProfile?.photoURL || userProfile?.avatar_url || image || ''}
+                        alt=""
+                        className="w-6 h-6 rounded-xs object-cover mb-1.5 border border-black/10"
+                        referrerPolicy="no-referrer"
+                      />
+                    )}
+                    {(coverEyebrow.trim() || userProfile?.studioName) && (
+                      <span
+                        className="text-[7px] uppercase tracking-[0.2em] opacity-65 mb-1 truncate max-w-full"
+                        style={{ fontFamily: dateFontStack }}
+                      >
+                        {coverEyebrow.trim() || userProfile?.studioName}
+                      </span>
+                    )}
+                    {showTitleOnCover && (
+                      <div
+                        className="leading-tight truncate max-w-full"
+                        style={{
+                          fontFamily: titleFontStack,
+                          fontSize: `${Math.max(15, Math.min(28, previewTitlePx * 0.72))}px`,
+                          letterSpacing: titleLetterSpacing,
+                        }}
+                      >
+                        {displayTitle}
+                      </div>
+                    )}
+                    {showDateOnCover && displayDate && (
+                      <span
+                        className="text-[8px] uppercase tracking-[0.2em] opacity-60 mt-1"
+                        style={{ fontFamily: dateFontStack }}
+                      >
+                        {displayDate}
+                      </span>
+                    )}
+                    <span className="mt-2.5 px-3 py-1 bg-[#8E7B52] text-white text-[7px] uppercase tracking-[0.2em]">
+                      VER GALERIA
+                    </span>
+                  </div>
+                  <div
+                    className={`relative overflow-hidden h-full ${image ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    onPointerCancel={handlePointerUp}
+                  >
+                    {renderPreviewImage()}
+                  </div>
+                </div>
               ) : (
                 <div
                   className={`relative w-full h-full overflow-hidden ${image ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
@@ -736,98 +822,178 @@ export function FolderCoverEditorModal({
                       }}
                     />
                   )}
-                  <div
-                    className={`absolute inset-0 z-20 flex flex-col pointer-events-none p-5 sm:p-8 ${
-                      coverLayout === 'left-aligned'
-                        ? 'items-start justify-center text-left'
-                        : coverLayout === 'novela'
-                        ? 'items-center justify-end text-center pb-6'
-                        : coverLayout === 'diario'
-                        ? 'items-start justify-end text-left'
-                        : coverLayout === 'selo'
-                        ? 'items-end justify-start text-right'
-                        : 'items-center justify-center text-center'
-                    }`}
-                  >
+                  {!['moldura_fina', 'atelier_central', 'assinatura_script'].includes(coverLayout) && (
                     <div
-                      style={heroTextColor ? { color: heroTextColor } : undefined}
-                      className={`flex flex-col max-w-full ${
-                        coverLayout === 'left-aligned' || coverLayout === 'diario'
-                          ? 'items-start text-left'
+                      className={`absolute inset-0 z-20 flex flex-col pointer-events-none p-5 sm:p-8 ${
+                        coverLayout === 'left-aligned'
+                          ? 'items-start justify-center text-left'
+                          : coverLayout === 'novela'
+                          ? 'items-center justify-end text-center pb-6'
+                          : coverLayout === 'diario'
+                          ? 'items-start justify-end text-left'
                           : coverLayout === 'selo'
-                          ? 'items-end text-right bg-white/10 backdrop-blur-md p-3 border border-white/25'
-                          : coverLayout === 'moldura'
-                          ? 'items-center text-center border-2 border-white/40 px-5 py-4 backdrop-blur-xs'
-                          : coverLayout === 'faixa'
-                          ? 'items-center text-center w-full bg-black/35 py-3 px-4 backdrop-blur-xs'
-                          : 'items-center text-center'
+                          ? 'items-end justify-start text-right'
+                          : 'items-center justify-center text-center'
                       }`}
                     >
-                      {coverLayout === 'divisor' && <div className="w-8 h-0.5 bg-current opacity-70 mb-2" />}
-                      {coverEyebrow.trim() && (
-                        <span
-                          className={`text-[9px] tracking-[0.22em] uppercase mb-1 ${heroTextColor ? 'opacity-80' : 'text-white/80'}`}
-                          style={{ fontFamily: dateFontStack }}
-                        >
-                          {coverEyebrow}
+                      <div
+                        style={heroTextColor ? { color: heroTextColor } : undefined}
+                        className={`flex flex-col max-w-full ${
+                          coverLayout === 'left-aligned' || coverLayout === 'diario'
+                            ? 'items-start text-left'
+                            : coverLayout === 'selo'
+                            ? 'items-end text-right bg-white/10 backdrop-blur-md p-3 border border-white/25'
+                            : coverLayout === 'moldura'
+                            ? 'items-center text-center border-2 border-white/40 px-5 py-4 backdrop-blur-xs'
+                            : coverLayout === 'faixa'
+                            ? 'items-center text-center w-full bg-black/35 py-3 px-4 backdrop-blur-xs'
+                            : 'items-center text-center'
+                        }`}
+                      >
+                        {coverLayout === 'divisor' && <div className="w-8 h-0.5 bg-current opacity-70 mb-2" />}
+                        {coverEyebrow.trim() && (
+                          <span
+                            className={`text-[9px] tracking-[0.22em] uppercase mb-1 ${heroTextColor ? 'opacity-80' : 'text-white/80'}`}
+                            style={{ fontFamily: dateFontStack }}
+                          >
+                            {coverEyebrow}
+                          </span>
+                        )}
+                        {showTitleOnCover && (
+                          <div
+                            className={`leading-[1.1] ${
+                              coverLayout === 'novela' ? 'uppercase' : ''
+                            } ${
+                              coverLayout === 'diario'
+                                ? `font-light ${heroTextColor ? '' : 'text-white'}`
+                                : coverLayout === 'contorno'
+                                ? 'font-bold text-transparent [-webkit-text-stroke:1px_currentColor]'
+                                : `font-bold ${heroTextColor ? '' : 'text-white'}`
+                            }`}
+                            style={{
+                              fontFamily: titleFontStack,
+                              fontSize: `${previewTitlePx}px`,
+                              letterSpacing: titleLetterSpacing,
+                              ...(heroTextColor ? { color: heroTextColor } : {}),
+                            }}
+                          >
+                            {displayTitle}
+                          </div>
+                        )}
+                        {showDateOnCover && displayDate && (
+                          <div
+                            className={`text-white/90 mt-1 ${
+                              coverLayout === 'novela'
+                                ? 'tracking-[0.2em] uppercase'
+                                : coverLayout === 'vintage'
+                                ? 'border-y border-white/35 py-0.5 px-3 italic'
+                                : coverLayout === 'diario'
+                                ? 'font-mono opacity-80'
+                                : ''
+                            }`}
+                            style={{ fontFamily: dateFontStack, fontSize: `${previewDatePx}px` }}
+                          >
+                            {displayDate}
+                          </div>
+                        )}
+                        {extraTexts.map((ex) =>
+                          ex.text?.trim() ? (
+                            <div
+                              key={ex.id}
+                              className={`text-white/90 mt-1 ${ex.uppercase ? 'uppercase tracking-wider' : ''} ${
+                                ex.italic ? 'italic' : ''
+                              } ${ex.weight === 'bold' ? 'font-bold' : ''}`}
+                              style={{
+                                fontFamily: resolveFontStack(ex.fontFamily || coverFontFamily),
+                                fontSize: `${Math.max(9, Math.round(ex.sizeDesktop * 0.62))}px`,
+                              }}
+                            >
+                              {ex.text}
+                            </div>
+                          ) : null
+                        )}
+                        {coverLayout === 'divisor' && <div className="w-8 h-0.5 bg-white/70 mt-2" />}
+                      </div>
+                    </div>
+                  )}
+                  {coverLayout === 'moldura_fina' && (
+                    <div className="absolute inset-0 z-20 p-3 pointer-events-none flex flex-col justify-between items-center text-white">
+                      <div className="absolute inset-2.5 border border-white/60 pointer-events-none" />
+                      <span
+                        className="text-[7px] tracking-[0.26em] uppercase opacity-85 pt-2"
+                        style={{ fontFamily: dateFontStack }}
+                      >
+                        {coverEyebrow.trim() || userProfile?.studioName || 'FOTOGRAFIA'}
+                      </span>
+                      <div className="text-center pb-2 space-y-1">
+                        {showTitleOnCover && (
+                          <div
+                            className="font-normal leading-tight"
+                            style={{ fontFamily: titleFontStack, fontSize: `${previewTitlePx}px` }}
+                          >
+                            {displayTitle}
+                          </div>
+                        )}
+                        {showDateOnCover && displayDate && (
+                          <div
+                            className="text-[8px] tracking-[0.22em] uppercase opacity-85"
+                            style={{ fontFamily: dateFontStack }}
+                          >
+                            {displayDate}
+                          </div>
+                        )}
+                        <div className="pt-1.5 flex flex-col items-center gap-1">
+                          <span className="text-[7px] tracking-[0.24em] uppercase opacity-90">VER GALERIA</span>
+                          <span className="w-8 h-px bg-white/75" />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  {coverLayout === 'atelier_central' && (
+                    <div className="absolute inset-0 z-20 p-4 pointer-events-none flex flex-col items-center justify-between text-white">
+                      <div />
+                      <div className="flex flex-col items-center text-center gap-2">
+                        {showTitleOnCover && (
+                          <div
+                            className="font-bold uppercase tracking-[0.14em] leading-none"
+                            style={{ fontFamily: titleFontStack, fontSize: `${Math.max(15, previewTitlePx * 0.78)}px` }}
+                          >
+                            {displayTitle}
+                          </div>
+                        )}
+                        <span className="px-3 py-1 border border-white/70 text-[7px] uppercase tracking-[0.22em]">
+                          VER GALERIA
                         </span>
-                      )}
+                      </div>
+                      <span
+                        className="text-[8px] font-light tracking-[0.26em] uppercase opacity-85 pb-1"
+                        style={{ fontFamily: dateFontStack }}
+                      >
+                        {coverEyebrow.trim() || userProfile?.studioName || ''}
+                      </span>
+                    </div>
+                  )}
+                  {coverLayout === 'assinatura_script' && (
+                    <div className="absolute inset-0 z-20 p-4 pointer-events-none flex flex-col items-center justify-center text-center text-white">
                       {showTitleOnCover && (
                         <div
-                          className={`leading-[1.1] ${
-                            coverLayout === 'novela' ? 'uppercase' : ''
-                          } ${
-                            coverLayout === 'diario'
-                              ? `font-light ${heroTextColor ? '' : 'text-white'}`
-                              : coverLayout === 'contorno'
-                              ? 'font-bold text-transparent [-webkit-text-stroke:1px_currentColor]'
-                              : `font-bold ${heroTextColor ? '' : 'text-white'}`
-                          }`}
+                          className="font-normal leading-[0.98] drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]"
                           style={{
-                            fontFamily: titleFontStack,
-                            fontSize: `${previewTitlePx}px`,
-                            letterSpacing: titleLetterSpacing,
-                            ...(heroTextColor ? { color: heroTextColor } : {}),
+                            fontFamily: coverTitleFont ? titleFontStack : "'Alex Brush', cursive",
+                            fontSize: `${Math.min(54, Math.max(28, previewTitlePx * 1.18))}px`,
                           }}
                         >
                           {displayTitle}
                         </div>
                       )}
-                      {showDateOnCover && displayDate && (
-                        <div
-                          className={`text-white/90 mt-1 ${
-                            coverLayout === 'novela'
-                              ? 'tracking-[0.2em] uppercase'
-                              : coverLayout === 'vintage'
-                              ? 'border-y border-white/35 py-0.5 px-3 italic'
-                              : coverLayout === 'diario'
-                              ? 'font-mono opacity-80'
-                              : ''
-                          }`}
-                          style={{ fontFamily: dateFontStack, fontSize: `${previewDatePx}px` }}
-                        >
-                          {displayDate}
-                        </div>
-                      )}
-                      {extraTexts.map((ex) =>
-                        ex.text?.trim() ? (
-                          <div
-                            key={ex.id}
-                            className={`text-white/90 mt-1 ${ex.uppercase ? 'uppercase tracking-wider' : ''} ${
-                              ex.italic ? 'italic' : ''
-                            } ${ex.weight === 'bold' ? 'font-bold' : ''}`}
-                            style={{
-                              fontFamily: resolveFontStack(ex.fontFamily || coverFontFamily),
-                              fontSize: `${Math.max(9, Math.round(ex.sizeDesktop * 0.62))}px`,
-                            }}
-                          >
-                            {ex.text}
-                          </div>
-                        ) : null
-                      )}
-                      {coverLayout === 'divisor' && <div className="w-8 h-0.5 bg-white/70 mt-2" />}
+                      <span
+                        className="mt-1 text-[8px] tracking-[0.32em] uppercase text-white/95 drop-shadow-[0_1px_6px_rgba(0,0,0,0.55)]"
+                        style={{ fontFamily: dateFontStack }}
+                      >
+                        {coverEyebrow.trim() || 'FOTOGRAFIA ARTÍSTICA'}
+                      </span>
                     </div>
-                  </div>
+                  )}
                 </div>
               )}
 
@@ -1352,7 +1518,7 @@ export function FolderCoverEditorModal({
                 ))}
               </div>
 
-              {(coverLayout === 'editorial' || coverLayout === 'dividida') && (
+              {(coverLayout === 'editorial' || coverLayout === 'dividida' || coverLayout === 'passepartout_duplo') && (
                 <div className="p-4 rounded-xl border border-gray-200 bg-white space-y-3">
                   {coverLayout === 'editorial' && (
                     <div className="flex items-center justify-between gap-3">
@@ -1381,7 +1547,7 @@ export function FolderCoverEditorModal({
                   )}
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {(coverLayout === 'editorial' ? EDITORIAL_PALETTES : SPLIT_PALETTES).map((pal) => (
+                    {(coverLayout === 'dividida' ? SPLIT_PALETTES : EDITORIAL_PALETTES).map((pal) => (
                       <button
                         key={pal.name}
                         type="button"

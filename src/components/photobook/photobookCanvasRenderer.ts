@@ -475,9 +475,17 @@ export async function renderCoverFrontToCanvas(
   if (!ctx) return canvas;
 
   const fontPair = COVER_FONT_PAIRINGS[config.fontPairing] || COVER_FONT_PAIRINGS.cormorant_montserrat;
-  const displayWeight = fontPair.display.includes('Great Vibes') ? '400' : '500';
+  const isScriptDisplay = fontPair.display.includes('Great Vibes') || fontPair.display.includes('Alex Brush');
+  const displayWeight = isScriptDisplay ? '400' : '500';
   const displayStyle = fontPair.displayStyle || 'normal';
   const baseUnit = Math.min(width, height);
+
+  if (typeof document !== 'undefined' && document.fonts?.load) {
+    await Promise.all([
+      document.fonts.load(`400 48px ${fontPair.display}`).catch(() => {}),
+      document.fonts.load(`400 20px ${fontPair.body}`).catch(() => {}),
+    ]);
+  }
 
   // Load main & secondary images safely
   const [mainImg, sec1, sec2] = await Promise.all([
@@ -929,6 +937,56 @@ export async function renderCoverFrontToCanvas(
       height * 0.87,
       baseUnit * 0.007
     );
+  } else if (style === 'assinatura_script') {
+    if (mainImg) {
+      drawImageFitted(ctx, mainImg, 0, 0, width, height, {
+        zoom: config.photoZoom,
+        focusX: config.photoFocusX,
+        focusY: config.photoFocusY,
+      });
+    } else {
+      drawPhotoPlaceholder(0, 0, width, height);
+    }
+
+    // Subtle soft radial mid-band scrim so handwritten calligraphy pops cleanly
+    const midScrim = ctx.createLinearGradient(0, height * 0.25, 0, height * 0.78);
+    midScrim.addColorStop(0, 'rgba(0,0,0,0)');
+    midScrim.addColorStop(0.5, `rgba(0,0,0,${Math.min(0.6, Math.max(0.14, config.overlayOpacity + 0.08))})`);
+    midScrim.addColorStop(1, 'rgba(0,0,0,0.06)');
+    ctx.fillStyle = midScrim;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.textBaseline = 'middle';
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.34)';
+    ctx.shadowBlur = baseUnit * 0.025;
+    ctx.shadowOffsetY = baseUnit * 0.004;
+    ctx.fillStyle = config.textColor || '#FFFFFF';
+    const rawScriptTitle = String(config.title || 'Assinatura');
+    let scriptSize = Math.round(baseUnit * (isScriptDisplay ? 0.145 : 0.095));
+    ctx.font = `${displayStyle} 400 ${scriptSize}px ${fontPair.display}`;
+    while (scriptSize > 26 && ctx.measureText(rawScriptTitle).width > width * 0.88) {
+      scriptSize -= 2;
+      ctx.font = `${displayStyle} 400 ${scriptSize}px ${fontPair.display}`;
+    }
+    ctx.textAlign = 'center';
+    ctx.fillText(rawScriptTitle, width / 2, height * 0.49);
+    ctx.restore();
+
+    const subText = (config.subtitle || 'FOTOGRAFIA ARTÍSTICA').toUpperCase();
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.45)';
+    ctx.shadowBlur = baseUnit * 0.015;
+    ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.92);
+    ctx.font = `400 ${Math.round(baseUnit * 0.02)}px ${fontPair.body}`;
+    drawSpacedText(ctx, subText, width / 2, height * 0.59, baseUnit * 0.012);
+
+    if (config.dateText) {
+      ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.72);
+      ctx.font = `400 ${Math.round(baseUnit * 0.014)}px ${fontPair.body}`;
+      drawSpacedText(ctx, String(config.dateText).toUpperCase(), width / 2, height * 0.93, baseUnit * 0.008);
+    }
+    ctx.restore();
   }
 
   return canvas;

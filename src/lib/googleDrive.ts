@@ -1497,6 +1497,33 @@ export async function createDriveFolder(
   };
 }
 
+export async function ensureDriveVideoUploadFolder(
+  folderName = 'Frame+ Vídeos',
+  parentId?: string | null
+): Promise<string> {
+  const cleanName = folderName.trim() || 'Frame+ Vídeos';
+  const parentClause = parentId && parentId !== 'root' ? `'${escapeDriveQueryValue(parentId)}' in parents` : "'root' in parents";
+  try {
+    const q = `mimeType = 'application/vnd.google-apps.folder' and trashed = false and name = '${escapeDriveQueryValue(cleanName)}' and ${parentClause}`;
+    const params = new URLSearchParams({
+      q,
+      fields: 'files(id,name)',
+      pageSize: '5',
+      includeItemsFromAllDrives: 'true',
+      supportsAllDrives: 'true',
+    });
+    const existing = await driveFetchJson(`https://www.googleapis.com/drive/v3/files?${params.toString()}`);
+    const foundId = existing?.files?.[0]?.id ? String(existing.files[0].id) : '';
+    if (foundId) {
+      await ensureDrivePublicRead(foundId);
+      return foundId;
+    }
+  } catch {}
+  const created = await createDriveFolder(cleanName, parentId || 'root');
+  await ensureDrivePublicRead(created.id);
+  return created.id;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

@@ -46,6 +46,7 @@ export interface GalleryVideoItem {
   placement?: PerVideoPlacementSlot;
   placementAfterCount?: number;
   placementCategoryId?: string;
+  publicReadable?: boolean;
 }
 
 export interface VideoPlayingHudConfig {
@@ -562,6 +563,8 @@ export function groupGalleryVideosByPlacement(
 
 export async function fetchVideoLinkMetadata(rawUrl: string): Promise<{
   provider: VideoSourceProvider;
+  videoId?: string;
+  publicReadable?: boolean;
   title?: string;
   posterUrl?: string;
   durationLabel?: string;
@@ -574,6 +577,8 @@ export async function fetchVideoLinkMetadata(rawUrl: string): Promise<{
       const data = await resp.json();
       return {
         provider: (data?.provider as VideoSourceProvider) || parsed.provider,
+        videoId: data?.videoId ? String(data.videoId) : parsed.videoId,
+        publicReadable: typeof data?.publicReadable === 'boolean' ? data.publicReadable : undefined,
         title: data?.title ? String(data.title) : undefined,
         posterUrl: data?.thumbnailUrl ? String(data.thumbnailUrl) : parsed.defaultPosterUrl,
         durationLabel:
@@ -589,6 +594,7 @@ export async function fetchVideoLinkMetadata(rawUrl: string): Promise<{
   } catch {}
   return {
     provider: parsed.provider,
+    videoId: parsed.videoId,
     posterUrl: parsed.defaultPosterUrl,
     orientation: parsed.suggestedOrientation,
   };

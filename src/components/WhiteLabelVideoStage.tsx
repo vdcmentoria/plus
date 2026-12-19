@@ -532,6 +532,7 @@ export const WhiteLabelVideoStage: React.FC<WhiteLabelVideoStageProps> = ({
   const [iframePlaybackStarted, setIframePlaybackStarted] = useState(false);
   const [playingState, setPlayingState] = useState(Boolean(autoStart));
   const [mutedState, setMutedState] = useState(false);
+  const [isVideoBuffering, setIsVideoBuffering] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
@@ -589,6 +590,7 @@ export const WhiteLabelVideoStage: React.FC<WhiteLabelVideoStageProps> = ({
     setIframePlaybackStarted(false);
     setPlayingState(Boolean(autoStart));
     setMutedState(false);
+    setIsVideoBuffering(Boolean(autoStart));
     setCurrentTime(0);
     setDuration(0);
     setPlaybackRate(1);
@@ -971,6 +973,7 @@ export const WhiteLabelVideoStage: React.FC<WhiteLabelVideoStageProps> = ({
           ref={videoRef}
           src={parsed.streamUrl}
           poster={resolvedPoster || undefined}
+          preload="auto"
           autoPlay
           muted={mutedState}
           loop={hud.loop}
@@ -978,12 +981,23 @@ export const WhiteLabelVideoStage: React.FC<WhiteLabelVideoStageProps> = ({
           controls={false}
           disablePictureInPicture
           controlsList="nodownload noplaybackrate noremoteplayback"
+          onLoadStart={() => setIsVideoBuffering(true)}
+          onWaiting={() => setIsVideoBuffering(true)}
           onLoadedMetadata={(e) => {
             const d = e.currentTarget.duration;
             if (Number.isFinite(d) && d > 0) setDuration(d);
             e.currentTarget.playbackRate = playbackRate;
           }}
-          onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+          onLoadedData={() => setIsVideoBuffering(false)}
+          onCanPlay={() => setIsVideoBuffering(false)}
+          onPlaying={() => {
+            setIsVideoBuffering(false);
+            setPlayingState(true);
+          }}
+          onTimeUpdate={(e) => {
+            setIsVideoBuffering(false);
+            setCurrentTime(e.currentTarget.currentTime);
+          }}
           onPlay={() => setPlayingState(true)}
           onPause={() => setPlayingState(false)}
           onEnded={() => {
@@ -991,6 +1005,7 @@ export const WhiteLabelVideoStage: React.FC<WhiteLabelVideoStageProps> = ({
             onEndedRef.current?.();
           }}
           onError={() => {
+            setIsVideoBuffering(false);
             if (parsed.embedUrl) setForceDriveEmbed(true);
           }}
           className={`absolute inset-0 w-full h-full ${
@@ -999,22 +1014,33 @@ export const WhiteLabelVideoStage: React.FC<WhiteLabelVideoStageProps> = ({
         />
       ) : null}
 
-      {/* 2. White-Label Embed Frame (YouTube zero-zoom dead-zone or Vimeo or generic embed) */}
+      {/* Buffering Indicator while video seeks/buffers (e.g. .mov moov atom or Drive proxy) */}
+      {hasActivated && isHtml5Active && isVideoBuffering && playingState && (
+        <div className="absolute inset-0 z-15 flex items-center justify-center pointer-events-none">
+          <div className="w-11 h-11 rounded-full bg-black/55 backdrop-blur-md border border-white/15 flex items-center justify-center">
+            <div className="w-5 h-5 rounded-full border-2 border-white/25 border-t-white animate-spin" />
+          </div>
+        </div>
+      )}
+
+      {/* 2. White-Label Embed Frame (YouTube zero-zoom dead-zone or Vimeo or Drive /preview fallback) */}
       {hasActivated && isEmbedActive ? (
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        <div className={`absolute inset-0 overflow-hidden ${usesCustomDeadZone ? 'pointer-events-none' : 'pointer-events-auto'}`}>
           <iframe
             key={`${item.id}-${parsed.embedUrl || item.url}`}
             ref={iframeRef}
             src={parsed.embedUrl || item.url}
             title={item.title || 'Vídeo'}
-            tabIndex={-1}
+            tabIndex={usesCustomDeadZone ? -1 : 0}
             allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
             referrerPolicy="strict-origin-when-cross-origin"
             onLoad={() => {
               setIframeLoaded(true);
               sendEmbedCommand('listen');
             }}
-            className="absolute left-0 w-full border-0 pointer-events-none opacity-100"
+            className={`absolute left-0 w-full border-0 opacity-100 ${
+              usesCustomDeadZone ? 'pointer-events-none' : 'pointer-events-auto'
+            }`}
             style={
               parsed.provider === 'youtube'
                 ? {

@@ -75,6 +75,7 @@ async function startServer() {
   const galleryLinksFile = path.join(dataDir, 'gallery_links.json');
   const storeOrdersFile = path.join(dataDir, 'store_orders.json');
   const faceIndicesFile = path.join(dataDir, 'face_indices.json');
+  const notificationsFile = path.join(dataDir, 'notifications.json');
   const receiptsDir = path.join(dataDir, 'receipts');
 
   // Seeds (new accounts start with 0 galleries)
@@ -159,6 +160,7 @@ async function startServer() {
   ensureInitFile(galleryLinksFile, {});
   ensureInitFile(storeOrdersFile, []);
   ensureInitFile(faceIndicesFile, {});
+  ensureInitFile(notificationsFile, []);
 
   // In-memory authoritative store caches + Cloudflare R2 DB mirror queue
   let collectionsCache: any[] | null = null;
@@ -176,6 +178,7 @@ async function startServer() {
   let galleryLinksCache: Record<string, { collectionId: string; ownerId?: string; prefix: string; name: string; fullLink: string; createdAt: string; updatedAt: string }> | null = null;
   let storeOrdersCache: any[] | null = null;
   let faceIndicesCache: Record<string, any> | null = null;
+  let notificationsCache: any[] | null = null;
 
   const RESERVED_GALLERY_PREFIXES = new Set([
     'folder',
@@ -860,6 +863,20 @@ async function startServer() {
     scheduleR2DbSync('face_indices', () => faceIndicesCache);
   }
 
+  function readNotifications(): any[] {
+    if (!notificationsCache) {
+      const parsed = safeReadJson<any[]>(notificationsFile, []);
+      notificationsCache = Array.isArray(parsed) ? parsed : [];
+    }
+    return notificationsCache;
+  }
+
+  function writeNotifications(data: any[]) {
+    notificationsCache = Array.isArray(data) ? data.slice(0, 500) : [];
+    atomicWriteJson(notificationsFile, notificationsCache);
+    scheduleR2DbSync('notifications', () => notificationsCache);
+  }
+
   let dbHydrationComplete = false;
   async function hydrateDbFromR2(): Promise<void> {
     if (dbHydrationComplete) return;
@@ -909,7 +926,8 @@ async function startServer() {
         rBannedIps,
         rGalleryLinks,
         rStoreOrders,
-        rFaceIndices
+        rFaceIndices,
+        rNotifications
       ] = await Promise.all([
         pullDbSnapshotFromR2<any[]>('collections'),
         pullDbSnapshotFromR2<Record<string, any>>('users'),
@@ -924,7 +942,8 @@ async function startServer() {
         pullDbSnapshotFromR2<Record<string, any>>('banned_ips'),
         pullDbSnapshotFromR2<Record<string, any>>('gallery_links'),
         pullDbSnapshotFromR2<any[]>('store_orders'),
-        pullDbSnapshotFromR2<Record<string, any>>('face_indices')
+        pullDbSnapshotFromR2<Record<string, any>>('face_indices'),
+        pullDbSnapshotFromR2<any[]>('notifications')
       ]);
 
       // Merge users
@@ -1120,6 +1139,18 @@ async function startServer() {
         atomicWriteJson(faceIndicesFile, mergedFaces);
       } else if (Object.keys(localFaceIndices).length > 0) {
         scheduleR2DbSync('face_indices', () => faceIndicesCache);
+      }
+
+      // Merge notifications
+      const localNotifications = readNotifications();
+      if (Array.isArray(rNotifications)) {
+        const mergedNotifs = mergeArrayCollectionsById(localNotifications, rNotifications, {})
+          .sort((a: any, b: any) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
+          .slice(0, 500);
+        notificationsCache = mergedNotifs;
+        atomicWriteJson(notificationsFile, mergedNotifs);
+      } else if (localNotifications.length > 0) {
+        scheduleR2DbSync('notifications', () => notificationsCache);
       }
 
       console.log(
@@ -1749,8 +1780,52 @@ async function startServer() {
     }
   });
 
+  // Helper: infer proper playable MIME type from filename or Content-Disposition when Google sends application/octet-stream
+  const inferDriveMediaMimeType = (rawCt: string, contentDisposition: string | null, fallbackName = ''): string => {
+    const cleanCt = (rawCt || '').split(';')[0].trim().toLowerCase();
+    if (cleanCt && cleanCt !== 'application/octet-stream' && cleanCt !== 'binary/octet-stream') {
+      // Chromium plays H.264 .mov reliably under video/mp4 (and Safari accepts video/mp4 for ISO/QuickTime streams too)
+      if (cleanCt === 'video/quicktime') return 'video/mp4';
+      return cleanCt;
+    }
+    let fname = fallbackName || '';
+    if (contentDisposition) {
+      const utf8Match = contentDisposition.match(/filename\*=UTF-8''([^;\r\n]+)/i);
+      const basicMatch = contentDisposition.match(/filename="?([^";\r\n]+)"?/i);
+      if (utf8Match?.[1]) {
+        try { fname = decodeURIComponent(utf8Match[1]); } catch { fname = utf8Match[1]; }
+      } else if (basicMatch?.[1]) {
+        fname = basicMatch[1];
+      }
+    }
+    const ext = (fname.split('.').pop() || '').toLowerCase();
+    const map: Record<string, string> = {
+      mp4: 'video/mp4',
+      m4v: 'video/mp4',
+      mov: 'video/mp4',
+      webm: 'video/webm',
+      ogv: 'video/ogg',
+      ogg: 'video/ogg',
+      mkv: 'video/x-matroska',
+      avi: 'video/x-msvideo',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      png: 'image/png',
+      webp: 'image/webp',
+      heic: 'image/heic',
+    };
+    return map[ext] || (cleanCt || 'video/mp4');
+  };
+
   // Safe Google Drive media streaming & full-resolution download proxy (videos + downloads)
   app.get('/api/drive-media/:fileId', async (req, res) => {
+    const abortCtrl = new AbortController();
+    req.on('close', () => {
+      try {
+        abortCtrl.abort();
+      } catch {}
+    });
+
     try {
       const rawId = String(req.params.fileId || '').trim();
       if (!/^[a-zA-Z0-9_-]{10,120}$/.test(rawId)) {
@@ -1772,7 +1847,7 @@ async function startServer() {
       const requestedW = Math.min(2048, Math.max(0, Number.parseInt(String(req.query.w || '0'), 10) || 0));
 
       const upstreamHeaders: Record<string, string> = {
-        'User-Agent': 'FramePlusGallery/1.0',
+        'User-Agent': 'Mozilla/5.0 (compatible; FramePlusGallery/1.0)',
       };
       if (rangeHeader) {
         upstreamHeaders['Range'] = rangeHeader;
@@ -1785,7 +1860,7 @@ async function startServer() {
         try {
           const edgeResp = await fetch(
             `https://lh3.googleusercontent.com/d/${encodeURIComponent(rawId)}=w${requestedW}`,
-            { headers: upstreamHeaders, redirect: 'follow' }
+            { headers: upstreamHeaders, redirect: 'follow', signal: abortCtrl.signal }
           );
           const edgeCt = (edgeResp.headers.get('content-type') || '').toLowerCase();
           if (edgeResp.ok && edgeResp.body && edgeCt.startsWith('image/')) {
@@ -1804,36 +1879,71 @@ async function startServer() {
         upstream = await fetch(upstreamUrl, {
           headers: upstreamHeaders,
           redirect: 'follow',
+          signal: abortCtrl.signal,
         });
 
+        // If Google Drive returned a virus-scan confirmation HTML page for >100MB files, extract confirm/uuid tokens and retry
+        const firstCt = (upstream.headers.get('content-type') || '').toLowerCase();
+        if (firstCt.includes('text/html') && !authHeader && upstream.body) {
+          const htmlText = await upstream.text().catch(() => '');
+          const confirmMatch = htmlText.match(/name=["']confirm["']\s+value=["']([^"']+)["']/i);
+          const uuidMatch = htmlText.match(/name=["']uuid["']\s+value=["']([^"']+)["']/i);
+          const atMatch = htmlText.match(/name=["']at["']\s+value=["']([^"']+)["']/i);
+          if (confirmMatch?.[1] || uuidMatch?.[1]) {
+            const confirmParams = new URLSearchParams({
+              id: rawId,
+              export: 'download',
+              confirm: confirmMatch?.[1] || 't',
+            });
+            if (uuidMatch?.[1]) confirmParams.set('uuid', uuidMatch[1]);
+            if (atMatch?.[1]) confirmParams.set('at', atMatch[1]);
+            upstream = await fetch(
+              `https://drive.usercontent.google.com/download?${confirmParams.toString()}`,
+              {
+                headers: upstreamHeaders,
+                redirect: 'follow',
+                signal: abortCtrl.signal,
+              }
+            );
+          } else {
+            upstream = null;
+          }
+        }
+
         // Fallback to drive.google.com/uc if drive.usercontent returned non-ok without auth
-        if (!upstream.ok && !authHeader) {
+        if ((!upstream || !upstream.ok) && !authHeader) {
           upstream = await fetch(
             `https://drive.google.com/uc?export=download&confirm=t&id=${encodeURIComponent(rawId)}`,
             {
               headers: upstreamHeaders,
               redirect: 'follow',
+              signal: abortCtrl.signal,
             }
           );
         }
       }
 
-      if (!upstream.ok || !upstream.body) {
-        return res.status(upstream.status === 404 ? 404 : 502).json({
+      if (!upstream || !upstream.ok || !upstream.body) {
+        if (abortCtrl.signal.aborted) return;
+        return res.status(upstream?.status === 404 ? 404 : 502).json({
           error: 'Não foi possível carregar este arquivo do Google Drive. Verifique se a pasta ou o arquivo está compartilhado com acesso de visualização.',
         });
       }
 
-      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      const rawContentType = upstream.headers.get('content-type') || 'application/octet-stream';
       // Guard against Google returning an HTML virus-scan or login page instead of media bytes
-      if (contentType.toLowerCase().includes('text/html') && !authHeader) {
+      if (rawContentType.toLowerCase().includes('text/html') && !authHeader) {
+        try { await upstream.body.cancel(); } catch {}
         return res.status(403).json({
           error: 'O arquivo no Google Drive requer permissão de visualização pública ("Qualquer pessoa com o link").',
         });
       }
 
+      const upstreamDisposition = upstream.headers.get('content-disposition');
+      const resolvedContentType = inferDriveMediaMimeType(rawContentType, upstreamDisposition, safeFileName);
+
       res.status(upstream.status);
-      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Type', resolvedContentType);
       const contentLength = upstream.headers.get('content-length');
       if (contentLength) res.setHeader('Content-Length', contentLength);
       const contentRange = upstream.headers.get('content-range');
@@ -1849,6 +1959,11 @@ async function startServer() {
       }
       res.flushHeaders?.();
 
+      if (req.method === 'HEAD') {
+        try { await upstream.body.cancel(); } catch {}
+        return res.end();
+      }
+
       const nodeStream = Readable.fromWeb(upstream.body as any);
       nodeStream.on('error', () => {
         if (!res.headersSent) res.status(502).end();
@@ -1861,6 +1976,7 @@ async function startServer() {
       });
       nodeStream.pipe(res);
     } catch (error: any) {
+      if (abortCtrl.signal.aborted || error?.name === 'AbortError') return;
       console.error('[Drive Media Proxy] Error:', error?.message || error);
       if (!res.headersSent) {
         res.status(502).json({ error: 'Erro ao carregar mídia do Google Drive.' });
@@ -9507,7 +9623,140 @@ Retorne EXCLUSIVAMENTE um JSON estrito no formato:
 
     collections[colIdx] = updatedCol;
     writeCollections(collections);
+    recordAndDispatchNotification({
+      type: 'purchase',
+      collectionId: String(order.collectionId),
+      collectionTitle: String(order.collectionTitle || col.title || 'Galeria'),
+      ownerId: String(order.ownerId || col.ownerId || ''),
+      clientName: String(order.clientName || clientEmail.split('@')[0] || 'Cliente'),
+      clientEmail,
+      photoCount: photoIndices.length,
+      amount: typeof order.expectedAmount === 'number' ? order.expectedAmount : Number(order.baseAmount || 0),
+      orderCode: order.orderCode ? String(order.orderCode) : undefined,
+      isAlbum: Boolean(order.isAlbum),
+      dedupeKey: order.orderCode ? `purchase_${order.orderCode}` : undefined,
+    });
     return mergedDownloaded;
+  }
+
+  function recordAndDispatchNotification(input: {
+    type: 'download_all' | 'download_single' | 'purchase' | string;
+    collectionId: string;
+    collectionTitle?: string;
+    ownerId?: string;
+    ownerEmail?: string;
+    clientName?: string;
+    clientEmail?: string;
+    photoCount?: number;
+    amount?: number;
+    orderCode?: string;
+    isAlbum?: boolean;
+    message?: string;
+    dedupeKey?: string;
+  }) {
+    try {
+      const collections = readCollections();
+      const users = readUsers();
+      const matchedCol = collections.find((c: any) => String(c.id) === String(input.collectionId || ''));
+      const resolvedOwnerId = String(input.ownerId || matchedCol?.ownerId || '').trim();
+      const foundOwner = resolvedOwnerId ? findExistingUser(users, resolvedOwnerId, undefined) : null;
+      const resolvedOwnerEmail = String(
+        input.ownerEmail || foundOwner?.record?.email || ''
+      )
+        .trim()
+        .toLowerCase();
+      const resolvedTitle = String(input.collectionTitle || matchedCol?.title || 'Galeria').trim();
+      const resolvedClientName = String(
+        input.clientName ||
+          (input.clientEmail ? String(input.clientEmail).split('@')[0] : '') ||
+          'Um cliente'
+      ).trim();
+
+      const notifications = readNotifications();
+      if (
+        input.dedupeKey &&
+        notifications.some((n: any) => n.dedupeKey && n.dedupeKey === input.dedupeKey)
+      ) {
+        return notifications.find((n: any) => n.dedupeKey === input.dedupeKey);
+      }
+
+      const photoCount = typeof input.photoCount === 'number' ? input.photoCount : 0;
+      const amountVal = typeof input.amount === 'number' ? input.amount : 0;
+      const formattedAmount =
+        amountVal > 0 ? ` (R$ ${amountVal.toFixed(2).replace('.', ',')})` : '';
+
+      let finalMessage = String(input.message || '').trim();
+      if (!finalMessage) {
+        if (input.type === 'download_all') {
+          finalMessage = `${resolvedClientName} baixou todas imagens da galeria "${resolvedTitle}"`;
+        } else if (input.type === 'purchase') {
+          const itemText = input.isAlbum
+            ? `um álbum${photoCount > 0 ? ` com ${photoCount} fotos` : ''}`
+            : photoCount > 1
+            ? `${photoCount} fotos`
+            : 'uma foto';
+          finalMessage = `${resolvedClientName} comprou ${itemText} na galeria "${resolvedTitle}"${formattedAmount}`;
+        } else {
+          finalMessage = `${resolvedClientName} baixou uma foto da galeria "${resolvedTitle}"`;
+        }
+      }
+
+      const notifRecord = {
+        id: `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+        type: String(input.type || 'download_single'),
+        collectionId: String(input.collectionId || ''),
+        collectionTitle: resolvedTitle,
+        ownerId: resolvedOwnerId,
+        ownerEmail: resolvedOwnerEmail,
+        clientName: resolvedClientName,
+        clientEmail: String(input.clientEmail || '').trim(),
+        photoCount,
+        amount: amountVal,
+        orderCode: input.orderCode || undefined,
+        isAlbum: Boolean(input.isAlbum),
+        message: finalMessage,
+        dedupeKey: input.dedupeKey || undefined,
+        read: false,
+        createdAt: new Date().toISOString(),
+      };
+
+      writeNotifications([notifRecord, ...notifications]);
+
+      // Dispatch asynchronously to FramePro CRM (non-blocking)
+      const sharedSecret = process.env.CRM_SSO_SECRET || 'framepro-ecosystem-bridge-2026';
+      const crmPayload = {
+        source: 'frameplus',
+        event: notifRecord.type,
+        notification: notifRecord,
+        ownerId: resolvedOwnerId,
+        ownerEmail: resolvedOwnerEmail,
+        title:
+          notifRecord.type === 'purchase'
+            ? 'Nova compra no Frame+'
+            : 'Novo download no Frame+',
+        message: finalMessage,
+      };
+      const crmTargets = [
+        `${CRM_DEFAULT_ORIGIN.replace(/\/+$/, '')}/api/integrations/frameplus/notifications`,
+        `${CRM_DEFAULT_ORIGIN.replace(/\/+$/, '')}/api/notifications`,
+      ];
+      for (const targetUrl of crmTargets) {
+        fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-CRM-Shared-Secret': sharedSecret,
+            Authorization: `Bearer ${sharedSecret}`,
+          },
+          body: JSON.stringify(crmPayload),
+        }).catch(() => {});
+      }
+
+      return notifRecord;
+    } catch (err) {
+      console.warn('[Notifications] Erro ao registrar notificação:', err);
+      return null;
+    }
   }
 
   async function savePrivateReceiptFile(orderCode: string, mimeType: string, buffer: Buffer): Promise<string> {
@@ -10697,6 +10946,129 @@ Defina nos campos forenses:
     }
   });
 
+  // Notifications API (FramePlus bell + FramePro CRM integration)
+  app.get('/api/notifications', (req, res) => {
+    try {
+      const headerUid = String(req.headers['x-user-id'] || '').trim();
+      const headerEmail = String(req.headers['x-user-email'] || '').trim().toLowerCase();
+      const limit = Math.min(200, Math.max(1, Number(req.query.limit || 50)));
+      const users = readUsers();
+      const isAdmin = isRequestFromAdmin(req, users) || verifyCrmSharedSecret(req);
+
+      if (!isAdmin && !headerUid && !headerEmail) {
+        return res.status(401).json({ error: 'Não autorizado.' });
+      }
+
+      const foundCaller = headerUid || headerEmail
+        ? findExistingUser(users, headerUid || undefined, headerEmail || undefined)
+        : null;
+      const callerLinkedUids = new Set<string>([
+        ...(headerUid ? [headerUid] : []),
+        ...(foundCaller?.key ? [foundCaller.key] : []),
+        ...(Array.isArray(foundCaller?.record?.linkedUids) ? foundCaller.record.linkedUids.map(String) : []),
+      ]);
+      const callerEmail = (foundCaller?.record?.email || headerEmail || '').toLowerCase();
+
+      const all = readNotifications();
+      const filtered = isAdmin
+        ? all
+        : all.filter((n: any) => {
+            const nOwnerId = String(n.ownerId || '').trim();
+            const nOwnerEmail = String(n.ownerEmail || '').trim().toLowerCase();
+            if (nOwnerId && callerLinkedUids.has(nOwnerId)) return true;
+            if (callerEmail && nOwnerEmail && callerEmail === nOwnerEmail) return true;
+            return false;
+          });
+
+      const sliced = filtered.slice(0, limit);
+      const unreadCount = filtered.filter((n: any) => !n.read).length;
+      return res.json({ items: sliced, unreadCount });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao carregar notificações.' });
+    }
+  });
+
+  app.post('/api/notifications', (req, res) => {
+    try {
+      const body = req.body || {};
+      const collectionId = String(body.collectionId || '').trim();
+      const type = String(body.type || 'download_single').trim();
+      if (!collectionId && !verifyCrmSharedSecret(req)) {
+        return res.status(400).json({ error: 'collectionId é obrigatório.' });
+      }
+      const created = recordAndDispatchNotification({
+        type,
+        collectionId,
+        collectionTitle: body.collectionTitle,
+        ownerId: body.ownerId,
+        ownerEmail: body.ownerEmail,
+        clientName: body.clientName,
+        clientEmail: body.clientEmail,
+        photoCount: typeof body.photoCount === 'number' ? body.photoCount : undefined,
+        amount: typeof body.amount === 'number' ? body.amount : undefined,
+        orderCode: body.orderCode,
+        isAlbum: Boolean(body.isAlbum),
+        message: body.message,
+        dedupeKey: body.dedupeKey,
+      });
+      return res.json({ success: true, item: created });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao criar notificação.' });
+    }
+  });
+
+  app.post('/api/notifications/:id/read', (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const notifications = readNotifications();
+      const idx = notifications.findIndex((n: any) => String(n.id) === id);
+      if (idx === -1) return res.status(404).json({ error: 'Notificação não encontrada.' });
+      const target = notifications[idx];
+      if (!isCallerOwnerOrAdmin(req, target.ownerId)) {
+        return res.status(403).json({ error: 'Acesso negado.' });
+      }
+      notifications[idx] = { ...target, read: true, readAt: new Date().toISOString() };
+      writeNotifications(notifications);
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao marcar notificação.' });
+    }
+  });
+
+  app.post('/api/notifications/read-all', (req, res) => {
+    try {
+      const headerUid = String(req.headers['x-user-id'] || '').trim();
+      const headerEmail = String(req.headers['x-user-email'] || '').trim().toLowerCase();
+      const users = readUsers();
+      const isAdmin = isRequestFromAdmin(req, users);
+      if (!isAdmin && !headerUid && !headerEmail) {
+        return res.status(401).json({ error: 'Não autorizado.' });
+      }
+      const foundCaller = headerUid || headerEmail
+        ? findExistingUser(users, headerUid || undefined, headerEmail || undefined)
+        : null;
+      const callerLinkedUids = new Set<string>([
+        ...(headerUid ? [headerUid] : []),
+        ...(foundCaller?.key ? [foundCaller.key] : []),
+        ...(Array.isArray(foundCaller?.record?.linkedUids) ? foundCaller.record.linkedUids.map(String) : []),
+      ]);
+      const callerEmail = (foundCaller?.record?.email || headerEmail || '').toLowerCase();
+      const now = new Date().toISOString();
+      const updated = readNotifications().map((n: any) => {
+        if (n.read) return n;
+        const belongs =
+          isAdmin ||
+          (n.ownerId && callerLinkedUids.has(String(n.ownerId))) ||
+          (callerEmail && n.ownerEmail && String(n.ownerEmail).toLowerCase() === callerEmail);
+        return belongs ? { ...n, read: true, readAt: now } : n;
+      });
+      writeNotifications(updated);
+      return res.json({ success: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao atualizar notificações.' });
+    }
+  });
+
   // Dynamic robots.txt
   app.get('/robots.txt', (req, res) => {
     res.type('text/plain');
@@ -11329,12 +11701,53 @@ ${urls.map(u => `  <url>
         });
       }
 
-      // Google Drive
+      // Google Drive: verify public readability + extract filename via 1-byte Range probe
       const driveId = extractDriveIdServer(rawUrl);
       if (driveId) {
+        let publicReadable = false;
+        let resolvedTitle = '';
+        try {
+          const probeResp = await fetch(
+            `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveId)}&export=download&confirm=t`,
+            {
+              headers: {
+                'User-Agent': 'Mozilla/5.0 (compatible; FramePlusGallery/1.0)',
+                Range: 'bytes=0-0',
+              },
+              redirect: 'follow',
+              signal: AbortSignal.timeout(6000),
+            }
+          );
+          const probeCt = (probeResp.headers.get('content-type') || '').toLowerCase();
+          const disp = probeResp.headers.get('content-disposition') || '';
+          const utf8M = disp.match(/filename\*=UTF-8''([^;\r\n]+)/i);
+          const basicM = disp.match(/filename="?([^";\r\n]+)"?/i);
+          const rawFname = utf8M?.[1]
+            ? decodeURIComponent(utf8M[1])
+            : basicM?.[1] || '';
+          if (rawFname) {
+            resolvedTitle = rawFname.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
+          }
+          if (probeResp.ok && !probeCt.includes('text/html')) {
+            publicReadable = true;
+            try { await probeResp.body?.cancel(); } catch {}
+          } else if (probeCt.includes('text/html')) {
+            const snippet = await probeResp.text().catch(() => '');
+            if (/name=["']confirm["']/i.test(snippet) && /name=["']uuid["']/i.test(snippet)) {
+              publicReadable = true;
+              const nameM = snippet.match(/class=["']uc-name-size["'][^>]*><a[^>]*>([^<]+)<\/a>/i);
+              if (nameM?.[1] && !resolvedTitle) {
+                resolvedTitle = nameM[1].replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').trim();
+              }
+            }
+          }
+        } catch {}
+
         return res.json({
           provider: 'drive',
           videoId: driveId,
+          title: resolvedTitle || undefined,
+          publicReadable,
           thumbnailUrl: `https://lh3.googleusercontent.com/d/${encodeURIComponent(driveId)}=w1200`,
           streamUrl: `/api/drive-media/${encodeURIComponent(driveId)}`,
         });

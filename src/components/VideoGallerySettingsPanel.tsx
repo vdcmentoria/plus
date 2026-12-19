@@ -7,6 +7,7 @@ import {
   ImagePlus,
   Link2,
   Loader2,
+  Lock,
   MapPin,
   Monitor,
   Plus,
@@ -14,6 +15,7 @@ import {
   Smartphone,
   Sparkles,
   Trash2,
+  Unlock,
   Upload,
   Video,
 } from 'lucide-react';
@@ -30,6 +32,7 @@ import {
   VideoOrientation,
   VideoPlacementSlot,
   VideoPlayerStyleId,
+  extractGoogleDriveFileId,
   fetchVideoLinkMetadata,
   formatVideoDurationSec,
   parseVideoUrl,
@@ -44,6 +47,14 @@ import {
   isVideoUrl,
   uploadFileWithProgress,
 } from '../utils/videoUtils';
+import {
+  buildDriveImageUrl,
+  ensureDriveAccessToken,
+  ensureDrivePublicRead,
+  ensureDriveVideoUploadFolder,
+  isDriveConnected,
+  uploadFileToDriveFolder,
+} from '../lib/googleDrive';
 import { VideoPlayerButtonGlyph } from './VideoGallerySection';
 import { WhiteLabelHudBar } from './WhiteLabelVideoStage';
 
@@ -199,6 +210,8 @@ export function VideoGallerySettingsPanel({
   const [uploadingVideo, setUploadingVideo] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
   const [addError, setAddError] = useState<string | null>(null);
+  const [addNotice, setAddNotice] = useState<string | null>(null);
+  const [unlockingVideoId, setUnlockingVideoId] = useState<string | null>(null);
   const [expandedVideoId, setExpandedVideoId] = useState<string | null>(null);
   const [uploadingPosterForId, setUploadingPosterForId] = useState<string | null>(null);
 
@@ -225,15 +238,75 @@ export function VideoGallerySettingsPanel({
     onUpdateCollection(collection.id, { galleryVideos: nextVideos });
   };
 
+  const handleUnlockDriveVideo = async (videoId: string, rawUrl: string) => {
+    const driveId = extractGoogleDriveFileId(rawUrl);
+    if (!driveId) return;
+    setAddError(null);
+    setAddNotice(null);
+    setUnlockingVideoId(videoId);
+    try {
+      await ensureDriveAccessToken();
+      const granted = await ensureDrivePublicRead(driveId);
+      const recheck = await fetchVideoLinkMetadata(rawUrl);
+      const isNowPublic = recheck.publicReadable === true || granted;
+      updateVideos(
+        videos.map((v) =>
+          v.id === videoId
+            ? {
+                ...v,
+                publicReadable: isNowPublic,
+                title: v.title || recheck.title || v.title,
+                posterUrl: v.posterUrl || recheck.posterUrl,
+              }
+            : v
+        )
+      );
+      if (isNowPublic) {
+        setAddNotice('Acesso público liberado no Google Drive com sucesso!');
+      } else {
+        setAddError(
+          'Sua conta conectada não tem permissão para alterar o compartilhamento deste arquivo no Google Drive. Abra o Drive e marque como "Qualquer pessoa com o link".'
+        );
+      }
+    } catch (err: any) {
+      setAddError(
+        err?.message === 'DRIVE_AUTH_CANCELLED'
+          ? 'Conexão com o Google Drive cancelada.'
+          : err?.message || 'Não foi possível liberar o acesso público deste vídeo no Drive.'
+      );
+    } finally {
+      setUnlockingVideoId(null);
+    }
+  };
+
   const handleAddLinkVideo = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = linkUrl.trim();
     if (!clean) return;
     setAddError(null);
+    setAddNotice(null);
     setResolvingLink(true);
     try {
       const parsed = parseVideoUrl(clean);
       const meta = await fetchVideoLinkMetadata(clean);
+      let isPublicReadable = meta.publicReadable;
+
+      // If it is a restricted Google Drive link and Drive is already connected, try unlocking automatically
+      const driveId = extractGoogleDriveFileId(clean);
+      if (parsed.provider === 'drive' && driveId && isPublicReadable === false && isDriveConnected()) {
+        try {
+          await ensureDriveAccessToken();
+          const granted = await ensureDrivePublicRead(driveId);
+          if (granted) {
+            const recheck = await fetchVideoLinkMetadata(clean);
+            isPublicReadable = recheck.publicReadable ?? true;
+            if (isPublicReadable) {
+              setAddNotice('Vídeo do Drive identificado e acesso público liberado automaticamente!');
+            }
+          }
+        } catch {}
+      }
+
       const newVideo: GalleryVideoItem = {
         id: `vid_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         title: linkTitle.trim() || meta.title || `Filme ${videos.length + 1}`,
@@ -243,8 +316,14 @@ export function VideoGallerySettingsPanel({
         posterUrl: meta.posterUrl || parsed.defaultPosterUrl,
         durationLabel: meta.durationLabel,
         orientation: meta.orientation || 'auto',
+        ...(parsed.provider === 'drive' ? { publicReadable: isPublicReadable !== false } : {}),
       };
       updateVideos([...videos, newVideo]);
+      if (parsed.provider === 'drive' && isPublicReadable === false) {
+        setAddError(
+          'Este link do Google Drive parece restrito ("Privado"). Clique em "Liberar acesso público no Drive" no cartão do vídeo abaixo para liberar para qualquer pessoa.'
+        );
+      }
       setLinkUrl('');
       setLinkTitle('');
       setLinkSubtitle('');
@@ -259,29 +338,50 @@ export function VideoGallerySettingsPanel({
     const file = e.target.files?.[0];
     if (!file) return;
     setAddError(null);
+    setAddNotice(null);
     setUploadingVideo(true);
-    setUploadPct(3);
+    setUploadPct(2);
     try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const uploaded = await uploadFileWithProgress('/api/upload', fd, (pct) => setUploadPct(pct));
-      if (!uploaded?.url) throw new Error('Falha ao enviar o arquivo de vídeo.');
+      // Upload exclusively to Google Drive (never Cloudflare R2)
+      await ensureDriveAccessToken();
+      let targetFolderId = String(collection?.driveFolderId || '').trim();
+      if (!targetFolderId) {
+        const folderTitle = collection?.title
+          ? `Frame+ Vídeos - ${String(collection.title).trim().slice(0, 48)}`
+          : 'Frame+ Vídeos';
+        targetFolderId = await ensureDriveVideoUploadFolder(folderTitle);
+      } else {
+        await ensureDrivePublicRead(targetFolderId);
+      }
 
-      let posterUrl: string | undefined;
-      let durationLabel: string | undefined;
-      let detectedOrientation: 'auto' | VideoOrientation = 'auto';
+      const driveItem = await uploadFileToDriveFolder(file, targetFolderId, (pct) => setUploadPct(pct));
+      if (!driveItem?.fileId) {
+        throw new Error('Falha ao enviar o vídeo para o Google Drive.');
+      }
 
+      let posterUrl: string | undefined = driveItem.posterUrl || buildDriveImageUrl(driveItem.fileId, 1200);
+      let durationLabel: string | undefined = driveItem.durationSec
+        ? formatVideoDurationSec(driveItem.durationSec)
+        : undefined;
+      let detectedOrientation: 'auto' | VideoOrientation =
+        driveItem.width && driveItem.height
+          ? driveItem.height > driveItem.width
+            ? 'vertical'
+            : 'horizontal'
+          : 'auto';
+
+      // Extract local frame + duration and upload miniature only to Google Drive (never Cloudflare)
       try {
         const info = await extractVideoThumbnail(file);
-        if (info.duration > 0) durationLabel = formatVideoDurationSec(info.duration);
+        if (!durationLabel && info.duration > 0) durationLabel = formatVideoDurationSec(info.duration);
         if (info.width > 0 && info.height > 0) {
           detectedOrientation = info.height > info.width ? 'vertical' : 'horizontal';
         }
         if (info.thumbnailFile) {
-          const pfd = new FormData();
-          pfd.append('file', info.thumbnailFile);
-          const pRes = await uploadFileWithProgress('/api/upload', pfd);
-          if (pRes?.url) posterUrl = pRes.url;
+          const thumbItem = await uploadFileToDriveFolder(info.thumbnailFile, targetFolderId);
+          if (thumbItem?.fileId) {
+            posterUrl = buildDriveImageUrl(thumbItem.fileId, 1200);
+          }
         }
       } catch {}
 
@@ -289,16 +389,22 @@ export function VideoGallerySettingsPanel({
       const newVideo: GalleryVideoItem = {
         id: `vid_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         title: cleanBaseTitle || `Filme ${videos.length + 1}`,
-        url: uploaded.url,
-        provider: 'direct',
+        url: `https://drive.google.com/file/d/${encodeURIComponent(driveItem.fileId)}/view`,
+        provider: 'drive',
         posterUrl,
         durationLabel,
         orientation: detectedOrientation,
+        publicReadable: true,
       };
       updateVideos([...videos, newVideo]);
+      setAddNotice('Vídeo enviado para o Google Drive com acesso público liberado!');
     } catch (err: any) {
       if (err?.message !== 'UPLOAD_CANCELLED') {
-        setAddError(err?.message || 'Erro ao enviar vídeo.');
+        setAddError(
+          err?.message === 'DRIVE_AUTH_CANCELLED'
+            ? 'Conecte sua conta do Google Drive para enviar vídeos.'
+            : err?.message || 'Erro ao enviar vídeo para o Google Drive.'
+        );
       }
     } finally {
       setUploadingVideo(false);
@@ -633,18 +739,18 @@ export function VideoGallerySettingsPanel({
               {uploadingVideo ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin text-[#D05634]" />
-                  <span className="text-xs font-semibold text-gray-700">
-                    Enviando... {uploadPct}%
+                  <span className="text-xs font-semibold text-gray-700 dark:text-zinc-200">
+                    Enviando para o Drive... {uploadPct}%
                   </span>
                 </>
               ) : (
                 <>
                   <Upload className="w-5 h-5 text-gray-400" />
                   <span className="text-xs font-semibold text-gray-700 dark:text-zinc-200">
-                    Selecionar MP4 / MOV / WebM
+                    Enviar Vídeo para o Google Drive
                   </span>
                   <span className="text-[10px] text-gray-400">
-                    Miniatura gerada automaticamente
+                    MP4 / MOV / WebM · Acesso público automático (não usa Cloudflare)
                   </span>
                 </>
               )}
@@ -652,6 +758,7 @@ export function VideoGallerySettingsPanel({
           </div>
         )}
 
+        {addNotice && <p className="text-[11px] text-emerald-600 font-medium">{addNotice}</p>}
         {addError && <p className="text-[11px] text-red-600">{addError}</p>}
 
         {existingMediaVideos.length > 0 && (
@@ -737,7 +844,32 @@ export function VideoGallerySettingsPanel({
                         )}
                       </div>
                     </button>
-                    <div className="flex items-center gap-0.5 shrink-0">
+                      <div className="flex items-center gap-0.5 shrink-0">
+                      {(vid.provider === 'drive' || extractGoogleDriveFileId(vid.url)) && (
+                        <button
+                          type="button"
+                          disabled={unlockingVideoId === vid.id}
+                          onClick={() => handleUnlockDriveVideo(vid.id, vid.url)}
+                          className={`p-1 rounded transition-colors cursor-pointer disabled:opacity-50 ${
+                            vid.publicReadable === false
+                              ? 'text-amber-600 hover:bg-amber-50'
+                              : 'text-emerald-600/80 hover:text-emerald-700'
+                          }`}
+                          title={
+                            vid.publicReadable === false
+                              ? 'Liberar acesso público no Google Drive'
+                              : 'Verificar / garantir acesso público no Drive'
+                          }
+                        >
+                          {unlockingVideoId === vid.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : vid.publicReadable === false ? (
+                            <Lock className="w-3.5 h-3.5" />
+                          ) : (
+                            <Unlock className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={idx === 0}
@@ -766,6 +898,27 @@ export function VideoGallerySettingsPanel({
                       </button>
                     </div>
                   </div>
+
+                  {(vid.provider === 'drive' || extractGoogleDriveFileId(vid.url)) && vid.publicReadable === false && (
+                    <div className="mx-2.5 mb-2 p-2 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-medium text-amber-800 leading-tight">
+                        Link restrito no Google Drive. Libere para o público assistir:
+                      </span>
+                      <button
+                        type="button"
+                        disabled={unlockingVideoId === vid.id}
+                        onClick={() => handleUnlockDriveVideo(vid.id, vid.url)}
+                        className="px-2 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold shrink-0 cursor-pointer disabled:opacity-60 flex items-center gap-1"
+                      >
+                        {unlockingVideoId === vid.id ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Unlock className="w-3 h-3" />
+                        )}
+                        <span>Liberar no Drive</span>
+                      </button>
+                    </div>
+                  )}
 
                   {/* Quick Per-Video Position Bar right under card header when integrated */}
                   {mode === 'integrated' && (

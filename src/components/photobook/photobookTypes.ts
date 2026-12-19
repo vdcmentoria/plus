@@ -14,7 +14,8 @@ export type CoverStyleId =
   | 'full_bleed_serif'
   | 'linen_monogram'
   | 'panoramic_wrap'
-  | 'triptych_collage';
+  | 'triptych_collage'
+  | 'assinatura_script';
 
 export type CoverMaterial = 'linen' | 'leather' | 'velvet' | 'canvas' | 'matte';
 
@@ -25,6 +26,7 @@ export type CoverFontPairingId =
   | 'playfair_plusjakarta'
   | 'cinzel_montserrat'
   | 'greatvibes_lora'
+  | 'alexbrush_montserrat'
   | 'lora_dmsans';
 
 export type DesignStyleId = 'minimal' | 'editorial' | 'gallery' | 'magazine' | 'noir';
@@ -233,6 +235,13 @@ export const COVER_FONT_PAIRINGS: Record<
     displayStyle: 'normal',
     tracking: 0.01,
   },
+  alexbrush_montserrat: {
+    label: 'Assinatura Autoral Script',
+    display: '"Alex Brush", cursive',
+    body: '"Montserrat", sans-serif',
+    displayStyle: 'normal',
+    tracking: 0.01,
+  },
   lora_dmsans: {
     label: 'Moderno Minimal',
     display: '"Lora", Georgia, serif',
@@ -365,6 +374,18 @@ export const COVER_STYLE_DEFS: CoverStyleDefinition[] = [
     defaultFont: 'cormorant_montserrat',
     defaultOverlay: 0.15,
     usesSecondaryPhotos: true,
+  },
+  {
+    id: 'assinatura_script',
+    name: 'Assinatura Autoral',
+    inspiration: 'Caligrafia Script',
+    description: 'Foto sangrada com assinatura manuscrita centralizada e subtítulo limpo em caixa alta.',
+    defaultMaterial: 'canvas',
+    defaultCoverColor: '#1A1918',
+    defaultFoilColor: '#FFFFFF',
+    defaultTextColor: '#FFFFFF',
+    defaultFont: 'alexbrush_montserrat',
+    defaultOverlay: 0.18,
   },
 ];
 
