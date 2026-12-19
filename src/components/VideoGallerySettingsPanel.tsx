@@ -10,15 +10,18 @@ import {
   Lock,
   MapPin,
   Monitor,
+  PlayCircle,
   Plus,
   Sliders,
   Smartphone,
   Sparkles,
   Trash2,
+  Type,
   Unlock,
   Upload,
   Video,
 } from 'lucide-react';
+import { EditorAccordionSection } from './EditorAccordionSection';
 import {
   DEFAULT_VIDEO_BUTTON_COLOR,
   GalleryVideoItem,
@@ -214,6 +217,9 @@ export function VideoGallerySettingsPanel({
   const [unlockingVideoId, setUnlockingVideoId] = useState<string | null>(null);
   const [expandedVideoId, setExpandedVideoId] = useState<string | null>(null);
   const [uploadingPosterForId, setUploadingPosterForId] = useState<string | null>(null);
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+  const toggleSection = (key: string) =>
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const posterInputRef = useRef<HTMLInputElement | null>(null);
@@ -489,8 +495,23 @@ export function VideoGallerySettingsPanel({
     updateVideos(distributed);
   };
 
+  const activeLayoutLabel =
+    VIDEO_LAYOUT_OPTIONS.find((o) => o.id === layoutStyle)?.label || 'Editorial Split';
+  const activePlayerLabel =
+    VIDEO_PLAYER_STYLE_OPTIONS.find((o) => o.id === playerStyle)?.label || 'Círculo Fosco';
+  const activeHudLabel =
+    VIDEO_HUD_STYLE_OPTIONS.find((o) => o.id === hudConfig.hudStyle)?.label || 'Cinema Flutuante';
+  const placementSummaryLabel =
+    placement === 'top'
+      ? 'Topo'
+      : placement === 'bottom'
+        ? 'Final'
+        : placement === 'after_category'
+          ? 'Após categoria'
+          : 'Meio';
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       {/* Hidden inputs */}
       <input
         ref={fileInputRef}
@@ -508,307 +529,320 @@ export function VideoGallerySettingsPanel({
       />
 
       {/* Header */}
-      <div>
-        <div className="flex items-center gap-2 mb-1">
+      <div className="pb-2 border-b border-gray-100 dark:border-zinc-800">
+        <h3 className="text-base font-bold text-gray-900 dark:text-white mb-0.5 flex items-center gap-2">
           <Video className="w-4 h-4 text-[#D05634]" />
-          <h3 className="text-base font-bold text-gray-900 dark:text-white">Galeria de Vídeos</h3>
-        </div>
-        <p className="text-xs text-gray-500 dark:text-zinc-400 leading-relaxed">
-          Adicione vídeos do YouTube, Vimeo, Google Drive ou envie arquivos MP4 sem logo do YouTube e distribua pela galeria.
+          Galeria de Vídeos
+        </h3>
+        <p className="text-xs text-gray-500">
+          Adicione vídeos do YouTube, Vimeo, Drive ou MP4 e personalize o player.
         </p>
       </div>
 
-      {/* 1. Modo da Galeria (Integrada vs Apenas Vídeos) */}
-      <div className="space-y-2">
-        <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
-          Modo de Exibição
-        </label>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => onUpdateCollection(collection.id, { videoGalleryMode: 'integrated' })}
-            className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-              mode === 'integrated'
-                ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-400 hover:bg-gray-50'
-            }`}
-          >
-            <p className="text-xs font-bold leading-tight">Fotos + Vídeos</p>
-            <p className="text-[10px] opacity-75 mt-0.5">Espalhados entre as fotos</p>
-          </button>
+      <div>
+        {/* 1. Modo e Posição */}
+        <EditorAccordionSection
+          title="Modo e Posição"
+          icon={<MapPin className="w-4 h-4" />}
+          summary={
+            mode === 'videos_only'
+              ? 'Apenas Vídeos'
+              : `Fotos + Vídeos · ${placementSummaryLabel}`
+          }
+          isOpen={Boolean(openSections['mode'])}
+          onToggle={() => toggleSection('mode')}
+        >
+          <div className="space-y-4">
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-2">
+                Modo de Exibição
+              </label>
+              <div className="grid grid-cols-2 gap-3 border-b border-gray-100 dark:border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => onUpdateCollection(collection.id, { videoGalleryMode: 'integrated' })}
+                  className={`pb-2.5 pt-1 border-b-2 text-left transition-colors cursor-pointer ${
+                    mode === 'integrated'
+                      ? 'border-[#D05634] text-[#D05634]'
+                      : 'border-transparent text-gray-600 dark:text-zinc-400 hover:text-gray-900'
+                  }`}
+                >
+                  <p className="text-xs font-bold leading-tight">Fotos + Vídeos</p>
+                  <p className="text-[10px] opacity-75 mt-0.5">Espalhados entre fotos</p>
+                </button>
 
-          <button
-            type="button"
-            onClick={() => onUpdateCollection(collection.id, { videoGalleryMode: 'videos_only' })}
-            className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
-              mode === 'videos_only'
-                ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-400 hover:bg-gray-50'
-            }`}
-          >
-            <p className="text-xs font-bold leading-tight">Apenas Vídeos</p>
-            <p className="text-[10px] opacity-75 mt-0.5">Galeria exclusiva de filmes</p>
-          </button>
-        </div>
-      </div>
-
-      {/* 2. Posição Padrão na Galeria (only when integrated) */}
-      {mode === 'integrated' && (
-        <div className="space-y-2.5 p-3.5 rounded-xl bg-gray-50 dark:bg-zinc-800/50 border border-gray-200/80 dark:border-zinc-700/60">
-          <div className="flex items-center justify-between gap-2">
-            <label className="text-[11px] font-bold uppercase tracking-wider text-gray-600 dark:text-zinc-300">
-              Posição Padrão dos Vídeos
-            </label>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => movePlacementStep('up')}
-                title="Mover para cima na galeria"
-                className="p-1 rounded-md bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-gray-600 hover:text-gray-900 cursor-pointer"
-              >
-                <ArrowUp className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => movePlacementStep('down')}
-                title="Mover para baixo na galeria"
-                className="p-1 rounded-md bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-700 text-gray-600 hover:text-gray-900 cursor-pointer"
-              >
-                <ArrowDown className="w-3.5 h-3.5" />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateCollection(collection.id, { videoGalleryMode: 'videos_only' })}
+                  className={`pb-2.5 pt-1 border-b-2 text-left transition-colors cursor-pointer ${
+                    mode === 'videos_only'
+                      ? 'border-[#D05634] text-[#D05634]'
+                      : 'border-transparent text-gray-600 dark:text-zinc-400 hover:text-gray-900'
+                  }`}
+                >
+                  <p className="text-xs font-bold leading-tight">Apenas Vídeos</p>
+                  <p className="text-[10px] opacity-75 mt-0.5">Galeria só de filmes</p>
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div className="grid grid-cols-2 gap-1.5">
-            {(
-              [
-                { id: 'top', label: 'No Início (Topo)' },
-                { id: 'after_n_photos', label: 'No Meio das Fotos' },
-                ...(categories.length > 0
-                  ? [{ id: 'after_category', label: 'Após Categoria' }]
-                  : []),
-                { id: 'bottom', label: 'No Final (Base)' },
-              ] as { id: VideoPlacementSlot; label: string }[]
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => onUpdateCollection(collection.id, { videoPlacement: opt.id })}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer text-center ${
-                  placement === opt.id
-                    ? 'border-[#D05634] bg-white text-[#D05634] shadow-xs'
-                    : 'border-gray-200/80 dark:border-zinc-700 bg-white/60 dark:bg-zinc-800 text-gray-600 dark:text-zinc-400'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          {placement === 'after_n_photos' && (
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-[11px] text-gray-600 dark:text-zinc-300">
-                Mostrar após quantas fotos:
-              </span>
-              <input
-                type="number"
-                min={1}
-                max={500}
-                value={Number(collection?.videoPlacementAfterCount ?? 6)}
-                onChange={(e) =>
-                  onUpdateCollection(collection.id, {
-                    videoPlacementAfterCount: Math.max(1, Number(e.target.value) || 1),
-                  })
-                }
-                className="w-16 px-2 py-1 text-xs text-center font-semibold rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
-              />
-            </div>
-          )}
-
-          {placement === 'after_category' && categories.length > 0 && (
-            <select
-              value={collection?.videoPlacementCategoryId || categories[0]?.id || ''}
-              onChange={(e) =>
-                onUpdateCollection(collection.id, { videoPlacementCategoryId: e.target.value })
-              }
-              className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-gray-700 dark:text-zinc-200"
-            >
-              {categories.map((cat: any) => (
-                <option key={cat.id} value={cat.id}>
-                  Logo após: {cat.name}
-                </option>
-              ))}
-            </select>
-          )}
-
-          {videos.length >= 2 && (
-            <button
-              type="button"
-              onClick={handleAutoDistributeVideos}
-              className="w-full mt-1 py-1.5 px-2.5 rounded-lg border border-dashed border-[#D05634]/45 bg-[#FFF0EB]/60 hover:bg-[#FFF0EB] text-[#D05634] text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Distribuir vídeos (Topo · Meio · Final)</span>
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* 3. Adicionar Vídeo (Link universal ou Upload direto) */}
-      <div className="space-y-3 p-3.5 rounded-xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-xs">
-        <div className="flex items-center justify-between">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
-            Adicionar Vídeo
-          </span>
-          <div className="inline-flex rounded-lg bg-gray-100 dark:bg-zinc-800 p-0.5 text-[11px]">
-            <button
-              type="button"
-              onClick={() => setAddTab('link')}
-              className={`px-2.5 py-1 rounded-md font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
-                addTab === 'link'
-                  ? 'bg-white dark:bg-zinc-700 text-gray-900 dark:text-white shadow-xs'
-                  : 'text-gray-500'
-              }`}
-            >
-              <Link2 className="w-3 h-3" /> Link
-            </button>
-            <button
-              type="button"
-              onClick={() => setAddTab('upload')}
-              className={`px-2.5 py-1 rounded-md font-semibold flex items-center gap-1 cursor-pointer transition-colors ${
-                addTab === 'upload'
-                  ? 'bg-white dark:bg-zinc-700 text-gray-900 dark:text-white shadow-xs'
-                  : 'text-gray-500'
-              }`}
-            >
-              <Upload className="w-3 h-3" /> Enviar
-            </button>
-          </div>
-        </div>
-
-        {addTab === 'link' ? (
-          <form onSubmit={handleAddLinkVideo} className="space-y-2">
-            <input
-              type="url"
-              required
-              value={linkUrl}
-              onChange={(e) => setLinkUrl(e.target.value)}
-              placeholder="Cole link do Drive, YouTube, Vimeo ou MP4..."
-              className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-zinc-700 bg-gray-50/70 dark:bg-zinc-800 focus:outline-none focus:border-[#D05634]"
-            />
-            <input
-              type="text"
-              value={linkTitle}
-              onChange={(e) => setLinkTitle(e.target.value)}
-              placeholder="Título do vídeo (opcional)"
-              className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-zinc-700 bg-gray-50/70 dark:bg-zinc-800 focus:outline-none focus:border-[#D05634]"
-            />
-            <input
-              type="text"
-              value={linkSubtitle}
-              onChange={(e) => setLinkSubtitle(e.target.value)}
-              placeholder="Descrição curta (opcional)"
-              className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-zinc-700 bg-gray-50/70 dark:bg-zinc-800 focus:outline-none focus:border-[#D05634]"
-            />
-            <button
-              type="submit"
-              disabled={resolvingLink || !linkUrl.trim()}
-              className="w-full py-2 px-3 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              {resolvingLink ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Identificando vídeo...</span>
-                </>
-              ) : (
-                <>
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Adicionar à Galeria</span>
-                </>
-              )}
-            </button>
-          </form>
-        ) : (
-          <div className="space-y-2">
-            <button
-              type="button"
-              disabled={uploadingVideo}
-              onClick={() => fileInputRef.current?.click()}
-              className="w-full py-4 px-3 rounded-xl border-2 border-dashed border-gray-200 dark:border-zinc-700 hover:border-[#D05634] transition-colors flex flex-col items-center justify-center gap-1.5 cursor-pointer bg-gray-50/50 dark:bg-zinc-800/40"
-            >
-              {uploadingVideo ? (
-                <>
-                  <Loader2 className="w-5 h-5 animate-spin text-[#D05634]" />
-                  <span className="text-xs font-semibold text-gray-700 dark:text-zinc-200">
-                    Enviando para o Drive... {uploadPct}%
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Upload className="w-5 h-5 text-gray-400" />
-                  <span className="text-xs font-semibold text-gray-700 dark:text-zinc-200">
-                    Enviar Vídeo para o Google Drive
-                  </span>
-                  <span className="text-[10px] text-gray-400">
-                    MP4 / MOV / WebM · Acesso público automático (não usa Cloudflare)
-                  </span>
-                </>
-              )}
-            </button>
-          </div>
-        )}
-
-        {addNotice && <p className="text-[11px] text-emerald-600 font-medium">{addNotice}</p>}
-        {addError && <p className="text-[11px] text-red-600">{addError}</p>}
-
-        {existingMediaVideos.length > 0 && (
-          <div className="pt-2 border-t border-gray-100 dark:border-zinc-800">
-            <button
-              type="button"
-              onClick={() => {
-                const imported: GalleryVideoItem[] = existingMediaVideos.map((ev, i) => ({
-                  id: `vid_${Date.now()}_${i}`,
-                  title: ev.title,
-                  url: ev.url,
-                  provider: 'direct',
-                  posterUrl: ev.posterUrl,
-                  durationLabel: ev.durationLabel,
-                  orientation: 'auto',
-                }));
-                updateVideos([...videos, ...imported]);
-              }}
-              className="text-[11px] font-semibold text-[#D05634] hover:underline cursor-pointer"
-            >
-              + Importar {existingMediaVideos.length} vídeo(s) já enviado(s) em Fotos
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Lista de Vídeos Adicionados (com Posição Individual na Galeria) */}
-      {videos.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <label className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
-              Vídeos Adicionados ({videos.length})
-            </label>
             {mode === 'integrated' && (
-              <span className="text-[10px] text-gray-400">
-                Posição individual por vídeo
-              </span>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
+                    Posição Padrão
+                  </label>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => movePlacementStep('up')}
+                      title="Mover para cima na galeria"
+                      className="p-1 text-gray-500 hover:text-[#D05634] transition-colors cursor-pointer"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => movePlacementStep('down')}
+                      title="Mover para baixo na galeria"
+                      className="p-1 text-gray-500 hover:text-[#D05634] transition-colors cursor-pointer"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-gray-100 dark:divide-zinc-800">
+                  {(
+                    [
+                      { id: 'top', label: 'No Início (Topo)' },
+                      { id: 'after_n_photos', label: 'No Meio das Fotos' },
+                      ...(categories.length > 0
+                        ? [{ id: 'after_category', label: 'Após Categoria' }]
+                        : []),
+                      { id: 'bottom', label: 'No Final (Base)' },
+                    ] as { id: VideoPlacementSlot; label: string }[]
+                  ).map((opt) => {
+                    const active = placement === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onUpdateCollection(collection.id, { videoPlacement: opt.id })}
+                        className={`w-full py-2 flex items-center justify-between text-xs font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'text-[#D05634] font-semibold'
+                            : 'text-gray-600 dark:text-zinc-400 hover:text-gray-900'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {active && <Check className="w-3.5 h-3.5 text-[#D05634]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {placement === 'after_n_photos' && (
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] text-gray-600 dark:text-zinc-300">
+                      Mostrar após quantas fotos:
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={Number(collection?.videoPlacementAfterCount ?? 6)}
+                      onChange={(e) =>
+                        onUpdateCollection(collection.id, {
+                          videoPlacementAfterCount: Math.max(1, Number(e.target.value) || 1),
+                        })
+                      }
+                      className="w-16 px-2 py-1 text-xs text-center font-semibold border-b border-gray-200 dark:border-zinc-700 bg-transparent focus:outline-none focus:border-[#D05634]"
+                    />
+                  </div>
+                )}
+
+                {placement === 'after_category' && categories.length > 0 && (
+                  <select
+                    value={collection?.videoPlacementCategoryId || categories[0]?.id || ''}
+                    onChange={(e) =>
+                      onUpdateCollection(collection.id, { videoPlacementCategoryId: e.target.value })
+                    }
+                    className="w-full py-1.5 text-xs border-b border-gray-200 dark:border-zinc-700 bg-transparent text-gray-700 dark:text-zinc-200 focus:outline-none focus:border-[#D05634]"
+                  >
+                    {categories.map((cat: any) => (
+                      <option key={cat.id} value={cat.id}>
+                        Logo após: {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {videos.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={handleAutoDistributeVideos}
+                    className="w-full py-2 text-[#D05634] hover:underline text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Distribuir vídeos (Topo · Meio · Final)</span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
+        </EditorAccordionSection>
 
-          <div className="space-y-2">
-            {videos.map((vid, idx) => {
-              const isOpen = expandedVideoId === vid.id;
-              const itemPlacement: PerVideoPlacementSlot = vid.placement || 'inherit';
-              return (
-                <div
-                  key={vid.id}
-                  className="rounded-xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden"
+        {/* 2. Adicionar Vídeo */}
+        <EditorAccordionSection
+          title="Adicionar Vídeo"
+          icon={<Plus className="w-4 h-4" />}
+          summary="YouTube, Vimeo, Drive ou MP4"
+          isOpen={Boolean(openSections['add'])}
+          onToggle={() => toggleSection('add')}
+        >
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 border-b border-gray-100 dark:border-zinc-800 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setAddTab('link')}
+                className={`py-2 border-b-2 font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  addTab === 'link'
+                    ? 'border-[#D05634] text-[#D05634]'
+                    : 'border-transparent text-gray-500 hover:text-gray-800'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" /> Link
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddTab('upload')}
+                className={`py-2 border-b-2 font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  addTab === 'upload'
+                    ? 'border-[#D05634] text-[#D05634]'
+                    : 'border-transparent text-gray-500 hover:text-gray-800'
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" /> Enviar
+              </button>
+            </div>
+
+            {addTab === 'link' ? (
+              <form onSubmit={handleAddLinkVideo} className="space-y-2.5">
+                <input
+                  type="url"
+                  required
+                  value={linkUrl}
+                  onChange={(e) => setLinkUrl(e.target.value)}
+                  placeholder="Cole link do Drive, YouTube, Vimeo ou MP4..."
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-zinc-700 bg-transparent focus:outline-none focus:border-[#D05634]"
+                />
+                <input
+                  type="text"
+                  value={linkTitle}
+                  onChange={(e) => setLinkTitle(e.target.value)}
+                  placeholder="Título do vídeo (opcional)"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-zinc-700 bg-transparent focus:outline-none focus:border-[#D05634]"
+                />
+                <input
+                  type="text"
+                  value={linkSubtitle}
+                  onChange={(e) => setLinkSubtitle(e.target.value)}
+                  placeholder="Descrição curta (opcional)"
+                  className="w-full px-3 py-1.5 text-xs rounded-lg border border-gray-200 dark:border-zinc-700 bg-transparent focus:outline-none focus:border-[#D05634]"
+                />
+                <button
+                  type="submit"
+                  disabled={resolvingLink || !linkUrl.trim()}
+                  className="w-full py-2 px-3 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 >
-                  <div className="flex items-center gap-2.5 p-2">
+                  {resolvingLink ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Identificando vídeo...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Adicionar à Galeria</span>
+                    </>
+                  )}
+                </button>
+              </form>
+            ) : (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={uploadingVideo}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full py-5 px-3 border-b border-dashed border-gray-300 dark:border-zinc-700 hover:border-[#D05634] transition-colors flex flex-col items-center justify-center gap-1.5 cursor-pointer bg-transparent"
+                >
+                  {uploadingVideo ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin text-[#D05634]" />
+                      <span className="text-xs font-semibold text-gray-700 dark:text-zinc-200">
+                        Enviando para o Drive... {uploadPct}%
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="w-5 h-5 text-gray-400" />
+                      <span className="text-xs font-semibold text-gray-700 dark:text-zinc-200">
+                        Enviar Vídeo para o Google Drive
+                      </span>
+                      <span className="text-[10px] text-gray-400 text-center">
+                        MP4 / MOV / WebM · Acesso público automático
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {addNotice && <p className="text-[11px] text-emerald-600 font-medium">{addNotice}</p>}
+            {addError && <p className="text-[11px] text-red-600">{addError}</p>}
+
+            {existingMediaVideos.length > 0 && (
+              <div className="pt-2 border-t border-gray-100 dark:border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const imported: GalleryVideoItem[] = existingMediaVideos.map((ev, i) => ({
+                      id: `vid_${Date.now()}_${i}`,
+                      title: ev.title,
+                      url: ev.url,
+                      provider: 'direct',
+                      posterUrl: ev.posterUrl,
+                      durationLabel: ev.durationLabel,
+                      orientation: 'auto',
+                    }));
+                    updateVideos([...videos, ...imported]);
+                  }}
+                  className="text-[11px] font-semibold text-[#D05634] hover:underline cursor-pointer"
+                >
+                  + Importar {existingMediaVideos.length} vídeo(s) já enviado(s) em Fotos
+                </button>
+              </div>
+            )}
+          </div>
+        </EditorAccordionSection>
+
+        {/* 3. Vídeos Adicionados */}
+        {videos.length > 0 && (
+          <EditorAccordionSection
+            title="Vídeos Adicionados"
+            icon={<Film className="w-4 h-4" />}
+            summary={`${videos.length} ${videos.length === 1 ? 'vídeo' : 'vídeos'}`}
+            isOpen={Boolean(openSections['list'])}
+            onToggle={() => toggleSection('list')}
+          >
+            <div className="divide-y divide-gray-100 dark:divide-zinc-800">
+              {videos.map((vid, idx) => {
+                const isOpen = expandedVideoId === vid.id;
+                const itemPlacement: PerVideoPlacementSlot = vid.placement || 'inherit';
+                return (
+                  <div key={vid.id} className="py-2.5 first:pt-0 last:pb-0">
+                    <div className="flex items-center gap-2.5">
                     <div
                       onClick={() => setExpandedVideoId(isOpen ? null : vid.id)}
                       className="w-12 h-9 rounded-lg bg-zinc-100 overflow-hidden shrink-0 flex items-center justify-center cursor-pointer"
@@ -922,7 +956,7 @@ export function VideoGallerySettingsPanel({
 
                   {/* Quick Per-Video Position Bar right under card header when integrated */}
                   {mode === 'integrated' && (
-                    <div className="px-2.5 pb-2 flex items-center gap-1.5">
+                    <div className="pt-2 flex items-center gap-2">
                       <select
                         value={itemPlacement}
                         onChange={(e) => {
@@ -947,7 +981,7 @@ export function VideoGallerySettingsPanel({
                           );
                         }}
                         aria-label="Posição deste vídeo na galeria"
-                        className="flex-1 px-2 py-1 text-[11px] font-medium rounded-lg border border-gray-200 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-800 text-gray-700 dark:text-zinc-200"
+                        className="flex-1 py-1 text-[11px] font-medium border-b border-gray-200 dark:border-zinc-700 bg-transparent text-gray-700 dark:text-zinc-200 focus:outline-none focus:border-[#D05634]"
                       >
                         <option value="inherit">Posição: Usar padrão da galeria</option>
                         <option value="top">Posição: No Início (Topo)</option>
@@ -982,7 +1016,7 @@ export function VideoGallerySettingsPanel({
                             )
                           }
                           title="Mostrar após quantas fotos"
-                          className="w-16 px-2 py-1 text-[11px] text-center font-semibold rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                          className="w-14 py-1 text-[11px] text-center font-semibold border-b border-gray-200 dark:border-zinc-700 bg-transparent focus:outline-none focus:border-[#D05634]"
                         />
                       )}
 
@@ -998,7 +1032,7 @@ export function VideoGallerySettingsPanel({
                               )
                             )
                           }
-                          className="w-28 px-1.5 py-1 text-[11px] rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+                          className="w-28 py-1 text-[11px] border-b border-gray-200 dark:border-zinc-700 bg-transparent focus:outline-none focus:border-[#D05634]"
                         >
                           {categories.map((cat: any) => (
                             <option key={cat.id} value={cat.id}>
@@ -1011,7 +1045,7 @@ export function VideoGallerySettingsPanel({
                   )}
 
                   {isOpen && (
-                    <div className="px-2.5 pb-3 pt-2 border-t border-gray-100 dark:border-zinc-800 space-y-2 bg-gray-50/60 dark:bg-zinc-950/40">
+                    <div className="pt-2.5 mt-2 border-t border-gray-100 dark:border-zinc-800 space-y-2">
                       <input
                         type="text"
                         value={vid.title || ''}
@@ -1106,373 +1140,393 @@ export function VideoGallerySettingsPanel({
                 </div>
               );
             })}
-          </div>
-        </div>
-      )}
-
-      {/* 4. Orientação Padrão (Horizontal vs Vertical) */}
-      <div className="space-y-2">
-        <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
-          Orientação dos Cards
-        </label>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => onUpdateCollection(collection.id, { videoOrientation: 'horizontal' })}
-            className={`p-2.5 rounded-xl border flex items-center gap-2 transition-all cursor-pointer ${
-              orientation === 'horizontal'
-                ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-400 hover:bg-gray-50'
-            }`}
-          >
-            <Monitor className="w-4 h-4 shrink-0" />
-            <div className="text-left">
-              <p className="text-xs font-bold leading-tight">Horizontal</p>
-              <p className="text-[10px] opacity-75">16:9 / 16:10</p>
             </div>
-          </button>
+          </EditorAccordionSection>
+        )}
 
-          <button
-            type="button"
-            onClick={() => onUpdateCollection(collection.id, { videoOrientation: 'vertical' })}
-            className={`p-2.5 rounded-xl border flex items-center gap-2 transition-all cursor-pointer ${
-              orientation === 'vertical'
-                ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-400 hover:bg-gray-50'
-            }`}
-          >
-            <Smartphone className="w-4 h-4 shrink-0" />
-            <div className="text-left">
-              <p className="text-xs font-bold leading-tight">Vertical</p>
-              <p className="text-[10px] opacity-75">9:16 Reels</p>
-            </div>
-          </button>
-        </div>
-      </div>
-
-      {/* 5. Layout da Galeria de Vídeo (10 Estilos Minimalistas) */}
-      <div className="space-y-2.5">
-        <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
-          Layout da Galeria (10 Estilos)
-        </label>
-        <div className="grid grid-cols-2 gap-2">
-          {VIDEO_LAYOUT_OPTIONS.map((opt) => {
-            const active = layoutStyle === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => onUpdateCollection(collection.id, { videoLayoutStyle: opt.id })}
-                className={`p-2 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1.5 ${
-                  active
-                    ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634] shadow-xs'
-                    : 'border-gray-200 dark:border-zinc-700 text-gray-700 dark:text-zinc-300 hover:bg-gray-50'
-                }`}
-              >
-                <LayoutMiniSchematic id={opt.id} active={active} />
-                <span className="text-[11px] font-bold leading-tight truncate w-full">
-                  {opt.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 6. Estilo do Botão do Player (10 Modelos Personalizados) + Cor do Botão */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <label className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
-            Estilo do Player (10 Modelos)
-          </label>
-        </div>
-
-        {/* Cor dos botões (inicia em cinza claro #D4D4D8) */}
-        <div className="p-3 rounded-xl bg-gray-50 dark:bg-zinc-800/50 border border-gray-200/80 dark:border-zinc-700/60 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-700 dark:text-zinc-200">
-              Cor dos botões do player
-            </span>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <span className="text-[10px] font-mono text-gray-500 uppercase">
-                {buttonColor}
-              </span>
-              <input
-                type="color"
-                value={buttonColor}
-                onChange={(e) =>
-                  onUpdateCollection(collection.id, { videoPlayerButtonColor: e.target.value })
-                }
-                className="w-6 h-6 rounded cursor-pointer border-0 bg-transparent p-0"
-              />
-            </label>
-          </div>
-
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {BUTTON_COLOR_SWATCHES.map((sw) => {
-              const selected = buttonColor.toLowerCase() === sw.hex.toLowerCase();
-              return (
+        {/* 4. Orientação e Layout */}
+        <EditorAccordionSection
+          title="Orientação e Layout"
+          icon={orientation === 'vertical' ? <Smartphone className="w-4 h-4" /> : <Monitor className="w-4 h-4" />}
+          summary={`${orientation === 'vertical' ? 'Vertical' : 'Horizontal'} · ${activeLayoutLabel}`}
+          isOpen={Boolean(openSections['layout'])}
+          onToggle={() => toggleSection('layout')}
+        >
+          <div className="space-y-4">
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-2">
+                Orientação dos Cards
+              </label>
+              <div className="grid grid-cols-2 gap-3 border-b border-gray-100 dark:border-zinc-800">
                 <button
-                  key={sw.hex}
                   type="button"
-                  title={sw.label}
-                  onClick={() =>
-                    onUpdateCollection(collection.id, { videoPlayerButtonColor: sw.hex })
-                  }
-                  className={`w-6 h-6 rounded-full border flex items-center justify-center cursor-pointer transition-transform hover:scale-110 ${
-                    selected ? 'ring-2 ring-[#D05634] ring-offset-1 border-gray-400' : 'border-gray-300'
+                  onClick={() => onUpdateCollection(collection.id, { videoOrientation: 'horizontal' })}
+                  className={`pb-2.5 pt-1 border-b-2 flex items-center gap-2 transition-colors cursor-pointer ${
+                    orientation === 'horizontal'
+                      ? 'border-[#D05634] text-[#D05634]'
+                      : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-900'
                   }`}
-                  style={{ backgroundColor: sw.hex }}
                 >
-                  {selected && (
-                    <Check
-                      className={`w-3 h-3 ${
-                        sw.hex === '#18181B' || sw.hex === '#D05634'
-                          ? 'text-white'
-                          : 'text-zinc-800'
-                      }`}
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Grid 10 Estilos de Botão com Prévia Real */}
-        <div className="grid grid-cols-2 gap-2">
-          {VIDEO_PLAYER_STYLE_OPTIONS.map((opt) => {
-            const active = playerStyle === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => onUpdateCollection(collection.id, { videoPlayerStyle: opt.id })}
-                className={`p-2 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1.5 ${
-                  active
-                    ? 'border-[#D05634] bg-[#FFF0EB]/70 text-[#D05634]'
-                    : 'border-gray-200 dark:border-zinc-700 text-gray-700 dark:text-zinc-300 hover:bg-gray-50'
-                }`}
-              >
-                <div className="w-full h-11 rounded-lg bg-zinc-800/85 flex items-center justify-center overflow-hidden relative">
-                  <div className="scale-[0.55] pointer-events-none">
-                    <VideoPlayerButtonGlyph styleId={opt.id} buttonColor={buttonColor} />
+                  <Monitor className="w-4 h-4 shrink-0" />
+                  <div className="text-left">
+                    <p className="text-xs font-bold leading-tight">Horizontal</p>
+                    <p className="text-[10px] opacity-75">16:9 / 16:10</p>
                   </div>
-                </div>
-                <span className="text-[11px] font-bold leading-tight truncate w-full">
-                  {opt.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+                </button>
 
-      {/* 7. Player Durante a Reprodução (White-Label sem Logo YouTube) */}
-      <div className="space-y-3 pt-3 border-t border-gray-100 dark:border-zinc-800">
-        <div className="flex items-center gap-1.5">
-          <Sliders className="w-3.5 h-3.5 text-[#D05634]" />
-          <label className="text-[11px] font-bold uppercase tracking-wider text-gray-600 dark:text-zinc-300">
-            Player em Reprodução (Sem Logo YouTube)
-          </label>
-        </div>
-
-        {/* Live HUD Preview Strip */}
-        <div className="relative h-20 rounded-xl overflow-hidden bg-gradient-to-br from-zinc-700 via-zinc-800 to-zinc-900 border border-gray-200 dark:border-zinc-700">
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            <span className="text-[10px] uppercase tracking-[0.2em] text-white/35">
-              Prévia da Barra do Player
-            </span>
-          </div>
-          {hudConfig.watermarkText.trim() && (
-            <div
-              className="absolute top-2 left-2.5 px-2 py-0.5 rounded-full text-[8px] font-semibold uppercase tracking-wider border border-white/15"
-              style={{ color: hudConfig.textColor, backgroundColor: 'rgba(0,0,0,0.4)' }}
-            >
-              {hudConfig.watermarkText}
-            </div>
-          )}
-          <WhiteLabelHudBar
-            hud={hudConfig}
-            isPlaying={true}
-            isMuted={false}
-            currentTime={68}
-            duration={162}
-            playbackRate={1}
-            isFullscreen={false}
-            isVisible={true}
-            previewOnly={true}
-          />
-        </div>
-
-        {/* HUD Bar Style Picker */}
-        <div className="grid grid-cols-2 gap-1.5">
-          {VIDEO_HUD_STYLE_OPTIONS.map((opt) => {
-            const active = hudConfig.hudStyle === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() =>
-                  onUpdateCollection(collection.id, { videoHudStyle: opt.id as VideoHudStyleId })
-                }
-                className={`p-2 rounded-lg border text-left transition-all cursor-pointer ${
-                  active
-                    ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                    : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-400 hover:bg-gray-50'
-                }`}
-              >
-                <p className="text-[11px] font-bold leading-tight">{opt.label}</p>
-                <p className="text-[9px] opacity-75 truncate mt-0.5">{opt.description}</p>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* HUD Colors & Opacity */}
-        {hudConfig.hudStyle !== 'none' && (
-          <div className="p-3 rounded-xl bg-gray-50 dark:bg-zinc-800/50 border border-gray-200/80 dark:border-zinc-700/60 space-y-2.5">
-            <div className="grid grid-cols-3 gap-2">
-              <label className="space-y-1 cursor-pointer">
-                <span className="block text-[10px] font-medium text-gray-500">Progresso</span>
-                <div className="flex items-center gap-1.5 px-1.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700">
-                  <input
-                    type="color"
-                    value={hudConfig.progressColor}
-                    onChange={(e) =>
-                      onUpdateCollection(collection.id, { videoProgressColor: e.target.value })
-                    }
-                    className="w-5 h-5 rounded border-0 p-0 cursor-pointer bg-transparent"
-                  />
-                  <span className="text-[9px] font-mono text-gray-500 uppercase truncate">
-                    {hudConfig.progressColor}
-                  </span>
-                </div>
-              </label>
-
-              <label className="space-y-1 cursor-pointer">
-                <span className="block text-[10px] font-medium text-gray-500">Ícones</span>
-                <div className="flex items-center gap-1.5 px-1.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700">
-                  <input
-                    type="color"
-                    value={hudConfig.textColor}
-                    onChange={(e) =>
-                      onUpdateCollection(collection.id, { videoHudTextColor: e.target.value })
-                    }
-                    className="w-5 h-5 rounded border-0 p-0 cursor-pointer bg-transparent"
-                  />
-                  <span className="text-[9px] font-mono text-gray-500 uppercase truncate">
-                    {hudConfig.textColor}
-                  </span>
-                </div>
-              </label>
-
-              <label className="space-y-1 cursor-pointer">
-                <span className="block text-[10px] font-medium text-gray-500">Fundo</span>
-                <div className="flex items-center gap-1.5 px-1.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-700">
-                  <input
-                    type="color"
-                    value={hudConfig.barColor}
-                    onChange={(e) =>
-                      onUpdateCollection(collection.id, { videoHudBarColor: e.target.value })
-                    }
-                    className="w-5 h-5 rounded border-0 p-0 cursor-pointer bg-transparent"
-                  />
-                  <span className="text-[9px] font-mono text-gray-500 uppercase truncate">
-                    {hudConfig.barColor}
-                  </span>
-                </div>
-              </label>
-            </div>
-
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[10px] text-gray-500">
-                <span>Opacidade do fundo da barra</span>
-                <span className="font-mono">{hudConfig.barOpacity}%</span>
+                <button
+                  type="button"
+                  onClick={() => onUpdateCollection(collection.id, { videoOrientation: 'vertical' })}
+                  className={`pb-2.5 pt-1 border-b-2 flex items-center gap-2 transition-colors cursor-pointer ${
+                    orientation === 'vertical'
+                      ? 'border-[#D05634] text-[#D05634]'
+                      : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-900'
+                  }`}
+                >
+                  <Smartphone className="w-4 h-4 shrink-0" />
+                  <div className="text-left">
+                    <p className="text-xs font-bold leading-tight">Vertical</p>
+                    <p className="text-[10px] opacity-75">9:16 Reels</p>
+                  </div>
+                </button>
               </div>
-              <input
-                type="range"
-                min={0}
-                max={90}
-                step={5}
-                value={hudConfig.barOpacity}
-                onChange={(e) =>
-                  onUpdateCollection(collection.id, {
-                    videoHudBarOpacity: Number(e.target.value),
-                  })
-                }
-                className="w-full accent-[#D05634] cursor-pointer"
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
+                Layout da Galeria (10 Estilos)
+              </label>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-3">
+                {VIDEO_LAYOUT_OPTIONS.map((opt) => {
+                  const active = layoutStyle === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onUpdateCollection(collection.id, { videoLayoutStyle: opt.id })}
+                      className={`pb-2 border-b-2 text-left transition-colors cursor-pointer flex flex-col gap-1.5 ${
+                        active
+                          ? 'border-[#D05634] text-[#D05634]'
+                          : 'border-transparent text-gray-600 dark:text-zinc-300 hover:text-gray-900'
+                      }`}
+                    >
+                      <LayoutMiniSchematic id={opt.id} active={active} />
+                      <span className="text-[11px] font-bold leading-tight truncate w-full">
+                        {opt.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </EditorAccordionSection>
+
+        {/* 5. Estilo do Player */}
+        <EditorAccordionSection
+          title="Estilo do Player"
+          icon={<PlayCircle className="w-4 h-4" />}
+          summary={activePlayerLabel}
+          isOpen={Boolean(openSections['player_style'])}
+          onToggle={() => toggleSection('player_style')}
+        >
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-gray-700 dark:text-zinc-200">
+                  Cor dos botões do player
+                </span>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <span className="text-[10px] font-mono text-gray-500 uppercase">
+                    {buttonColor}
+                  </span>
+                  <input
+                    type="color"
+                    value={buttonColor}
+                    onChange={(e) =>
+                      onUpdateCollection(collection.id, { videoPlayerButtonColor: e.target.value })
+                    }
+                    className="w-5 h-5 rounded cursor-pointer border-0 bg-transparent p-0"
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {BUTTON_COLOR_SWATCHES.map((sw) => {
+                  const selected = buttonColor.toLowerCase() === sw.hex.toLowerCase();
+                  return (
+                    <button
+                      key={sw.hex}
+                      type="button"
+                      title={sw.label}
+                      onClick={() =>
+                        onUpdateCollection(collection.id, { videoPlayerButtonColor: sw.hex })
+                      }
+                      className={`w-6 h-6 rounded-full border flex items-center justify-center cursor-pointer transition-transform hover:scale-110 ${
+                        selected ? 'ring-2 ring-[#D05634] ring-offset-1 border-gray-400' : 'border-gray-300'
+                      }`}
+                      style={{ backgroundColor: sw.hex }}
+                    >
+                      {selected && (
+                        <Check
+                          className={`w-3 h-3 ${
+                            sw.hex === '#18181B' || sw.hex === '#D05634'
+                              ? 'text-white'
+                              : 'text-zinc-800'
+                          }`}
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-x-3 gap-y-3">
+              {VIDEO_PLAYER_STYLE_OPTIONS.map((opt) => {
+                const active = playerStyle === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateCollection(collection.id, { videoPlayerStyle: opt.id })}
+                    className={`pb-2 border-b-2 text-left transition-colors cursor-pointer flex flex-col gap-1.5 ${
+                      active
+                        ? 'border-[#D05634] text-[#D05634]'
+                        : 'border-transparent text-gray-600 dark:text-zinc-300 hover:text-gray-900'
+                    }`}
+                  >
+                    <div className="w-full h-11 rounded-md bg-zinc-800/90 flex items-center justify-center overflow-hidden relative">
+                      <div className="scale-[0.55] pointer-events-none">
+                        <VideoPlayerButtonGlyph styleId={opt.id} buttonColor={buttonColor} />
+                      </div>
+                    </div>
+                    <span className="text-[11px] font-bold leading-tight truncate w-full">
+                      {opt.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </EditorAccordionSection>
+
+        {/* 6. Player em Reprodução */}
+        <EditorAccordionSection
+          title="Player em Reprodução"
+          icon={<Sliders className="w-4 h-4" />}
+          summary={activeHudLabel}
+          isOpen={Boolean(openSections['hud'])}
+          onToggle={() => toggleSection('hud')}
+        >
+          <div className="space-y-4">
+            {/* Live HUD Preview Strip */}
+            <div className="relative h-20 rounded-lg overflow-hidden bg-gradient-to-br from-zinc-700 via-zinc-800 to-zinc-900">
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                <span className="text-[10px] uppercase tracking-[0.2em] text-white/35">
+                  Prévia da Barra do Player
+                </span>
+              </div>
+              {hudConfig.watermarkText.trim() && (
+                <div
+                  className="absolute top-2 left-2.5 px-2 py-0.5 rounded-full text-[8px] font-semibold uppercase tracking-wider border border-white/15"
+                  style={{ color: hudConfig.textColor, backgroundColor: 'rgba(0,0,0,0.4)' }}
+                >
+                  {hudConfig.watermarkText}
+                </div>
+              )}
+              <WhiteLabelHudBar
+                hud={hudConfig}
+                isPlaying={true}
+                isMuted={false}
+                currentTime={68}
+                duration={162}
+                playbackRate={1}
+                isFullscreen={false}
+                isVisible={true}
+                previewOnly={true}
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 pt-1">
-              {(
-                [
-                  { key: 'videoHudAutoHide', val: hudConfig.autoHide, label: 'Auto-ocultar barra' },
-                  { key: 'videoShowProgressBar', val: hudConfig.showProgressBar, label: 'Barra de tempo' },
-                  { key: 'videoShowTime', val: hudConfig.showTime, label: 'Minutos / Duração' },
-                  { key: 'videoShowSpeed', val: hudConfig.showSpeedControl, label: 'Velocidade (1x–2x)' },
-                  { key: 'videoShowVolume', val: hudConfig.showVolumeControl, label: 'Botão de áudio' },
-                  { key: 'videoShowFullscreen', val: hudConfig.showFullscreenControl, label: 'Tela cheia' },
-                  { key: 'videoLoop', val: hudConfig.loop, label: 'Repetir (Loop)' },
-                ] as const
-              ).map((toggle) => (
-                <button
-                  key={toggle.key}
-                  type="button"
-                  onClick={() => onUpdateCollection(collection.id, { [toggle.key]: !toggle.val })}
-                  className={`px-2 py-1.5 rounded-lg border text-[10px] font-semibold flex items-center justify-between cursor-pointer transition-colors ${
-                    toggle.val
-                      ? 'border-[#D05634]/50 bg-white text-[#D05634]'
-                      : 'border-gray-200 bg-white/50 text-gray-400'
-                  }`}
-                >
-                  <span className="truncate">{toggle.label}</span>
-                  <span
-                    className={`w-2 h-2 rounded-full shrink-0 ml-1 ${
-                      toggle.val ? 'bg-[#D05634]' : 'bg-gray-300'
+            {/* HUD Bar Style Picker */}
+            <div className="divide-y divide-gray-100 dark:divide-zinc-800">
+              {VIDEO_HUD_STYLE_OPTIONS.map((opt) => {
+                const active = hudConfig.hudStyle === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateCollection(collection.id, { videoHudStyle: opt.id as VideoHudStyleId })
+                    }
+                    className={`w-full py-2.5 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer ${
+                      active
+                        ? 'text-[#D05634]'
+                        : 'text-gray-700 dark:text-zinc-300 hover:text-gray-900'
                     }`}
-                  />
-                </button>
-              ))}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold leading-tight">{opt.label}</p>
+                      <p className="text-[10.5px] text-gray-400 truncate mt-0.5">{opt.description}</p>
+                    </div>
+                    {active && <Check className="w-4 h-4 shrink-0 text-[#D05634]" />}
+                  </button>
+                );
+              })}
             </div>
 
+            {/* HUD Colors & Opacity */}
+            {hudConfig.hudStyle !== 'none' && (
+              <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 space-y-3">
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="space-y-1 cursor-pointer">
+                    <span className="block text-[10px] font-medium text-gray-500">Progresso</span>
+                    <div className="flex items-center gap-1.5 py-0.5">
+                      <input
+                        type="color"
+                        value={hudConfig.progressColor}
+                        onChange={(e) =>
+                          onUpdateCollection(collection.id, { videoProgressColor: e.target.value })
+                        }
+                        className="w-5 h-5 rounded border-0 p-0 cursor-pointer bg-transparent shrink-0"
+                      />
+                      <span className="text-[9.5px] font-mono text-gray-500 uppercase truncate">
+                        {hudConfig.progressColor}
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="space-y-1 cursor-pointer">
+                    <span className="block text-[10px] font-medium text-gray-500">Ícones</span>
+                    <div className="flex items-center gap-1.5 py-0.5">
+                      <input
+                        type="color"
+                        value={hudConfig.textColor}
+                        onChange={(e) =>
+                          onUpdateCollection(collection.id, { videoHudTextColor: e.target.value })
+                        }
+                        className="w-5 h-5 rounded border-0 p-0 cursor-pointer bg-transparent shrink-0"
+                      />
+                      <span className="text-[9.5px] font-mono text-gray-500 uppercase truncate">
+                        {hudConfig.textColor}
+                      </span>
+                    </div>
+                  </label>
+
+                  <label className="space-y-1 cursor-pointer">
+                    <span className="block text-[10px] font-medium text-gray-500">Fundo</span>
+                    <div className="flex items-center gap-1.5 py-0.5">
+                      <input
+                        type="color"
+                        value={hudConfig.barColor}
+                        onChange={(e) =>
+                          onUpdateCollection(collection.id, { videoHudBarColor: e.target.value })
+                        }
+                        className="w-5 h-5 rounded border-0 p-0 cursor-pointer bg-transparent shrink-0"
+                      />
+                      <span className="text-[9.5px] font-mono text-gray-500 uppercase truncate">
+                        {hudConfig.barColor}
+                      </span>
+                    </div>
+                  </label>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10.5px] text-gray-500">
+                    <span>Opacidade do fundo da barra</span>
+                    <span className="font-mono">{hudConfig.barOpacity}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={90}
+                    step={5}
+                    value={hudConfig.barOpacity}
+                    onChange={(e) =>
+                      onUpdateCollection(collection.id, {
+                        videoHudBarOpacity: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
+                  />
+                </div>
+
+                <div className="divide-y divide-gray-100 dark:divide-zinc-800">
+                  {(
+                    [
+                      { key: 'videoHudAutoHide', val: hudConfig.autoHide, label: 'Auto-ocultar barra' },
+                      { key: 'videoShowProgressBar', val: hudConfig.showProgressBar, label: 'Barra de tempo' },
+                      { key: 'videoShowTime', val: hudConfig.showTime, label: 'Minutos / Duração' },
+                      { key: 'videoShowSpeed', val: hudConfig.showSpeedControl, label: 'Velocidade (1x–2x)' },
+                      { key: 'videoShowVolume', val: hudConfig.showVolumeControl, label: 'Botão de áudio' },
+                      { key: 'videoShowFullscreen', val: hudConfig.showFullscreenControl, label: 'Tela cheia' },
+                      { key: 'videoLoop', val: hudConfig.loop, label: 'Repetir (Loop)' },
+                    ] as const
+                  ).map((toggle) => (
+                    <div
+                      key={toggle.key}
+                      className="py-2 flex items-center justify-between gap-3"
+                    >
+                      <span className="text-xs font-medium text-gray-700 dark:text-zinc-300">
+                        {toggle.label}
+                      </span>
+                      <button
+                        type="button"
+                        aria-pressed={toggle.val}
+                        onClick={() => onUpdateCollection(collection.id, { [toggle.key]: !toggle.val })}
+                        className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer flex items-center shrink-0 ${
+                          toggle.val ? 'bg-[#D05634] justify-end' : 'bg-gray-200 dark:bg-zinc-700 justify-start'
+                        }`}
+                      >
+                        <span className="w-4 h-4 rounded-full bg-white shadow-xs block" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <input
+                  type="text"
+                  value={hudConfig.watermarkText}
+                  onChange={(e) =>
+                    onUpdateCollection(collection.id, { videoWatermarkText: e.target.value })
+                  }
+                  placeholder="Texto discreto no canto do player (opcional)"
+                  className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-gray-200 dark:border-zinc-700 bg-transparent focus:outline-none focus:border-[#D05634]"
+                />
+              </div>
+            )}
+          </div>
+        </EditorAccordionSection>
+
+        {/* 7. Cabeçalho da Seção */}
+        <EditorAccordionSection
+          title="Cabeçalho da Seção"
+          icon={<Type className="w-4 h-4" />}
+          summary={collection?.videoSectionTitle?.trim() || 'Opcional'}
+          isOpen={Boolean(openSections['header'])}
+          onToggle={() => toggleSection('header')}
+        >
+          <div className="space-y-2.5">
             <input
               type="text"
-              value={hudConfig.watermarkText}
+              value={collection?.videoSectionTitle || ''}
               onChange={(e) =>
-                onUpdateCollection(collection.id, { videoWatermarkText: e.target.value })
+                onUpdateCollection(collection.id, { videoSectionTitle: e.target.value })
               }
-              placeholder="Texto discreto no canto do player (opcional)"
-              className="w-full px-2.5 py-1.5 text-[11px] rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
+              placeholder="Ex: Filmes do Casamento"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-zinc-700 bg-transparent focus:outline-none focus:border-[#D05634]"
+            />
+            <input
+              type="text"
+              value={collection?.videoSectionSubtitle || ''}
+              onChange={(e) =>
+                onUpdateCollection(collection.id, { videoSectionSubtitle: e.target.value })
+              }
+              placeholder="Subtítulo minimalista (opcional)"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-zinc-700 bg-transparent focus:outline-none focus:border-[#D05634]"
             />
           </div>
-        )}
-      </div>
-
-      {/* 8. Título e Subtítulo da Seção */}
-      <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-zinc-800">
-        <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
-          Cabeçalho da Seção (Opcional)
-        </label>
-        <input
-          type="text"
-          value={collection?.videoSectionTitle || ''}
-          onChange={(e) =>
-            onUpdateCollection(collection.id, { videoSectionTitle: e.target.value })
-          }
-          placeholder="Ex: Filmes do Casamento"
-          className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
-        />
-        <input
-          type="text"
-          value={collection?.videoSectionSubtitle || ''}
-          onChange={(e) =>
-            onUpdateCollection(collection.id, { videoSectionSubtitle: e.target.value })
-          }
-          placeholder="Subtítulo minimalista (opcional)"
-          className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900"
-        />
+        </EditorAccordionSection>
       </div>
     </div>
   );

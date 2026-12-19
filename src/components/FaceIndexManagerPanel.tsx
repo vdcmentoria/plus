@@ -35,6 +35,7 @@ import {
   togglePinFaceCluster
 } from '../lib/faceRecognition';
 import { EditorMediaThumb } from './EditorThumbTile';
+import { EditorAccordionSection } from './EditorAccordionSection';
 
 interface FaceIndexManagerPanelProps {
   collection: any;
@@ -45,6 +46,10 @@ export function FaceIndexManagerPanel({
   collection,
   onFaceIndexUpdated
 }: FaceIndexManagerPanelProps) {
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+  const toggleSection = (key: string) =>
+    setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+
   const [faceIndex, setFaceIndex] = useState<GalleryFaceIndex | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -350,29 +355,37 @@ export function FaceIndexManagerPanel({
     return map;
   }, [mediaUrls, mediaMetadata]);
 
+  const indexSummary = scanning
+    ? `${progressPercent}% analisando`
+    : faceIndex
+      ? unscannedPhotoCount > 0
+        ? `${unscannedPhotoCount} novas fotos`
+        : `${faceIndex.scannedPhotoCount} fotos analisadas`
+      : `${totalPhotoCount} fotos`;
+
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div>
-        <h3 className="text-lg font-bold text-gray-900 mb-1 flex items-center gap-2">
-          <ScanFace className="w-5 h-5 text-[#D05634]" />
+    <div className="space-y-3">
+      {/* Clean Header matching Configurações da Galeria */}
+      <div className="pb-2 border-b border-gray-100 dark:border-zinc-800">
+        <h3 className="text-base font-bold text-gray-900 dark:text-zinc-100 flex items-center gap-2">
+          <ScanFace className="w-4 h-4 text-[#D05634]" />
           Reconhecimento Facial (IA)
         </h3>
-        <p className="text-xs text-gray-500 leading-relaxed">
-          Agrupe automaticamente os rostos da galeria para que seus clientes filtrem fotos por 1, 2 ou mais pessoas juntas — ou encontrem a si mesmos por selfie.
+        <p className="text-xs text-gray-500 dark:text-zinc-400 mt-1 leading-relaxed">
+          Agrupe rostos automaticamente para busca por pessoa ou selfie.
         </p>
       </div>
 
-      {/* Feedback banners */}
+      {/* Feedback messages */}
       {savedToast && (
-        <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
-          <Check className="w-4 h-4 shrink-0" />
+        <div className="flex items-center gap-2 py-2 border-b border-emerald-200 text-emerald-700 text-xs font-medium">
+          <Check className="w-3.5 h-3.5 shrink-0" />
           <span>{savedToast}</span>
         </div>
       )}
 
       {errorMsg && (
-        <div className="flex items-start justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">
+        <div className="flex items-start justify-between gap-2 py-2 border-b border-red-200 text-red-600 text-xs">
           <span>{errorMsg}</span>
           <button
             type="button"
@@ -384,276 +397,275 @@ export function FaceIndexManagerPanel({
         </div>
       )}
 
-      {/* Visibility toggle card */}
-      {faceIndex && (
-        <div className="border border-gray-200 rounded-xl p-4 shadow-xs bg-white">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-full bg-[#FFF0EB] flex items-center justify-center text-[#D05634] shrink-0">
-                <Users className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-sm font-semibold text-gray-900">Busca Facial na Galeria</div>
-                <p className="text-[11px] text-gray-500 mt-0.5">
-                  Exibe a barra “Buscar na galeria” com os rostos para seus clientes.
+      {/* Closed-by-default cascade accordions */}
+      <div>
+        {faceIndex && (
+          <EditorAccordionSection
+            title="Busca na Galeria"
+            icon={<ScanFace className="w-4 h-4" />}
+            summary={`${faceIndex.enabled ? 'Ativo' : 'Oculto'} · ${visibleClusters.length} pessoas`}
+            isOpen={Boolean(openSections.search)}
+            onToggle={() => toggleSection('search')}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-semibold text-gray-900">Busca Facial na Galeria</div>
+                <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                  Exibe a barra “Buscar na galeria” com os rostos para clientes.
                 </p>
               </div>
-            </div>
-            <button
-              type="button"
-              disabled={saving}
-              onClick={handleToggleEnabled}
-              className={`w-11 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${
-                faceIndex.enabled ? 'bg-[#D05634]' : 'bg-gray-200'
-              }`}
-              title={faceIndex.enabled ? 'Desativar busca facial' : 'Ativar busca facial'}
-            >
-              <div
-                className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${
-                  faceIndex.enabled ? 'translate-x-5' : 'translate-x-0'
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleToggleEnabled}
+                className={`w-10 h-5 rounded-full flex items-center px-0.5 shrink-0 cursor-pointer transition-colors ${
+                  faceIndex.enabled ? 'bg-[#D05634]' : 'bg-gray-200'
                 }`}
-              />
-            </button>
-          </div>
-          <div className="mt-3 pl-12 flex flex-wrap items-center gap-2 text-[11px]">
-            <span
-              className={`inline-flex items-center gap-1.5 font-semibold px-2.5 py-0.5 rounded-full ${
-                faceIndex.enabled ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  faceIndex.enabled ? 'bg-emerald-500' : 'bg-gray-400'
-                }`}
-              />
-              {faceIndex.enabled ? 'Ativo para clientes' : 'Oculto para clientes'}
-            </span>
-            <span className="text-gray-400 tabular-nums">
-              {faceIndex.scannedPhotoCount} fotos analisadas · {visibleClusters.length} pessoas
-            </span>
-          </div>
-        </div>
-      )}
-
-      {/* Action / Scanner card */}
-      <div className="rounded-2xl border border-[#D05634]/20 bg-[#FFF8F5] p-4 space-y-3.5">
-        <div className="flex items-start justify-between gap-2">
-          <p className="text-xs font-bold uppercase tracking-wider text-[#D05634] flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" />
-            Indexação Inteligente
-          </p>
-        </div>
-
-        {/* Sensitivity Selector */}
-        {!scanning && (
-          <div className="space-y-1.5 pt-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-gray-700 flex items-center gap-1">
-                <SlidersHorizontal className="w-3 h-3 text-[#D05634]" />
-                Precisão do Agrupamento
-              </span>
-              <span className="text-[10px] text-gray-400">
-                {sensitivity === 'strict'
-                  ? 'Evita misturar pessoas parecidas'
-                  : sensitivity === 'broad'
-                    ? 'Une mais ângulos / luzes difíceis'
-                    : 'Equilíbrio ideal (Recomendado)'}
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white border border-[#D05634]/15">
-              {(
-                [
-                  { id: 'strict', label: 'Estrito' },
-                  { id: 'balanced', label: 'Balanceado' },
-                  { id: 'broad', label: 'Amplo' }
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setSensitivity(opt.id)}
-                  className={`py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer ${
-                    sensitivity === opt.id
-                      ? 'bg-[#D05634] text-white shadow-2xs'
-                      : 'text-gray-600 hover:bg-gray-50'
+                title={faceIndex.enabled ? 'Desativar busca facial' : 'Ativar busca facial'}
+              >
+                <div
+                  className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${
+                    faceIndex.enabled ? 'translate-x-5' : 'translate-x-0'
                   }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+                />
+              </button>
             </div>
-          </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span
+                className={`inline-flex items-center gap-1.5 font-semibold ${
+                  faceIndex.enabled ? 'text-emerald-700' : 'text-gray-500'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    faceIndex.enabled ? 'bg-emerald-500' : 'bg-gray-400'
+                  }`}
+                />
+                {faceIndex.enabled ? 'Ativo para clientes' : 'Oculto para clientes'}
+              </span>
+              <span className="text-gray-400 tabular-nums">
+                · {faceIndex.scannedPhotoCount} fotos · {visibleClusters.length} pessoas
+              </span>
+            </div>
+          </EditorAccordionSection>
         )}
 
-        {/* Active Scan Progress */}
-        {scanning && progress ? (
-          <div className="space-y-2.5 pt-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-gray-800 flex items-center gap-2 truncate pr-2">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D05634] shrink-0" />
-                <span className="truncate">{progress.message}</span>
-              </span>
-              <span className="text-[11px] font-bold text-[#D05634] tabular-nums shrink-0">
-                {progressPercent}%
-              </span>
-            </div>
-            <div className="w-full h-2 bg-white rounded-full overflow-hidden border border-[#D05634]/15">
-              <div
-                className="h-full bg-[#D05634] rounded-full transition-all duration-300"
-                style={{ width: `${progressPercent}%` }}
-              />
-            </div>
-            <div className="flex items-center justify-between text-[11px] text-gray-500">
-              <span className="tabular-nums truncate pr-2">
-                {progress.detectedFaces} {progress.detectedFaces === 1 ? 'rosto detectado' : 'rostos detectados'}
-                {progress.coresUsed ? ` · ${progress.coresUsed} núcleos` : ''}
-              </span>
-              <button
-                type="button"
-                onClick={() => abortRef.current?.abort()}
-                className="text-red-600 hover:underline font-medium cursor-pointer shrink-0"
-              >
-                Cancelar
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2 pt-0.5">
-            {totalPhotoCount === 0 ? (
-              <p className="text-xs text-gray-500 bg-white rounded-xl p-3 border border-gray-200/80">
-                Adicione fotos na aba <strong>Mídia</strong> antes de executar o reconhecimento facial.
-              </p>
-            ) : !faceIndex ? (
-              <button
-                type="button"
-                onClick={() => handleStartScan(true)}
-                disabled={loading || saving}
-                className="w-full py-2.5 px-4 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold uppercase tracking-wider transition-colors shadow-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-              >
-                <ScanFace className="w-4 h-4" />
-                <span>Indexar Rostos ({totalPhotoCount} fotos)</span>
-              </button>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {unscannedPhotoCount > 0 && (
+        <EditorAccordionSection
+          title="Indexação Inteligente"
+          icon={<Sparkles className="w-4 h-4" />}
+          summary={indexSummary}
+          isOpen={Boolean(openSections.indexing)}
+          onToggle={() => toggleSection('indexing')}
+        >
+          {/* Sensitivity Selector */}
+          {!scanning && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-[11px] gap-2">
+                <span className="font-semibold text-gray-700 flex items-center gap-1">
+                  <SlidersHorizontal className="w-3 h-3 text-[#D05634]" />
+                  Precisão
+                </span>
+                <span className="text-[10px] text-gray-400 truncate">
+                  {sensitivity === 'strict'
+                    ? 'Evita misturar parecidas'
+                    : sensitivity === 'broad'
+                      ? 'Une mais ângulos / luzes'
+                      : 'Equilíbrio ideal'}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 border-b border-gray-200">
+                {(
+                  [
+                    { id: 'strict', label: 'Estrito' },
+                    { id: 'balanced', label: 'Balanceado' },
+                    { id: 'broad', label: 'Amplo' }
+                  ] as const
+                ).map((opt) => (
                   <button
+                    key={opt.id}
                     type="button"
-                    onClick={() => handleStartScan(false)}
-                    disabled={saving}
-                    className="w-full py-2.5 px-4 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold uppercase tracking-wider transition-colors shadow-xs flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                    onClick={() => setSensitivity(opt.id)}
+                    className={`pb-2 border-b-2 -mb-px text-xs font-semibold transition-colors cursor-pointer ${
+                      sensitivity === opt.id
+                        ? 'border-[#D05634] text-[#D05634]'
+                        : 'border-transparent text-gray-500 hover:text-gray-800'
+                    }`}
                   >
-                    <ScanFace className="w-4 h-4" />
-                    <span>Analisar {unscannedPhotoCount} novas fotos</span>
+                    {opt.label}
                   </button>
-                )}
+                ))}
+              </div>
+            </div>
+          )}
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleStartScan(true)}
-                    disabled={saving}
-                    className="flex-1 py-2 px-3 rounded-xl bg-white hover:bg-gray-50 border border-gray-200 text-gray-700 text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Reindexar tudo</span>
-                  </button>
-
-                  {!confirmClear ? (
+          {/* Active Scan Progress */}
+          {scanning && progress ? (
+            <div className="space-y-2.5 pt-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-gray-800 flex items-center gap-2 truncate pr-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D05634] shrink-0" />
+                  <span className="truncate">{progress.message}</span>
+                </span>
+                <span className="text-[11px] font-bold text-[#D05634] tabular-nums shrink-0">
+                  {progressPercent}%
+                </span>
+              </div>
+              <div className="w-full h-1.5 bg-gray-100 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-[#D05634] rounded-full transition-all duration-300"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-gray-500">
+                <span className="tabular-nums truncate pr-2">
+                  {progress.detectedFaces} {progress.detectedFaces === 1 ? 'rosto detectado' : 'rostos detectados'}
+                  {progress.coresUsed ? ` · ${progress.coresUsed} núcleos` : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => abortRef.current?.abort()}
+                  className="text-red-600 hover:underline font-medium cursor-pointer shrink-0"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {totalPhotoCount === 0 ? (
+                <p className="text-xs text-gray-500 py-1">
+                  Adicione fotos na aba <strong>Fotos</strong> antes de executar o reconhecimento facial.
+                </p>
+              ) : !faceIndex ? (
+                <button
+                  type="button"
+                  onClick={() => handleStartScan(true)}
+                  disabled={loading || saving}
+                  className="w-full py-2.5 px-4 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  <ScanFace className="w-4 h-4" />
+                  <span>Indexar Rostos ({totalPhotoCount} fotos)</span>
+                </button>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {unscannedPhotoCount > 0 && (
                     <button
                       type="button"
-                      onClick={() => setConfirmClear(true)}
+                      onClick={() => handleStartScan(false)}
                       disabled={saving}
-                      className="py-2 px-3 rounded-xl bg-white hover:bg-red-50 border border-gray-200 hover:border-red-200 text-gray-500 hover:text-red-600 text-xs font-semibold transition-colors flex items-center justify-center gap-1 cursor-pointer"
-                      title="Remover índice facial"
+                      className="w-full py-2.5 px-4 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleClearIndex}
-                      disabled={saving}
-                      className="py-2 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      Confirmar exclusão
+                      <ScanFace className="w-4 h-4" />
+                      <span>Analisar {unscannedPhotoCount} novas fotos</span>
                     </button>
                   )}
+
+                  <div className="flex items-center justify-between pt-1">
+                    <button
+                      type="button"
+                      onClick={() => handleStartScan(true)}
+                      disabled={saving}
+                      className="text-xs font-semibold text-gray-700 hover:text-[#D05634] flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Reindexar tudo</span>
+                    </button>
+
+                    {!confirmClear ? (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClear(true)}
+                        disabled={saving}
+                        className="text-xs font-medium text-gray-400 hover:text-red-600 flex items-center gap-1 cursor-pointer"
+                        title="Remover índice facial"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Limpar</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleClearIndex}
+                        disabled={saving}
+                        className="text-xs font-bold text-red-600 hover:underline cursor-pointer whitespace-nowrap"
+                      >
+                        Confirmar exclusão
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Legacy Index Upgrade Notice */}
+          {isLegacyIndexVersion && !scanning && (
+            <div className="pt-3 border-t border-amber-200 space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="text-[11px] text-amber-800 leading-relaxed">
+                  <strong className="block">Motor facial v3 disponível</strong>
+                  Reindexe para separar cada rosto com verificação rigorosa.
                 </div>
               </div>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleStartScan(true)}
+                className="text-xs font-bold text-amber-700 hover:underline inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Reindexar agora (v3)</span>
+              </button>
+            </div>
+          )}
+        </EditorAccordionSection>
+
+        {loading ? (
+          <div className="py-8 flex items-center justify-center gap-2 text-xs text-gray-400">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>Carregando rostos indexados...</span>
+          </div>
+        ) : faceIndex && allClusters.length > 0 ? (
+          <EditorAccordionSection
+            title="Pessoas Identificadas"
+            icon={<Users className="w-4 h-4" />}
+            summary={`${visibleClusters.length} ${visibleClusters.length === 1 ? 'pessoa' : 'pessoas'}${hiddenClusters.length > 0 ? ` · ${hiddenClusters.length} ocultas` : ''}`}
+            isOpen={Boolean(openSections.people)}
+            onToggle={() => toggleSection('people')}
+          >
+            {mergeSourceCluster && (
+              <div className="pb-2.5 border-b border-amber-200 flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <img
+                    src={mergeSourceCluster.avatarDataUrl}
+                    alt="Rosto selecionado"
+                    className="w-8 h-8 rounded-full object-cover ring-2 ring-amber-500 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-amber-900 truncate">Modo Mesclar ativo</p>
+                    <p className="text-[10px] text-amber-700 leading-tight">
+                      Clique em outra pessoa para unir.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMergeSourceId(null)}
+                  className="text-[11px] font-semibold text-amber-900 hover:underline shrink-0 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
             )}
-          </div>
-        )}
-      </div>
 
-      {/* Legacy Index Upgrade Notice */}
-      {isLegacyIndexVersion && !scanning && (
-        <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-            <div className="text-[11px] text-amber-900 leading-relaxed">
-              <strong className="block text-xs mb-0.5">Motor facial v3 de alta precisão disponível</strong>
-              Esta galeria foi indexada na versão anterior. Reindexe agora para eliminar fotos incorretas e separar cada rosto com verificação rigorosa.
-            </div>
-          </div>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => handleStartScan(true)}
-            className="w-full py-2 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Reindexar agora (v3)</span>
-          </button>
-        </div>
-      )}
-
-      {/* Merge Mode Banner */}
-      {mergeSourceCluster && (
-        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src={mergeSourceCluster.avatarDataUrl}
-              alt="Rosto selecionado"
-              className="w-9 h-9 rounded-full object-cover ring-2 ring-amber-500 shrink-0"
-            />
-            <div className="min-w-0">
-              <p className="text-xs font-bold text-amber-950 truncate">
-                Modo Mesclar ativo
-              </p>
-              <p className="text-[11px] text-amber-800 leading-tight">
-                Clique em outra pessoa abaixo para unir as fotos das duas.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setMergeSourceId(null)}
-            className="text-xs font-semibold text-amber-900 hover:underline shrink-0 cursor-pointer"
-          >
-            Cancelar
-          </button>
-        </div>
-      )}
-
-      {/* People List */}
-      {loading ? (
-        <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-400">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          <span>Carregando rostos indexados...</span>
-        </div>
-      ) : faceIndex && allClusters.length > 0 ? (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
-              Pessoas Identificadas ({visibleClusters.length})
-            </h4>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
               {visibleClusters.some((c) => (c.photoCount || 0) <= 1 && !c.pinned && !c.name?.trim()) && (
                 <button
                   type="button"
                   disabled={saving}
                   onClick={handleHideSinglePhotoClusters}
-                  className="text-[11px] font-medium text-gray-500 hover:text-gray-800 hover:underline cursor-pointer"
+                  className="font-medium text-gray-500 hover:text-gray-800 hover:underline cursor-pointer"
                   title="Ocultar pessoas sem nome que aparecem em apenas 1 foto"
                 >
                   Ocultar 1 foto
@@ -667,7 +679,7 @@ export function FaceIndexManagerPanel({
                     setBulkSelectedIds([]);
                     setMergeSourceId(null);
                   }}
-                  className={`text-[11px] font-semibold cursor-pointer ${
+                  className={`font-semibold cursor-pointer ${
                     bulkSelectMode ? 'text-[#D05634] underline' : 'text-gray-600 hover:text-[#D05634]'
                   }`}
                 >
@@ -678,7 +690,7 @@ export function FaceIndexManagerPanel({
                 <button
                   type="button"
                   onClick={() => setShowHidden((v) => !v)}
-                  className="text-[11px] font-medium text-[#D05634] hover:underline cursor-pointer"
+                  className="font-medium text-[#D05634] hover:underline cursor-pointer"
                 >
                   {showHidden
                     ? 'Ocultar escondidas'
@@ -686,308 +698,307 @@ export function FaceIndexManagerPanel({
                 </button>
               )}
             </div>
-          </div>
 
-          {bulkSelectMode && (
-            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-amber-900">
-                {bulkSelectedIds.length < 2
-                  ? 'Marque 2 ou mais perfis da mesma pessoa'
-                  : `${bulkSelectedIds.length} perfis marcados`}
-              </span>
-              <button
-                type="button"
-                disabled={saving || bulkSelectedIds.length < 2}
-                onClick={handleBulkMerge}
-                className="px-3 py-1 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] disabled:opacity-40 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-              >
-                <GitMerge className="w-3 h-3" />
-                <span>Mesclar ({bulkSelectedIds.length})</span>
-              </button>
-            </div>
-          )}
+            {bulkSelectMode && (
+              <div className="pb-2 border-b border-amber-200 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-amber-800">
+                  {bulkSelectedIds.length < 2
+                    ? 'Marque 2 ou mais perfis'
+                    : `${bulkSelectedIds.length} marcados`}
+                </span>
+                <button
+                  type="button"
+                  disabled={saving || bulkSelectedIds.length < 2}
+                  onClick={handleBulkMerge}
+                  className="px-2.5 py-1 rounded-md bg-[#D05634] hover:bg-[#b84a2b] disabled:opacity-40 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <GitMerge className="w-3 h-3" />
+                  <span>Mesclar ({bulkSelectedIds.length})</span>
+                </button>
+              </div>
+            )}
 
-          <p className="text-[11px] text-gray-400">
-            Nomeie pessoas para habilitar busca por texto, fixe protagonistas (VIP) ou corrija fotos individuais.
-          </p>
+            <p className="text-[10.5px] text-gray-400">
+              Nomeie pessoas para busca por texto, fixe VIPs ou revise fotos individuais.
+            </p>
 
-          <div className="space-y-2">
-            {displayedClusters.map((cluster) => {
-              const isEditing = editingId === cluster.id;
-              const isMergeSource = mergeSourceId === cluster.id;
-              const isMergeCandidate = Boolean(mergeSourceId && mergeSourceId !== cluster.id);
-              const isBulkChecked = bulkSelectedIds.includes(cluster.id);
+            <div className="divide-y divide-gray-100">
+              {displayedClusters.map((cluster) => {
+                const isEditing = editingId === cluster.id;
+                const isMergeSource = mergeSourceId === cluster.id;
+                const isMergeCandidate = Boolean(mergeSourceId && mergeSourceId !== cluster.id);
+                const isBulkChecked = bulkSelectedIds.includes(cluster.id);
 
-              const isInspecting = inspectClusterId === cluster.id;
-              const clusterPhotos =
-                isInspecting && faceIndex
-                  ? (Object.values(faceIndex.photos || {}) as PhotoFaceRecord[])
-                      .filter((rec) => (rec.clusterIds || []).includes(cluster.id))
-                      .map((rec) => mediaByPhotoKey.get(rec.photoKey))
-                      .filter((x): x is { url: string; driveFileId?: string } => Boolean(x))
+                const isInspecting = inspectClusterId === cluster.id;
+                const clusterPhotos =
+                  isInspecting && faceIndex
+                    ? (Object.values(faceIndex.photos || {}) as PhotoFaceRecord[])
+                        .filter((rec) => (rec.clusterIds || []).includes(cluster.id))
+                        .map((rec) => mediaByPhotoKey.get(rec.photoKey))
+                        .filter((x): x is { url: string; driveFileId?: string } => Boolean(x))
+                    : [];
+
+                const otherClusters = isInspecting
+                  ? allClusters.filter((other) => other.id !== cluster.id && !other.hidden)
                   : [];
 
-              const otherClusters = isInspecting
-                ? allClusters.filter((other) => other.id !== cluster.id && !other.hidden)
-                : [];
-
-              return (
-                <div
-                  key={cluster.id}
-                  onClick={() => {
-                    if (bulkSelectMode) {
-                      setBulkSelectedIds((prev) =>
-                        prev.includes(cluster.id)
-                          ? prev.filter((x) => x !== cluster.id)
-                          : [...prev, cluster.id]
-                      );
-                      return;
-                    }
-                    if (isMergeCandidate) {
-                      handleMergeClick(cluster.id);
-                    }
-                  }}
-                  className={`rounded-xl border bg-white transition-all overflow-hidden ${
-                    bulkSelectMode && isBulkChecked
-                      ? 'border-[#D05634] bg-[#FFF8F5] ring-1 ring-[#D05634]/40 cursor-pointer'
-                      : bulkSelectMode
-                        ? 'border-gray-200 hover:border-[#D05634]/50 cursor-pointer'
-                        : isMergeSource
-                          ? 'border-amber-500 bg-amber-50/40 ring-1 ring-amber-400'
-                          : isMergeCandidate
-                            ? 'border-dashed border-amber-400 hover:bg-amber-50/50 cursor-pointer'
-                            : cluster.hidden
-                              ? 'border-gray-200 opacity-60'
-                              : isInspecting
-                                ? 'border-[#D05634]/50 shadow-xs'
-                                : 'border-gray-200/90 hover:border-gray-300'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 p-2.5">
-                    {bulkSelectMode && (
-                      <span
-                        className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
-                          isBulkChecked
-                            ? 'bg-[#D05634] border-[#D05634] text-white'
-                            : 'border-gray-300 bg-white'
-                        }`}
-                      >
-                        {isBulkChecked && <Check className="w-3 h-3 stroke-[3]" />}
-                      </span>
-                    )}
-
-                    <img
-                      src={cluster.avatarDataUrl}
-                      alt={cluster.name || 'Pessoa'}
-                      className="w-11 h-11 rounded-full object-cover shrink-0 border border-gray-200 bg-gray-100"
-                    />
-
-                    <div className="flex-1 min-w-0">
-                      {isEditing ? (
-                        <div
-                          className="flex items-center gap-1.5"
-                          onClick={(e) => e.stopPropagation()}
+                return (
+                  <div
+                    key={cluster.id}
+                    onClick={() => {
+                      if (bulkSelectMode) {
+                        setBulkSelectedIds((prev) =>
+                          prev.includes(cluster.id)
+                            ? prev.filter((x) => x !== cluster.id)
+                            : [...prev, cluster.id]
+                        );
+                        return;
+                      }
+                      if (isMergeCandidate) {
+                        handleMergeClick(cluster.id);
+                      }
+                    }}
+                    className={`transition-colors ${
+                      bulkSelectMode && isBulkChecked
+                        ? 'border-l-2 border-l-[#D05634] pl-2 cursor-pointer'
+                        : bulkSelectMode
+                          ? 'cursor-pointer'
+                          : isMergeSource
+                            ? 'border-l-2 border-l-amber-500 pl-2'
+                            : isMergeCandidate
+                              ? 'border-l-2 border-l-dashed border-l-amber-400 pl-2 cursor-pointer'
+                              : cluster.hidden
+                                ? 'opacity-55'
+                                : isInspecting
+                                  ? 'border-l-2 border-l-[#D05634] pl-2'
+                                  : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 py-2.5">
+                      {bulkSelectMode && (
+                        <span
+                          className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                            isBulkChecked
+                              ? 'bg-[#D05634] border-[#D05634] text-white'
+                              : 'border-gray-300 bg-white'
+                          }`}
                         >
-                          <input
-                            type="text"
-                            autoFocus
-                            value={nameDraft}
-                            onChange={(e) => setNameDraft(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                handleRenameCommit(cluster.id);
-                              } else if (e.key === 'Escape') {
-                                setEditingId(null);
-                              }
-                            }}
-                            placeholder="Nome (ex: Laura)"
-                            className="w-full px-2 py-1 text-xs border border-[#D05634] rounded-lg focus:outline-none bg-white text-gray-900"
-                          />
+                          {isBulkChecked && <Check className="w-3 h-3 stroke-[3]" />}
+                        </span>
+                      )}
+
+                      <img
+                        src={cluster.avatarDataUrl}
+                        alt={cluster.name || 'Pessoa'}
+                        className="w-10 h-10 rounded-full object-cover shrink-0 bg-gray-100"
+                      />
+
+                      <div className="flex-1 min-w-0">
+                        {isEditing ? (
+                          <div
+                            className="flex items-center gap-1.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="text"
+                              autoFocus
+                              value={nameDraft}
+                              onChange={(e) => setNameDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleRenameCommit(cluster.id);
+                                } else if (e.key === 'Escape') {
+                                  setEditingId(null);
+                                }
+                              }}
+                              placeholder="Nome (ex: Laura)"
+                              className="w-full px-2 py-1 text-xs border-b border-[#D05634] focus:outline-none bg-transparent text-gray-900"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRenameCommit(cluster.id)}
+                              className="p-1 text-[#D05634] hover:opacity-80 cursor-pointer shrink-0"
+                              title="Salvar nome"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
                           <button
                             type="button"
-                            onClick={() => handleRenameCommit(cluster.id)}
-                            className="p-1.5 rounded-lg bg-[#D05634] text-white hover:bg-[#b84a2b] cursor-pointer shrink-0"
-                            title="Salvar nome"
+                            onClick={(e) => {
+                              if (isMergeCandidate || bulkSelectMode) return;
+                              e.stopPropagation();
+                              setEditingId(cluster.id);
+                              setNameDraft(cluster.name || '');
+                            }}
+                            className="text-left w-full group cursor-pointer"
+                            title="Clique para nomear"
                           >
-                            <Check className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            if (isMergeCandidate || bulkSelectMode) return;
-                            e.stopPropagation();
-                            setEditingId(cluster.id);
-                            setNameDraft(cluster.name || '');
-                          }}
-                          className="text-left w-full group cursor-pointer"
-                          title="Clique para nomear"
-                        >
-                          <div className="text-xs font-semibold text-gray-900 truncate group-hover:text-[#D05634] transition-colors flex items-center gap-1">
-                            <span className="truncate">{cluster.name?.trim() || 'Adicionar nome...'}</span>
-                            {cluster.pinned && (
-                              <span className="px-1.5 py-0.2 rounded bg-[#FFF0EB] text-[#D05634] text-[9px] font-bold uppercase shrink-0">
-                                VIP
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-gray-400 tabular-nums">
-                            {cluster.photoCount} {cluster.photoCount === 1 ? 'foto' : 'fotos'}
-                            {cluster.hidden ? ' · Oculta' : ''}
-                          </div>
-                        </button>
-                      )}
-                    </div>
-
-                    {!isEditing && !bulkSelectMode && (
-                      <div
-                        className="flex items-center gap-0.5 shrink-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {isMergeCandidate ? (
-                          <span className="px-2 py-1 rounded-lg bg-amber-500 text-white text-[10px] font-bold uppercase tracking-wider">
-                            Unir aqui
-                          </span>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              disabled={saving}
-                              onClick={() => handleTogglePin(cluster.id)}
-                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                                cluster.pinned
-                                  ? 'bg-[#FFF0EB] text-[#D05634]'
-                                  : 'text-gray-400 hover:text-gray-800 hover:bg-gray-100'
-                              }`}
-                              title={cluster.pinned ? 'Remover destaque VIP' : 'Fixar como destaque VIP (aparece primeiro na busca)'}
-                            >
-                              <Pin className="w-3.5 h-3.5" />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setInspectClusterId((prev) => (prev === cluster.id ? null : cluster.id))
-                              }
-                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                                isInspecting
-                                  ? 'bg-[#FFF0EB] text-[#D05634]'
-                                  : 'text-gray-400 hover:text-gray-800 hover:bg-gray-100'
-                              }`}
-                              title="Ver fotos atribuídas a esta pessoa"
-                            >
-                              <Images className="w-3.5 h-3.5" />
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={saving}
-                              onClick={() => handleMergeClick(cluster.id)}
-                              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                                isMergeSource
-                                  ? 'bg-amber-500 text-white'
-                                  : 'text-gray-400 hover:text-gray-800 hover:bg-gray-100'
-                              }`}
-                              title={
-                                isMergeSource
-                                  ? 'Cancelar mesclagem'
-                                  : 'Mesclar com outro rosto igual'
-                              }
-                            >
-                              <GitMerge className="w-3.5 h-3.5" />
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={saving}
-                              onClick={() => handleToggleHide(cluster.id)}
-                              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-800 hover:bg-gray-100 transition-colors cursor-pointer"
-                              title={cluster.hidden ? 'Mostrar na galeria' : 'Ocultar na galeria'}
-                            >
-                              {cluster.hidden ? (
-                                <Eye className="w-3.5 h-3.5" />
-                              ) : (
-                                <EyeOff className="w-3.5 h-3.5" />
+                            <div className="text-xs font-semibold text-gray-900 truncate group-hover:text-[#D05634] transition-colors flex items-center gap-1">
+                              <span className="truncate">{cluster.name?.trim() || 'Adicionar nome...'}</span>
+                              {cluster.pinned && (
+                                <span className="text-[#D05634] text-[9px] font-bold uppercase shrink-0">
+                                  VIP
+                                </span>
                               )}
-                            </button>
-                          </>
+                            </div>
+                            <div className="text-[11px] text-gray-400 tabular-nums">
+                              {cluster.photoCount} {cluster.photoCount === 1 ? 'foto' : 'fotos'}
+                              {cluster.hidden ? ' · Oculta' : ''}
+                            </div>
+                          </button>
                         )}
                       </div>
-                    )}
-                  </div>
 
-                  {/* Expandable photo audit grid so photographer can verify, remove, or reassign any wrong photo */}
-                  {isInspecting && (
-                    <div
-                      className="px-2.5 pb-2.5 pt-2 border-t border-gray-100 bg-gray-50/70 space-y-2"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <div className="flex items-center justify-between text-[10px] text-gray-500">
-                        <span>Fotos desta pessoa ({clusterPhotos.length})</span>
-                        <span>× remove · Mover corrige pessoa</span>
-                      </div>
-                      <div className="grid grid-cols-3 gap-1.5 max-h-60 overflow-y-auto pr-0.5">
-                        {clusterPhotos.map((item) => (
-                          <div
-                            key={item.url}
-                            className="relative flex flex-col rounded-lg overflow-hidden bg-white border border-gray-200 group"
-                          >
-                            <div className="relative aspect-square overflow-hidden">
-                              <EditorMediaThumb
-                                originalUrl={item.url}
-                                driveFileId={item.driveFileId}
-                                className="w-full h-full object-cover pointer-events-none"
-                              />
+                      {!isEditing && !bulkSelectMode && (
+                        <div
+                          className="flex items-center gap-0.5 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {isMergeCandidate ? (
+                            <span className="text-amber-600 text-[10px] font-bold uppercase tracking-wider">
+                              Unir aqui
+                            </span>
+                          ) : (
+                            <>
                               <button
                                 type="button"
                                 disabled={saving}
-                                onClick={() => handleRemovePhotoFromPerson(item.url, cluster.id)}
-                                title="Remover foto desta pessoa"
-                                className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 hover:bg-red-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                                onClick={() => handleTogglePin(cluster.id)}
+                                className={`p-1.5 transition-colors cursor-pointer ${
+                                  cluster.pinned
+                                    ? 'text-[#D05634]'
+                                    : 'text-gray-400 hover:text-gray-800'
+                                }`}
+                                title={cluster.pinned ? 'Remover destaque VIP' : 'Fixar como destaque VIP'}
                               >
-                                <X className="w-3 h-3" />
+                                <Pin className="w-3.5 h-3.5" />
                               </button>
-                            </div>
-                            {otherClusters.length > 0 && (
-                              <select
-                                value=""
-                                disabled={saving}
-                                onChange={(e) => {
-                                  const toId = e.target.value;
-                                  if (toId) handleReassignPhoto(item.url, cluster.id, toId);
-                                }}
-                                title="Mover esta foto para outra pessoa"
-                                className="w-full px-1 py-0.5 text-[9.5px] bg-white border-t border-gray-100 text-gray-600 focus:outline-none cursor-pointer truncate"
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setInspectClusterId((prev) => (prev === cluster.id ? null : cluster.id))
+                                }
+                                className={`p-1.5 transition-colors cursor-pointer ${
+                                  isInspecting
+                                    ? 'text-[#D05634]'
+                                    : 'text-gray-400 hover:text-gray-800'
+                                }`}
+                                title="Ver fotos atribuídas a esta pessoa"
                               >
-                                <option value="">Mover para...</option>
-                                {otherClusters.map((target) => (
-                                  <option key={target.id} value={target.id}>
-                                    {target.name?.trim() || `${target.id} (${target.photoCount})`}
-                                  </option>
-                                ))}
-                              </select>
-                            )}
-                          </div>
-                        ))}
-                      </div>
+                                <Images className="w-3.5 h-3.5" />
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => handleMergeClick(cluster.id)}
+                                className={`p-1.5 transition-colors cursor-pointer ${
+                                  isMergeSource
+                                    ? 'text-amber-600'
+                                    : 'text-gray-400 hover:text-gray-800'
+                                }`}
+                                title={
+                                  isMergeSource
+                                    ? 'Cancelar mesclagem'
+                                    : 'Mesclar com outro rosto igual'
+                                }
+                              >
+                                <GitMerge className="w-3.5 h-3.5" />
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={() => handleToggleHide(cluster.id)}
+                                className="p-1.5 text-gray-400 hover:text-gray-800 transition-colors cursor-pointer"
+                                title={cluster.hidden ? 'Mostrar na galeria' : 'Ocultar na galeria'}
+                              >
+                                {cluster.hidden ? (
+                                  <Eye className="w-3.5 h-3.5" />
+                                ) : (
+                                  <EyeOff className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              );
-            })}
+
+                    {isInspecting && (
+                      <div
+                        className="pb-3 pt-2 border-t border-gray-100 space-y-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center justify-between text-[10px] text-gray-400">
+                          <span>Fotos desta pessoa ({clusterPhotos.length})</span>
+                          <span>× remove</span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5 max-h-60 overflow-y-auto pr-0.5">
+                          {clusterPhotos.map((item) => (
+                            <div
+                              key={item.url}
+                              className="relative flex flex-col rounded overflow-hidden bg-gray-100 group"
+                            >
+                              <div className="relative aspect-square overflow-hidden">
+                                <EditorMediaThumb
+                                  originalUrl={item.url}
+                                  driveFileId={item.driveFileId}
+                                  className="w-full h-full object-cover pointer-events-none"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() => handleRemovePhotoFromPerson(item.url, cluster.id)}
+                                  title="Remover foto desta pessoa"
+                                  className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 hover:bg-red-600 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                              {otherClusters.length > 0 && (
+                                <select
+                                  value=""
+                                  disabled={saving}
+                                  onChange={(e) => {
+                                    const toId = e.target.value;
+                                    if (toId) handleReassignPhoto(item.url, cluster.id, toId);
+                                  }}
+                                  title="Mover esta foto para outra pessoa"
+                                  className="w-full px-1 py-0.5 text-[9.5px] bg-white border-t border-gray-100 text-gray-600 focus:outline-none cursor-pointer truncate"
+                                >
+                                  <option value="">Mover...</option>
+                                  {otherClusters.map((target) => (
+                                    <option key={target.id} value={target.id}>
+                                      {target.name?.trim() || `${target.id} (${target.photoCount})`}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </EditorAccordionSection>
+        ) : faceIndex && allClusters.length === 0 ? (
+          <div className="py-6 text-center space-y-1">
+            <ScanFace className="w-6 h-6 text-gray-300 mx-auto" />
+            <p className="text-xs font-semibold text-gray-700">Nenhum rosto detectado</p>
+            <p className="text-[11px] text-gray-500">
+              As fotos analisadas não apresentaram rostos nítidos o suficiente.
+            </p>
           </div>
-        </div>
-      ) : faceIndex && allClusters.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-gray-200 bg-white p-6 text-center space-y-1.5">
-          <ScanFace className="w-7 h-7 text-gray-300 mx-auto" />
-          <p className="text-xs font-semibold text-gray-700">Nenhum rosto detectado</p>
-          <p className="text-[11px] text-gray-500">
-            As fotos analisadas não apresentaram rostos nítidos o suficiente para agrupamento.
-          </p>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }

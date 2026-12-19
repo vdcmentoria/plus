@@ -6,6 +6,7 @@ import {
   Heart,
   LogOut,
   Menu,
+  Music2,
   Play,
   Search,
   Share2,
@@ -14,6 +15,10 @@ import {
 } from 'lucide-react';
 import { GalleryFaceIndex } from '../lib/faceRecognition';
 import { GalleryCategoryBar, GalleryCategoryDisplayMode } from './GalleryCategories';
+import {
+  GalleryMusicBarPlayer,
+  GalleryMusicBarPlayerData,
+} from './GalleryMusicBarPlayer';
 
 export interface GalleryEditorialHeaderProps {
   hasCoverMedia: boolean;
@@ -58,6 +63,7 @@ export interface GalleryEditorialHeaderProps {
   onSelectCategory: (categoryId: string | null) => void;
   onScrollToCover?: () => void;
   anchorRef?: React.RefObject<HTMLDivElement | null>;
+  galleryMusicPlayer?: GalleryMusicBarPlayerData;
 }
 
 export function GalleryEditorialHeader({
@@ -97,6 +103,7 @@ export function GalleryEditorialHeader({
   onSelectCategory,
   onScrollToCover,
   anchorRef,
+  galleryMusicPlayer,
 }: GalleryEditorialHeaderProps) {
   const internalWrapperRef = useRef<HTMLDivElement | null>(null);
   const topRowRef = useRef<HTMLDivElement | null>(null);
@@ -293,6 +300,14 @@ export function GalleryEditorialHeader({
         </button>
       )}
 
+      {galleryMusicPlayer?.enabled && (
+        <GalleryMusicBarPlayer
+          player={galleryMusicPlayer}
+          isDark={themeVars.isDark}
+          compact={opts.compact}
+        />
+      )}
+
       {slideshowEnabled && onOpenSlideshow && (
         <button
           type="button"
@@ -456,6 +471,23 @@ export function GalleryEditorialHeader({
                 }`}
               >
                 Baixar todas as fotos
+              </button>
+            )}
+            {galleryMusicPlayer?.enabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  galleryMusicPlayer.onTogglePlay();
+                }}
+                className={`w-full text-left px-4 py-2 text-[13px] flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                  themeVars.isDark ? 'hover:bg-white/10' : 'hover:bg-zinc-50'
+                }`}
+              >
+                <span className="truncate">
+                  {galleryMusicPlayer.isPlaying ? 'Pausar música' : 'Ouvir música'}
+                </span>
+                <Music2 className="w-3.5 h-3.5 opacity-65 shrink-0" />
               </button>
             )}
             {slideshowEnabled && onOpenSlideshow && (

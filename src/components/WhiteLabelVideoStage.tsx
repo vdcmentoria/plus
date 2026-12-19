@@ -850,6 +850,9 @@ export const WhiteLabelVideoStage: React.FC<WhiteLabelVideoStageProps> = ({
       bumpHud();
 
       if (!hasActivated) {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('frameplus:pause-gallery-music'));
+        }
         setHasActivated(true);
         setPlayingState(true);
         return;
@@ -857,6 +860,9 @@ export const WhiteLabelVideoStage: React.FC<WhiteLabelVideoStageProps> = ({
 
       if (isHtml5Active && videoRef.current) {
         if (videoRef.current.paused) {
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('frameplus:pause-gallery-music'));
+          }
           videoRef.current.play().catch(() => {});
           setPlayingState(true);
         } else {
@@ -870,6 +876,9 @@ export const WhiteLabelVideoStage: React.FC<WhiteLabelVideoStageProps> = ({
         sendEmbedCommand('pause');
         setPlayingState(false);
       } else {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('frameplus:pause-gallery-music'));
+        }
         sendEmbedCommand('play');
         setPlayingState(true);
       }

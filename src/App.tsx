@@ -93,7 +93,11 @@ import {
   Play,
   Film,
   Heart,
-  Send
+  Send,
+  Music2,
+  Pause,
+  SkipForward,
+  SlidersHorizontal
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import JSZip from 'jszip';
@@ -129,6 +133,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, checkConnection } from './lib/firebase';
 import { LojaSidebar } from './components/LojaSidebar';
+import { EditorAccordionSection } from './components/EditorAccordionSection';
 import { PublicWebsiteView } from './components/PublicWebsiteView';
 import { SiteBuilderView } from './components/SiteBuilderView';
 import { AIStudioView } from './components/AIStudioView';
@@ -222,11 +227,15 @@ async function dispatchGalleryNotification(payload: {
   } catch {}
 }
 import {
+  SlideshowAudioEngine,
+  SlideshowTrack,
   preloadSlideshowAudioResources,
   resolveGallerySlideshowPlaylist,
   unlockSlideshowAudioOnGesture,
 } from './lib/slideshowAudioEngine';
 import { SlideshowSettingsPanel } from './components/SlideshowSettingsPanel';
+import { GalleryMusicSettingsSection } from './components/GalleryMusicSettingsSection';
+import { GalleryMusicBarPlayer } from './components/GalleryMusicBarPlayer';
 import { VideoGallerySection } from './components/VideoGallerySection';
 import { VideoGallerySettingsPanel } from './components/VideoGallerySettingsPanel';
 import {
@@ -4812,60 +4821,6 @@ function getDefaultCoverFontSizes(coverLayout?: string) {
   }
 }
 
-function EditorAccordionSection({
-  title,
-  icon,
-  summary,
-  isOpen,
-  onToggle,
-  children,
-}: {
-  title: string;
-  icon?: React.ReactNode;
-  summary?: string;
-  isOpen: boolean;
-  onToggle: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="border border-gray-200 dark:border-zinc-800 rounded-xl bg-white dark:bg-zinc-900 shadow-xs overflow-hidden transition-colors">
-      <button
-        type="button"
-        onClick={onToggle}
-        className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-gray-50/80 dark:hover:bg-zinc-800/60 transition-colors cursor-pointer group"
-      >
-        <div className="flex items-center gap-2.5 min-w-0">
-          {icon && (
-            <span className={`shrink-0 transition-colors ${isOpen ? 'text-[#D05634]' : 'text-gray-400 dark:text-zinc-500 group-hover:text-[#D05634]'}`}>
-              {icon}
-            </span>
-          )}
-          <div className="min-w-0">
-            <span className={`block text-xs font-bold uppercase tracking-wider transition-colors ${isOpen ? 'text-[#D05634]' : 'text-gray-800 dark:text-zinc-200 group-hover:text-[#D05634]'}`}>
-              {title}
-            </span>
-            {summary && !isOpen && (
-              <span className="block text-[11px] text-gray-400 dark:text-zinc-500 truncate mt-0.5">
-                {summary}
-              </span>
-            )}
-          </div>
-        </div>
-        <ChevronDown
-          className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
-            isOpen ? 'rotate-180 text-[#D05634]' : 'text-gray-400 dark:text-zinc-500 group-hover:text-gray-700 dark:group-hover:text-zinc-300'
-          }`}
-        />
-      </button>
-      {isOpen && (
-        <div className="px-4 pb-4 pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-4">
-          {children}
-        </div>
-      )}
-    </div>
-  );
-}
-
 type CoverHeroEffectId =
   | 'none'
   | 'parallax'
@@ -5465,9 +5420,29 @@ function EditorView({
   const [coverVideoUploading, setCoverVideoUploading] = useState(false);
   const [coverVideoUploadProgress, setCoverVideoUploadProgress] = useState(0);
   const [coverVideoError, setCoverVideoError] = useState<string | null>(null);
-  const [openDesignSections, setOpenDesignSections] = useState<Record<string, boolean>>({ cover_image: true });
+  const [openDesignSections, setOpenDesignSections] = useState<Record<string, boolean>>({});
   const toggleDesignSection = (sectionKey: string) => {
     setOpenDesignSections((prev) => ({ ...prev, [sectionKey]: !prev[sectionKey] }));
+  };
+  const [openLayoutSections, setOpenLayoutSections] = useState<Record<string, boolean>>({});
+  const toggleLayoutSection = (sectionKey: string) => {
+    setOpenLayoutSections((prev) => ({ ...prev, [sectionKey]: !prev[sectionKey] }));
+  };
+  const [openPrivacySections, setOpenPrivacySections] = useState<Record<string, boolean>>({});
+  const togglePrivacySection = (sectionKey: string) => {
+    setOpenPrivacySections((prev) => ({ ...prev, [sectionKey]: !prev[sectionKey] }));
+  };
+  const [openDownloadSections, setOpenDownloadSections] = useState<Record<string, boolean>>({});
+  const toggleDownloadSection = (sectionKey: string) => {
+    setOpenDownloadSections((prev) => ({ ...prev, [sectionKey]: !prev[sectionKey] }));
+  };
+  const [openAlbumSections, setOpenAlbumSections] = useState<Record<string, boolean>>({});
+  const toggleAlbumSection = (sectionKey: string) => {
+    setOpenAlbumSections((prev) => ({ ...prev, [sectionKey]: !prev[sectionKey] }));
+  };
+  const [openSettingsSections, setOpenSettingsSections] = useState<Record<string, boolean>>({});
+  const toggleSettingsSection = (sectionKey: string) => {
+    setOpenSettingsSections((prev) => ({ ...prev, [sectionKey]: !prev[sectionKey] }));
   };
 
   const collectionVideoItems = useMemo(() => {
@@ -7260,10 +7235,10 @@ function EditorView({
                 <button 
                   onClick={() => setEditorTab('aparencia')}
                   className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center p-3' : 'gap-3 px-3 py-2'} font-medium text-sm rounded transition-colors ${editorTab === 'aparencia' ? 'bg-[#D05634] text-white' : 'text-gray-600 hover:bg-gray-50'}`}
-                  title={isSidebarCollapsed ? "Aparência" : undefined}
+                  title={isSidebarCollapsed ? "Configurações" : undefined}
                 >
-                  <Palette className="w-4 h-4 shrink-0" />
-                  {!isSidebarCollapsed && <span>Aparência</span>}
+                  <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                  {!isSidebarCollapsed && <span>Configurações</span>}
                 </button>
                 <button 
                   onClick={() => setEditorTab('privacidade')}
@@ -7777,9 +7752,19 @@ function EditorView({
         ) : editorTab === 'videos' || editorTab === 'design' || editorTab === 'layout' || editorTab === 'privacidade' || editorTab === 'download' || editorTab === 'aparencia' || editorTab === 'loja' || editorTab === 'album' || editorTab === 'slideshow' || editorTab === 'rostos' ? (
           <div className="flex-1 flex min-h-0 overflow-hidden bg-[#fafafa] dark:bg-zinc-950">
             {/* Sidebar */}
-            <div className={`${editorTab === 'rostos' || editorTab === 'videos' ? 'w-96' : 'w-80'} border-r border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-y-auto min-h-0 h-full shrink-0 ${editorTab === 'design' ? 'p-4 space-y-3' : 'p-6 space-y-8'}`}>
+            <div className={`${editorTab === 'rostos' || editorTab === 'videos' ? 'w-96' : 'w-80'} border-r border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-y-auto min-h-0 h-full shrink-0 p-4 space-y-3`}>
               {editorTab === 'design' ? (
-                <>
+                <div className="space-y-3">
+                  <div className="pb-2 border-b border-gray-100 dark:border-zinc-800">
+                    <h3 className="text-base font-bold text-gray-900 dark:text-white mb-0.5 flex items-center gap-2">
+                      <ImageIcon className="w-4 h-4 text-[#D05634]" />
+                      Design da Capa
+                    </h3>
+                    <p className="text-xs text-gray-500">
+                      Configure formato, mídia, tipografia, estilo e efeitos da capa.
+                    </p>
+                  </div>
+
                   {/* Hidden file input dedicated to cover video upload */}
                   <input
                     ref={coverVideoInputRef}
@@ -7789,6 +7774,7 @@ function EditorView({
                     onChange={handleCoverVideoFileUpload}
                   />
 
+                  <div>
                   {/* 1. Capa & Apresentação (Full Screen + Imagem ou Vídeo) */}
                   <EditorAccordionSection
                     title="Capa & Apresentação"
@@ -7803,22 +7789,22 @@ function EditorView({
                         <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-2">
                           Formato da Capa
                         </label>
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-2 gap-3">
                           <button
                             type="button"
                             onClick={() => onUpdateCollection(collection.id, { coverFullScreen: false })}
-                            className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1.5 ${
+                            className={`py-2 px-1 border-b-2 text-left transition-colors cursor-pointer flex flex-col gap-1.5 ${
                               !collection?.coverFullScreen
-                                ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]'
-                                : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                                ? 'border-[#D05634] text-[#D05634]'
+                                : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'
                             }`}
                           >
                             <div className="w-full h-7 rounded border border-current/40 flex flex-col overflow-hidden">
-                              <div className="h-4 bg-current/25 w-full" />
+                              <div className="h-4 bg-current/20 w-full" />
                               <div className="flex-1 bg-transparent grid grid-cols-3 gap-0.5 p-0.5">
-                                <div className="bg-current/20 rounded-[1px]" />
-                                <div className="bg-current/20 rounded-[1px]" />
-                                <div className="bg-current/20 rounded-[1px]" />
+                                <div className="bg-current/15 rounded-[1px]" />
+                                <div className="bg-current/15 rounded-[1px]" />
+                                <div className="bg-current/15 rounded-[1px]" />
                               </div>
                             </div>
                             <span className="text-xs font-bold leading-tight">Banner Padrão</span>
@@ -7827,13 +7813,13 @@ function EditorView({
                           <button
                             type="button"
                             onClick={() => onUpdateCollection(collection.id, { coverFullScreen: true })}
-                            className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col gap-1.5 ${
+                            className={`py-2 px-1 border-b-2 text-left transition-colors cursor-pointer flex flex-col gap-1.5 ${
                               collection?.coverFullScreen
-                                ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]'
-                                : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                                ? 'border-[#D05634] text-[#D05634]'
+                                : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'
                             }`}
                           >
-                            <div className="w-full h-7 rounded border border-current/40 bg-current/25 flex items-center justify-center relative">
+                            <div className="w-full h-7 rounded border border-current/40 bg-current/15 flex items-center justify-center relative">
                               <Maximize2 className="w-3.5 h-3.5 opacity-80" />
                             </div>
                             <span className="text-xs font-bold leading-tight">Tela Cheia (Full Screen)</span>
@@ -7841,7 +7827,7 @@ function EditorView({
                         </div>
 
                         {collection?.coverFullScreen && (
-                          <div className="mt-2.5 p-2.5 rounded-xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-200/80 dark:border-zinc-700 space-y-3">
+                          <div className="mt-3 pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-3">
                             {/* Botão Ver Galeria */}
                             <div className="space-y-2">
                               <div className="flex items-center justify-between gap-2">
@@ -7878,7 +7864,7 @@ function EditorView({
                             </div>
 
                             {/* Margem Opcional no Tela Cheia */}
-                            <div className="pt-2.5 border-t border-gray-200/80 dark:border-zinc-700/80 space-y-2">
+                            <div className="pt-2.5 border-t border-gray-100 dark:border-zinc-800 space-y-2">
                               <div className="flex items-center justify-between text-[11px]">
                                 <span className="font-semibold text-gray-700 dark:text-zinc-200">
                                   Margem no Tela Cheia (Opcional)
@@ -7898,7 +7884,7 @@ function EditorView({
                                 }
                                 className="w-full accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
                               />
-                              <div className="grid grid-cols-4 gap-1">
+                              <div className="grid grid-cols-4 gap-2 border-b border-gray-100 dark:border-zinc-800">
                                 {[
                                   { label: '0px', val: 0 },
                                   { label: '16px', val: 16 },
@@ -7909,10 +7895,10 @@ function EditorView({
                                     key={preset.val}
                                     type="button"
                                     onClick={() => onUpdateCollection(collection.id, { coverFullScreenMargin: preset.val })}
-                                    className={`py-1 rounded-md text-[10px] font-semibold border transition-colors cursor-pointer ${
+                                    className={`py-1.5 text-[10px] font-semibold border-b-2 transition-colors cursor-pointer ${
                                       (collection?.coverFullScreenMargin ?? 0) === preset.val
-                                        ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                                        : 'border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-gray-600 dark:text-zinc-300'
+                                        ? 'border-[#D05634] text-[#D05634]'
+                                        : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800'
                                     }`}
                                   >
                                     {preset.label}
@@ -7971,14 +7957,14 @@ function EditorView({
                         <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-2">
                           Mídia da Capa
                         </label>
-                        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-gray-100 dark:bg-zinc-800">
+                        <div className="grid grid-cols-2 border-b border-gray-100 dark:border-zinc-800">
                           <button
                             type="button"
                             onClick={() => onUpdateCollection(collection.id, { coverMediaType: 'image' })}
-                            className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                            className={`py-2 px-2 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
                               (collection?.coverMediaType || 'image') === 'image'
-                                ? 'bg-white dark:bg-zinc-900 text-[#D05634] shadow-xs'
-                                : 'text-gray-600 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-200'
+                                ? 'border-[#D05634] text-[#D05634]'
+                                : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-200'
                             }`}
                           >
                             <ImageIcon className="w-3.5 h-3.5" />
@@ -7987,10 +7973,10 @@ function EditorView({
                           <button
                             type="button"
                             onClick={() => onUpdateCollection(collection.id, { coverMediaType: 'video' })}
-                            className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                            className={`py-2 px-2 text-xs font-semibold flex items-center justify-center gap-1.5 border-b-2 transition-colors cursor-pointer ${
                               collection?.coverMediaType === 'video'
-                                ? 'bg-white dark:bg-zinc-900 text-[#D05634] shadow-xs'
-                                : 'text-gray-600 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-200'
+                                ? 'border-[#D05634] text-[#D05634]'
+                                : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-200'
                             }`}
                           >
                             <Video className="w-3.5 h-3.5" />
@@ -8627,19 +8613,19 @@ function EditorView({
                   >
                     <div className="space-y-3">
                       <div className="grid grid-cols-2 gap-2.5">
-                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'centered' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'centered' || !collection?.coverLayout ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'centered' })} className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'centered' || !collection?.coverLayout ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}>
                           <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
                             <div className="w-4 h-1.5 bg-current rounded-sm"></div>
                           </div>
                           <span className="text-xs font-medium">Centralizado</span>
                         </button>
-                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'left-aligned' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'left-aligned' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'left-aligned' })} className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'left-aligned' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}>
                           <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-start px-1.5 shadow-sm">
                             <div className="w-4 h-1.5 bg-current rounded-sm"></div>
                           </div>
                           <span className="text-xs font-medium">Esquerda</span>
                         </button>
-                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'editorial', coverBgColor: collection?.coverBgColor || '#FFFFFF', coverTextColor: collection?.coverTextColor || '#4A4A4A', coverOverlayOpacity: 0 })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'editorial' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'editorial', coverBgColor: collection?.coverBgColor || '#FFFFFF', coverTextColor: collection?.coverTextColor || '#4A4A4A', coverOverlayOpacity: 0 })} className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'editorial' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}>
                           <div className="w-8 h-6 border-2 border-current rounded flex overflow-hidden shadow-sm">
                             <div className="w-1/2 h-full bg-current/35"></div>
                             <div className="w-1/2 h-full flex flex-col justify-center gap-0.5 px-1">
@@ -8650,7 +8636,7 @@ function EditorView({
                           </div>
                           <span className="text-xs font-medium">Editorial</span>
                         </button>
-                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'dividida' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'dividida' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'dividida' })} className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'dividida' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}>
                           <div className="w-8 h-6 border-2 border-current rounded flex overflow-hidden shadow-sm">
                             <div className="w-1/2 h-full flex items-end p-0.5">
                               <div className="w-2.5 h-1 bg-current rounded-xs"></div>
@@ -8669,7 +8655,7 @@ function EditorView({
                               coverOverlayOpacity: collection?.coverOverlayOpacity ?? 25,
                             })
                           }
-                          className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'moldura_fina' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}
+                          className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'moldura_fina' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}
                         >
                           <div className="w-8 h-6 border-2 border-current rounded p-0.5 flex flex-col items-center justify-between shadow-sm">
                             <div className="w-full h-full border border-current/70 flex flex-col items-center justify-between py-0.5">
@@ -8688,7 +8674,7 @@ function EditorView({
                               coverOverlayOpacity: collection?.coverOverlayOpacity ?? 20,
                             })
                           }
-                          className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'atelier_central' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}
+                          className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'atelier_central' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}
                         >
                           <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-center gap-0.5 shadow-sm">
                             <div className="w-4 h-1 bg-current rounded-xs"></div>
@@ -8707,7 +8693,7 @@ function EditorView({
                               coverOverlayOpacity: 0,
                             })
                           }
-                          className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'passepartout_duplo' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}
+                          className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'passepartout_duplo' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}
                         >
                           <div className="w-8 h-6 border-2 border-current rounded flex gap-0.5 p-0.5 shadow-sm">
                             <div className="w-1/2 h-full border border-current/50 flex flex-col items-center justify-center gap-0.5">
@@ -8730,7 +8716,7 @@ function EditorView({
                               coverOverlayOpacity: collection?.coverOverlayOpacity ?? 20,
                             })
                           }
-                          className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'assinatura_script' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}
+                          className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'assinatura_script' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}
                         >
                           <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-center gap-0.5 shadow-sm">
                             <span className="text-[10px] leading-none" style={{ fontFamily: "'Alex Brush', cursive" }}>Aa</span>
@@ -8738,13 +8724,13 @@ function EditorView({
                           </div>
                           <span className="text-xs font-medium">Assinatura Script</span>
                         </button>
-                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'novela' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'novela' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'novela' })} className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'novela' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}>
                           <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-end pb-1 shadow-sm">
                             <div className="w-5 h-1 bg-current rounded-sm"></div>
                           </div>
                           <span className="text-xs font-medium">Novela</span>
                         </button>
-                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'vintage' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'vintage' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'vintage' })} className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'vintage' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}>
                           <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
                             <div className="w-4 h-4 border border-current rounded-full flex items-center justify-center">
                               <div className="w-2 h-0.5 bg-current"></div>
@@ -8752,7 +8738,7 @@ function EditorView({
                           </div>
                           <span className="text-xs font-medium">Vintage</span>
                         </button>
-                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'moldura' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'moldura' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'moldura' })} className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'moldura' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}>
                           <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center p-1 shadow-sm">
                             <div className="w-full h-full border border-current rounded-sm flex items-center justify-center">
                               <div className="w-3 h-0.5 bg-current"></div>
@@ -8760,7 +8746,7 @@ function EditorView({
                           </div>
                           <span className="text-xs font-medium">Moldura</span>
                         </button>
-                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'faixa' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'faixa' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'faixa' })} className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'faixa' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}>
                           <div className="w-8 h-6 border-2 border-current rounded flex items-center shadow-sm">
                             <div className="w-full h-2 bg-current/20 flex items-center justify-center">
                               <div className="w-4 h-0.5 bg-current"></div>
@@ -8768,7 +8754,7 @@ function EditorView({
                           </div>
                           <span className="text-xs font-medium">Faixa</span>
                         </button>
-                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'divisor' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'divisor' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'divisor' })} className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'divisor' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}>
                           <div className="w-8 h-6 border-2 border-current rounded flex flex-col items-center justify-center gap-1 shadow-sm">
                             <div className="w-4 h-px bg-current"></div>
                             <div className="w-3 h-0.5 bg-current"></div>
@@ -8776,13 +8762,13 @@ function EditorView({
                           </div>
                           <span className="text-xs font-medium">Divisor</span>
                         </button>
-                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'diario' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'diario' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'diario' })} className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'diario' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}>
                           <div className="w-8 h-6 border-2 border-current rounded flex items-end justify-start p-1 shadow-sm">
                             <div className="w-3 h-1 bg-current rounded-sm"></div>
                           </div>
                           <span className="text-xs font-medium">Diário</span>
                         </button>
-                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'selo' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'selo' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'selo' })} className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'selo' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}>
                           <div className="w-8 h-6 border-2 border-current rounded relative shadow-sm">
                             <div className="absolute top-1 right-1 w-3 h-3 border border-current rounded-sm flex items-center justify-center">
                               <div className="w-1.5 h-0.5 bg-current"></div>
@@ -8790,7 +8776,7 @@ function EditorView({
                           </div>
                           <span className="text-xs font-medium">Selo</span>
                         </button>
-                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'contorno' })} className={`p-3.5 rounded-xl border flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'contorno' ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]' : 'border-gray-200 dark:border-zinc-700 text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'}`}>
+                        <button type="button" onClick={() => onUpdateCollection(collection.id, { coverLayout: 'contorno' })} className={`py-2.5 border-b-2 flex flex-col items-center gap-2 cursor-pointer transition-colors ${collection?.coverLayout === 'contorno' ? 'border-[#D05634] text-[#D05634]' : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'}`}>
                           <div className="w-8 h-6 border-2 border-current rounded flex items-center justify-center shadow-sm">
                             <div className="w-5 h-3 border border-current rounded-sm flex items-center justify-center bg-transparent">
                               <div className="w-3 h-0.5 bg-current"></div>
@@ -8801,7 +8787,7 @@ function EditorView({
                       </div>
 
                       {['moldura_fina', 'atelier_central', 'assinatura_script'].includes(collection?.coverLayout) && (
-                        <div className="p-3 rounded-xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-200/80 dark:border-zinc-700 space-y-2.5">
+                        <div className="pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-2.5">
                           <div>
                             <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-1">
                               {collection?.coverLayout === 'assinatura_script'
@@ -8840,7 +8826,7 @@ function EditorView({
                       )}
 
                       {collection?.coverLayout === 'passepartout_duplo' && (
-                        <div className="p-3 rounded-xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-200/80 dark:border-zinc-700 space-y-2.5">
+                        <div className="pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-2.5">
                           <span className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
                             Capa Passe-Partout (50/50)
                           </span>
@@ -8892,7 +8878,7 @@ function EditorView({
                       )}
 
                       {collection?.coverLayout === 'editorial' && (
-                        <div className="p-3 rounded-xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-200/80 dark:border-zinc-700 space-y-3">
+                        <div className="pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-3">
                           <span className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
                             Capa Editorial (Foto + Texto)
                           </span>
@@ -8995,7 +8981,7 @@ function EditorView({
                       )}
 
                       {collection?.coverLayout === 'dividida' && (
-                        <div className="p-3 rounded-xl bg-gray-50 dark:bg-zinc-800/60 border border-gray-200/80 dark:border-zinc-700 space-y-2.5">
+                        <div className="pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-2.5">
                           <span className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
                             Paleta da Capa Dividida (50/50)
                           </span>
@@ -9068,7 +9054,7 @@ function EditorView({
                     onToggle={() => toggleDesignSection('cover_effects')}
                   >
                     <div className="space-y-4">
-                      <div className="grid grid-cols-1 gap-2">
+                      <div className="divide-y divide-gray-100 dark:divide-zinc-800">
                         {COVER_HERO_EFFECT_OPTIONS.map((opt) => {
                           const isSelected = (collection?.coverEffect || 'none') === opt.id;
                           return (
@@ -9076,10 +9062,10 @@ function EditorView({
                               key={opt.id}
                               type="button"
                               onClick={() => onUpdateCollection(collection.id, { coverEffect: opt.id })}
-                              className={`w-full text-left px-3 py-2.5 rounded-xl border transition-all cursor-pointer flex items-start justify-between gap-2 ${
+                              className={`w-full text-left py-2.5 transition-colors cursor-pointer flex items-start justify-between gap-2 ${
                                 isSelected
-                                  ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/15 text-[#D05634]'
-                                  : 'border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-gray-50 dark:hover:bg-zinc-800 text-gray-800 dark:text-zinc-200'
+                                  ? 'text-[#D05634]'
+                                  : 'text-gray-800 dark:text-zinc-200 hover:text-[#D05634]'
                               }`}
                             >
                               <div className="min-w-0">
@@ -9101,7 +9087,7 @@ function EditorView({
                           <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
                             Intensidade do Efeito
                           </label>
-                          <div className="grid grid-cols-3 gap-1.5">
+                          <div className="grid grid-cols-3 gap-2 border-b border-gray-100 dark:border-zinc-800">
                             {(
                               [
                                 { id: 'suave', label: 'Suave' },
@@ -9115,10 +9101,10 @@ function EditorView({
                                   key={lvl.id}
                                   type="button"
                                   onClick={() => onUpdateCollection(collection.id, { coverEffectIntensity: lvl.id })}
-                                  className={`py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                                  className={`py-1.5 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
                                     activeLvl
-                                      ? 'border-[#D05634] bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634] dark:text-[#FF9E80]'
-                                      : 'border-gray-200 dark:border-zinc-700 text-gray-600 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                                      ? 'border-[#D05634] text-[#D05634]'
+                                      : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-800 dark:hover:text-zinc-200'
                                   }`}
                                 >
                                   {lvl.label}
@@ -9239,786 +9225,957 @@ function EditorView({
                       </div>
                     </div>
                   </EditorAccordionSection>
-                </>
+                  </div>
+                </div>
           ) : editorTab === 'layout' ? (
-            <>
-              <div>
-                <h4 className="text-sm font-semibold text-gray-900 mb-4">Estilos de Grade</h4>
-                <div className="grid grid-cols-3 gap-3">
-                  <button onClick={() => onUpdateCollection(collection.id, { layoutStyle: 'mosaico' })} className={`p-4 rounded-xl flex flex-col items-center gap-2 border ${collection?.layoutStyle === 'mosaico' || !collection?.layoutStyle ? 'border-[#D05634] text-[#D05634] bg-[#FFF0EB]' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}>
-                    <LayoutGrid className="w-6 h-6" />
-                    <span className="text-[10px] uppercase font-bold tracking-wider">Mosaico</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { layoutStyle: 'vertical' })} className={`p-4 rounded-xl flex flex-col items-center gap-2 border ${collection?.layoutStyle === 'vertical' ? 'border-[#D05634] text-[#D05634] bg-[#FFF0EB]' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}>
-                    <Columns className="w-6 h-6" />
-                    <span className="text-[10px] uppercase font-bold tracking-wider">Vertical</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { layoutStyle: 'horizontal' })} className={`p-4 rounded-xl flex flex-col items-center gap-2 border ${collection?.layoutStyle === 'horizontal' ? 'border-[#D05634] text-[#D05634] bg-[#FFF0EB]' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}>
-                    <Rows className="w-6 h-6" />
-                    <span className="text-[10px] uppercase font-bold tracking-wider">Horizontal</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { layoutStyle: 'assimetrico' })} className={`p-4 rounded-xl flex flex-col items-center gap-2 border ${collection?.layoutStyle === 'assimetrico' ? 'border-[#D05634] text-[#D05634] bg-[#FFF0EB]' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}>
-                    <LayoutDashboard className="w-6 h-6" />
-                    <span className="text-[10px] uppercase font-bold tracking-wider">Assimétrico</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { layoutStyle: 'dinamico' })} className={`p-4 rounded-xl flex flex-col items-center gap-2 border ${collection?.layoutStyle === 'dinamico' ? 'border-[#D05634] text-[#D05634] bg-[#FFF0EB]' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}>
-                    <Maximize className="w-6 h-6 shrink-0" />
-                    <span className="text-[10px] uppercase font-bold tracking-wider truncate mx-[-10px] max-w-[80px]">Dinâmico</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { layoutStyle: 'equilibrado' })} className={`p-4 rounded-xl flex flex-col items-center gap-2 border ${collection?.layoutStyle === 'equilibrado' ? 'border-[#D05634] text-[#D05634] bg-[#FFF0EB]' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}>
-                    <Grid3X3 className="w-6 h-6" />
-                    <span className="text-[10px] uppercase font-bold tracking-wider shrink-0 max-w-[80px] break-all truncate mx-[-10px]">Equilibrado</span>
-                  </button>
-                  <button onClick={() => onUpdateCollection(collection.id, { layoutStyle: 'fluido' })} className={`p-4 rounded-xl flex flex-col items-center gap-2 border ${collection?.layoutStyle === 'fluido' ? 'border-[#D05634] text-[#D05634] bg-[#FFF0EB]' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}>
-                    <LayoutTemplate className="w-6 h-6" />
-                    <span className="text-[10px] uppercase font-bold tracking-wider">Fluido</span>
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <h4 className="text-sm font-semibold text-gray-900 mb-4">Arredondamento das Imagens</h4>
-                <div className="relative">
-                  <select 
-                    value={collection?.imageRounding || 'none'}
-                    onChange={(e) => onUpdateCollection(collection.id, { imageRounding: e.target.value })}
-                    className="w-full appearance-none bg-white border border-gray-200 text-gray-700 py-3 pl-4 pr-10 rounded-lg shadow-sm focus:outline-none focus:ring-2 focus:ring-[#D05634]/50 focus:border-[#D05634] transition-colors"
-                  >
-                    <option value="none">Cantos Retos</option>
-                    <option value="sm">Cantos Suaves</option>
-                    <option value="md">Cantos Arredondados</option>
-                    <option value="lg">Extra Arredondados</option>
-                    <option value="full">Círculos</option>
-                  </select>
-                  <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400 pointer-events-none" />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-4">
-                  <h4 className="text-sm font-semibold text-gray-900">Espaçamento das Imagens</h4>
-                  <span className="text-sm text-gray-500">{collection?.imageSpacing !== undefined ? collection.imageSpacing : 2}px</span>
-                </div>
-                <input 
-                  type="range" 
-                  min="0" 
-                  max="40" 
-                  step="2"
-                  value={collection?.imageSpacing !== undefined ? collection.imageSpacing : 2}
-                  onChange={(e) => onUpdateCollection(collection.id, { imageSpacing: Number(e.target.value) })}
-                  className="w-full accent-[#D05634] h-1.5 bg-gray-200 rounded-lg appearance-none" 
-                />
-              </div>
-
-              <div>
-                <h4 className="text-sm font-semibold text-gray-900 mb-3">Largura da Galeria (Desktop)</h4>
-                <div className="grid grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => onUpdateCollection(collection.id, { gridWidth: 'centered' })}
-                    className={`p-3.5 rounded-xl flex flex-col items-center gap-2 border transition-all cursor-pointer ${
-                      (collection?.gridWidth || 'centered') === 'centered'
-                        ? 'border-[#D05634] text-[#D05634] bg-[#FFF0EB]'
-                        : 'border-gray-200 text-gray-500 hover:border-gray-300 bg-white'
-                    }`}
-                  >
-                    <div className="w-12 h-7 rounded border border-current/40 flex items-center justify-center px-2.5">
-                      <div className="w-full h-3.5 rounded-xs bg-current opacity-80" />
-                    </div>
-                    <span className="text-[10px] uppercase font-bold tracking-wider">Centralizado</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => onUpdateCollection(collection.id, { gridWidth: 'full' })}
-                    className={`p-3.5 rounded-xl flex flex-col items-center gap-2 border transition-all cursor-pointer ${
-                      collection?.gridWidth === 'full'
-                        ? 'border-[#D05634] text-[#D05634] bg-[#FFF0EB]'
-                        : 'border-gray-200 text-gray-500 hover:border-gray-300 bg-white'
-                    }`}
-                  >
-                    <div className="w-12 h-7 rounded border border-current/40 flex items-center justify-center px-0.5">
-                      <div className="w-full h-3.5 rounded-xs bg-current opacity-80" />
-                    </div>
-                    <span className="text-[10px] uppercase font-bold tracking-wider">Tela Inteira</span>
-                  </button>
-                </div>
-                <p className="text-[11px] text-gray-400 mt-2 leading-snug">
-                  Em Tela Inteira, as fotos ocupam toda a largura da página no desktop.
+            <div className="space-y-3">
+              <div className="pb-2 border-b border-gray-100 dark:border-zinc-800">
+                <h3 className="text-base font-bold text-gray-900 dark:text-white mb-0.5 flex items-center gap-2">
+                  <LayoutGrid className="w-4 h-4 text-[#D05634]" />
+                  Layout
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Escolha a grade, espaçamento, largura e barra editorial.
                 </p>
+              </div>
 
-                {collection?.gridWidth === 'full' && (
-                  <div className="mt-4 pt-4 border-t border-gray-100 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-gray-800">Margem</span>
-                      <div className="flex items-center gap-1 bg-gray-50 border border-gray-200 rounded-lg px-1 py-0.5">
+              <div>
+                <EditorAccordionSection
+                  title="Estilos de Grade"
+                  icon={<LayoutGrid className="w-4 h-4" />}
+                  summary={
+                    (
+                      {
+                        mosaico: 'Mosaico',
+                        vertical: 'Vertical',
+                        horizontal: 'Horizontal',
+                        assimetrico: 'Assimétrico',
+                        dinamico: 'Dinâmico',
+                        equilibrado: 'Equilibrado',
+                        fluido: 'Fluido',
+                      } as Record<string, string>
+                    )[collection?.layoutStyle || 'mosaico'] || 'Mosaico'
+                  }
+                  isOpen={Boolean(openLayoutSections['grid'])}
+                  onToggle={() => toggleLayoutSection('grid')}
+                >
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-2">
+                    {[
+                      { id: 'mosaico', label: 'Mosaico', icon: <LayoutGrid className="w-4 h-4 shrink-0" /> },
+                      { id: 'vertical', label: 'Vertical', icon: <Columns className="w-4 h-4 shrink-0" /> },
+                      { id: 'horizontal', label: 'Horizontal', icon: <Rows className="w-4 h-4 shrink-0" /> },
+                      { id: 'assimetrico', label: 'Assimétrico', icon: <LayoutDashboard className="w-4 h-4 shrink-0" /> },
+                      { id: 'dinamico', label: 'Dinâmico', icon: <Maximize className="w-4 h-4 shrink-0" /> },
+                      { id: 'equilibrado', label: 'Equilibrado', icon: <Grid3X3 className="w-4 h-4 shrink-0" /> },
+                      { id: 'fluido', label: 'Fluido', icon: <LayoutTemplate className="w-4 h-4 shrink-0" /> },
+                    ].map((opt) => {
+                      const active = (collection?.layoutStyle || 'mosaico') === opt.id;
+                      return (
                         <button
+                          key={opt.id}
                           type="button"
-                          onClick={() =>
-                            onUpdateCollection(collection.id, {
-                              gridFullWidthMargin: Math.max(0, Number(collection?.gridFullWidthMargin ?? 12) - 8),
-                            })
-                          }
-                          aria-label="Diminuir margem"
-                          className="w-5 h-5 flex items-center justify-center rounded text-xs font-bold text-gray-600 hover:bg-gray-200/70 transition-colors cursor-pointer"
+                          onClick={() => onUpdateCollection(collection.id, { layoutStyle: opt.id })}
+                          className={`py-2 px-1 border-b-2 flex items-center gap-2 text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#D05634] text-[#D05634]'
+                              : 'border-transparent text-gray-500 dark:text-zinc-400 hover:text-gray-900 dark:hover:text-zinc-200'
+                          }`}
                         >
-                          −
+                          {opt.icon}
+                          <span className="text-[11px] uppercase font-bold tracking-wider whitespace-nowrap">
+                            {opt.label}
+                          </span>
                         </button>
-                        <input
-                          type="number"
-                          min={0}
-                          max={600}
-                          step={4}
-                          aria-label="Margem lateral em pixels"
-                          value={collection?.gridFullWidthMargin ?? 12}
-                          onChange={(e) => {
-                            const raw = Number(e.target.value);
-                            const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(600, raw)) : 0;
-                            onUpdateCollection(collection.id, { gridFullWidthMargin: clamped });
-                          }}
-                          className="w-12 text-center text-xs font-semibold text-[#D05634] bg-transparent focus:outline-none tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                        />
-                        <span className="text-[10px] font-medium text-gray-400 pr-0.5">px</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onUpdateCollection(collection.id, {
-                              gridFullWidthMargin: Math.min(600, Number(collection?.gridFullWidthMargin ?? 12) + 8),
-                            })
-                          }
-                          aria-label="Aumentar margem"
-                          className="w-5 h-5 flex items-center justify-center rounded text-xs font-bold text-gray-600 hover:bg-gray-200/70 transition-colors cursor-pointer"
+                      );
+                    })}
+                  </div>
+                </EditorAccordionSection>
+
+                <EditorAccordionSection
+                  title="Imagem e Espaçamento"
+                  icon={<SlidersHorizontal className="w-4 h-4" />}
+                  summary={`${
+                    (
+                      {
+                        none: 'Cantos Retos',
+                        sm: 'Cantos Suaves',
+                        md: 'Arredondados',
+                        lg: 'Extra Arredondados',
+                        full: 'Círculos',
+                      } as Record<string, string>
+                    )[collection?.imageRounding || 'none'] || 'Cantos Retos'
+                  } · ${collection?.imageSpacing !== undefined ? collection.imageSpacing : 2}px`}
+                  isOpen={Boolean(openLayoutSections['spacing'])}
+                  onToggle={() => toggleLayoutSection('spacing')}
+                >
+                  <div className="space-y-4">
+                    <div>
+                      <h4 className="text-xs font-semibold text-gray-800 dark:text-zinc-200 mb-2">
+                        Arredondamento das Imagens
+                      </h4>
+                      <div className="relative">
+                        <select
+                          value={collection?.imageRounding || 'none'}
+                          onChange={(e) => onUpdateCollection(collection.id, { imageRounding: e.target.value })}
+                          className="w-full appearance-none bg-transparent border-b border-gray-200 dark:border-zinc-700 text-gray-800 dark:text-zinc-100 py-2 pr-8 text-xs font-medium focus:outline-none focus:border-[#D05634] transition-colors cursor-pointer"
                         >
-                          +
-                        </button>
+                          <option value="none">Cantos Retos</option>
+                          <option value="sm">Cantos Suaves</option>
+                          <option value="md">Cantos Arredondados</option>
+                          <option value="lg">Extra Arredondados</option>
+                          <option value="full">Círculos</option>
+                        </select>
+                        <ChevronDown className="absolute right-1 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
                       </div>
                     </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={360}
-                      step={4}
-                      aria-label="Dial de margem lateral"
-                      value={Math.min(360, Number(collection?.gridFullWidthMargin ?? 12))}
-                      onChange={(e) => onUpdateCollection(collection.id, { gridFullWidthMargin: Number(e.target.value) })}
-                      className="w-full accent-[#D05634] h-1.5 bg-gray-200 rounded-lg appearance-none cursor-pointer"
-                    />
-                    <p className="text-[10px] text-gray-400 leading-snug">
-                      Ajuste o respiro lateral da galeria em Tela Inteira (0px = ponta a ponta).
-                    </p>
-                  </div>
-                )}
-              </div>
 
-              <div className="pt-4 border-t border-gray-100">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <h4 className="text-sm font-semibold text-gray-900">Barra de Navegação Editorial</h4>
-                    <p className="text-[11px] text-gray-400 mt-0.5 leading-snug">
-                      Barra limpa fixa abaixo da capa (Galeria, Loja/Álbum, Baixar, Compartilhar e sua Logo).
-                    </p>
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <h4 className="text-xs font-semibold text-gray-800 dark:text-zinc-200">
+                          Espaçamento das Imagens
+                        </h4>
+                        <span className="text-xs text-gray-500 tabular-nums">
+                          {collection?.imageSpacing !== undefined ? collection.imageSpacing : 2}px
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min="0"
+                        max="40"
+                        step="2"
+                        value={collection?.imageSpacing !== undefined ? collection.imageSpacing : 2}
+                        onChange={(e) => onUpdateCollection(collection.id, { imageSpacing: Number(e.target.value) })}
+                        className="w-full accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
+                      />
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateCollection(collection.id, {
-                        editorialHeader: collection?.editorialHeader === false,
-                      })
-                    }
-                    className={`w-11 h-6 rounded-full flex items-center px-1 shrink-0 transition-colors cursor-pointer ${
-                      collection?.editorialHeader !== false ? 'bg-[#D05634]' : 'bg-gray-200'
-                    }`}
-                  >
-                    <span
-                      className={`w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
-                        collection?.editorialHeader !== false ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
+                </EditorAccordionSection>
+
+                <EditorAccordionSection
+                  title="Largura e Barra"
+                  icon={<Monitor className="w-4 h-4" />}
+                  summary={`${collection?.gridWidth === 'full' ? 'Tela Inteira' : 'Centralizado'} · ${
+                    collection?.editorialHeader !== false ? 'Barra ativa' : 'Sem barra'
+                  }`}
+                  isOpen={Boolean(openLayoutSections['width'])}
+                  onToggle={() => toggleLayoutSection('width')}
+                >
+                  <div className="space-y-4">
+                    <div>
+                      <h4 className="text-xs font-semibold text-gray-800 dark:text-zinc-200 mb-2">
+                        Largura da Galeria (Desktop)
+                      </h4>
+                      <div className="grid grid-cols-2 gap-3 border-b border-gray-100 dark:border-zinc-800">
+                        <button
+                          type="button"
+                          onClick={() => onUpdateCollection(collection.id, { gridWidth: 'centered' })}
+                          className={`py-2.5 flex flex-col items-center gap-2 border-b-2 transition-colors cursor-pointer ${
+                            (collection?.gridWidth || 'centered') === 'centered'
+                              ? 'border-[#D05634] text-[#D05634]'
+                              : 'border-transparent text-gray-500 hover:text-gray-800'
+                          }`}
+                        >
+                          <div className="w-12 h-7 rounded border border-current/40 flex items-center justify-center px-2.5">
+                            <div className="w-full h-3.5 rounded-xs bg-current opacity-80" />
+                          </div>
+                          <span className="text-[10px] uppercase font-bold tracking-wider">Centralizado</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onUpdateCollection(collection.id, { gridWidth: 'full' })}
+                          className={`py-2.5 flex flex-col items-center gap-2 border-b-2 transition-colors cursor-pointer ${
+                            collection?.gridWidth === 'full'
+                              ? 'border-[#D05634] text-[#D05634]'
+                              : 'border-transparent text-gray-500 hover:text-gray-800'
+                          }`}
+                        >
+                          <div className="w-12 h-7 rounded border border-current/40 flex items-center justify-center px-0.5">
+                            <div className="w-full h-3.5 rounded-xs bg-current opacity-80" />
+                          </div>
+                          <span className="text-[10px] uppercase font-bold tracking-wider">Tela Inteira</span>
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-gray-400 mt-2 leading-snug">
+                        Em Tela Inteira, as fotos ocupam toda a largura da página no desktop.
+                      </p>
+
+                      {collection?.gridWidth === 'full' && (
+                        <div className="mt-3 pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-gray-800 dark:text-zinc-200">Margem</span>
+                            <div className="flex items-center gap-1 border-b border-gray-200 dark:border-zinc-700 pb-0.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateCollection(collection.id, {
+                                    gridFullWidthMargin: Math.max(0, Number(collection?.gridFullWidthMargin ?? 12) - 8),
+                                  })
+                                }
+                                aria-label="Diminuir margem"
+                                className="w-5 h-5 flex items-center justify-center rounded text-xs font-bold text-gray-600 hover:text-[#D05634] transition-colors cursor-pointer"
+                              >
+                                −
+                              </button>
+                              <input
+                                type="number"
+                                min={0}
+                                max={600}
+                                step={4}
+                                aria-label="Margem lateral em pixels"
+                                value={collection?.gridFullWidthMargin ?? 12}
+                                onChange={(e) => {
+                                  const raw = Number(e.target.value);
+                                  const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(600, raw)) : 0;
+                                  onUpdateCollection(collection.id, { gridFullWidthMargin: clamped });
+                                }}
+                                className="w-12 text-center text-xs font-semibold text-[#D05634] bg-transparent focus:outline-none tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                              />
+                              <span className="text-[10px] font-medium text-gray-400 pr-0.5">px</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdateCollection(collection.id, {
+                                    gridFullWidthMargin: Math.min(600, Number(collection?.gridFullWidthMargin ?? 12) + 8),
+                                  })
+                                }
+                                aria-label="Aumentar margem"
+                                className="w-5 h-5 flex items-center justify-center rounded text-xs font-bold text-gray-600 hover:text-[#D05634] transition-colors cursor-pointer"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={360}
+                            step={4}
+                            aria-label="Dial de margem lateral"
+                            value={Math.min(360, Number(collection?.gridFullWidthMargin ?? 12))}
+                            onChange={(e) => onUpdateCollection(collection.id, { gridFullWidthMargin: Number(e.target.value) })}
+                            className="w-full accent-[#D05634] h-1.5 bg-gray-200 dark:bg-zinc-700 rounded-lg appearance-none cursor-pointer"
+                          />
+                          <p className="text-[10px] text-gray-400 leading-snug">
+                            Ajuste o respiro lateral da galeria em Tela Inteira (0px = ponta a ponta).
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-3 border-t border-gray-100 dark:border-zinc-800 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <h4 className="text-xs font-semibold text-gray-900 dark:text-zinc-100">
+                          Barra de Navegação Editorial
+                        </h4>
+                        <p className="text-[11px] text-gray-400 mt-0.5 leading-snug">
+                          Barra limpa fixa abaixo da capa (Galeria, Loja/Álbum, Baixar, Compartilhar e sua Logo).
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateCollection(collection.id, {
+                            editorialHeader: collection?.editorialHeader === false,
+                          })
+                        }
+                        className={`w-10 h-5 rounded-full flex items-center p-0.5 shrink-0 transition-colors cursor-pointer ${
+                          collection?.editorialHeader !== false ? 'bg-[#D05634]' : 'bg-gray-200 dark:bg-zinc-700'
+                        }`}
+                      >
+                        <span
+                          className={`w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${
+                            collection?.editorialHeader !== false ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                </EditorAccordionSection>
               </div>
-            </>
+            </div>
           ) : editorTab === 'privacidade' ? (
-            <div className="space-y-6">
+            <div className="space-y-3">
+              <div className="pb-2 border-b border-gray-100 dark:border-zinc-800">
+                <h3 className="text-base font-bold text-gray-900 dark:text-white mb-0.5 flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-[#D05634]" />
+                  Privacidade e Acesso
+                </h3>
+                <p className="text-xs text-gray-500">Controle quem pode ver e acessar sua galeria.</p>
+              </div>
+
               <div>
-                <h3 className="text-lg font-bold text-gray-900 mb-1">Privacidade e Acesso</h3>
-                <p className="text-sm text-gray-500">Controle quem pode ver e acessar sua galeria.</p>
-              </div>
-
-              {/* Exclusive Gallery Link Editor */}
-              <div className="border border-gray-200 rounded-xl p-4 shadow-sm bg-white space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-gray-900">
-                    <Link className="w-4 h-4 text-[#D05634]" />
-                    <span>Link Exclusivo da Galeria</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const currentSlug = collection?.slug || collection?.id || '';
-                      const fullUrl = `${window.location.origin}/?gallery=${currentSlug}`;
-                      navigator.clipboard?.writeText(fullUrl).catch(() => {});
-                      setCopiedGalleryLink(true);
-                      setTimeout(() => setCopiedGalleryLink(false), 2000);
-                    }}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-[#D05634] hover:underline cursor-pointer"
-                  >
-                    {copiedGalleryLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                    {copiedGalleryLink ? 'Copiado!' : 'Copiar link'}
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] font-medium text-gray-500 mb-1">Prefixo</label>
-                    <input
-                      type="text"
-                      value={editLinkPrefix}
-                      onChange={(e) => setEditLinkPrefix(e.target.value)}
-                      placeholder="felipefotos"
-                      className="w-full border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-gray-500 mb-1">Nome do link</label>
-                    <input
-                      type="text"
-                      value={editLinkName}
-                      onChange={(e) => setEditLinkName(e.target.value)}
-                      placeholder="nicole-e-rafael"
-                      className="w-full border border-gray-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]"
-                    />
-                  </div>
-                </div>
-
-                <div className="text-[11px] font-mono text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5 truncate">
-                  {typeof window !== 'undefined' ? window.location.host : 'site.framepro.click'}/?gallery=
-                  <span className="text-[#D05634] font-semibold">
-                    {normalizeGalleryLinkSegment(editLinkPrefix) && normalizeGalleryLinkSegment(editLinkName)
-                      ? `${normalizeGalleryLinkSegment(editLinkPrefix)}/${normalizeGalleryLinkSegment(editLinkName)}`
-                      : collection?.slug || ''}
-                  </span>
-                </div>
-
-                {editLinkCheck.status === 'checking' && (
-                  <p className="text-[11px] text-gray-500 flex items-center gap-1.5">
-                    <RefreshCw className="w-3 h-3 animate-spin" /> Verificando disponibilidade...
-                  </p>
-                )}
-                {editLinkCheck.status === 'available' && (
-                  <p className="text-[11px] font-medium text-emerald-600 flex items-center gap-1.5">
-                    <Check className="w-3.5 h-3.5" /> Novo link disponível! Ao salvar, o link anterior será liberado.
-                  </p>
-                )}
-                {editLinkCheck.status === 'taken' && (
-                  <p className="text-[11px] font-medium text-red-600 flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> {editLinkCheck.reason}
-                  </p>
-                )}
-
-                {editLinkCheck.status === 'available' && (
-                  <button
-                    type="button"
-                    disabled={isSavingLink}
-                    onClick={handleSaveGalleryLink}
-                    className="w-full py-2 bg-[#D05634] text-white rounded-lg text-xs font-semibold hover:bg-[#b84a2b] transition-colors disabled:opacity-50 cursor-pointer"
-                  >
-                    {isSavingLink ? 'Salvando link...' : 'Salvar Novo Link'}
-                  </button>
-                )}
-              </div>
-
-              <div className="border border-gray-200 rounded-xl p-4 shadow-sm bg-white">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-full bg-[#EFF6FF] flex items-center justify-center text-blue-600 shrink-0">
-                      <Globe className="w-5 h-5" />
+                <EditorAccordionSection
+                  title="Link Exclusivo"
+                  icon={<Link className="w-4 h-4" />}
+                  summary={collection?.slug || collection?.id || 'Link personalizado'}
+                  isOpen={Boolean(openPrivacySections['link'])}
+                  onToggle={() => togglePrivacySection('link')}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const currentSlug = collection?.slug || collection?.id || '';
+                          const fullUrl = `${window.location.origin}/?gallery=${currentSlug}`;
+                          navigator.clipboard?.writeText(fullUrl).catch(() => {});
+                          setCopiedGalleryLink(true);
+                          setTimeout(() => setCopiedGalleryLink(false), 2000);
+                        }}
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[#D05634] hover:underline cursor-pointer"
+                      >
+                        {copiedGalleryLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedGalleryLink ? 'Copiado!' : 'Copiar link'}
+                      </button>
                     </div>
-                    <div>
-                      <div className="text-sm font-semibold text-gray-900">Galeria Pública</div>
-                      <p className="text-xs text-gray-500 mt-0.5 max-w-[180px]">Quando ativado, qualquer pessoa com o link poderá acessar a galeria.</p>
-                    </div>
-                  </div>
-                  <div 
-                    onClick={() => onUpdateCollection(collection.id, { isPublic: !(collection?.isPublic ?? true) })}
-                    className={`w-10 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection?.isPublic !== false ? 'bg-[#D05634]' : 'bg-gray-200'}`}
-                  >
-                    <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection?.isPublic !== false ? 'translate-x-4' : 'translate-x-0'}`}></div>
-                  </div>
-                </div>
-              </div>
 
-              <div className="border border-gray-200 rounded-xl p-4 shadow-sm bg-white mt-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-full bg-red-50 flex items-center justify-center text-red-600 shrink-0">
-                      <Lock className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-semibold text-gray-900">Proteção Anti-Print</div>
-                      <p className="text-xs text-gray-500 mt-0.5 max-w-[180px]">Bloqueia capturas de tela e gravação nas galerias públicas.</p>
-                    </div>
-                  </div>
-                  <div 
-                    onClick={() => onUpdateCollection(collection.id, { antiPrintEnabled: !(collection?.antiPrintEnabled ?? false) })}
-                    className={`w-10 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection?.antiPrintEnabled ? 'bg-red-500' : 'bg-gray-200'}`}
-                  >
-                    <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection?.antiPrintEnabled ? 'translate-x-4' : 'translate-x-0'}`}></div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="border border-gray-200 rounded-xl p-4 shadow-sm bg-white mt-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-full bg-amber-50 flex items-center justify-center text-amber-600 shrink-0">
-                      <EyeOff className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-semibold text-gray-900">Desfoque 50%</div>
-                      <p className="text-xs text-gray-500 mt-0.5 max-w-[180px]">
-                        Desfoca 50% de cada prévia; a área nítida acompanha o dedo ou o mouse.
-                      </p>
-                    </div>
-                  </div>
-                  <div
-                    onClick={() =>
-                      onUpdateCollection(collection.id, {
-                        blur50Enabled: !(collection?.blur50Enabled ?? false),
-                        blur50Orientation: collection?.blur50Orientation || 'horizontal',
-                      })
-                    }
-                    className={`w-10 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection?.blur50Enabled ? 'bg-[#D05634]' : 'bg-gray-200'}`}
-                  >
-                    <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection?.blur50Enabled ? 'translate-x-4' : 'translate-x-0'}`}></div>
-                  </div>
-                </div>
-
-                {collection?.blur50Enabled && (
-                  <div className="mt-3.5 pt-3.5 border-t border-gray-100">
-                    <div className="text-[11px] font-semibold text-gray-500 uppercase tracking-wider mb-2">
-                      Direção do desfoque
-                    </div>
                     <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onUpdateCollection(collection.id, { blur50Orientation: 'horizontal' })}
-                        className={`flex items-center justify-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
-                          (collection?.blur50Orientation || 'horizontal') === 'horizontal'
-                            ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                            : 'border-gray-200 bg-gray-50/70 text-gray-600 hover:bg-gray-100'
-                        }`}
-                      >
-                        <span className="w-4 h-4 rounded-[3px] border border-current overflow-hidden flex flex-col shrink-0">
-                          <span className="h-1/2 w-full bg-transparent" />
-                          <span className="h-1/2 w-full bg-current opacity-45" />
-                        </span>
-                        <span>Horizontal</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onUpdateCollection(collection.id, { blur50Orientation: 'vertical' })}
-                        className={`flex items-center justify-center gap-2 px-3 py-2 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
-                          collection?.blur50Orientation === 'vertical'
-                            ? 'border-[#D05634] bg-[#FFF0EB] text-[#D05634]'
-                            : 'border-gray-200 bg-gray-50/70 text-gray-600 hover:bg-gray-100'
-                        }`}
-                      >
-                        <span className="w-4 h-4 rounded-[3px] border border-current overflow-hidden flex flex-row shrink-0">
-                          <span className="w-1/2 h-full bg-transparent" />
-                          <span className="w-1/2 h-full bg-current opacity-45" />
-                        </span>
-                        <span>Vertical</span>
-                      </button>
+                      <div>
+                        <label className="block text-[11px] font-medium text-gray-500 mb-1">Prefixo</label>
+                        <input
+                          type="text"
+                          value={editLinkPrefix}
+                          onChange={(e) => setEditLinkPrefix(e.target.value)}
+                          placeholder="felipefotos"
+                          className="w-full border border-gray-200 dark:border-zinc-700 bg-transparent rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#D05634]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-medium text-gray-500 mb-1">Nome do link</label>
+                        <input
+                          type="text"
+                          value={editLinkName}
+                          onChange={(e) => setEditLinkName(e.target.value)}
+                          placeholder="nicole-e-rafael"
+                          className="w-full border border-gray-200 dark:border-zinc-700 bg-transparent rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#D05634]"
+                        />
+                      </div>
                     </div>
-                  </div>
-                )}
-              </div>
 
-              <div className={`border rounded-xl p-4 shadow-sm bg-white transition-all ${!collection.storeEnabled ? 'opacity-50 grayscale' : 'border-gray-200'}`}>
-                <div className="flex items-center justify-between mb-4">
-                 <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-full bg-[#FFF0EB] flex items-center justify-center text-[#D05634] shrink-0">
-                      <Lock className="w-5 h-5" />
+                    <div className="text-[11px] font-mono text-gray-500 py-1 truncate">
+                      {typeof window !== 'undefined' ? window.location.host : 'site.framepro.click'}/?gallery=
+                      <span className="text-[#D05634] font-semibold">
+                        {normalizeGalleryLinkSegment(editLinkPrefix) && normalizeGalleryLinkSegment(editLinkName)
+                          ? `${normalizeGalleryLinkSegment(editLinkPrefix)}/${normalizeGalleryLinkSegment(editLinkName)}`
+                          : collection?.slug || ''}
+                      </span>
                     </div>
-                    <div>
-                      <div className="text-sm font-semibold text-gray-900">Proteção por Senha</div>
-                      <p className="text-xs text-gray-500 mt-0.5 max-w-[180px]">
-                        {collection.storeEnabled ? 'Exija uma senha para ver as fotos.' : 'Ative a Loja para usar proteção por senha.'}
+
+                    {editLinkCheck.status === 'checking' && (
+                      <p className="text-[11px] text-gray-500 flex items-center gap-1.5">
+                        <RefreshCw className="w-3 h-3 animate-spin" /> Verificando disponibilidade...
                       </p>
+                    )}
+                    {editLinkCheck.status === 'available' && (
+                      <p className="text-[11px] font-medium text-emerald-600 flex items-center gap-1.5">
+                        <Check className="w-3.5 h-3.5" /> Novo link disponível! Ao salvar, o link anterior será liberado.
+                      </p>
+                    )}
+                    {editLinkCheck.status === 'taken' && (
+                      <p className="text-[11px] font-medium text-red-600 flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> {editLinkCheck.reason}
+                      </p>
+                    )}
+
+                    {editLinkCheck.status === 'available' && (
+                      <button
+                        type="button"
+                        disabled={isSavingLink}
+                        onClick={handleSaveGalleryLink}
+                        className="w-full py-2 bg-[#D05634] text-white rounded-lg text-xs font-semibold hover:bg-[#b84a2b] transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        {isSavingLink ? 'Salvando link...' : 'Salvar Novo Link'}
+                      </button>
+                    )}
+                  </div>
+                </EditorAccordionSection>
+
+                <EditorAccordionSection
+                  title="Visibilidade e Proteção"
+                  icon={<Globe className="w-4 h-4" />}
+                  summary={`${collection?.isPublic !== false ? 'Pública' : 'Privada'}${collection?.antiPrintEnabled ? ' · Anti-print' : ''}${collection?.blur50Enabled ? ' · Desfoque 50%' : ''}`}
+                  isOpen={Boolean(openPrivacySections['visibility'])}
+                  onToggle={() => togglePrivacySection('visibility')}
+                >
+                  <div className="divide-y divide-gray-100 dark:divide-zinc-800">
+                    {/* Galeria Pública */}
+                    <div className="py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-gray-900 dark:text-zinc-100 flex items-center gap-1.5">
+                          <Globe className="w-3.5 h-3.5 text-gray-500 shrink-0" />
+                          <span>Galeria Pública</span>
+                        </div>
+                        <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                          Quando ativado, qualquer pessoa com o link poderá acessar a galeria.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCollection(collection.id, { isPublic: !(collection?.isPublic ?? true) })}
+                        className={`w-10 h-5 rounded-full flex items-center p-0.5 shrink-0 cursor-pointer transition-colors ${collection?.isPublic !== false ? 'bg-[#D05634]' : 'bg-gray-200 dark:bg-zinc-700'}`}
+                      >
+                        <div className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${collection?.isPublic !== false ? 'translate-x-5' : 'translate-x-0'}`} />
+                      </button>
                     </div>
-                 </div>
-                  <div 
-                    onClick={() => {
-                      if (!collection.storeEnabled) return;
-                      onUpdateCollection(collection.id, { passwordEnabled: !collection.passwordEnabled });
-                    }}
-                    className={`w-10 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection.passwordEnabled && collection.storeEnabled ? 'bg-[#D05634]' : 'bg-gray-200'}`}
-                  >
-                    <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection.passwordEnabled && collection.storeEnabled ? 'translate-x-4' : 'translate-x-0'}`}></div>
+
+                    {/* Proteção Anti-Print */}
+                    <div className="py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-gray-900 dark:text-zinc-100 flex items-center gap-1.5">
+                          <Lock className="w-3.5 h-3.5 text-gray-500 shrink-0" />
+                          <span>Proteção Anti-Print</span>
+                        </div>
+                        <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                          Bloqueia capturas de tela e gravação nas galerias públicas.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCollection(collection.id, { antiPrintEnabled: !(collection?.antiPrintEnabled ?? false) })}
+                        className={`w-10 h-5 rounded-full flex items-center p-0.5 shrink-0 cursor-pointer transition-colors ${collection?.antiPrintEnabled ? 'bg-red-500' : 'bg-gray-200 dark:bg-zinc-700'}`}
+                      >
+                        <div className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${collection?.antiPrintEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+                      </button>
+                    </div>
+
+                    {/* Desfoque 50% */}
+                    <div className="py-2.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-gray-900 dark:text-zinc-100 flex items-center gap-1.5">
+                            <EyeOff className="w-3.5 h-3.5 text-gray-500 shrink-0" />
+                            <span>Desfoque 50%</span>
+                          </div>
+                          <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                            Desfoca 50% de cada prévia; a área nítida acompanha o dedo ou o mouse.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateCollection(collection.id, {
+                              blur50Enabled: !(collection?.blur50Enabled ?? false),
+                              blur50Orientation: collection?.blur50Orientation || 'horizontal',
+                            })
+                          }
+                          className={`w-10 h-5 rounded-full flex items-center p-0.5 shrink-0 cursor-pointer transition-colors ${collection?.blur50Enabled ? 'bg-[#D05634]' : 'bg-gray-200 dark:bg-zinc-700'}`}
+                        >
+                          <div className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${collection?.blur50Enabled ? 'translate-x-5' : 'translate-x-0'}`} />
+                        </button>
+                      </div>
+
+                      {collection?.blur50Enabled && (
+                        <div className="mt-3 pt-2.5 border-t border-gray-100 dark:border-zinc-800">
+                          <div className="text-[11px] font-medium text-gray-500 mb-2">
+                            Direção do desfoque
+                          </div>
+                          <div className="grid grid-cols-2 gap-3 border-b border-gray-100 dark:border-zinc-800">
+                            <button
+                              type="button"
+                              onClick={() => onUpdateCollection(collection.id, { blur50Orientation: 'horizontal' })}
+                              className={`flex items-center justify-center gap-2 py-2 border-b-2 text-xs font-semibold transition-colors cursor-pointer ${
+                                (collection?.blur50Orientation || 'horizontal') === 'horizontal'
+                                  ? 'border-[#D05634] text-[#D05634]'
+                                  : 'border-transparent text-gray-500 hover:text-gray-800'
+                              }`}
+                            >
+                              <span className="w-4 h-4 rounded-[3px] border border-current overflow-hidden flex flex-col shrink-0">
+                                <span className="h-1/2 w-full bg-transparent" />
+                                <span className="h-1/2 w-full bg-current opacity-45" />
+                              </span>
+                              <span>Horizontal</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateCollection(collection.id, { blur50Orientation: 'vertical' })}
+                              className={`flex items-center justify-center gap-2 py-2 border-b-2 text-xs font-semibold transition-colors cursor-pointer ${
+                                collection?.blur50Orientation === 'vertical'
+                                  ? 'border-[#D05634] text-[#D05634]'
+                                  : 'border-transparent text-gray-500 hover:text-gray-800'
+                              }`}
+                            >
+                              <span className="w-4 h-4 rounded-[3px] border border-current overflow-hidden flex flex-row shrink-0">
+                                <span className="w-1/2 h-full bg-transparent" />
+                                <span className="w-1/2 h-full bg-current opacity-45" />
+                              </span>
+                              <span>Vertical</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-                {collection.passwordEnabled && collection.storeEnabled && (
-                  <div className="mt-2 pl-14">
-                    <input
-                      type="text"
-                      className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#D05634]"
-                      placeholder="Digite a senha..."
-                      value={collection.password || ''}
-                      onChange={(e) => onUpdateCollection(collection.id, { password: e.target.value })}
-                    />
+                </EditorAccordionSection>
+
+                <EditorAccordionSection
+                  title="Senha de Acesso"
+                  icon={<Lock className="w-4 h-4" />}
+                  summary={collection.passwordEnabled && collection.storeEnabled ? 'Ativa' : 'Desativada'}
+                  isOpen={Boolean(openPrivacySections['password'])}
+                  onToggle={() => togglePrivacySection('password')}
+                >
+                  <div className={`space-y-3 transition-opacity ${!collection.storeEnabled ? 'opacity-50 grayscale' : ''}`}>
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-gray-900 dark:text-zinc-100">
+                          Proteção por Senha
+                        </div>
+                        <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                          {collection.storeEnabled ? 'Exija uma senha para ver as fotos.' : 'Ative a Loja para usar proteção por senha.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!collection.storeEnabled) return;
+                          onUpdateCollection(collection.id, { passwordEnabled: !collection.passwordEnabled });
+                        }}
+                        className={`w-10 h-5 rounded-full flex items-center p-0.5 shrink-0 cursor-pointer transition-colors ${collection.passwordEnabled && collection.storeEnabled ? 'bg-[#D05634]' : 'bg-gray-200 dark:bg-zinc-700'}`}
+                      >
+                        <div className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${collection.passwordEnabled && collection.storeEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+                      </button>
+                    </div>
+                    {collection.passwordEnabled && collection.storeEnabled && (
+                      <input
+                        type="text"
+                        className="w-full border border-gray-200 dark:border-zinc-700 bg-transparent rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#D05634]"
+                        placeholder="Digite a senha..."
+                        value={collection.password || ''}
+                        onChange={(e) => onUpdateCollection(collection.id, { password: e.target.value })}
+                      />
+                    )}
                   </div>
-                )}
+                </EditorAccordionSection>
               </div>
             </div>
           ) : editorTab === 'download' ? (
-            <div className="space-y-6">
+            <div className="space-y-3">
+              <div className="pb-2 border-b border-gray-100 dark:border-zinc-800">
+                <h3 className="text-base font-bold text-gray-900 dark:text-white mb-0.5 flex items-center gap-2">
+                  <Download className="w-4 h-4 text-[#D05634]" />
+                  Downloads
+                </h3>
+                <p className="text-xs text-gray-500">Configure como os clientes podem baixar as fotos da galeria.</p>
+              </div>
+
               <div>
-                <h3 className="text-lg font-bold text-gray-900 mb-1 flex items-center gap-2"><Download className="w-5 h-5 text-[#D05634]" /> Downloads</h3>
-                <p className="text-sm text-gray-500">Configure como os clientes podem baixar as fotos da galeria.</p>
-              </div>
-
-              <div className="border border-gray-200 rounded-xl p-4 shadow-sm bg-white">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-full bg-[#F0FDF4] flex items-center justify-center text-green-600 shrink-0">
-                      <Download className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-semibold text-gray-900">Permitir Downloads</div>
-                      <p className="text-xs text-gray-500 mt-0.5 max-w-[180px]">Habilite para permitir que os visitantes baixem as imagens da galeria.</p>
-                    </div>
-                  </div>
-                  <div 
-                    onClick={() => {
-                      const newAllowDownload = !(collection?.allowDownload !== false);
-                      onUpdateCollection(collection.id, { 
-                        allowDownload: newAllowDownload,
-                        storeEnabled: newAllowDownload ? false : collection?.storeEnabled
-                      });
-                    }}
-                    className={`w-10 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection?.allowDownload !== false ? 'bg-[#D05634]' : 'bg-gray-200'}`}
-                  >
-                    <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection?.allowDownload !== false ? 'translate-x-4' : 'translate-x-0'}`}></div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="border border-gray-200 rounded-xl p-4 shadow-sm bg-white">
-                <h4 className="text-sm font-semibold text-gray-900 mb-4 flex items-center gap-2">
-                  <ImageIcon className="w-4 h-4" />
-                  Tamanhos Disponíveis
-                </h4>
-                <div className="grid grid-cols-2 gap-3">
-                  {[
-                    { id: 'small', label: 'Pequeno (Web)', desc: 'Ideal para redes sociais' },
-                    { id: 'medium', label: 'Médio', desc: 'Boa qualidade, tamanho reduzido' },
-                    { id: 'large', label: 'Grande', desc: 'Alta resolução' },
-                    { id: 'original', label: 'Original', desc: 'Resolução máxima sem perdas' }
-                  ].map(sizeObj => {
-                    const isSelected = (collection.downloadSizes || ['original']).includes(sizeObj.id);
-                    return (
-                      <div 
-                        key={sizeObj.id} 
-                          onClick={() => {
-                            // Single selection behavior
-                            onUpdateCollection(collection.id, { downloadSizes: [sizeObj.id] });
-                          }}
-                        className={`border rounded-lg p-3 text-center cursor-pointer transition-colors ${isSelected ? 'border-[#D05634] bg-[#FFF0EB]' : 'border-gray-200 opacity-70 hover:opacity-100'}`}
-                      >
-                        <div className={`w-4 h-4 rounded-full flex items-center justify-center mx-auto mb-2 ${isSelected ? 'bg-[#D05634] text-white' : 'border border-gray-300'}`}>
-                          {isSelected && <Check className="w-3 h-3" />}
-                        </div>
-                        <div className={`text-sm font-medium ${isSelected ? 'text-[#D05634]' : ''}`}>{sizeObj.label}</div>
-                        <div className={`text-[10px] ${isSelected ? 'text-[#D05634]/70' : 'text-gray-500'}`}>{sizeObj.desc}</div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="border border-gray-200 rounded-xl p-4 shadow-sm bg-white">
-                <div className="flex items-center justify-between mb-4">
-                 <div className="flex items-center gap-4">
-                    <div className="w-10 h-10 rounded-full bg-[#FFF0EB] flex items-center justify-center text-[#D05634] shrink-0">
-                      <Key className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-semibold text-gray-900">Proteção por PIN</div>
-                      <p className="text-xs text-gray-500 mt-0.5 max-w-[180px]">Exija um PIN para baixar fotos.</p>
-                    </div>
-                 </div>
-                  <div 
-                    onClick={() => onUpdateCollection(collection.id, { downloadPinEnabled: !collection.downloadPinEnabled })}
-                    className={`w-10 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection.downloadPinEnabled ? 'bg-[#D05634]' : 'bg-gray-200'}`}
-                  >
-                    <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection.downloadPinEnabled ? 'translate-x-4' : 'translate-x-0'}`}></div>
-                  </div>
-                </div>
-                {collection.downloadPinEnabled && (
-                  <div className="mt-2 pl-14">
-                    <input
-                      type="text"
-                      maxLength={4}
-                      className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#D05634] tracking-widest text-center"
-                      placeholder="PIN (4 dígitos)"
-                      value={collection.downloadPin || ''}
-                      onChange={(e) => onUpdateCollection(collection.id, { downloadPin: e.target.value.replace(/[^0-9]/g, '').slice(0, 4) })}
-                    />
-                  </div>
-                )}
-              </div>
-
-              {onStartLowResJob && onCancelLowResJob && (
-                <DriveLowResGeneratorCard
-                  collection={collection}
-                  activeJob={lowResJob || null}
-                  onStartJob={() => onStartLowResJob(collection)}
-                  onCancelJob={() => onCancelLowResJob(String(collection.id))}
-                />
-              )}
-            </div>
-          ) : editorTab === 'album' ? (
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-lg font-bold text-gray-900 mb-1 flex items-center gap-2"><BookOpen className="w-5 h-5 text-[#D05634]" /> Configuração de Álbum</h3>
-                <p className="text-sm text-gray-500">Ative os botões de álbum na galeria pública e defina o preço por foto.</p>
-              </div>
-
-              {/* Ativar botões de álbum na galeria pública */}
-              <div className="border border-gray-200 rounded-xl p-4 shadow-sm bg-white">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-10 h-10 rounded-full bg-[#FFF0EB] flex items-center justify-center text-[#D05634] shrink-0">
-                      <BookOpen className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-semibold text-gray-900">Ativar Botões de Álbum</div>
-                      <p className="text-xs text-gray-500 mt-0.5 max-w-[185px]">
-                        Exibe os ícones e botões de Fotolivro na galeria pública para o cliente criar um álbum.
+                <EditorAccordionSection
+                  title="Permissão"
+                  icon={<Download className="w-4 h-4" />}
+                  summary={collection?.allowDownload !== false ? 'Permitidos' : 'Bloqueados'}
+                  isOpen={Boolean(openDownloadSections['permission'])}
+                  onToggle={() => toggleDownloadSection('permission')}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-semibold text-gray-900 dark:text-zinc-100">Permitir Downloads</div>
+                      <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                        Habilite para permitir que os visitantes baixem as imagens da galeria.
                       </p>
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextEnabled = !Boolean(collection?.albumEnabled);
-                      const updates: any = { albumEnabled: nextEnabled };
-                      if (nextEnabled && (collection?.albumPhotoPrice === undefined || collection?.albumPhotoPrice === null)) {
-                        updates.albumPhotoPrice = 20;
-                        updates.priceUpdatedAt = new Date().toISOString();
-                        updates.__explicitPriceUpdate = true;
-                      }
-                      onUpdateCollection(collection.id, updates);
-                    }}
-                    className={`w-11 h-6 rounded-full flex items-center px-1 shrink-0 cursor-pointer transition-colors ${collection?.albumEnabled ? 'bg-[#D05634]' : 'bg-gray-200'}`}
-                    title={collection?.albumEnabled ? 'Desativar botões de álbum' : 'Ativar botões de álbum'}
-                  >
-                    <div className={`w-4 h-4 bg-white rounded-full shadow-sm transition-transform ${collection?.albumEnabled ? 'translate-x-5' : 'translate-x-0'}`}></div>
-                  </button>
-                </div>
-                <div className="mt-3 pl-[54px] flex items-center gap-2">
-                  <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${collection?.albumEnabled ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'}`}>
-                    <span className={`w-1.5 h-1.5 rounded-full ${collection?.albumEnabled ? 'bg-emerald-500' : 'bg-gray-400'}`} />
-                    {collection?.albumEnabled ? 'Álbum ativado na galeria' : 'Desativado na galeria'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Preço do álbum */}
-              <div className="bg-[#FFF0EB] rounded-2xl p-5 border border-[#D05634]/20 shadow-sm">
-                <label className="block text-xs font-bold text-[#D05634] mb-2 uppercase tracking-wide flex items-center gap-1.5">
-                  <BookOpen className="w-4 h-4" />
-                  Preço por Foto no Álbum (R$)
-                </label>
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
-                    <span className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-sm font-bold">R$</span>
-                    <input 
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      value={albumPriceDraft}
-                      onChange={(e) => setAlbumPriceDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleSaveAlbumPrice();
-                        }
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const newAllowDownload = !(collection?.allowDownload !== false);
+                        onUpdateCollection(collection.id, {
+                          allowDownload: newAllowDownload,
+                          storeEnabled: newAllowDownload ? false : collection?.storeEnabled
+                        });
                       }}
-                      className="w-full border border-gray-200/80 rounded-xl pl-10 pr-3 py-2.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#D05634]/50 focus:border-[#D05634] font-medium"
-                      placeholder="20,00"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleSaveAlbumPrice}
-                    className="px-4 py-2.5 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold uppercase tracking-wider transition-colors shadow-xs shrink-0 cursor-pointer flex items-center gap-1.5"
-                  >
-                    {albumPriceSaved ? <Check className="w-4 h-4" /> : null}
-                    <span>{albumPriceSaved ? 'Salvo' : 'Salvar'}</span>
-                  </button>
-                </div>
-                <p className="text-[10px] text-gray-500 mt-2 leading-normal">Padrão de R$ 20,00 por foto. Altere o valor e clique em Salvar para atualizar na galeria.</p>
-              </div>
-
-              <div className="pt-2 border-t border-gray-100">
-                <h4 className="text-xs font-black uppercase tracking-widest text-gray-400 mb-3">Álbuns Escolhidos pelos Clientes</h4>
-              </div>
-
-              {collection.clientSelections && Object.keys(collection.clientSelections).some(k => collection.clientSelections[k].selection?.length > 0) ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                  {Object.entries(collection.clientSelections).filter(([_, data]: [any, any]) => data.selection?.length > 0).map(([key, data]: [string, any]) => {
-                    const photoCount = data.selection?.length || 0;
-                    return (
-                      <div 
-                        key={key} 
-                        onClick={() => setSelectedClientDetails({key, data})}
-                        className="bg-white rounded-xl border border-gray-200 shadow-sm hover:border-[#D05634] hover:shadow-md transition-all cursor-pointer group flex flex-col justify-center p-5 relative overflow-hidden"
-                      >
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center border border-gray-100 group-hover:border-[#D05634]/30 group-hover:bg-[#FFF0EB] transition-colors shrink-0">
-                            <span className="text-[#D05634] font-bold text-sm">
-                              {(data.email || key.replace(/_/g, '.')).charAt(0).toUpperCase()}
-                            </span>
-                          </div>
-                          <div className="min-w-0">
-                            <div className="text-sm font-bold text-gray-900 truncate group-hover:text-[#D05634] transition-colors">
-                              {data.email || key.replace(/_/g, '.')}
-                            </div>
-                            <div className="text-[10px] font-bold uppercase tracking-widest text-gray-400 mt-1">
-                              {photoCount} fotos selecionadas
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="bg-white border-2 border-dashed border-gray-200 rounded-[2rem] py-20 text-center">
-                  <div className="w-16 h-16 bg-gray-50 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <BookOpen className="w-8 h-8 text-gray-300" />
-                  </div>
-                  <h4 className="text-gray-900 font-bold mb-2">Nenhum álbum em construção</h4>
-                  <p className="text-sm text-gray-500 max-w-xs mx-auto">Assim que os clientes começarem a selecionar fotos para o álbum na galeria pública, elas aparecerão aqui.</p>
-                </div>
-              )}
-            </div>
-          ) : editorTab === 'aparencia' ? (
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-lg font-bold text-gray-900 mb-1 flex items-center gap-2"><Palette className="w-5 h-5 text-[#D05634]" /> Aparência da Galeria</h3>
-                <p className="text-sm text-gray-500">Escolha as cores e o estilo visual da sua galeria pública.</p>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3 mt-6">
-                {[
-                  { id: 'light', name: 'Light', colors: ['#FFFFFF', '#D1D5DB', '#000000'] },
-                  { id: 'gold', name: 'Gold', colors: ['#FFFFFF', '#333333', '#C5A059'] },
-                  { id: 'rose', name: 'Rose', colors: ['#FFF5F5', '#4A3131', '#B06D6D'] },
-                  { id: 'terracotta', name: 'Terracotta', colors: ['#FFFFFF', '#BC4749', '#3E2723'] },
-                  { id: 'sand', name: 'Sand', colors: ['#FFFFFF', '#7B7167', '#A69080'] },
-                  { id: 'olive', name: 'Olive', colors: ['#FFFFFF', '#4F5D2F', '#708238'] },
-                  { id: 'agave', name: 'Agave', colors: ['#FFFFFF', '#457B9D', '#82A3A1'] },
-                  { id: 'sea', name: 'Sea', colors: ['#FFFFFF', '#1E3A5F', '#4682B4'] },
-                  { id: 'dark', name: 'Dark', colors: ['#000000', '#333333', '#FFFFFF'] },
-                ].map(theme => (
-                  <button
-                    key={theme.id}
-                    onClick={() => onUpdateCollection(collection.id, { theme: theme.id })}
-                    className={`flex flex-col items-center gap-4 p-5 rounded-2xl border-2 transition-all group ${
-                      (collection.theme || 'light') === theme.id 
-                        ? 'border-[#D05634] bg-white shadow-xl scale-[1.02] z-10' 
-                        : 'border-gray-50 bg-white hover:border-gray-200 text-gray-400 hover:bg-gray-50/50'
-                    }`}
-                  >
-                    <div className="flex gap-2.5 justify-center mb-1">
-                      {theme.colors.map((color, i) => (
-                        <div 
-                           key={i} 
-                           className="w-5 h-5 rounded-full border border-gray-100 shadow-sm transition-transform group-hover:scale-110"
-                           style={{ backgroundColor: color }}
-                        />
-                      ))}
-                    </div>
-                    <span className={`text-[13px] font-bold ${ (collection.theme || 'light') === theme.id ? 'text-[#D05634]' : 'text-gray-500' }`}>{theme.name}</span>
-                  </button>
-                ))}
-              </div>
-
-              {/* Ações nas Fotos: Favoritos, Compartilhar Link da Foto, Download Rápido */}
-              <div className="pt-6 border-t border-gray-100 space-y-4">
-                <div>
-                  <h4 className="text-xs font-black uppercase tracking-wider text-gray-800">
-                    Ações nas Fotos
-                  </h4>
-                  <p className="text-[11px] text-gray-500 mt-0.5">
-                    Controle quais ícones ficam visíveis para seus clientes nas fotos da galeria.
-                  </p>
-                </div>
-
-                <div className="space-y-2.5">
-                  {[
-                    {
-                      key: 'showFavoriteIcon',
-                      label: 'Fotos favoritas',
-                      description: 'Exibe o coração nas fotos e o filtro Favoritos no topo',
-                      icon: <Heart className="w-4 h-4 text-[#D05634]" />,
-                      enabled: collection?.showFavoriteIcon !== false,
-                    },
-                    {
-                      key: 'showSharePhotoIcon',
-                      label: 'Enviar link da foto',
-                      description: 'Permite copiar o link direto de uma foto específica',
-                      icon: <Send className="w-4 h-4 text-[#D05634]" />,
-                      enabled: collection?.showSharePhotoIcon !== false,
-                    },
-                    {
-                      key: 'showDownloadPhotoIcon',
-                      label: 'Ícone de download na foto',
-                      description: 'Mostra o botão rápido de download ao passar o mouse na foto',
-                      icon: <Download className="w-4 h-4 text-[#D05634]" />,
-                      enabled: collection?.showDownloadPhotoIcon !== false,
-                    },
-                  ].map((item) => (
-                    <div
-                      key={item.key}
-                      className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-gray-100 bg-white shadow-2xs"
+                      className={`w-10 h-5 rounded-full flex items-center p-0.5 shrink-0 cursor-pointer transition-colors ${collection?.allowDownload !== false ? 'bg-[#D05634]' : 'bg-gray-200 dark:bg-zinc-700'}`}
                     >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-9 h-9 rounded-xl bg-[#FFF0EB] flex items-center justify-center shrink-0">
-                          {item.icon}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-gray-900 truncate">{item.label}</p>
-                          <p className="text-[10px] text-gray-500 leading-snug">{item.description}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span
-                          className={`text-[10px] font-bold uppercase tracking-wider ${
-                            item.enabled ? 'text-emerald-600' : 'text-gray-400'
+                      <div className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${collection?.allowDownload !== false ? 'translate-x-5' : 'translate-x-0'}`} />
+                    </button>
+                  </div>
+                </EditorAccordionSection>
+
+                <EditorAccordionSection
+                  title="Tamanhos Disponíveis"
+                  icon={<ImageIcon className="w-4 h-4" />}
+                  summary={
+                    (
+                      {
+                        small: 'Pequeno (Web)',
+                        medium: 'Médio',
+                        large: 'Grande',
+                        original: 'Original',
+                      } as Record<string, string>
+                    )[(collection.downloadSizes || ['original'])[0] || 'original'] || 'Original'
+                  }
+                  isOpen={Boolean(openDownloadSections['sizes'])}
+                  onToggle={() => toggleDownloadSection('sizes')}
+                >
+                  <div className="divide-y divide-gray-100 dark:divide-zinc-800">
+                    {[
+                      { id: 'small', label: 'Pequeno (Web)', desc: 'Redes sociais' },
+                      { id: 'medium', label: 'Médio', desc: 'Tamanho reduzido' },
+                      { id: 'large', label: 'Grande', desc: 'Alta resolução' },
+                      { id: 'original', label: 'Original', desc: 'Máxima sem perdas' }
+                    ].map(sizeObj => {
+                      const isSelected = (collection.downloadSizes || ['original']).includes(sizeObj.id);
+                      return (
+                        <button
+                          key={sizeObj.id}
+                          type="button"
+                          onClick={() => {
+                            onUpdateCollection(collection.id, { downloadSizes: [sizeObj.id] });
+                          }}
+                          className={`w-full py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer transition-colors ${
+                            isSelected ? 'text-[#D05634]' : 'text-gray-700 dark:text-zinc-300 hover:text-gray-900'
                           }`}
                         >
-                          {item.enabled ? 'Ativado' : 'Desativado'}
-                        </span>
+                          <div>
+                            <div className="text-xs font-semibold">{sizeObj.label}</div>
+                            <div className="text-[10.5px] text-gray-400">{sizeObj.desc}</div>
+                          </div>
+                          {isSelected && <Check className="w-4 h-4 shrink-0 text-[#D05634]" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </EditorAccordionSection>
+
+                <EditorAccordionSection
+                  title="Proteção por PIN"
+                  icon={<Key className="w-4 h-4" />}
+                  summary={collection.downloadPinEnabled ? 'Ativa' : 'Desativada'}
+                  isOpen={Boolean(openDownloadSections['pin'])}
+                  onToggle={() => toggleDownloadSection('pin')}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-gray-900 dark:text-zinc-100">
+                          Proteção por PIN
+                        </div>
+                        <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                          Exija um PIN de 4 dígitos para baixar fotos.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCollection(collection.id, { downloadPinEnabled: !collection.downloadPinEnabled })}
+                        className={`w-10 h-5 rounded-full flex items-center p-0.5 shrink-0 cursor-pointer transition-colors ${collection.downloadPinEnabled ? 'bg-[#D05634]' : 'bg-gray-200 dark:bg-zinc-700'}`}
+                      >
+                        <div className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${collection.downloadPinEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+                      </button>
+                    </div>
+                    {collection.downloadPinEnabled && (
+                      <input
+                        type="text"
+                        maxLength={4}
+                        className="w-full border border-gray-200 dark:border-zinc-700 bg-transparent rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#D05634] tracking-widest text-center"
+                        placeholder="PIN (4 dígitos)"
+                        value={collection.downloadPin || ''}
+                        onChange={(e) => onUpdateCollection(collection.id, { downloadPin: e.target.value.replace(/[^0-9]/g, '').slice(0, 4) })}
+                      />
+                    )}
+                  </div>
+                </EditorAccordionSection>
+
+                {onStartLowResJob && onCancelLowResJob && (
+                  <EditorAccordionSection
+                    title="Amostras Leves (1600px)"
+                    icon={<Sparkles className="w-4 h-4" />}
+                    summary="Prévia rápida pelo Google Drive"
+                    isOpen={Boolean(openDownloadSections['lowres'])}
+                    onToggle={() => toggleDownloadSection('lowres')}
+                  >
+                    <DriveLowResGeneratorCard
+                      collection={collection}
+                      activeJob={lowResJob || null}
+                      onStartJob={() => onStartLowResJob(collection)}
+                      onCancelJob={() => onCancelLowResJob(String(collection.id))}
+                    />
+                  </EditorAccordionSection>
+                )}
+              </div>
+            </div>
+          ) : editorTab === 'album' ? (
+            <div className="space-y-3">
+              <div className="pb-2 border-b border-gray-100 dark:border-zinc-800">
+                <h3 className="text-base font-bold text-gray-900 dark:text-white mb-0.5 flex items-center gap-2">
+                  <BookOpen className="w-4 h-4 text-[#D05634]" />
+                  Configuração de Álbum
+                </h3>
+                <p className="text-xs text-gray-500">Ative os botões de álbum na galeria pública e defina o preço por foto.</p>
+              </div>
+
+              <div>
+                <EditorAccordionSection
+                  title="Configurações do Álbum"
+                  icon={<BookOpen className="w-4 h-4" />}
+                  summary={
+                    collection?.albumEnabled
+                      ? `Ativado · R$ ${Number(collection?.albumPhotoPrice ?? 20).toFixed(2).replace('.', ',')}`
+                      : 'Desativado'
+                  }
+                  isOpen={Boolean(openAlbumSections['config'])}
+                  onToggle={() => toggleAlbumSection('config')}
+                >
+                  <div className="divide-y divide-gray-100 dark:divide-zinc-800">
+                    <div className="py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-gray-900 dark:text-zinc-100">Ativar Botões de Álbum</div>
+                        <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                          Exibe os ícones de Fotolivro na galeria para o cliente montar um álbum.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextEnabled = !Boolean(collection?.albumEnabled);
+                          const updates: any = { albumEnabled: nextEnabled };
+                          if (nextEnabled && (collection?.albumPhotoPrice === undefined || collection?.albumPhotoPrice === null)) {
+                            updates.albumPhotoPrice = 20;
+                            updates.priceUpdatedAt = new Date().toISOString();
+                            updates.__explicitPriceUpdate = true;
+                          }
+                          onUpdateCollection(collection.id, updates);
+                        }}
+                        className={`w-10 h-5 rounded-full flex items-center p-0.5 shrink-0 cursor-pointer transition-colors ${collection?.albumEnabled ? 'bg-[#D05634]' : 'bg-gray-200 dark:bg-zinc-700'}`}
+                        title={collection?.albumEnabled ? 'Desativar botões de álbum' : 'Ativar botões de álbum'}
+                      >
+                        <div className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${collection?.albumEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+                      </button>
+                    </div>
+
+                    <div className="py-3 space-y-2">
+                      <label className="block text-xs font-semibold text-gray-800 dark:text-zinc-200">
+                        Preço por Foto no Álbum (R$)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs font-semibold">R$</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={albumPriceDraft}
+                            onChange={(e) => setAlbumPriceDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleSaveAlbumPrice();
+                              }
+                            }}
+                            className="w-full border border-gray-200 dark:border-zinc-700 rounded-lg pl-9 pr-3 py-2 text-xs bg-transparent focus:outline-none focus:border-[#D05634] font-medium"
+                            placeholder="20,00"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleSaveAlbumPrice}
+                          className="px-3.5 py-2 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-semibold transition-colors shrink-0 cursor-pointer flex items-center gap-1"
+                        >
+                          {albumPriceSaved ? <Check className="w-3.5 h-3.5" /> : null}
+                          <span>{albumPriceSaved ? 'Salvo' : 'Salvar'}</span>
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-gray-400 leading-normal">Padrão de R$ 20,00 por foto.</p>
+                    </div>
+                  </div>
+                </EditorAccordionSection>
+
+                <EditorAccordionSection
+                  title="Álbuns dos Clientes"
+                  icon={<Users className="w-4 h-4" />}
+                  summary={`${
+                    collection.clientSelections
+                      ? Object.values(collection.clientSelections).filter((d: any) => d?.selection?.length > 0).length
+                      : 0
+                  } seleções`}
+                  isOpen={Boolean(openAlbumSections['clients'])}
+                  onToggle={() => toggleAlbumSection('clients')}
+                >
+                  {collection.clientSelections && Object.keys(collection.clientSelections).some(k => collection.clientSelections[k].selection?.length > 0) ? (
+                    <div className="divide-y divide-gray-100 dark:divide-zinc-800">
+                      {Object.entries(collection.clientSelections).filter(([_, data]: [any, any]) => data.selection?.length > 0).map(([key, data]: [string, any]) => {
+                        const photoCount = data.selection?.length || 0;
+                        return (
+                          <button
+                            key={key}
+                            type="button"
+                            onClick={() => setSelectedClientDetails({key, data})}
+                            className="w-full py-2.5 flex items-center justify-between gap-2 text-left hover:text-[#D05634] transition-colors cursor-pointer group"
+                          >
+                            <span className="text-xs font-semibold text-gray-900 dark:text-zinc-100 truncate group-hover:text-[#D05634]">
+                              {data.email || key.replace(/_/g, '.')}
+                            </span>
+                            <span className="text-[11px] text-gray-400 shrink-0 tabular-nums">
+                              {photoCount} fotos
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="py-6 text-center">
+                      <BookOpen className="w-6 h-6 text-gray-300 mx-auto mb-2" />
+                      <p className="text-xs text-gray-400">Nenhum álbum selecionado ainda.</p>
+                    </div>
+                  )}
+                </EditorAccordionSection>
+              </div>
+            </div>
+          ) : editorTab === 'aparencia' ? (
+            <div className="space-y-3">
+              <div className="pb-2 border-b border-gray-100 dark:border-zinc-800">
+                <h3 className="text-base font-bold text-gray-900 dark:text-white mb-0.5 flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-[#D05634]" />
+                  Configurações da Galeria
+                </h3>
+                <p className="text-xs text-gray-500">
+                  Personalize tema, ícones das fotos e música da barra.
+                </p>
+              </div>
+
+              <div>
+                <EditorAccordionSection
+                  title="Tema e Cores"
+                  icon={<Palette className="w-4 h-4" />}
+                  summary={
+                    (
+                      {
+                        light: 'Light',
+                        gold: 'Gold',
+                        rose: 'Rose',
+                        terracotta: 'Terracotta',
+                        sand: 'Sand',
+                        olive: 'Olive',
+                        agave: 'Agave',
+                        sea: 'Sea',
+                        dark: 'Dark',
+                      } as Record<string, string>
+                    )[collection.theme || 'light'] || 'Light'
+                  }
+                  isOpen={Boolean(openSettingsSections['theme'])}
+                  onToggle={() => toggleSettingsSection('theme')}
+                >
+                  <div className="grid grid-cols-3 gap-x-2 gap-y-3">
+                    {[
+                      { id: 'light', name: 'Light', colors: ['#FFFFFF', '#D1D5DB', '#000000'] },
+                      { id: 'gold', name: 'Gold', colors: ['#FFFFFF', '#333333', '#C5A059'] },
+                      { id: 'rose', name: 'Rose', colors: ['#FFF5F5', '#4A3131', '#B06D6D'] },
+                      { id: 'terracotta', name: 'Terracotta', colors: ['#FFFFFF', '#BC4749', '#3E2723'] },
+                      { id: 'sand', name: 'Sand', colors: ['#FFFFFF', '#7B7167', '#A69080'] },
+                      { id: 'olive', name: 'Olive', colors: ['#FFFFFF', '#4F5D2F', '#708238'] },
+                      { id: 'agave', name: 'Agave', colors: ['#FFFFFF', '#457B9D', '#82A3A1'] },
+                      { id: 'sea', name: 'Sea', colors: ['#FFFFFF', '#1E3A5F', '#4682B4'] },
+                      { id: 'dark', name: 'Dark', colors: ['#000000', '#333333', '#FFFFFF'] },
+                    ].map(theme => (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        onClick={() => onUpdateCollection(collection.id, { theme: theme.id })}
+                        className={`flex flex-col items-center gap-2 py-2 border-b-2 transition-colors cursor-pointer ${
+                          (collection.theme || 'light') === theme.id
+                            ? 'border-[#D05634] text-[#D05634]'
+                            : 'border-transparent text-gray-500 hover:text-gray-800'
+                        }`}
+                      >
+                        <div className="flex gap-1 justify-center">
+                          {theme.colors.map((color, i) => (
+                            <div
+                              key={i}
+                              className="w-3.5 h-3.5 rounded-full border border-gray-200"
+                              style={{ backgroundColor: color }}
+                            />
+                          ))}
+                        </div>
+                        <span className="text-xs font-semibold">{theme.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </EditorAccordionSection>
+
+                <EditorAccordionSection
+                  title="Ações nas Fotos"
+                  icon={<Heart className="w-4 h-4" />}
+                  summary={`${
+                    [
+                      collection?.showFavoriteIcon !== false,
+                      collection?.showSharePhotoIcon !== false,
+                      collection?.showDownloadPhotoIcon !== false,
+                    ].filter(Boolean).length
+                  } de 3 ícones ativos`}
+                  isOpen={Boolean(openSettingsSections['photo_actions'])}
+                  onToggle={() => toggleSettingsSection('photo_actions')}
+                >
+                  <div className="divide-y divide-gray-100 dark:divide-zinc-800">
+                    {[
+                      {
+                        key: 'showFavoriteIcon',
+                        label: 'Fotos favoritas',
+                        description: 'Exibe o coração nas fotos e o filtro Favoritos no topo',
+                        icon: <Heart className="w-3.5 h-3.5 text-gray-500 shrink-0" />,
+                        enabled: collection?.showFavoriteIcon !== false,
+                      },
+                      {
+                        key: 'showSharePhotoIcon',
+                        label: 'Enviar link da foto',
+                        description: 'Permite copiar o link direto de uma foto específica',
+                        icon: <Send className="w-3.5 h-3.5 text-gray-500 shrink-0" />,
+                        enabled: collection?.showSharePhotoIcon !== false,
+                      },
+                      {
+                        key: 'showDownloadPhotoIcon',
+                        label: 'Ícone de download na foto',
+                        description: 'Mostra o botão rápido de download ao passar o mouse na foto',
+                        icon: <Download className="w-3.5 h-3.5 text-gray-500 shrink-0" />,
+                        enabled: collection?.showDownloadPhotoIcon !== false,
+                      },
+                    ].map((item) => (
+                      <div
+                        key={item.key}
+                        className="py-2.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-gray-900 dark:text-white flex items-center gap-1.5">
+                            {item.icon}
+                            <span>{item.label}</span>
+                          </div>
+                          <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                            {item.description}
+                          </p>
+                        </div>
                         <button
                           type="button"
                           onClick={() =>
                             onUpdateCollection(collection.id, { [item.key]: !item.enabled })
                           }
                           aria-pressed={item.enabled}
-                          className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer flex items-center ${
-                            item.enabled ? 'bg-emerald-500 justify-end' : 'bg-gray-200 justify-start'
+                          aria-label={item.label}
+                          className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer flex items-center shrink-0 ${
+                            item.enabled ? 'bg-[#D05634] justify-end' : 'bg-gray-200 dark:bg-zinc-700 justify-start'
                           }`}
                         >
-                          <span className="w-5 h-5 rounded-full bg-white shadow-sm block" />
+                          <span className="w-4 h-4 rounded-full bg-white shadow-xs block" />
                         </button>
                       </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                </EditorAccordionSection>
+
+                <EditorAccordionSection
+                  title="Música na Galeria"
+                  icon={<Music2 className="w-4 h-4" />}
+                  summary={
+                    collection?.galleryMusicEnabled
+                      ? collection?.galleryMusicAutoplay
+                        ? 'Player ativado · Autoplay'
+                        : 'Player ativado · Clique para tocar'
+                      : 'Desativada'
+                  }
+                  isOpen={Boolean(openSettingsSections['gallery_music'])}
+                  onToggle={() => toggleSettingsSection('gallery_music')}
+                >
+                  <GalleryMusicSettingsSection
+                    collection={collection}
+                    onUpdateCollection={onUpdateCollection}
+                  />
+                </EditorAccordionSection>
               </div>
             </div>
           ) : editorTab === 'loja' ? (
@@ -14003,6 +14160,289 @@ function PublicGalleryView({
   const [isSlideshowOpen, setIsSlideshowOpen] = useState(false);
   const [slideshowInitialIndex, setSlideshowInitialIndex] = useState(0);
 
+  // Gallery top-bar minimalist background music player (optional, controlled in Configurações)
+  const galleryMusicEnabled = Boolean(collection?.galleryMusicEnabled);
+  const galleryMusicAutoplay = Boolean(collection?.galleryMusicAutoplay);
+  const galleryMusicPlaylist = useMemo<SlideshowTrack[]>(() => {
+    const playlist = resolveGallerySlideshowPlaylist(collection);
+    const preferredId = collection?.galleryMusicTrackId || collection?.slideshowDefaultTrackId;
+    if (!preferredId) return playlist;
+    const idx = playlist.findIndex((t) => t.id === preferredId);
+    if (idx <= 0) return playlist;
+    return [playlist[idx], ...playlist.slice(0, idx), ...playlist.slice(idx + 1)];
+  }, [
+    collection?.id,
+    collection?.galleryMusicTrackId,
+    collection?.slideshowDefaultTrackId,
+    collection?.slideshowTracks,
+  ]);
+  const [galleryMusicIndex, setGalleryMusicIndex] = useState(0);
+  const [galleryMusicCustomTrack, setGalleryMusicCustomTrack] = useState<SlideshowTrack | null>(null);
+  const [isGalleryMusicPlaying, setIsGalleryMusicPlaying] = useState(false);
+  const [isGalleryMusicLoading, setIsGalleryMusicLoading] = useState(false);
+  const [isGalleryMusicMuted, setIsGalleryMusicMuted] = useState(false);
+  const galleryMusicEngineRef = useRef<SlideshowAudioEngine | null>(null);
+  const galleryMusicNextRef = useRef<() => void>(() => {});
+  const galleryMusicUserPausedRef = useRef(false);
+  const galleryMusicAwaitingGestureRef = useRef(false);
+  const galleryMusicAutoplayKeyRef = useRef<string | null>(null);
+
+  const activeGalleryMusicTrack =
+    galleryMusicCustomTrack ||
+    galleryMusicPlaylist[galleryMusicIndex % Math.max(1, galleryMusicPlaylist.length)] ||
+    null;
+
+  useEffect(() => {
+    setGalleryMusicIndex(0);
+    setGalleryMusicCustomTrack(null);
+    galleryMusicUserPausedRef.current = false;
+    galleryMusicAwaitingGestureRef.current = false;
+    galleryMusicAutoplayKeyRef.current = null;
+    if (!galleryMusicEnabled) {
+      galleryMusicEngineRef.current?.pause();
+      setIsGalleryMusicPlaying(false);
+      setIsGalleryMusicLoading(false);
+    }
+  }, [galleryMusicEnabled, collection?.id, collection?.galleryMusicTrackId, galleryMusicAutoplay]);
+
+  useEffect(() => {
+    return () => {
+      galleryMusicEngineRef.current?.destroy();
+      galleryMusicEngineRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isSlideshowOpen && isGalleryMusicPlaying) {
+      galleryMusicEngineRef.current?.pause();
+      setIsGalleryMusicPlaying(false);
+    }
+  }, [isSlideshowOpen, isGalleryMusicPlaying]);
+
+  useEffect(() => {
+    const onPauseGalleryMusic = () => {
+      galleryMusicUserPausedRef.current = true;
+      galleryMusicAwaitingGestureRef.current = false;
+      galleryMusicEngineRef.current?.pause();
+      setIsGalleryMusicPlaying(false);
+      setIsGalleryMusicLoading(false);
+    };
+    window.addEventListener('frameplus:pause-gallery-music', onPauseGalleryMusic);
+    return () => window.removeEventListener('frameplus:pause-gallery-music', onPauseGalleryMusic);
+  }, []);
+
+  const galleryMusicLoadingTimerRef = useRef<number | null>(null);
+
+  const clearGalleryMusicLoadingTimer = useCallback(() => {
+    if (galleryMusicLoadingTimerRef.current !== null) {
+      window.clearTimeout(galleryMusicLoadingTimerRef.current);
+      galleryMusicLoadingTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearGalleryMusicLoadingTimer();
+  }, [clearGalleryMusicLoadingTimer]);
+
+  const ensureGalleryMusicEngine = useCallback(() => {
+    if (galleryMusicEngineRef.current) return galleryMusicEngineRef.current;
+    const engine = new SlideshowAudioEngine({
+      onEnded: () => {
+        galleryMusicNextRef.current();
+      },
+      onPlayingChange: (playing) => {
+        clearGalleryMusicLoadingTimer();
+        setIsGalleryMusicPlaying(playing);
+        if (playing) {
+          galleryMusicAwaitingGestureRef.current = false;
+          setIsGalleryMusicLoading(false);
+        }
+      },
+      onPlaybackBlocked: () => {
+        clearGalleryMusicLoadingTimer();
+        setIsGalleryMusicLoading(false);
+        setIsGalleryMusicPlaying(false);
+        if (galleryMusicAutoplay && !galleryMusicUserPausedRef.current) {
+          galleryMusicAwaitingGestureRef.current = true;
+        }
+      },
+      onError: () => {
+        clearGalleryMusicLoadingTimer();
+        setIsGalleryMusicLoading(false);
+        setIsGalleryMusicPlaying(false);
+      },
+    });
+    engine.setVolume(0.55);
+    galleryMusicEngineRef.current = engine;
+    return engine;
+  }, [clearGalleryMusicLoadingTimer, galleryMusicAutoplay]);
+
+  const startGalleryMusicLoadingGuard = useCallback(() => {
+    clearGalleryMusicLoadingTimer();
+    setIsGalleryMusicLoading(true);
+    galleryMusicLoadingTimerRef.current = window.setTimeout(() => {
+      galleryMusicLoadingTimerRef.current = null;
+      setIsGalleryMusicLoading(false);
+    }, 6000);
+  }, [clearGalleryMusicLoadingTimer]);
+
+  const handleToggleGalleryMusicPlay = useCallback(() => {
+    if (!galleryMusicEnabled || !activeGalleryMusicTrack) return;
+    const engine = ensureGalleryMusicEngine();
+    if (isGalleryMusicPlaying || isGalleryMusicLoading) {
+      galleryMusicUserPausedRef.current = true;
+      galleryMusicAwaitingGestureRef.current = false;
+      clearGalleryMusicLoadingTimer();
+      engine.pause();
+      setIsGalleryMusicPlaying(false);
+      setIsGalleryMusicLoading(false);
+      return;
+    }
+    galleryMusicUserPausedRef.current = false;
+    galleryMusicAwaitingGestureRef.current = false;
+    startGalleryMusicLoadingGuard();
+    engine.setMuted(isGalleryMusicMuted);
+    engine.unlockAndPlayTrack(activeGalleryMusicTrack);
+  }, [
+    galleryMusicEnabled,
+    activeGalleryMusicTrack,
+    ensureGalleryMusicEngine,
+    isGalleryMusicPlaying,
+    isGalleryMusicLoading,
+    isGalleryMusicMuted,
+    clearGalleryMusicLoadingTimer,
+    startGalleryMusicLoadingGuard,
+  ]);
+
+  const handleNextGalleryMusicTrack = useCallback(() => {
+    if (galleryMusicPlaylist.length <= 1) return;
+    const nextIdx = (galleryMusicIndex + 1) % galleryMusicPlaylist.length;
+    setGalleryMusicCustomTrack(null);
+    setGalleryMusicIndex(nextIdx);
+    const nextTrack = galleryMusicPlaylist[nextIdx];
+    if (nextTrack) {
+      const engine = ensureGalleryMusicEngine();
+      startGalleryMusicLoadingGuard();
+      engine.unlockAndPlayTrack(nextTrack);
+    }
+  }, [galleryMusicPlaylist, galleryMusicIndex, ensureGalleryMusicEngine, startGalleryMusicLoadingGuard]);
+
+  const handleSelectGalleryMusicTrack = useCallback(
+    (track: SlideshowTrack, fromSearch = false) => {
+      galleryMusicUserPausedRef.current = false;
+      galleryMusicAwaitingGestureRef.current = false;
+      if (fromSearch) {
+        setGalleryMusicCustomTrack(track);
+      } else {
+        const idx = galleryMusicPlaylist.findIndex((t) => t.id === track.id);
+        setGalleryMusicCustomTrack(null);
+        if (idx >= 0) setGalleryMusicIndex(idx);
+      }
+      const engine = ensureGalleryMusicEngine();
+      startGalleryMusicLoadingGuard();
+      engine.setMuted(isGalleryMusicMuted);
+      engine.unlockAndPlayTrack(track);
+    },
+    [galleryMusicPlaylist, ensureGalleryMusicEngine, startGalleryMusicLoadingGuard, isGalleryMusicMuted]
+  );
+
+  // Auto-start gallery bar music when photographer enables galleryMusicAutoplay
+  useEffect(() => {
+    if (
+      !galleryMusicEnabled ||
+      !galleryMusicAutoplay ||
+      !activeGalleryMusicTrack ||
+      isEditorPreview ||
+      isSlideshowOpen ||
+      !collection?.id
+    ) {
+      return;
+    }
+    const autoplayKey = `${collection.id}:${activeGalleryMusicTrack.id}`;
+    if (galleryMusicAutoplayKeyRef.current === autoplayKey || galleryMusicUserPausedRef.current) {
+      return;
+    }
+    galleryMusicAutoplayKeyRef.current = autoplayKey;
+
+    const engine = ensureGalleryMusicEngine();
+    engine.setMuted(isGalleryMusicMuted);
+    galleryMusicAwaitingGestureRef.current = true;
+    void engine.playTrack(activeGalleryMusicTrack).then((started) => {
+      if (started) {
+        galleryMusicAwaitingGestureRef.current = false;
+      }
+    });
+
+    const onFirstUserGesture = (ev: Event) => {
+      if (!galleryMusicAwaitingGestureRef.current || galleryMusicUserPausedRef.current) return;
+      const target = ev.target as HTMLElement | null;
+      if (
+        target?.closest?.('[aria-label="Música da galeria"]') ||
+        target?.closest?.('video') ||
+        target?.closest?.('[aria-label*="slideshow" i]')
+      ) {
+        galleryMusicAwaitingGestureRef.current = false;
+        return;
+      }
+      galleryMusicAwaitingGestureRef.current = false;
+      engine.setMuted(isGalleryMusicMuted);
+      engine.unlockAndPlayTrack(activeGalleryMusicTrack);
+    };
+
+    window.addEventListener('pointerdown', onFirstUserGesture, { capture: true, once: true });
+    window.addEventListener('keydown', onFirstUserGesture, { capture: true, once: true });
+    return () => {
+      window.removeEventListener('pointerdown', onFirstUserGesture, { capture: true });
+      window.removeEventListener('keydown', onFirstUserGesture, { capture: true });
+    };
+  }, [
+    galleryMusicEnabled,
+    galleryMusicAutoplay,
+    activeGalleryMusicTrack,
+    isEditorPreview,
+    isSlideshowOpen,
+    collection?.id,
+    ensureGalleryMusicEngine,
+    isGalleryMusicMuted,
+  ]);
+
+  galleryMusicNextRef.current = handleNextGalleryMusicTrack;
+
+  const handleToggleGalleryMusicMute = useCallback(() => {
+    const nextMuted = !isGalleryMusicMuted;
+    setIsGalleryMusicMuted(nextMuted);
+    galleryMusicEngineRef.current?.setMuted(nextMuted);
+  }, [isGalleryMusicMuted]);
+
+  const galleryMusicPlayerProps = useMemo(
+    () => ({
+      enabled: galleryMusicEnabled && Boolean(activeGalleryMusicTrack),
+      isPlaying: isGalleryMusicPlaying,
+      isLoading: isGalleryMusicLoading,
+      isMuted: isGalleryMusicMuted,
+      trackTitle: activeGalleryMusicTrack?.title || 'Música',
+      currentTrackId: activeGalleryMusicTrack?.id,
+      playlist: galleryMusicPlaylist,
+      hasMultipleTracks: galleryMusicPlaylist.length > 1,
+      onTogglePlay: handleToggleGalleryMusicPlay,
+      onNextTrack: handleNextGalleryMusicTrack,
+      onToggleMute: handleToggleGalleryMusicMute,
+      onSelectTrack: handleSelectGalleryMusicTrack,
+    }),
+    [
+      galleryMusicEnabled,
+      activeGalleryMusicTrack,
+      isGalleryMusicPlaying,
+      isGalleryMusicLoading,
+      isGalleryMusicMuted,
+      galleryMusicPlaylist,
+      handleToggleGalleryMusicPlay,
+      handleNextGalleryMusicTrack,
+      handleToggleGalleryMusicMute,
+      handleSelectGalleryMusicTrack,
+    ]
+  );
+
   // Allow editor preview iframe to trigger slideshow live preview
   useEffect(() => {
     const onMsg = (ev: MessageEvent) => {
@@ -14017,17 +14457,27 @@ function PublicGalleryView({
 
   // Preload YouTube IFrame API & default track early so mobile taps start music immediately without losing the gesture token
   useEffect(() => {
-    if (collection?.slideshowEnabled === false || !collection?.id) return;
+    if ((collection?.slideshowEnabled === false && !galleryMusicEnabled) || !collection?.id) return;
     try {
       const playlist = resolveGallerySlideshowPlaylist(collection);
-      const preferredId = collection?.slideshowDefaultTrackId;
+      const preferredId = galleryMusicEnabled
+        ? collection?.galleryMusicTrackId || collection?.slideshowDefaultTrackId
+        : collection?.slideshowDefaultTrackId;
       const defaultTrack =
         (preferredId && playlist.find((t) => t.id === preferredId)) ||
         playlist[0] ||
         null;
       preloadSlideshowAudioResources(defaultTrack);
     } catch {}
-  }, [collection?.id, collection?.slideshowEnabled, collection?.slideshowDefaultTrackId, collection?.slideshowTracks]);
+  }, [
+    collection?.id,
+    collection?.slideshowEnabled,
+    collection?.slideshowDefaultTrackId,
+    collection?.galleryMusicEnabled,
+    collection?.galleryMusicTrackId,
+    collection?.slideshowTracks,
+    galleryMusicEnabled,
+  ]);
 
   // Sync selected faces into URL (?faces=...) in public gallery view
   useEffect(() => {
@@ -16022,6 +16472,7 @@ function PublicGalleryView({
           onSelectCategory={handleSelectPublicCategory}
           onScrollToCover={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           anchorRef={galleryContentStartRef}
+          galleryMusicPlayer={galleryMusicPlayerProps}
         />
       )}
 
@@ -16077,6 +16528,13 @@ function PublicGalleryView({
                   <Share2 className="w-4 h-4" />
                   <span>{copied ? 'Copiado!' : 'Compartilhar'}</span>
                 </button>
+
+                {galleryMusicPlayerProps.enabled && (
+                  <GalleryMusicBarPlayer
+                    player={galleryMusicPlayerProps}
+                    isDark={themeVars.isDark}
+                  />
+                )}
 
                 {collection?.videoGalleryMode !== 'videos_only' && collection?.slideshowEnabled !== false && Array.isArray(collection?.media) && collection.media.length > 0 && (
                   <button
