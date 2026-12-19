@@ -604,6 +604,20 @@ export const WhiteLabelVideoStage: React.FC<WhiteLabelVideoStageProps> = ({
     };
   }, []);
 
+  // Automatically pause gallery music while this video stage plays and release when paused/ended/unmounted
+  useEffect(() => {
+    if (!hasActivated || !playingState) return;
+    const source = `video-stage-${playerInstanceId}`;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('frameplus:pause-gallery-music', { detail: { source } }));
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('frameplus:resume-gallery-music', { detail: { source } }));
+      }
+    };
+  }, [hasActivated, playingState, playerInstanceId]);
+
   // Fast safety reveal fallback after iframe loads
   useEffect(() => {
     if (!hasActivated || !iframeLoaded || iframePlaybackStarted) return;
@@ -851,7 +865,9 @@ export const WhiteLabelVideoStage: React.FC<WhiteLabelVideoStageProps> = ({
 
       if (!hasActivated) {
         if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('frameplus:pause-gallery-music'));
+          window.dispatchEvent(
+            new CustomEvent('frameplus:pause-gallery-music', { detail: { source: `video-stage-${playerInstanceId}` } })
+          );
         }
         setHasActivated(true);
         setPlayingState(true);
@@ -861,7 +877,9 @@ export const WhiteLabelVideoStage: React.FC<WhiteLabelVideoStageProps> = ({
       if (isHtml5Active && videoRef.current) {
         if (videoRef.current.paused) {
           if (typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('frameplus:pause-gallery-music'));
+            window.dispatchEvent(
+              new CustomEvent('frameplus:pause-gallery-music', { detail: { source: `video-stage-${playerInstanceId}` } })
+            );
           }
           videoRef.current.play().catch(() => {});
           setPlayingState(true);
@@ -877,13 +895,15 @@ export const WhiteLabelVideoStage: React.FC<WhiteLabelVideoStageProps> = ({
         setPlayingState(false);
       } else {
         if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('frameplus:pause-gallery-music'));
+          window.dispatchEvent(
+            new CustomEvent('frameplus:pause-gallery-music', { detail: { source: `video-stage-${playerInstanceId}` } })
+          );
         }
         sendEmbedCommand('play');
         setPlayingState(true);
       }
     },
-    [bumpHud, hasActivated, isHtml5Active, playingState, sendEmbedCommand]
+    [bumpHud, hasActivated, isHtml5Active, playingState, sendEmbedCommand, playerInstanceId]
   );
 
   const handleToggleMute = useCallback(

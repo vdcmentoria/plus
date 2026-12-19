@@ -101,6 +101,7 @@ export function resolveGallerySlideshowPlaylist(
 let cachedSuggestedClient: SlideshowTrack[] | null = null;
 const clientSearchCache = new Map<string, SlideshowTrack[]>();
 const clientResolveCache = new Map<string, { youtubeId?: string; previewUrl?: string; coverUrl?: string }>();
+const clientResolveInFlight = new Map<string, Promise<{ youtubeId?: string; previewUrl?: string; coverUrl?: string }>>();
 
 export async function fetchSuggestedWeddingTracks(): Promise<SlideshowTrack[]> {
   if (cachedSuggestedClient && cachedSuggestedClient.length > 0) return cachedSuggestedClient;
@@ -145,23 +146,33 @@ export async function resolveTrackPlayable(
   if (!q) return { previewUrl: track.previewUrl, coverUrl: track.coverUrl };
   const key = q.toLowerCase();
   if (clientResolveCache.has(key)) return clientResolveCache.get(key)!;
-  try {
-    const resp = await fetch(`/api/music/resolve?q=${encodeURIComponent(q)}`);
-    if (resp.ok) {
-      const data = await resp.json();
-      const resolved = data?.resolved;
-      if (resolved) {
-        const entry = {
-          youtubeId: resolved.youtubeId || undefined,
-          previewUrl: resolved.previewUrl || track.previewUrl,
-          coverUrl: resolved.coverUrl || track.coverUrl,
-        };
-        clientResolveCache.set(key, entry);
-        return entry;
+  const inflight = clientResolveInFlight.get(key);
+  if (inflight) return inflight;
+
+  const promise = (async () => {
+    try {
+      const resp = await fetch(`/api/music/resolve?q=${encodeURIComponent(q)}`);
+      if (resp.ok) {
+        const data = await resp.json();
+        const resolved = data?.resolved;
+        if (resolved) {
+          const entry = {
+            youtubeId: resolved.youtubeId || undefined,
+            previewUrl: resolved.previewUrl || track.previewUrl,
+            coverUrl: resolved.coverUrl || track.coverUrl,
+          };
+          clientResolveCache.set(key, entry);
+          return entry;
+        }
       }
-    }
-  } catch {}
-  return { previewUrl: track.previewUrl, coverUrl: track.coverUrl };
+    } catch {}
+    return { previewUrl: track.previewUrl, coverUrl: track.coverUrl };
+  })().finally(() => {
+    clientResolveInFlight.delete(key);
+  });
+
+  clientResolveInFlight.set(key, promise);
+  return promise;
 }
 
 // Sync cache lookup so already-preloaded tracks start without awaiting a network tick
@@ -226,6 +237,7 @@ let sharedYtCreating = false;
 let sharedYtVideoId: string | null = null;
 let sharedYtPendingCueId: string | null = null;
 let activeYtOwner: SlideshowAudioEngine | null = null;
+const failedYtEmbedIds = new Set<string>();
 
 function ensureSharedYtHost(): HTMLDivElement | null {
   if (typeof document === 'undefined') return null;
@@ -279,7 +291,7 @@ async function prewarmSharedYoutubePlayer(videoId?: string): Promise<void> {
       height: '2',
       videoId: initialVideoId,
       playerVars: {
-        autoplay: 0,
+        autoplay: activeYtOwner?.shouldAutoplayOnYtReady() ? 1 : 0,
         controls: 0,
         disablekb: 1,
         fs: 0,
@@ -307,8 +319,8 @@ async function prewarmSharedYoutubePlayer(videoId?: string): Promise<void> {
         onStateChange: (ev: any) => {
           activeYtOwner?.onSharedYtStateChange(ev);
         },
-        onError: () => {
-          activeYtOwner?.onSharedYtError();
+        onError: (ev: any) => {
+          activeYtOwner?.onSharedYtError(ev);
         },
       },
     });
@@ -397,6 +409,7 @@ export class SlideshowAudioEngine {
   private ytVerifyTimer: number | null = null;
   private ytRetryAttempted = false;
   private intentionallyPaused = false;
+  private consecutiveErrorSkips = 0;
 
   private currentTrack: SlideshowTrack | null = null;
   private playSeq = 0;
@@ -445,7 +458,17 @@ export class SlideshowAudioEngine {
         playerTarget.loadVideoById?.(targetId);
       }
       if (this.wantsToPlay && !this.intentionallyPaused) {
-        playerTarget.playVideo?.();
+        let state = -1;
+        try {
+          state = Number(playerTarget.getPlayerState?.());
+        } catch {}
+        if (state !== 1 && state !== 3) {
+          playerTarget.playVideo?.();
+        } else if (state === 1) {
+          this.isPlaying = true;
+          this.playbackBlocked = false;
+          this.onPlayingChangeCallback?.(true);
+        }
         this.scheduleYtPlaybackVerify(this.playSeq);
       }
     } catch {}
@@ -462,6 +485,7 @@ export class SlideshowAudioEngine {
       this.clearYtVerifyTimer();
       this.isPlaying = true;
       this.playbackBlocked = false;
+      this.consecutiveErrorSkips = 0;
       this.onPlayingChangeCallback?.(true);
     } else if (ev.data === 2 && this.intentionallyPaused) {
       // 2 = PAUSED (intentional)
@@ -470,18 +494,31 @@ export class SlideshowAudioEngine {
     }
   }
 
-  public onSharedYtError() {
+  public onSharedYtError(ev?: any) {
     if (!this.ytMode) return;
     this.clearYtVerifyTimer();
-    const fb =
-      this.currentTrack?.previewUrl ||
-      getCachedResolvedTrack(this.currentTrack)?.previewUrl;
+    const errCode = Number(ev?.data || 0);
+    if (sharedYtVideoId && (errCode === 100 || errCode === 101 || errCode === 150 || errCode === 153 || errCode === 2)) {
+      failedYtEmbedIds.add(sharedYtVideoId);
+    }
+    const cached = getCachedResolvedTrack(this.currentTrack);
+    const fb = this.currentTrack?.previewUrl || cached?.previewUrl;
     if (fb) {
+      this.consecutiveErrorSkips = 0;
       this.onResolvedMetaCallback?.({ isPreview: true });
       void this.playHtmlAudio(fb, this.playSeq, true);
-    } else {
-      this.onEndedCallback?.();
+      return;
     }
+    // Avoid infinite rapid-skipping through every track in the playlist when embeds are blocked
+    if (this.consecutiveErrorSkips < 1) {
+      this.consecutiveErrorSkips += 1;
+      this.onEndedCallback?.();
+      return;
+    }
+    this.isPlaying = false;
+    this.wantsToPlay = false;
+    this.onPlayingChangeCallback?.(false);
+    this.onErrorCallback?.('Esta faixa não permite reprodução incorporada.');
   }
 
   private clearYtVerifyTimer() {
@@ -727,6 +764,7 @@ export class SlideshowAudioEngine {
       }
       this.isPlaying = true;
       this.playbackBlocked = false;
+      this.consecutiveErrorSkips = 0;
       this.onPlayingChangeCallback?.(true);
       return true;
     } catch {
@@ -739,6 +777,10 @@ export class SlideshowAudioEngine {
   }
 
   private async playYoutubeVideoId(videoId: string, fallbackPreviewUrl: string | undefined, seq: number): Promise<boolean> {
+    if (failedYtEmbedIds.has(videoId) && fallbackPreviewUrl) {
+      this.onResolvedMetaCallback?.({ isPreview: true });
+      return this.playHtmlAudio(fallbackPreviewUrl, seq, true);
+    }
     this.stopAudioElement();
     this.ytMode = true;
     this.ytRetryAttempted = false;
@@ -864,6 +906,10 @@ export class SlideshowAudioEngine {
     return this.playbackBlocked;
   }
 
+  public isActuallyPlaying(): boolean {
+    return this.isPlaying;
+  }
+
   // Must be called SYNCHRONOUSLY inside a user click/tap gesture on mobile (e.g. center Play button).
   // Runs unlockSlideshowAudioOnGesture() + audioEl unlock + direct unMute/playVideo without awaiting.
   public unlockAndPlayTrack(track?: SlideshowTrack | null): boolean {
@@ -886,12 +932,22 @@ export class SlideshowAudioEngine {
       return true;
     }
 
+    // 2. If cached YT embed previously failed, jump straight to fallback HTMLAudio preview inside the gesture
+    //    (skipping primeHtmlAudioOnGesture so we don't replace the src with silent WAV and abort play()).
+    const cached = getCachedResolvedTrack(targetTrack);
+    const youtubeId = targetTrack.youtubeId || cached?.youtubeId;
+    const previewUrl = targetTrack.previewUrl || cached?.previewUrl;
+    if (youtubeId && failedYtEmbedIds.has(youtubeId) && previewUrl) {
+      const seq = ++this.playSeq;
+      this.onResolvedMetaCallback?.({ isPreview: true });
+      void this.playHtmlAudio(previewUrl, seq, true);
+      return true;
+    }
+
     // Prime HTMLAudio synchronously in case we later fall back to Deezer 30s preview
     this.primeHtmlAudioOnGesture();
 
-    // 2. If YT player is already pre-warmed and track YouTube ID is known -> unMute + playVideo synchronously!
-    const cached = getCachedResolvedTrack(targetTrack);
-    const youtubeId = targetTrack.youtubeId || cached?.youtubeId;
+    // 3. If YT player is already pre-warmed and track YouTube ID is known -> unMute + playVideo synchronously!
     if (youtubeId && sharedYtPlayer && sharedYtReady) {
       const seq = ++this.playSeq;
       this.stopAudioElement();
@@ -984,7 +1040,16 @@ export class SlideshowAudioEngine {
     this.ytRetryAttempted = false;
     activeYtOwner = this;
     activatePlaybackAudioSession();
-    if (this.ytMode && sharedYtPlayer && sharedYtReady) {
+    const cached = getCachedResolvedTrack(this.currentTrack);
+    const expectedYtId = this.currentTrack.youtubeId || cached?.youtubeId;
+    if (
+      this.ytMode &&
+      sharedYtPlayer &&
+      sharedYtReady &&
+      expectedYtId &&
+      sharedYtVideoId === expectedYtId &&
+      !failedYtEmbedIds.has(expectedYtId)
+    ) {
       try {
         if (!this.isMuted) {
           sharedYtPlayer.unMute?.();

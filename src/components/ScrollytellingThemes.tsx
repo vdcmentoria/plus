@@ -5344,6 +5344,23 @@ function BlockClientTestimonials({
   onOpenGallery?: (col: any) => void;
 }) {
   const [activeVideoModal, setActiveVideoModal] = useState<ScrollyPhotoItem | null>(null);
+
+  useEffect(() => {
+    if (!activeVideoModal) return;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('frameplus:pause-gallery-music', { detail: { source: 'scrolly-video-modal' } })
+      );
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('frameplus:resume-gallery-music', { detail: { source: 'scrolly-video-modal' } })
+        );
+      }
+    };
+  }, [activeVideoModal]);
+
   const bg = block.bgColor || '#0C0D10';
   const txt = block.textColor || '#FFFFFF';
   const accent = block.accentColor || site?.primaryColor || '#D05634';

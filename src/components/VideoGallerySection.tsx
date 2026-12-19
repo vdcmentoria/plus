@@ -317,6 +317,21 @@ export function VideoFullscreenModal({
   const item = videos[activeIndex];
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('frameplus:pause-gallery-music', { detail: { source: 'video-modal' } })
+      );
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('frameplus:resume-gallery-music', { detail: { source: 'video-modal' } })
+        );
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
       if (e.key === 'ArrowRight' && videos.length > 1) {

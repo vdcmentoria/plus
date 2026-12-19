@@ -262,26 +262,33 @@ export function GalleryEditorialHeader({
     showBrand: boolean;
     hideSelectOnMobile?: boolean;
     compact?: boolean;
+    mobileFullWidth?: boolean;
     bindMenuRef?: boolean;
   }) => (
-    <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
+    <div
+      className={`flex items-center ${
+        opts.mobileFullWidth
+          ? 'w-full justify-between gap-1 sm:w-auto sm:justify-start sm:gap-4'
+          : 'gap-1 sm:gap-4 shrink-0'
+      }`}
+    >
       {showFavoriteIcon && (
         <button
           type="button"
           onClick={() => onChangeGalleryTab(activeGalleryTab === 'favorites' ? 'all' : 'favorites')}
           title="Ver fotos favoritas"
           aria-label="Fotos favoritas"
-          className={`inline-flex items-center gap-1.5 px-2 py-1 text-xs sm:text-[13px] font-normal tracking-tight cursor-pointer transition-opacity whitespace-nowrap ${
+          className={`relative inline-flex items-center gap-1.5 p-1.5 sm:px-2 sm:py-1 text-xs sm:text-[13px] font-normal tracking-tight cursor-pointer transition-opacity whitespace-nowrap ${
             activeGalleryTab === 'favorites'
-              ? 'opacity-100 font-medium underline underline-offset-4'
+              ? 'opacity-100 font-medium sm:underline sm:underline-offset-4'
               : 'opacity-80 hover:opacity-100'
           }`}
         >
-          <Heart className={`w-[15px] h-[15px] stroke-[1.6] ${activeGalleryTab === 'favorites' ? 'fill-current' : ''}`} />
-          <span>Favoritos</span>
+          <Heart className={`w-[16px] h-[16px] sm:w-[15px] sm:h-[15px] stroke-[1.6] ${activeGalleryTab === 'favorites' ? 'fill-current' : ''}`} />
+          <span className="hidden sm:inline">Favoritos</span>
           {favoriteCount > 0 && (
             <span
-              className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"
+              className="w-2 h-2 rounded-full bg-emerald-500 shrink-0 absolute top-1 right-0.5 sm:static"
               aria-label={`${favoriteCount} favoritas`}
             />
           )}
@@ -623,16 +630,16 @@ export function GalleryEditorialHeader({
   const renderMobileCategoryDropdown = (bindRef: boolean) => {
     if (!hasCategories) return null;
     return (
-      <div className="relative" ref={bindRef ? mobileDropdownRef : undefined}>
+      <div className="relative min-w-0" ref={bindRef ? mobileDropdownRef : undefined}>
         <button
           type="button"
           onClick={() => setMobileCatOpen((v) => !v)}
-          className="inline-flex items-center gap-1.5 text-[13px] font-normal tracking-tight py-1 cursor-pointer opacity-85 hover:opacity-100"
+          className="inline-flex items-center gap-1.5 text-[13px] font-normal tracking-tight py-1 cursor-pointer opacity-85 hover:opacity-100 min-w-0 max-w-full whitespace-nowrap"
         >
-          <span className="opacity-55">Ir para</span>
-          <span className="font-medium max-w-[140px] truncate">{activeCategoryName}</span>
+          <span className="opacity-55 whitespace-nowrap shrink-0">Ir para</span>
+          <span className="font-medium truncate max-w-[165px]">{activeCategoryName}</span>
           <ChevronDown
-            className={`w-3.5 h-3.5 opacity-60 transition-transform ${mobileCatOpen ? 'rotate-180' : ''}`}
+            className={`w-3.5 h-3.5 opacity-60 shrink-0 transition-transform ${mobileCatOpen ? 'rotate-180' : ''}`}
           />
         </button>
 
@@ -765,19 +772,24 @@ export function GalleryEditorialHeader({
               )}
             </div>
 
-            {/* Mobile Row (keeps categories ALWAYS accessible when floating) */}
-            <div className="flex sm:hidden flex-col gap-2.5">
+            {/* Mobile Row (stacks into 2 clean non-overlapping bars when floating) */}
+            <div className={`flex sm:hidden flex-col ${isMergedCompact ? 'gap-0' : 'gap-2.5'}`}>
               {isMergedCompact ? (
-                <div className="flex items-center justify-between gap-2 min-w-0">
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
-                    {hasCategories && renderMobileCategoryDropdown(isActiveInstance)}
-                    {hasVisibleFaces &&
-                      (hasCategories ? (
+                <>
+                  {/* Mobile Floating Bar 1: Category selector + Face search */}
+                  <div className="flex items-center justify-between gap-2 pb-1.5 min-w-0">
+                    <div className="min-w-0 flex-1">
+                      {hasCategories
+                        ? renderMobileCategoryDropdown(isActiveInstance)
+                        : hasVisibleFaces && renderSearchPill(true)}
+                    </div>
+                    {hasCategories && hasVisibleFaces && (
+                      <div className="inline-flex items-center gap-1 shrink-0">
                         <button
                           type="button"
                           onClick={onOpenFaceDrawer}
                           aria-label="Buscar fotos por rosto"
-                          className={`inline-flex items-center gap-1 rounded-full pl-2 pr-1 py-0.5 border shrink-0 cursor-pointer transition-colors ${
+                          className={`inline-flex items-center gap-1.5 rounded-full pl-2.5 pr-1 py-0.5 border shrink-0 cursor-pointer transition-colors ${
                             selectedFaceIds.length > 0
                               ? themeVars.isDark
                                 ? 'bg-white text-zinc-900 border-white'
@@ -788,25 +800,54 @@ export function GalleryEditorialHeader({
                           }`}
                         >
                           <Search className="w-3.5 h-3.5 shrink-0" />
-                          {topFaces[0] && (
-                            <img
-                              src={topFaces[0].avatarDataUrl}
-                              alt=""
-                              className="w-5 h-5 rounded-full object-cover"
-                            />
+                          {selectedFaceIds.length > 0 && (
+                            <span className="text-[11px] font-medium tabular-nums">{selectedFaceIds.length}</span>
                           )}
+                          <span className="flex items-center -space-x-1.5">
+                            {topFaces.slice(0, 2).map((face) => (
+                              <img
+                                key={face.id}
+                                src={face.avatarDataUrl}
+                                alt={face.name || ''}
+                                className="w-5 h-5 rounded-full object-cover ring-1 ring-white/80"
+                              />
+                            ))}
+                          </span>
                         </button>
-                      ) : (
-                        renderSearchPill(true)
-                      ))}
+                        {selectedFaceIds.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={onQuickClearFaces}
+                            title="Limpar filtro de rostos"
+                            aria-label="Limpar filtro de rostos"
+                            className={`p-1 rounded-full border transition-colors cursor-pointer shrink-0 ${
+                              themeVars.isDark
+                                ? 'border-white/15 text-white/70 hover:text-white hover:bg-white/10'
+                                : 'border-zinc-200 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100'
+                            }`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  {renderRightActions({
-                    showBrand: false,
-                    hideSelectOnMobile: true,
-                    compact: true,
-                    bindMenuRef: isActiveInstance && isMergedCompact,
-                  })}
-                </div>
+
+                  {/* Mobile Floating Bar 2: Action icons evenly spaced */}
+                  <div
+                    className={`pt-1.5 border-t ${
+                      themeVars.isDark ? 'border-white/10' : 'border-black/[0.06]'
+                    }`}
+                  >
+                    {renderRightActions({
+                      showBrand: false,
+                      hideSelectOnMobile: true,
+                      compact: true,
+                      mobileFullWidth: true,
+                      bindMenuRef: isActiveInstance && isMergedCompact,
+                    })}
+                  </div>
+                </>
               ) : (
                 <>
                   {(hasCategories || storeEnabled || albumEnabled) && (

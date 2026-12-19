@@ -14186,11 +14186,34 @@ function PublicGalleryView({
   const galleryMusicUserPausedRef = useRef(false);
   const galleryMusicAwaitingGestureRef = useRef(false);
   const galleryMusicAutoplayKeyRef = useRef<string | null>(null);
+  const galleryMusicAutoplayRef = useRef(galleryMusicAutoplay);
+  galleryMusicAutoplayRef.current = galleryMusicAutoplay;
+  const isGalleryMusicMutedRef = useRef(isGalleryMusicMuted);
+  isGalleryMusicMutedRef.current = isGalleryMusicMuted;
+  const isGalleryMusicPlayingRef = useRef(isGalleryMusicPlaying);
+  isGalleryMusicPlayingRef.current = isGalleryMusicPlaying;
+  const galleryMusicLastGestureRef = useRef(0);
+  const galleryMusicGestureCleanupRef = useRef<(() => void) | null>(null);
+  const galleryMusicBlockersRef = useRef<Set<string>>(new Set());
+  const galleryMusicResumePendingRef = useRef(false);
+  const galleryMusicResumeTimerRef = useRef<number | null>(null);
+  const isGalleryMusicLoadingRef = useRef(isGalleryMusicLoading);
+  isGalleryMusicLoadingRef.current = isGalleryMusicLoading;
+  const galleryMusicEnabledRef = useRef(galleryMusicEnabled);
+  galleryMusicEnabledRef.current = galleryMusicEnabled;
+
+  const isLightboxVideoActive =
+    lightboxIndex !== null &&
+    Array.isArray(collection?.media) &&
+    Boolean(collection.media[lightboxIndex]) &&
+    isVideoUrl(collection.media[lightboxIndex], collection?.mediaMetadata);
 
   const activeGalleryMusicTrack =
     galleryMusicCustomTrack ||
     galleryMusicPlaylist[galleryMusicIndex % Math.max(1, galleryMusicPlaylist.length)] ||
     null;
+  const activeGalleryMusicTrackRef = useRef<SlideshowTrack | null>(activeGalleryMusicTrack);
+  activeGalleryMusicTrackRef.current = activeGalleryMusicTrack;
 
   useEffect(() => {
     setGalleryMusicIndex(0);
@@ -14198,6 +14221,14 @@ function PublicGalleryView({
     galleryMusicUserPausedRef.current = false;
     galleryMusicAwaitingGestureRef.current = false;
     galleryMusicAutoplayKeyRef.current = null;
+    galleryMusicResumePendingRef.current = false;
+    galleryMusicBlockersRef.current.clear();
+    if (galleryMusicResumeTimerRef.current !== null) {
+      window.clearTimeout(galleryMusicResumeTimerRef.current);
+      galleryMusicResumeTimerRef.current = null;
+    }
+    galleryMusicGestureCleanupRef.current?.();
+    galleryMusicGestureCleanupRef.current = null;
     if (!galleryMusicEnabled) {
       galleryMusicEngineRef.current?.pause();
       setIsGalleryMusicPlaying(false);
@@ -14207,28 +14238,15 @@ function PublicGalleryView({
 
   useEffect(() => {
     return () => {
+      if (galleryMusicResumeTimerRef.current !== null) {
+        window.clearTimeout(galleryMusicResumeTimerRef.current);
+        galleryMusicResumeTimerRef.current = null;
+      }
+      galleryMusicGestureCleanupRef.current?.();
+      galleryMusicGestureCleanupRef.current = null;
       galleryMusicEngineRef.current?.destroy();
       galleryMusicEngineRef.current = null;
     };
-  }, []);
-
-  useEffect(() => {
-    if (isSlideshowOpen && isGalleryMusicPlaying) {
-      galleryMusicEngineRef.current?.pause();
-      setIsGalleryMusicPlaying(false);
-    }
-  }, [isSlideshowOpen, isGalleryMusicPlaying]);
-
-  useEffect(() => {
-    const onPauseGalleryMusic = () => {
-      galleryMusicUserPausedRef.current = true;
-      galleryMusicAwaitingGestureRef.current = false;
-      galleryMusicEngineRef.current?.pause();
-      setIsGalleryMusicPlaying(false);
-      setIsGalleryMusicLoading(false);
-    };
-    window.addEventListener('frameplus:pause-gallery-music', onPauseGalleryMusic);
-    return () => window.removeEventListener('frameplus:pause-gallery-music', onPauseGalleryMusic);
   }, []);
 
   const galleryMusicLoadingTimerRef = useRef<number | null>(null);
@@ -14255,6 +14273,8 @@ function PublicGalleryView({
         setIsGalleryMusicPlaying(playing);
         if (playing) {
           galleryMusicAwaitingGestureRef.current = false;
+          galleryMusicGestureCleanupRef.current?.();
+          galleryMusicGestureCleanupRef.current = null;
           setIsGalleryMusicLoading(false);
         }
       },
@@ -14262,7 +14282,7 @@ function PublicGalleryView({
         clearGalleryMusicLoadingTimer();
         setIsGalleryMusicLoading(false);
         setIsGalleryMusicPlaying(false);
-        if (galleryMusicAutoplay && !galleryMusicUserPausedRef.current) {
+        if (galleryMusicAutoplayRef.current && !galleryMusicUserPausedRef.current) {
           galleryMusicAwaitingGestureRef.current = true;
         }
       },
@@ -14275,7 +14295,101 @@ function PublicGalleryView({
     engine.setVolume(0.55);
     galleryMusicEngineRef.current = engine;
     return engine;
-  }, [clearGalleryMusicLoadingTimer, galleryMusicAutoplay]);
+  }, [clearGalleryMusicLoadingTimer]);
+
+  const pauseGalleryMusicForSource = useCallback(
+    (source: string) => {
+      if (galleryMusicResumeTimerRef.current !== null) {
+        window.clearTimeout(galleryMusicResumeTimerRef.current);
+        galleryMusicResumeTimerRef.current = null;
+      }
+      galleryMusicBlockersRef.current.add(source);
+      const wasActive =
+        isGalleryMusicPlayingRef.current ||
+        isGalleryMusicLoadingRef.current ||
+        Boolean(galleryMusicEngineRef.current?.isActuallyPlaying());
+      if (
+        !galleryMusicUserPausedRef.current &&
+        (wasActive || (galleryMusicAwaitingGestureRef.current && galleryMusicAutoplayRef.current))
+      ) {
+        galleryMusicResumePendingRef.current = true;
+      }
+      clearGalleryMusicLoadingTimer();
+      galleryMusicEngineRef.current?.pause();
+      setIsGalleryMusicPlaying(false);
+      setIsGalleryMusicLoading(false);
+    },
+    [clearGalleryMusicLoadingTimer]
+  );
+
+  const resumeGalleryMusicForSource = useCallback(
+    (source: string) => {
+      galleryMusicBlockersRef.current.delete(source);
+      if (galleryMusicBlockersRef.current.size > 0) return;
+      if (galleryMusicResumeTimerRef.current !== null) {
+        window.clearTimeout(galleryMusicResumeTimerRef.current);
+      }
+      galleryMusicResumeTimerRef.current = window.setTimeout(() => {
+        galleryMusicResumeTimerRef.current = null;
+        if (galleryMusicBlockersRef.current.size > 0) return;
+        if (galleryMusicUserPausedRef.current) {
+          galleryMusicResumePendingRef.current = false;
+          return;
+        }
+        if (!galleryMusicResumePendingRef.current) return;
+        const track = activeGalleryMusicTrackRef.current;
+        if (!galleryMusicEnabledRef.current || !track) {
+          galleryMusicResumePendingRef.current = false;
+          return;
+        }
+        galleryMusicResumePendingRef.current = false;
+        const engine = ensureGalleryMusicEngine();
+        engine.setMuted(isGalleryMusicMutedRef.current);
+        void engine.resume().then((ok) => {
+          if (!ok && !galleryMusicUserPausedRef.current && galleryMusicBlockersRef.current.size === 0) {
+            void engine.playTrack(track);
+          }
+        });
+      }, 120);
+    },
+    [ensureGalleryMusicEngine]
+  );
+
+  // Pause gallery music while Slideshow is open; resume on exit unless user manually paused
+  useEffect(() => {
+    if (!isSlideshowOpen) return;
+    pauseGalleryMusicForSource('slideshow');
+    return () => {
+      resumeGalleryMusicForSource('slideshow');
+    };
+  }, [isSlideshowOpen, pauseGalleryMusicForSource, resumeGalleryMusicForSource]);
+
+  // Pause gallery music while viewing a video inside the lightbox; resume when returning to photos/gallery
+  useEffect(() => {
+    if (!isLightboxVideoActive) return;
+    pauseGalleryMusicForSource('lightbox-video');
+    return () => {
+      resumeGalleryMusicForSource('lightbox-video');
+    };
+  }, [isLightboxVideoActive, pauseGalleryMusicForSource, resumeGalleryMusicForSource]);
+
+  // Coordinate with video modals & inline video stages
+  useEffect(() => {
+    const onPauseGalleryMusic = (ev: Event) => {
+      const source = String((ev as CustomEvent)?.detail?.source || 'external-media');
+      pauseGalleryMusicForSource(source);
+    };
+    const onResumeGalleryMusic = (ev: Event) => {
+      const source = String((ev as CustomEvent)?.detail?.source || 'external-media');
+      resumeGalleryMusicForSource(source);
+    };
+    window.addEventListener('frameplus:pause-gallery-music', onPauseGalleryMusic);
+    window.addEventListener('frameplus:resume-gallery-music', onResumeGalleryMusic);
+    return () => {
+      window.removeEventListener('frameplus:pause-gallery-music', onPauseGalleryMusic);
+      window.removeEventListener('frameplus:resume-gallery-music', onResumeGalleryMusic);
+    };
+  }, [pauseGalleryMusicForSource, resumeGalleryMusicForSource]);
 
   const startGalleryMusicLoadingGuard = useCallback(() => {
     clearGalleryMusicLoadingTimer();
@@ -14290,8 +14404,16 @@ function PublicGalleryView({
     if (!galleryMusicEnabled || !activeGalleryMusicTrack) return;
     const engine = ensureGalleryMusicEngine();
     if (isGalleryMusicPlaying || isGalleryMusicLoading) {
+      // Explicit manual pause permanently stops automatic resume until user clicks Play again
       galleryMusicUserPausedRef.current = true;
+      galleryMusicResumePendingRef.current = false;
       galleryMusicAwaitingGestureRef.current = false;
+      if (galleryMusicResumeTimerRef.current !== null) {
+        window.clearTimeout(galleryMusicResumeTimerRef.current);
+        galleryMusicResumeTimerRef.current = null;
+      }
+      galleryMusicGestureCleanupRef.current?.();
+      galleryMusicGestureCleanupRef.current = null;
       clearGalleryMusicLoadingTimer();
       engine.pause();
       setIsGalleryMusicPlaying(false);
@@ -14299,9 +14421,12 @@ function PublicGalleryView({
       return;
     }
     galleryMusicUserPausedRef.current = false;
+    galleryMusicResumePendingRef.current = false;
     galleryMusicAwaitingGestureRef.current = false;
+    galleryMusicGestureCleanupRef.current?.();
+    galleryMusicGestureCleanupRef.current = null;
     startGalleryMusicLoadingGuard();
-    engine.setMuted(isGalleryMusicMuted);
+    engine.setMuted(isGalleryMusicMutedRef.current);
     engine.unlockAndPlayTrack(activeGalleryMusicTrack);
   }, [
     galleryMusicEnabled,
@@ -14309,13 +14434,14 @@ function PublicGalleryView({
     ensureGalleryMusicEngine,
     isGalleryMusicPlaying,
     isGalleryMusicLoading,
-    isGalleryMusicMuted,
     clearGalleryMusicLoadingTimer,
     startGalleryMusicLoadingGuard,
   ]);
 
   const handleNextGalleryMusicTrack = useCallback(() => {
     if (galleryMusicPlaylist.length <= 1) return;
+    galleryMusicUserPausedRef.current = false;
+    galleryMusicResumePendingRef.current = false;
     const nextIdx = (galleryMusicIndex + 1) % galleryMusicPlaylist.length;
     setGalleryMusicCustomTrack(null);
     setGalleryMusicIndex(nextIdx);
@@ -14330,7 +14456,10 @@ function PublicGalleryView({
   const handleSelectGalleryMusicTrack = useCallback(
     (track: SlideshowTrack, fromSearch = false) => {
       galleryMusicUserPausedRef.current = false;
+      galleryMusicResumePendingRef.current = false;
       galleryMusicAwaitingGestureRef.current = false;
+      galleryMusicGestureCleanupRef.current?.();
+      galleryMusicGestureCleanupRef.current = null;
       if (fromSearch) {
         setGalleryMusicCustomTrack(track);
       } else {
@@ -14340,13 +14469,16 @@ function PublicGalleryView({
       }
       const engine = ensureGalleryMusicEngine();
       startGalleryMusicLoadingGuard();
-      engine.setMuted(isGalleryMusicMuted);
+      engine.setMuted(isGalleryMusicMutedRef.current);
       engine.unlockAndPlayTrack(track);
     },
-    [galleryMusicPlaylist, ensureGalleryMusicEngine, startGalleryMusicLoadingGuard, isGalleryMusicMuted]
+    [galleryMusicPlaylist, ensureGalleryMusicEngine, startGalleryMusicLoadingGuard]
   );
 
-  // Auto-start gallery bar music when photographer enables galleryMusicAutoplay
+  // Auto-start gallery bar music when photographer enables galleryMusicAutoplay.
+  // Immediately attempts playback on mount; if the browser blocks unmuted autoplay,
+  // stays armed across touchend/click/keydown until playback actually starts
+  // (onPlayingChange(true)) or the visitor explicitly pauses.
   useEffect(() => {
     if (
       !galleryMusicEnabled ||
@@ -14354,6 +14486,8 @@ function PublicGalleryView({
       !activeGalleryMusicTrack ||
       isEditorPreview ||
       isSlideshowOpen ||
+      isLightboxVideoActive ||
+      galleryMusicBlockersRef.current.size > 0 ||
       !collection?.id
     ) {
       return;
@@ -14365,45 +14499,71 @@ function PublicGalleryView({
     galleryMusicAutoplayKeyRef.current = autoplayKey;
 
     const engine = ensureGalleryMusicEngine();
-    engine.setMuted(isGalleryMusicMuted);
+    engine.setMuted(isGalleryMusicMutedRef.current);
     galleryMusicAwaitingGestureRef.current = true;
-    void engine.playTrack(activeGalleryMusicTrack).then((started) => {
-      if (started) {
-        galleryMusicAwaitingGestureRef.current = false;
+    void engine.playTrack(activeGalleryMusicTrack);
+
+    const gestureEvents: Array<keyof WindowEventMap> = [
+      'touchend',
+      'click',
+      'keydown',
+    ];
+
+    const cleanup = () => {
+      for (const evt of gestureEvents) {
+        window.removeEventListener(evt, onFirstUserGesture, { capture: true });
       }
-    });
+      if (galleryMusicGestureCleanupRef.current === cleanup) {
+        galleryMusicGestureCleanupRef.current = null;
+      }
+    };
 
     const onFirstUserGesture = (ev: Event) => {
-      if (!galleryMusicAwaitingGestureRef.current || galleryMusicUserPausedRef.current) return;
+      if (
+        !galleryMusicAwaitingGestureRef.current ||
+        galleryMusicUserPausedRef.current ||
+        isGalleryMusicPlayingRef.current ||
+        engine.isActuallyPlaying()
+      ) {
+        cleanup();
+        return;
+      }
+      if (galleryMusicBlockersRef.current.size > 0) {
+        return;
+      }
       const target = ev.target as HTMLElement | null;
+      // Do not hijack clicks directly on the music player, videos, or slideshow trigger
       if (
         target?.closest?.('[aria-label="Música da galeria"]') ||
         target?.closest?.('video') ||
         target?.closest?.('[aria-label*="slideshow" i]')
       ) {
-        galleryMusicAwaitingGestureRef.current = false;
         return;
       }
-      galleryMusicAwaitingGestureRef.current = false;
-      engine.setMuted(isGalleryMusicMuted);
+      // Coalesce touchend -> click from the same tap into a single unlock call
+      const now = Date.now();
+      if (now - galleryMusicLastGestureRef.current < 350) {
+        return;
+      }
+      galleryMusicLastGestureRef.current = now;
+      engine.setMuted(isGalleryMusicMutedRef.current);
       engine.unlockAndPlayTrack(activeGalleryMusicTrack);
     };
 
-    window.addEventListener('pointerdown', onFirstUserGesture, { capture: true, once: true });
-    window.addEventListener('keydown', onFirstUserGesture, { capture: true, once: true });
-    return () => {
-      window.removeEventListener('pointerdown', onFirstUserGesture, { capture: true });
-      window.removeEventListener('keydown', onFirstUserGesture, { capture: true });
-    };
+    galleryMusicGestureCleanupRef.current = cleanup;
+    for (const evt of gestureEvents) {
+      window.addEventListener(evt, onFirstUserGesture, { capture: true });
+    }
+    return cleanup;
   }, [
     galleryMusicEnabled,
     galleryMusicAutoplay,
     activeGalleryMusicTrack,
     isEditorPreview,
     isSlideshowOpen,
+    isLightboxVideoActive,
     collection?.id,
     ensureGalleryMusicEngine,
-    isGalleryMusicMuted,
   ]);
 
   galleryMusicNextRef.current = handleNextGalleryMusicTrack;
@@ -14413,6 +14573,15 @@ function PublicGalleryView({
     setIsGalleryMusicMuted(nextMuted);
     galleryMusicEngineRef.current?.setMuted(nextMuted);
   }, [isGalleryMusicMuted]);
+
+  const getGalleryMusicFrequencyData = useCallback((target: Uint8Array<ArrayBuffer>): boolean => {
+    const engine = galleryMusicEngineRef.current;
+    if (!engine) {
+      target.fill(0);
+      return false;
+    }
+    return engine.getFrequencyData(target);
+  }, []);
 
   const galleryMusicPlayerProps = useMemo(
     () => ({
@@ -14428,6 +14597,7 @@ function PublicGalleryView({
       onNextTrack: handleNextGalleryMusicTrack,
       onToggleMute: handleToggleGalleryMusicMute,
       onSelectTrack: handleSelectGalleryMusicTrack,
+      getFrequencyData: getGalleryMusicFrequencyData,
     }),
     [
       galleryMusicEnabled,
@@ -14440,6 +14610,7 @@ function PublicGalleryView({
       handleNextGalleryMusicTrack,
       handleToggleGalleryMusicMute,
       handleSelectGalleryMusicTrack,
+      getGalleryMusicFrequencyData,
     ]
   );
 

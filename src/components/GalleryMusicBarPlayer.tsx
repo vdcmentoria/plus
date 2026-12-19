@@ -31,12 +31,148 @@ export interface GalleryMusicBarPlayerData {
   onNextTrack: () => void;
   onToggleMute: () => void;
   onSelectTrack: (track: SlideshowTrack, fromSearch?: boolean) => void;
+  getFrequencyData?: (target: Uint8Array<ArrayBuffer>) => boolean;
 }
 
 interface GalleryMusicBarPlayerProps {
   player: GalleryMusicBarPlayerData;
   isDark: boolean;
   compact?: boolean;
+}
+
+function GalleryMusicWaveform({
+  active,
+  isDark,
+  getFrequencyData,
+}: {
+  active: boolean;
+  isDark: boolean;
+  getFrequencyData?: (target: Uint8Array<ArrayBuffer>) => boolean;
+}) {
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    if (!active) return;
+    const wrapper = wrapperRef.current;
+    const canvas = canvasRef.current;
+    if (!wrapper || !canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    let rafId: number | null = null;
+    let cssWidth = 0;
+    let cssHeight = 32;
+    let barCount = 32;
+    let smoothed = new Float32Array(barCount);
+    const freqBuffer = new Uint8Array(new ArrayBuffer(64));
+
+    const resize = () => {
+      const rect = wrapper.getBoundingClientRect();
+      cssWidth = Math.max(40, Math.round(rect.width));
+      cssHeight = Math.max(24, Math.round(rect.height));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(cssWidth * dpr);
+      canvas.height = Math.round(cssHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const nextCount = Math.max(18, Math.min(64, Math.floor(cssWidth / 3.2)));
+      if (nextCount !== barCount) {
+        barCount = nextCount;
+        smoothed = new Float32Array(barCount);
+      }
+    };
+
+    const drawFrame = (now: number) => {
+      ctx.clearRect(0, 0, cssWidth, cssHeight);
+      const midY = cssHeight * 0.5;
+      const maxHalfH = cssHeight * 0.46;
+      const baseRgb = isDark ? '212, 212, 218' : '110, 110, 115';
+
+      // Ultra-subtle tapered horizontal center hairline
+      const lineGrad = ctx.createLinearGradient(0, 0, cssWidth, 0);
+      lineGrad.addColorStop(0, `rgba(${baseRgb}, 0)`);
+      lineGrad.addColorStop(0.16, `rgba(${baseRgb}, 0.14)`);
+      lineGrad.addColorStop(0.5, `rgba(${baseRgb}, 0.18)`);
+      lineGrad.addColorStop(0.84, `rgba(${baseRgb}, 0.14)`);
+      lineGrad.addColorStop(1, `rgba(${baseRgb}, 0)`);
+      ctx.fillStyle = lineGrad;
+      ctx.fillRect(0, midY - 0.4, cssWidth, 0.8);
+
+      const hasFreq = getFrequencyData ? getFrequencyData(freqBuffer) : false;
+      const t = now * 0.0024;
+      const step = cssWidth / Math.max(1, barCount);
+      const barWidth = Math.max(1, Math.min(1.4, step * 0.42));
+
+      for (let i = 0; i < barCount; i++) {
+        const u = barCount > 1 ? i / (barCount - 1) : 0.5; // 0..1
+        // Smooth edge taper so waveform dissolves softly behind controls with no box outline
+        const edgeFade = Math.pow(Math.sin(Math.PI * u), 0.72);
+        // Mirror around center for organic symmetrical audio-wave silhouette
+        const distFromCenter = Math.abs(u - 0.5) * 2;
+        const binIdx = Math.min(
+          freqBuffer.length - 1,
+          Math.floor(distFromCenter * 0.65 * (freqBuffer.length - 1))
+        );
+        const freqVal = hasFreq ? freqBuffer[binIdx] / 255 : 0;
+
+        // Pronounced alternating peaks/valleys shaped like the reference symmetrical audio wave
+        const cluster = 0.28 + 0.72 * Math.abs(Math.sin(u * Math.PI * 3.4 + t * 0.42));
+        const spike = 0.35 + 0.65 * Math.abs(Math.sin(i * 1.18 + t * 2.25) * Math.cos(i * 0.43 - t * 1.35));
+        const energy = hasFreq
+          ? Math.min(1, 0.22 + freqVal * 1.35 + spike * 0.42)
+          : Math.min(1, 0.25 + spike * 0.68);
+
+        const target = Math.max(0.06, Math.min(1, energy * cluster * edgeFade * 1.35));
+        smoothed[i] = prefersReducedMotion
+          ? target * 0.78
+          : smoothed[i] + (target - smoothed[i]) * 0.22;
+
+        const halfH = Math.max(1.2, smoothed[i] * maxHalfH);
+        const x = i * step + (step - barWidth) * 0.5;
+        const alpha = (isDark ? 0.06 : 0.07) + edgeFade * (0.08 + smoothed[i] * (isDark ? 0.14 : 0.16));
+
+        ctx.fillStyle = `rgba(${baseRgb}, ${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(x, midY - halfH, barWidth, halfH * 2, barWidth * 0.5);
+        } else {
+          ctx.rect(x, midY - halfH, barWidth, halfH * 2);
+        }
+        ctx.fill();
+      }
+
+      if (!prefersReducedMotion) {
+        rafId = window.requestAnimationFrame(drawFrame);
+      }
+    };
+
+    resize();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
+    ro?.observe(wrapper);
+    rafId = window.requestAnimationFrame(drawFrame);
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+    };
+  }, [active, isDark, getFrequencyData]);
+
+  if (!active) return null;
+
+  return (
+    <div
+      ref={wrapperRef}
+      aria-hidden="true"
+      className="pointer-events-none select-none absolute -inset-x-2 top-1/2 -translate-y-1/2 h-[38px] z-0 overflow-hidden"
+    >
+      <canvas ref={canvasRef} className="w-full h-full block" />
+    </div>
+  );
 }
 
 export function GalleryMusicBarPlayer({
@@ -221,12 +357,18 @@ export function GalleryMusicBarPlayer({
       role="region"
       aria-label="Música da galeria"
     >
+      <GalleryMusicWaveform
+        active={player.isPlaying && !player.isMuted}
+        isDark={isDark}
+        getFrequencyData={player.getFrequencyData}
+      />
+
       <button
         type="button"
         onClick={player.onTogglePlay}
         title={player.isPlaying ? `Pausar: ${player.trackTitle}` : `Ouvir: ${player.trackTitle}`}
         aria-label={player.isPlaying ? 'Pausar música da galeria' : 'Tocar música da galeria'}
-        className="inline-flex items-center gap-1.5 p-1.5 opacity-80 hover:opacity-100 transition-opacity cursor-pointer"
+        className="relative z-10 inline-flex items-center gap-1.5 p-1.5 opacity-80 hover:opacity-100 transition-opacity cursor-pointer"
       >
         {player.isLoading ? (
           <Loader2 className="w-[14px] h-[14px] animate-spin shrink-0" />
@@ -249,7 +391,7 @@ export function GalleryMusicBarPlayer({
         title="Buscar música"
         aria-label="Buscar música"
         aria-expanded={searchOpen}
-        className={`inline-flex p-1 transition-opacity cursor-pointer ${
+        className={`relative z-10 inline-flex p-1 transition-opacity cursor-pointer ${
           searchOpen ? 'opacity-100' : 'opacity-65 hover:opacity-100'
         }`}
       >
@@ -262,7 +404,7 @@ export function GalleryMusicBarPlayer({
           onClick={player.onNextTrack}
           title="Próxima música"
           aria-label="Próxima música"
-          className="hidden sm:inline-flex p-1 opacity-65 hover:opacity-100 transition-opacity cursor-pointer"
+          className="relative z-10 hidden sm:inline-flex p-1 opacity-65 hover:opacity-100 transition-opacity cursor-pointer"
         >
           <SkipForward className="w-[13px] h-[13px] stroke-[1.6]" />
         </button>
@@ -274,7 +416,7 @@ export function GalleryMusicBarPlayer({
           onClick={player.onToggleMute}
           title={player.isMuted ? 'Ativar som' : 'Silenciar'}
           aria-label={player.isMuted ? 'Ativar som' : 'Silenciar'}
-          className="hidden sm:inline-flex p-1 opacity-65 hover:opacity-100 transition-opacity cursor-pointer"
+          className="relative z-10 hidden sm:inline-flex p-1 opacity-65 hover:opacity-100 transition-opacity cursor-pointer"
         >
           {player.isMuted ? (
             <VolumeX className="w-[14px] h-[14px] stroke-[1.5]" />

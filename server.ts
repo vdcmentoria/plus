@@ -11563,22 +11563,48 @@ ${urls.map(u => `  <url>
       const q = String(req.query.q || '').trim().slice(0, 140);
       if (!q) return res.status(400).json({ error: 'Query obrigatória.' });
 
-      const ytResolved = await resolveYoutubeTrack(q);
-      if (ytResolved) {
-        return res.json({ resolved: ytResolved });
+      const fullKey = `full:${q.toLowerCase()}`;
+      const cachedFull = musicResolveCache.get(fullKey);
+      if (cachedFull && cachedFull.expiresAt > Date.now() && cachedFull.data) {
+        return res.json({ resolved: cachedFull.data, cached: true });
       }
 
-      const dz = await fetchDeezerSearch(q, 1);
-      if (dz[0]) {
-        return res.json({
-          resolved: {
-            previewUrl: dz[0].previewUrl,
-            title: dz[0].title,
-            artist: dz[0].artist,
-            coverUrl: dz[0].coverUrl,
-            durationSec: dz[0].durationSec,
-          },
+      const ytWithTimeout = Promise.race([
+        resolveYoutubeTrack(q).catch(() => null),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
+      ]);
+      const [ytResolved, dz] = await Promise.all([
+        ytWithTimeout,
+        fetchDeezerSearch(q, 1),
+      ]);
+      const dzHit = dz[0];
+      if (ytResolved) {
+        const merged = {
+          ...ytResolved,
+          previewUrl: dzHit?.previewUrl || undefined,
+          coverUrl: ytResolved.coverUrl || dzHit?.coverUrl || '',
+          durationSec: ytResolved.durationSec || dzHit?.durationSec || undefined,
+        };
+        musicResolveCache.set(fullKey, {
+          data: merged,
+          expiresAt: Date.now() + 30 * 60 * 1000,
         });
+        return res.json({ resolved: merged });
+      }
+
+      if (dzHit) {
+        const merged = {
+          previewUrl: dzHit.previewUrl,
+          title: dzHit.title,
+          artist: dzHit.artist,
+          coverUrl: dzHit.coverUrl,
+          durationSec: dzHit.durationSec,
+        };
+        musicResolveCache.set(fullKey, {
+          data: merged,
+          expiresAt: Date.now() + 15 * 60 * 1000,
+        });
+        return res.json({ resolved: merged });
       }
       return res.status(404).json({ error: 'Faixa não encontrada.' });
     } catch (err) {
