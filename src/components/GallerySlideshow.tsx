@@ -29,6 +29,7 @@ import {
   formatTrackDuration,
   resolveGallerySlideshowPlaylist,
   searchMusicCatalog,
+  unlockSlideshowAudioOnGesture,
 } from '../lib/slideshowAudioEngine';
 import { SecureCanvasViewer } from './SecurePhotoProtection';
 
@@ -176,7 +177,7 @@ export function GallerySlideshow({
   const [isMusicPlaying, setIsMusicPlaying] = useState(false);
   const [isMusicLoading, setIsMusicLoading] = useState(false);
   const [isAudioBlocked, setIsAudioBlocked] = useState(false);
-  const [showMobileVolumeTip, setShowMobileVolumeTip] = useState(false);
+  const [awaitingMobileStart, setAwaitingMobileStart] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [volume, setVolume] = useState(0.6);
   const [audioHint, setAudioHint] = useState<string | null>(null);
@@ -244,7 +245,8 @@ export function GallerySlideshow({
     const mappedIdx = slides.findIndex((s) => s.originalIndex === initialIndex);
     setCurrentIdx(mappedIdx >= 0 ? mappedIdx : 0);
     setPrevIdx(null);
-    setIsPlayingSlide(true);
+    setIsPlayingSlide(!isMobileDevice);
+    setAwaitingMobileStart(isMobileDevice);
     setSlideProgress(0);
     setIntervalSec(configuredInterval);
     setActiveTrackId(defaultTrackId);
@@ -258,20 +260,7 @@ export function GallerySlideshow({
     setAudioHint(null);
     setIsAudioBlocked(false);
     slideStartedAtRef.current = Date.now();
-  }, [isOpen, initialIndex, slides, configuredInterval, defaultTrackId]);
-
-  // Show a clean, mobile-only reminder to raise volume / disable silent mode when slideshow opens
-  useEffect(() => {
-    if (!isOpen || !isMobileDevice || !autoplayMusic) {
-      setShowMobileVolumeTip(false);
-      return;
-    }
-    setShowMobileVolumeTip(true);
-    const timer = window.setTimeout(() => {
-      setShowMobileVolumeTip(false);
-    }, 5500);
-    return () => window.clearTimeout(timer);
-  }, [isOpen, isMobileDevice, autoplayMusic]);
+  }, [isOpen, initialIndex, slides, configuredInterval, defaultTrackId, isMobileDevice]);
 
   // If mobile autoplay was still blocked on first load, unlock synchronously on the very first touch/click anywhere
   useEffect(() => {
@@ -423,7 +412,7 @@ export function GallerySlideshow({
     engine.setMuted(isMuted);
     engineRef.current = engine;
 
-    if (autoplayMusic && activeTrack) {
+    if (autoplayMusic && activeTrack && !isMobileDevice) {
       setIsMusicLoading(true);
       engine
         .playTrack(activeTrack)
@@ -446,6 +435,28 @@ export function GallerySlideshow({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
+
+  const handleStartMobileSlideshow = useCallback(() => {
+    unlockSlideshowAudioOnGesture();
+    setAwaitingMobileStart(false);
+    setIsAudioBlocked(false);
+    setIsPlayingSlide(true);
+    slideStartedAtRef.current = Date.now();
+    setSlideProgress(0);
+    if (autoplayMusic && activeTrack && engineRef.current) {
+      setIsMusicLoading(true);
+      engineRef.current
+        .playTrack(activeTrack)
+        .then((ok) => {
+          setIsMusicPlaying(ok);
+          setIsMusicLoading(false);
+        })
+        .catch(() => {
+          setIsMusicPlaying(false);
+          setIsMusicLoading(false);
+        });
+    }
+  }, [autoplayMusic, activeTrack]);
 
   // Subtle reactive harmonic sound waves canvas behind the photograph (adapts cleanly to light & dark themes)
   useEffect(() => {
@@ -1179,8 +1190,31 @@ export function GallerySlideshow({
         </>
       )}
 
+      {/* Center Play overlay on mobile before starting slideshow + audio in one user gesture */}
+      {awaitingMobileStart && (
+        <div
+          className="fixed inset-0 z-[15] flex items-center justify-center bg-black/25 backdrop-blur-[1.5px] pointer-events-auto"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleStartMobileSlideshow();
+          }}
+        >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleStartMobileSlideshow();
+            }}
+            aria-label="Iniciar slideshow com música"
+            className="w-20 h-20 rounded-full bg-white/95 text-zinc-900 shadow-[0_20px_50px_rgba(0,0,0,0.45)] flex items-center justify-center transition-transform active:scale-95 cursor-pointer border border-black/10"
+          >
+            <Play className="w-8 h-8 fill-current ml-1" style={{ color: effectiveAccent }} />
+          </button>
+        </div>
+      )}
+
       {/* Mobile-only tap-to-enable audio pill when mobile browser still blocked autoplay */}
-      {isAudioBlocked && !audioHint && (
+      {isAudioBlocked && !awaitingMobileStart && !audioHint && (
         <button
           type="button"
           onClick={(e) => {
@@ -1199,25 +1233,6 @@ export function GallerySlideshow({
         >
           <Volume2 className="w-3.5 h-3.5" />
           <span>Toque para ativar o som</span>
-        </button>
-      )}
-
-      {/* Mobile-only volume reminder notification */}
-      {isMobileDevice && showMobileVolumeTip && !isAudioBlocked && !audioHint && (
-        <button
-          type="button"
-          onClick={() => setShowMobileVolumeTip(false)}
-          className={`fixed bottom-24 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-32px)] inline-flex items-center gap-2.5 px-4 py-2.5 rounded-full text-[12px] backdrop-blur-md shadow-xl border cursor-pointer animate-in fade-in slide-in-from-bottom-2 duration-300 ${
-            isDarkStage
-              ? 'bg-zinc-900/95 border-white/15 text-white/95'
-              : 'bg-white/95 border-black/10 text-zinc-900'
-          }`}
-          aria-label="Fechar aviso de volume"
-        >
-          <Volume2 className="w-4 h-4 shrink-0" style={{ color: effectiveAccent }} />
-          <span className="truncate font-medium">
-            Aumente o volume do celular
-          </span>
         </button>
       )}
 
@@ -1600,7 +1615,13 @@ export function GallerySlideshow({
             <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => setIsPlayingSlide((p) => !p)}
+                onClick={() => {
+                  if (awaitingMobileStart) {
+                    handleStartMobileSlideshow();
+                    return;
+                  }
+                  setIsPlayingSlide((p) => !p);
+                }}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
                   isDarkStage
                     ? 'bg-white/10 hover:bg-white/16 text-white'
