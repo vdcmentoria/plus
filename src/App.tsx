@@ -173,6 +173,11 @@ import {
 import { EditorMediaThumb, EditorLightboxImage } from './components/EditorThumbTile';
 import { GalleryEditorialHeader } from './components/GalleryEditorialHeader';
 import { GallerySlideshow } from './components/GallerySlideshow';
+import {
+  preloadSlideshowAudioResources,
+  resolveGallerySlideshowPlaylist,
+  unlockSlideshowAudioOnGesture,
+} from './lib/slideshowAudioEngine';
 import { SlideshowSettingsPanel } from './components/SlideshowSettingsPanel';
 import { FolderCoverEditorModal, FolderCoverPatch } from './components/FolderCoverEditorModal';
 import GlassFolder, { FolderArtVariant, FolderFile, FolderMenuItem } from './components/ui/glass-folder-cards';
@@ -2549,6 +2554,7 @@ function CollectionsView({
   setCollections, 
   setCurrentCollectionId,
   onUpdateCollection,
+  onCancelPendingSaves,
   user,
   userProfile,
   storageInfo,
@@ -2560,6 +2566,7 @@ function CollectionsView({
   setCollections: any,
   setCurrentCollectionId: any,
   onUpdateCollection?: (id: any, updates: any) => void,
+  onCancelPendingSaves?: (ids: Array<string | number>) => void,
   user: User | null,
   userProfile?: any,
   storageInfo?: StorageInfo,
@@ -2803,6 +2810,9 @@ function CollectionsView({
       setCurrentFolderId(null);
     }
 
+    // Cancel any pending debounced saves / beforeunload keepalive payloads for deleted IDs
+    onCancelPendingSaves?.(idsToDelete);
+
     // 2. Atualização Otimista da Interface
     setCollections((prev: any[] | null) => {
       if (!prev) return prev;
@@ -2810,6 +2820,9 @@ function CollectionsView({
       const finalIdsToDelete = [idStr];
       if (item.type === 'folder') {
         finalIdsToDelete.push(...getDescendants(idStr, prev));
+      }
+      if (finalIdsToDelete.length > idsToDelete.length) {
+        onCancelPendingSaves?.(finalIdsToDelete);
       }
 
       console.log("[Wipe] Removendo", finalIdsToDelete.length, "itens do estado local.");
@@ -13224,6 +13237,20 @@ function PublicGalleryView({
     return () => window.removeEventListener('message', onMsg);
   }, []);
 
+  // Preload YouTube IFrame API & default track early so mobile taps start music immediately without losing the gesture token
+  useEffect(() => {
+    if (collection?.slideshowEnabled === false || !collection?.id) return;
+    try {
+      const playlist = resolveGallerySlideshowPlaylist(collection);
+      const preferredId = collection?.slideshowDefaultTrackId;
+      const defaultTrack =
+        (preferredId && playlist.find((t) => t.id === preferredId)) ||
+        playlist[0] ||
+        null;
+      preloadSlideshowAudioResources(defaultTrack);
+    } catch {}
+  }, [collection?.id, collection?.slideshowEnabled, collection?.slideshowDefaultTrackId, collection?.slideshowTracks]);
+
   // Sync selected faces into URL (?faces=...) in public gallery view
   useEffect(() => {
     if (isEditorPreview || typeof window === 'undefined') return;
@@ -14397,6 +14424,7 @@ function PublicGalleryView({
               <button
                 type="button"
                 onClick={() => {
+                  unlockSlideshowAudioOnGesture();
                   setSlideshowInitialIndex(0);
                   setIsSlideshowOpen(true);
                 }}
@@ -14871,6 +14899,7 @@ function PublicGalleryView({
           copied={copied}
           slideshowEnabled={collection?.slideshowEnabled !== false && Array.isArray(collection?.media) && collection.media.length > 0}
           onOpenSlideshow={() => {
+            unlockSlideshowAudioOnGesture();
             setSlideshowInitialIndex(0);
             setIsSlideshowOpen(true);
           }}
@@ -14955,6 +14984,7 @@ function PublicGalleryView({
                   <button
                     type="button"
                     onClick={() => {
+                      unlockSlideshowAudioOnGesture();
                       setSlideshowInitialIndex(0);
                       setIsSlideshowOpen(true);
                     }}
@@ -19490,6 +19520,24 @@ function MainApp() {
     };
   }, []);
 
+  const cancelPendingCollectionSaves = (ids: Array<string | number>) => {
+    const idSet = new Set(ids.map((v) => String(v ?? '').trim()).filter(Boolean));
+    for (const idStr of idSet) {
+      if (saveCollectionTimersRef.current[idStr]) {
+        clearTimeout(saveCollectionTimersRef.current[idStr]);
+        delete saveCollectionTimersRef.current[idStr];
+      }
+      if (pendingSavesRef.current[idStr]) {
+        delete pendingSavesRef.current[idStr];
+      }
+    }
+    if (Array.isArray(collectionsLatestRef.current)) {
+      collectionsLatestRef.current = collectionsLatestRef.current.filter(
+        (c: any) => !idSet.has(String(c?.id ?? ''))
+      );
+    }
+  };
+
   const updateCollection = async (id: any, updates: any) => {
     const idStr = id.toString();
     const isMediaUpdate = 'media' in updates || Boolean(updates?.__mediaUpdate);
@@ -19971,6 +20019,7 @@ function MainApp() {
                 setCollections={setCollectionsState}
                 setCurrentCollectionId={setCurrentCollectionId}
                 onUpdateCollection={updateCollection}
+                onCancelPendingSaves={cancelPendingCollectionSaves}
                 user={user}
                 userProfile={userProfile}
                 storageInfo={currentStorageInfo}

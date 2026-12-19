@@ -175,10 +175,19 @@ export function GallerySlideshow({
   >({});
   const [isMusicPlaying, setIsMusicPlaying] = useState(false);
   const [isMusicLoading, setIsMusicLoading] = useState(false);
+  const [isAudioBlocked, setIsAudioBlocked] = useState(false);
+  const [showMobileVolumeTip, setShowMobileVolumeTip] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [volume, setVolume] = useState(0.6);
   const [audioHint, setAudioHint] = useState<string | null>(null);
   const [isTrackMenuOpen, setIsTrackMenuOpen] = useState(false);
+
+  const isMobileDevice = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    const coarse = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (coarse && window.innerWidth <= 900);
+  }, []);
 
   // Live music catalog search state
   const [searchQuery, setSearchQuery] = useState('');
@@ -247,8 +256,40 @@ export function GallerySlideshow({
     setSearchResults([]);
     setHasSearched(false);
     setAudioHint(null);
+    setIsAudioBlocked(false);
     slideStartedAtRef.current = Date.now();
   }, [isOpen, initialIndex, slides, configuredInterval, defaultTrackId]);
+
+  // Show a clean, mobile-only reminder to raise volume / disable silent mode when slideshow opens
+  useEffect(() => {
+    if (!isOpen || !isMobileDevice || !autoplayMusic) {
+      setShowMobileVolumeTip(false);
+      return;
+    }
+    setShowMobileVolumeTip(true);
+    const timer = window.setTimeout(() => {
+      setShowMobileVolumeTip(false);
+    }, 5500);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, isMobileDevice, autoplayMusic]);
+
+  // If mobile autoplay was still blocked on first load, unlock synchronously on the very first touch/click anywhere
+  useEffect(() => {
+    if (!isOpen || !isAudioBlocked) return;
+    const handleFirstGesture = () => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      if (engine.unlockAndPlay()) {
+        setIsAudioBlocked(false);
+      }
+    };
+    document.addEventListener('touchend', handleFirstGesture, { passive: true, once: true });
+    document.addEventListener('click', handleFirstGesture, { passive: true, once: true });
+    return () => {
+      document.removeEventListener('touchend', handleFirstGesture);
+      document.removeEventListener('click', handleFirstGesture);
+    };
+  }, [isOpen, isAudioBlocked]);
 
   // Body scroll lock while slideshow is open
   useEffect(() => {
@@ -352,6 +393,18 @@ export function GallerySlideshow({
         setIsMusicLoading(false);
         window.setTimeout(() => setAudioHint(null), 4000);
       },
+      onPlayingChange: (playing) => {
+        setIsMusicPlaying(playing);
+        if (playing) {
+          setIsMusicLoading(false);
+          setIsAudioBlocked(false);
+        }
+      },
+      onPlaybackBlocked: () => {
+        setIsMusicPlaying(false);
+        setIsMusicLoading(false);
+        setIsAudioBlocked(true);
+      },
       onResolvedMeta: (meta) => {
         const tid = activeTrackIdRef.current;
         if (!tid) return;
@@ -389,6 +442,7 @@ export function GallerySlideshow({
       engineRef.current = null;
       setIsMusicPlaying(false);
       setIsMusicLoading(false);
+      setIsAudioBlocked(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
@@ -1123,6 +1177,48 @@ export function GallerySlideshow({
             <ChevronRight className="w-5 h-5" />
           </button>
         </>
+      )}
+
+      {/* Mobile-only tap-to-enable audio pill when mobile browser still blocked autoplay */}
+      {isAudioBlocked && !audioHint && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (engineRef.current?.unlockAndPlay()) {
+              setIsAudioBlocked(false);
+              setIsMusicLoading(true);
+            }
+          }}
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-2 px-4 py-2 rounded-full text-[12px] font-semibold backdrop-blur-md shadow-xl border cursor-pointer transition-transform active:scale-95"
+          style={{
+            backgroundColor: effectiveAccent,
+            borderColor: 'rgba(255,255,255,0.22)',
+            color: '#FFFFFF',
+          }}
+        >
+          <Volume2 className="w-3.5 h-3.5" />
+          <span>Toque para ativar o som</span>
+        </button>
+      )}
+
+      {/* Mobile-only volume reminder notification */}
+      {isMobileDevice && showMobileVolumeTip && !isAudioBlocked && !audioHint && (
+        <button
+          type="button"
+          onClick={() => setShowMobileVolumeTip(false)}
+          className={`fixed bottom-24 left-1/2 -translate-x-1/2 z-30 max-w-[calc(100vw-32px)] inline-flex items-center gap-2.5 px-4 py-2.5 rounded-full text-[12px] backdrop-blur-md shadow-xl border cursor-pointer animate-in fade-in slide-in-from-bottom-2 duration-300 ${
+            isDarkStage
+              ? 'bg-zinc-900/95 border-white/15 text-white/95'
+              : 'bg-white/95 border-black/10 text-zinc-900'
+          }`}
+          aria-label="Fechar aviso de volume"
+        >
+          <Volume2 className="w-4 h-4 shrink-0" style={{ color: effectiveAccent }} />
+          <span className="truncate font-medium">
+            Aumente o volume do celular
+          </span>
+        </button>
       )}
 
       {/* Audio status hint toast */}

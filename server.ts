@@ -348,14 +348,27 @@ async function startServer() {
           const client = getS3Client();
           const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
           const body = JSON.stringify(payload, null, 2);
-          await client.send(
-            new PutObjectCommand({
-              Bucket: bucketName,
-              Key: `_system_db/${dbName}.json`,
-              Body: Buffer.from(body, 'utf8'),
-              ContentType: 'application/json',
-            })
-          );
+          let lastErr: any = null;
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              await client.send(
+                new PutObjectCommand({
+                  Bucket: bucketName,
+                  Key: `_system_db/${dbName}.json`,
+                  Body: Buffer.from(body, 'utf8'),
+                  ContentType: 'application/json',
+                })
+              );
+              lastErr = null;
+              break;
+            } catch (sendErr: any) {
+              lastErr = sendErr;
+              if (attempt === 0) {
+                await new Promise((r) => setTimeout(r, 300));
+              }
+            }
+          }
+          if (lastErr) throw lastErr;
         } catch (err: any) {
           console.warn(`[DB Sync R2] Falha ao sincronizar ${dbName}.json:`, err?.message || err);
         }
@@ -484,6 +497,11 @@ async function startServer() {
       }
       const deletedAt = tombstoneMap[idStr];
       if (deletedAt) {
+        if (options?.isCollections) {
+          // For collections/folders, tombstones are authoritative across deploys
+          // so stale copies with newer timestamps/clock skew never resurrect deleted items.
+          return;
+        }
         const deletedMs = new Date(deletedAt).getTime();
         const itemMs = getItemTimestampMs(rawItem);
         if (Number.isFinite(deletedMs) && itemMs <= deletedMs) {
@@ -778,9 +796,13 @@ async function startServer() {
       if (!Array.isArray(parsed)) {
         collectionsCache = [];
       } else {
-        // Filter out legacy unowned seed templates ("1", "2", "3", "4") that have no ownerId
+        const colTombstones = readTombstones().collections || {};
+        // Filter out legacy unowned seed templates ("1", "2", "3", "4") and any tombstoned IDs
         collectionsCache = parsed.filter((c: any) => {
-          const isLegacySeedId = ['1', '2', '3', '4'].includes(String(c?.id));
+          if (!c || typeof c !== 'object' || c.id === undefined || c.id === null) return false;
+          const idStr = String(c.id);
+          if (colTombstones[idStr]) return false;
+          const isLegacySeedId = ['1', '2', '3', '4'].includes(idStr);
           const hasOwner = Boolean(c?.ownerId && c.ownerId !== 'default');
           if (isLegacySeedId && !hasOwner) return false;
           return true;
@@ -944,14 +966,25 @@ async function startServer() {
       }
 
       // Merge collections
+      // In ephemeral production deploys (no mounted DATA_DIR), data/collections.json on boot
+      // is only a stale Git snapshot from the Docker image. When R2 already has a snapshot,
+      // treat R2 as the authoritative source of truth so deleted folders/galleries never resurrect.
       const localCollections = readCollections();
+      const isEphemeralProdImage = process.env.NODE_ENV === 'production' && !process.env.DATA_DIR;
       if (Array.isArray(rCollections)) {
-        const mergedCols = mergeArrayCollectionsById(
-          localCollections,
-          rCollections,
-          tombstones.collections,
-          { isCollections: true }
-        );
+        const mergedCols = isEphemeralProdImage
+          ? mergeArrayCollectionsById(
+              [],
+              rCollections,
+              tombstones.collections,
+              { isCollections: true }
+            )
+          : mergeArrayCollectionsById(
+              localCollections,
+              rCollections,
+              tombstones.collections,
+              { isCollections: true }
+            );
         collectionsCache = mergedCols;
         atomicWriteJson(collectionsFile, mergedCols);
         if (JSON.stringify(mergedCols) !== JSON.stringify(rCollections)) {
@@ -4249,17 +4282,19 @@ async function startServer() {
     try {
       let collectionData = { ...(req.body || {}) };
       const isFromRecovery = Boolean(collectionData.__fromFirestoreRecovery || collectionData.__fromLocalRecovery);
+      const isExplicitRestore = Boolean(collectionData.__explicitRestore);
       const isExplicitMediaUpdate = Boolean(collectionData.__mediaUpdate || collectionData.__allowEmptyMedia);
       const isExplicitPriceUpdate = Boolean(collectionData.__explicitPriceUpdate);
       const isPartialUpdate = Boolean(collectionData.__partialUpdate);
       delete collectionData.__fromFirestoreRecovery;
       delete collectionData.__fromLocalRecovery;
+      delete collectionData.__explicitRestore;
       delete collectionData.__mediaUpdate;
       delete collectionData.__allowEmptyMedia;
       delete collectionData.__explicitPriceUpdate;
       delete collectionData.__partialUpdate;
 
-      if (isFromRecovery && collectionData.id) {
+      if (collectionData.id && !isExplicitRestore) {
         const tombstones = readTombstones();
         if (tombstones.collections && tombstones.collections[String(collectionData.id)]) {
           return res.json({ skipped: true, reason: 'tombstoned' });
@@ -4490,13 +4525,15 @@ async function startServer() {
         }
       }
 
-      // If this collection ID had an old tombstone (e.g. restored), clear it
-      const tombstones = readTombstones();
-      if (tombstones.collections && tombstones.collections[String(collectionData.id)]) {
-        delete tombstones.collections[String(collectionData.id)];
-        tombstonesCache = tombstones;
-        atomicWriteJson(tombstonesFile, tombstones);
-        scheduleR2DbSync('tombstones', () => tombstonesCache);
+      // Only clear a tombstone when an explicit restore action is requested
+      if (isExplicitRestore) {
+        const tombstones = readTombstones();
+        if (tombstones.collections && tombstones.collections[String(collectionData.id)]) {
+          delete tombstones.collections[String(collectionData.id)];
+          tombstonesCache = tombstones;
+          atomicWriteJson(tombstonesFile, tombstones);
+          scheduleR2DbSync('tombstones', () => tombstonesCache);
+        }
       }
 
       // Update global gallery link registry: release previous link if renamed and reserve current link
@@ -4706,9 +4743,9 @@ async function startServer() {
 
       try {
         await Promise.all([
-          flushDbSyncNow('collections', () => collectionsCache),
-          flushDbSyncNow('tombstones', () => tombstonesCache),
-          ...(releasedLinks ? [flushDbSyncNow('gallery_links', () => galleryLinksCache)] : []),
+          flushDbSyncNow('collections', () => collectionsCache, 8000),
+          flushDbSyncNow('tombstones', () => tombstonesCache, 8000),
+          ...(releasedLinks ? [flushDbSyncNow('gallery_links', () => galleryLinksCache, 8000)] : []),
         ]);
       } catch (flushErr: any) {
         console.warn('[Collections Delete] Aviso ao sincronizar R2:', flushErr?.message || flushErr);
