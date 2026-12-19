@@ -15,6 +15,12 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import {
+  CoverBottomFadeMode,
+  buildCoverBottomFadeGradient,
+  resolveCoverBottomFadeColor,
+} from '../lib/coverFade';
+import { CoverBottomFadeControls } from './CoverBottomFadeControls';
 
 const FILM_GRAIN_OVERLAY_URI =
   "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.85'/%3E%3C/svg%3E\")";
@@ -87,6 +93,10 @@ export interface FolderCoverPatch {
   coverBgColor: string;
   coverTextColor: string;
   coverOverlayOpacity: number;
+  coverBottomFadeMode: CoverBottomFadeMode;
+  coverBottomFadeColor: string;
+  coverBottomFadeHeight: number;
+  coverHeroTextColor: string;
 }
 
 export interface FolderCoverEditorModalProps {
@@ -297,6 +307,18 @@ export function FolderCoverEditorModal({
   const [overlayOpacity, setOverlayOpacity] = useState<number>(
     typeof folder?.coverOverlayOpacity === 'number' ? folder.coverOverlayOpacity : 30
   );
+  const [bottomFadeMode, setBottomFadeMode] = useState<CoverBottomFadeMode>(
+    (folder?.coverBottomFadeMode as CoverBottomFadeMode) || 'none'
+  );
+  const [bottomFadeColor, setBottomFadeColor] = useState<string>(
+    folder?.coverBottomFadeColor || '#FFFFFF'
+  );
+  const [bottomFadeHeight, setBottomFadeHeight] = useState<number>(
+    typeof folder?.coverBottomFadeHeight === 'number' ? folder.coverBottomFadeHeight : 48
+  );
+  const [heroTextColor, setHeroTextColor] = useState<string>(
+    folder?.coverHeroTextColor || ''
+  );
 
   const [activeTab, setActiveTab] = useState<'position' | 'texts' | 'layout' | 'effects' | 'photos'>('position');
   const [saving, setSaving] = useState(false);
@@ -471,6 +493,10 @@ export function FolderCoverEditorModal({
         coverBgColor: bgColor,
         coverTextColor: textColor,
         coverOverlayOpacity: overlayOpacity,
+        coverBottomFadeMode: bottomFadeMode,
+        coverBottomFadeColor: bottomFadeColor,
+        coverBottomFadeHeight: bottomFadeHeight,
+        coverHeroTextColor: heroTextColor,
       });
       onClose();
     } catch (err: any) {
@@ -519,6 +545,24 @@ export function FolderCoverEditorModal({
               }}
             />
           )}
+          {(() => {
+            const fadeHex = resolveCoverBottomFadeColor({
+              mode: bottomFadeMode,
+              customColor: bottomFadeColor,
+              pageBgColor: '#FAFAFA',
+            });
+            if (!fadeHex) return null;
+            return (
+              <div
+                aria-hidden="true"
+                className="absolute inset-x-0 -bottom-[1px] pointer-events-none z-10"
+                style={{
+                  height: `${Math.min(85, Math.max(15, bottomFadeHeight))}%`,
+                  background: buildCoverBottomFadeGradient(fadeHex),
+                }}
+              />
+            );
+          })()}
         </>
       ) : (
         <div className="w-full h-full flex items-center justify-center bg-zinc-800 text-zinc-400 text-xs px-4 text-center">
@@ -693,7 +737,7 @@ export function FolderCoverEditorModal({
                     />
                   )}
                   <div
-                    className={`absolute inset-0 flex flex-col pointer-events-none p-5 sm:p-8 ${
+                    className={`absolute inset-0 z-20 flex flex-col pointer-events-none p-5 sm:p-8 ${
                       coverLayout === 'left-aligned'
                         ? 'items-start justify-center text-left'
                         : coverLayout === 'novela'
@@ -706,6 +750,7 @@ export function FolderCoverEditorModal({
                     }`}
                   >
                     <div
+                      style={heroTextColor ? { color: heroTextColor } : undefined}
                       className={`flex flex-col max-w-full ${
                         coverLayout === 'left-aligned' || coverLayout === 'diario'
                           ? 'items-start text-left'
@@ -718,10 +763,10 @@ export function FolderCoverEditorModal({
                           : 'items-center text-center'
                       }`}
                     >
-                      {coverLayout === 'divisor' && <div className="w-8 h-0.5 bg-white/70 mb-2" />}
+                      {coverLayout === 'divisor' && <div className="w-8 h-0.5 bg-current opacity-70 mb-2" />}
                       {coverEyebrow.trim() && (
                         <span
-                          className="text-[9px] tracking-[0.22em] uppercase text-white/80 mb-1"
+                          className={`text-[9px] tracking-[0.22em] uppercase mb-1 ${heroTextColor ? 'opacity-80' : 'text-white/80'}`}
                           style={{ fontFamily: dateFontStack }}
                         >
                           {coverEyebrow}
@@ -732,12 +777,17 @@ export function FolderCoverEditorModal({
                           className={`leading-[1.1] ${
                             coverLayout === 'novela' ? 'uppercase' : ''
                           } ${
-                            coverLayout === 'diario' ? 'font-light text-white' : coverLayout === 'contorno' ? 'font-bold text-transparent [-webkit-text-stroke:1px_white]' : 'font-bold text-white'
+                            coverLayout === 'diario'
+                              ? `font-light ${heroTextColor ? '' : 'text-white'}`
+                              : coverLayout === 'contorno'
+                              ? 'font-bold text-transparent [-webkit-text-stroke:1px_currentColor]'
+                              : `font-bold ${heroTextColor ? '' : 'text-white'}`
                           }`}
                           style={{
                             fontFamily: titleFontStack,
                             fontSize: `${previewTitlePx}px`,
                             letterSpacing: titleLetterSpacing,
+                            ...(heroTextColor ? { color: heroTextColor } : {}),
                           }}
                         >
                           {displayTitle}
@@ -1482,6 +1532,21 @@ export function FolderCoverEditorModal({
                     />
                   </label>
                 )}
+              </div>
+
+              <div className="p-4 rounded-xl border border-gray-200 bg-white">
+                <CoverBottomFadeControls
+                  mode={bottomFadeMode}
+                  customColor={bottomFadeColor}
+                  heightPct={bottomFadeHeight}
+                  pageBgColor="#FAFAFA"
+                  heroTextColor={heroTextColor}
+                  showHeroTextColorPicker={coverLayout !== 'editorial' && coverLayout !== 'dividida'}
+                  onChangeMode={setBottomFadeMode}
+                  onChangeCustomColor={setBottomFadeColor}
+                  onChangeHeightPct={setBottomFadeHeight}
+                  onChangeHeroTextColor={setHeroTextColor}
+                />
               </div>
             </div>
           )}

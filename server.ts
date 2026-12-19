@@ -11256,6 +11256,97 @@ ${urls.map(u => `  <url>
     }
   });
 
+  app.get('/api/video-meta', async (req, res) => {
+    try {
+      const rawUrl = String(req.query.url || '').trim();
+      if (!rawUrl || (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://'))) {
+        return res.status(400).json({ error: 'URL inválida' });
+      }
+
+      // YouTube oEmbed
+      const ytMatch = rawUrl.match(
+        /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{6,20})/
+      );
+      if (ytMatch?.[1]) {
+        const videoId = ytMatch[1];
+        const isShort = /youtube\.com\/shorts\//i.test(rawUrl);
+        let title = '';
+        let thumbnailUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+        try {
+          const oe = await fetch(
+            `https://www.youtube.com/oembed?url=${encodeURIComponent(
+              `https://www.youtube.com/watch?v=${videoId}`
+            )}&format=json`
+          );
+          if (oe.ok) {
+            const data: any = await oe.json();
+            if (data?.title) title = String(data.title);
+            if (data?.thumbnail_url) thumbnailUrl = String(data.thumbnail_url);
+          }
+        } catch {}
+        return res.json({
+          provider: 'youtube',
+          videoId,
+          title,
+          thumbnailUrl,
+          orientation: isShort ? 'vertical' : 'horizontal',
+        });
+      }
+
+      // Vimeo oEmbed
+      const vimeoMatch = rawUrl.match(/vimeo\.com\/(?:channels\/[^/]+\/|groups\/[^/]+\/videos\/|video\/)?(\d{5,15})/);
+      if (vimeoMatch?.[1]) {
+        const videoId = vimeoMatch[1];
+        let title = '';
+        let thumbnailUrl = `https://vumbnail.com/${videoId}.jpg`;
+        let durationSec: number | undefined;
+        let orientation: 'horizontal' | 'vertical' = 'horizontal';
+        try {
+          const oe = await fetch(
+            `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(rawUrl)}`
+          );
+          if (oe.ok) {
+            const data: any = await oe.json();
+            if (data?.title) title = String(data.title);
+            if (data?.thumbnail_url) thumbnailUrl = String(data.thumbnail_url);
+            if (typeof data?.duration === 'number') durationSec = data.duration;
+            if (
+              typeof data?.width === 'number' &&
+              typeof data?.height === 'number' &&
+              data.height > data.width
+            ) {
+              orientation = 'vertical';
+            }
+          }
+        } catch {}
+        return res.json({
+          provider: 'vimeo',
+          videoId,
+          title,
+          thumbnailUrl,
+          durationSec,
+          orientation,
+        });
+      }
+
+      // Google Drive
+      const driveId = extractDriveIdServer(rawUrl);
+      if (driveId) {
+        return res.json({
+          provider: 'drive',
+          videoId: driveId,
+          thumbnailUrl: `https://lh3.googleusercontent.com/d/${encodeURIComponent(driveId)}=w1200`,
+          streamUrl: `/api/drive-media/${encodeURIComponent(driveId)}`,
+        });
+      }
+
+      return res.json({ provider: 'direct' });
+    } catch (err) {
+      console.error('[VideoMeta] error:', err);
+      return res.status(500).json({ error: 'Erro ao consultar metadados do vídeo.' });
+    }
+  });
+
   app.get('/api/og-image/:collectionId', async (req, res) => {
     try {
       const idParam = String(req.params.collectionId || '').trim();

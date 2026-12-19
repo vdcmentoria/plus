@@ -18,6 +18,12 @@ import {
 } from 'lucide-react';
 import { normalizePhotoKey } from '../lib/faceRecognition';
 import { getClientPreviewCandidateUrls } from '../lib/clientPreviewPreloader';
+import {
+  CoverBottomFadeMode,
+  buildCoverBottomFadeGradient,
+  resolveCoverBottomFadeColor,
+} from '../lib/coverFade';
+import { CoverBottomFadeControls } from './CoverBottomFadeControls';
 import { EditorMediaThumb } from './EditorThumbTile';
 
 export type GalleryCategoryBannerHeight = 'compact' | 'medium' | 'tall';
@@ -36,6 +42,9 @@ export interface GalleryCategory {
   bannerFontStyle?: GalleryCategoryBannerFontStyle;
   bannerGrainEnabled?: boolean;
   bannerGrainIntensity?: number;
+  bannerBottomFadeMode?: CoverBottomFadeMode;
+  bannerBottomFadeColor?: string;
+  bannerBottomFadeHeight?: number;
 }
 
 const CATEGORY_FILM_GRAIN_URI =
@@ -105,11 +114,13 @@ export function GalleryCategoryBanner({
   category,
   collection,
   isPriority = false,
+  pageBgColor = '#FFFFFF',
   className = 'mb-6 sm:mb-8',
 }: {
   category: GalleryCategory;
   collection?: any;
   isPriority?: boolean;
+  pageBgColor?: string;
   className?: string;
 }) {
   const candidates = useMemo(() => {
@@ -141,13 +152,22 @@ export function GalleryCategoryBanner({
     typeof category.bannerGrainIntensity === 'number'
       ? Math.min(100, Math.max(5, category.bannerGrainIntensity))
       : 32;
+  const fadeHex = resolveCoverBottomFadeColor({
+    mode: category.bannerBottomFadeMode,
+    customColor: category.bannerBottomFadeColor,
+    pageBgColor,
+  });
+  const fadeHeightPct =
+    typeof category.bannerBottomFadeHeight === 'number'
+      ? Math.min(85, Math.max(15, category.bannerBottomFadeHeight))
+      : 48;
   const fontStyle: GalleryCategoryBannerFontStyle =
     category.bannerFontStyle === 'modern' ? 'modern' : 'editorial';
   const heightClass = resolveCategoryBannerHeightClass(category.bannerHeight);
 
   return (
     <div
-      className={`relative w-full overflow-hidden select-none bg-zinc-900 ${heightClass} ${className}`}
+      className={`relative w-full overflow-hidden select-none ${fadeHex ? 'bg-transparent' : 'bg-zinc-900'} ${heightClass} ${className}`}
     >
       <img
         src={activeSrc}
@@ -184,6 +204,17 @@ export function GalleryCategoryBanner({
           style={{
             backgroundImage: CATEGORY_FILM_GRAIN_URI,
             opacity: Math.min(0.45, Math.max(0.04, (grainIntensity / 100) * 0.42)),
+          }}
+        />
+      )}
+
+      {fadeHex && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 -bottom-[1px] pointer-events-none z-[5]"
+          style={{
+            height: `${fadeHeightPct}%`,
+            background: buildCoverBottomFadeGradient(fadeHex),
           }}
         />
       )}
@@ -709,6 +740,15 @@ export function CategoryBannerModal({
   const [bannerGrainIntensity, setBannerGrainIntensity] = useState<number>(
     typeof category.bannerGrainIntensity === 'number' ? category.bannerGrainIntensity : 32
   );
+  const [bannerBottomFadeMode, setBannerBottomFadeMode] = useState<CoverBottomFadeMode>(
+    (category.bannerBottomFadeMode as CoverBottomFadeMode) || 'none'
+  );
+  const [bannerBottomFadeColor, setBannerBottomFadeColor] = useState<string>(
+    category.bannerBottomFadeColor || '#FFFFFF'
+  );
+  const [bannerBottomFadeHeight, setBannerBottomFadeHeight] = useState<number>(
+    typeof category.bannerBottomFadeHeight === 'number' ? category.bannerBottomFadeHeight : 48
+  );
   const [photoSourceTab, setPhotoSourceTab] = useState<'category' | 'all'>('category');
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -790,6 +830,9 @@ export function CategoryBannerModal({
     bannerFontStyle,
     bannerGrainEnabled,
     bannerGrainIntensity,
+    bannerBottomFadeMode,
+    bannerBottomFadeColor,
+    bannerBottomFadeHeight,
   };
 
   const handleSaveClick = () => {
@@ -803,6 +846,9 @@ export function CategoryBannerModal({
       bannerFontStyle,
       bannerGrainEnabled,
       bannerGrainIntensity,
+      bannerBottomFadeMode,
+      bannerBottomFadeColor,
+      bannerBottomFadeHeight,
     });
     onClose();
   };
@@ -1067,6 +1113,18 @@ export function CategoryBannerModal({
                   />
                 </div>
               )}
+
+              <div className="sm:col-span-2 pt-3 border-t border-gray-200/70 dark:border-zinc-700/70">
+                <CoverBottomFadeControls
+                  mode={bannerBottomFadeMode}
+                  customColor={bannerBottomFadeColor}
+                  heightPct={bannerBottomFadeHeight}
+                  pageBgColor="#FFFFFF"
+                  onChangeMode={setBannerBottomFadeMode}
+                  onChangeCustomColor={setBannerBottomFadeColor}
+                  onChangeHeightPct={setBannerBottomFadeHeight}
+                />
+              </div>
             </div>
           )}
 

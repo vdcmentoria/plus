@@ -179,6 +179,20 @@ import {
   unlockSlideshowAudioOnGesture,
 } from './lib/slideshowAudioEngine';
 import { SlideshowSettingsPanel } from './components/SlideshowSettingsPanel';
+import { VideoGallerySection } from './components/VideoGallerySection';
+import { VideoGallerySettingsPanel } from './components/VideoGallerySettingsPanel';
+import {
+  GalleryVideoItem,
+  groupGalleryVideosByPlacement,
+  resolveVideoPlayingHudConfig,
+} from './lib/videoGallery';
+import {
+  CoverBottomFadeMode,
+  buildCoverBottomFadeGradient,
+  isLightHexColor,
+  resolveCoverBottomFadeColor,
+} from './lib/coverFade';
+import { CoverBottomFadeControls } from './components/CoverBottomFadeControls';
 import { FolderCoverEditorModal, FolderCoverPatch } from './components/FolderCoverEditorModal';
 import GlassFolder, { FolderArtVariant, FolderFile, FolderMenuItem } from './components/ui/glass-folder-cards';
 import { PhotobookStudio } from './components/photobook/PhotobookStudio';
@@ -4859,6 +4873,11 @@ function CoverHeroMedia({
   overlayOpacity = 30,
   grainEnabled = false,
   grainIntensity = 32,
+  bottomFadeMode = 'none',
+  bottomFadeColor,
+  bottomFadeHeight = 48,
+  pageBgColor = '#FFFFFF',
+  scrollCueDarkInk = false,
   scrollContainerRef,
   className = '',
   children,
@@ -4881,6 +4900,11 @@ function CoverHeroMedia({
   overlayOpacity?: number;
   grainEnabled?: boolean;
   grainIntensity?: number;
+  bottomFadeMode?: CoverBottomFadeMode;
+  bottomFadeColor?: string;
+  bottomFadeHeight?: number;
+  pageBgColor?: string;
+  scrollCueDarkInk?: boolean;
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>;
   className?: string;
   children?: React.ReactNode;
@@ -5116,6 +5140,27 @@ function CoverHeroMedia({
               )}
             </>
           )}
+
+          {/* Silky Bottom Fade Gradient dissolving smoothly into gallery background / chosen color */}
+          {(() => {
+            const resolvedHex = resolveCoverBottomFadeColor({
+              mode: bottomFadeMode,
+              customColor: bottomFadeColor,
+              pageBgColor,
+            });
+            if (!resolvedHex) return null;
+            const hPct = Math.min(85, Math.max(15, Number(bottomFadeHeight ?? 48)));
+            return (
+              <div
+                aria-hidden="true"
+                className="absolute inset-x-0 -bottom-[1px] pointer-events-none z-10"
+                style={{
+                  height: `${hPct}%`,
+                  background: buildCoverBottomFadeGradient(resolvedHex),
+                }}
+              />
+            );
+          })()}
         </>
       ) : null}
 
@@ -5137,23 +5182,39 @@ function CoverHeroMedia({
       )}
 
       {/* Full Screen Scroll-to-Gallery Presentation Cue */}
-      {fullScreen && showScrollCue && hasMedia && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onScrollToGallery?.();
-          }}
-          className="absolute bottom-6 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 text-white/90 hover:text-white group cursor-pointer transition-all"
-        >
-          {scrollCueLabel?.trim() && (
-            <span className="px-4 py-1.5 rounded-full bg-black/30 group-hover:bg-black/50 backdrop-blur-md border border-white/25 text-[11px] font-semibold uppercase tracking-[0.2em] shadow-md transition-colors">
-              {scrollCueLabel.trim()}
-            </span>
-          )}
-          <ChevronDown className="w-5 h-5 opacity-85 animate-bounce" />
-        </button>
-      )}
+      {fullScreen && showScrollCue && hasMedia && (() => {
+        const resolvedFadeHex = resolveCoverBottomFadeColor({
+          mode: bottomFadeMode,
+          customColor: bottomFadeColor,
+          pageBgColor,
+        });
+        const useDarkCue = scrollCueDarkInk || isLightHexColor(resolvedFadeHex);
+        return (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onScrollToGallery?.();
+            }}
+            className={`absolute bottom-6 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 group cursor-pointer transition-all ${
+              useDarkCue ? 'text-zinc-800 hover:text-black' : 'text-white/90 hover:text-white'
+            }`}
+          >
+            {scrollCueLabel?.trim() && (
+              <span
+                className={`px-4 py-1.5 rounded-full backdrop-blur-md border text-[11px] font-semibold uppercase tracking-[0.2em] transition-colors ${
+                  useDarkCue
+                    ? 'bg-white/75 group-hover:bg-white border-zinc-900/15 shadow-sm'
+                    : 'bg-black/30 group-hover:bg-black/50 border-white/25 shadow-md'
+                }`}
+              >
+                {scrollCueLabel.trim()}
+              </span>
+            )}
+            <ChevronDown className="w-5 h-5 opacity-85 animate-bounce" />
+          </button>
+        );
+      })()}
     </div>
   );
 }
@@ -5266,7 +5327,7 @@ function EditorView({
     setEditLinkName(initialLinkParts.name);
   }, [initialLinkParts.prefix, initialLinkParts.name]);
 
-  const [editorTab, setEditorTab] = useState<'midia' | 'design' | 'layout' | 'loja' | 'aparencia' | 'privacidade' | 'download' | 'album' | 'slideshow' | 'rostos'>('midia');
+  const [editorTab, setEditorTab] = useState<'midia' | 'videos' | 'design' | 'layout' | 'loja' | 'aparencia' | 'privacidade' | 'download' | 'album' | 'slideshow' | 'rostos'>('midia');
   const [showPaymentWarningModal, setShowPaymentWarningModal] = useState(false);
   const [requestedLojaTab, setRequestedLojaTab] = useState<'geral' | 'marca' | 'escolhas' | 'historico' | 'config' | undefined>(undefined);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
@@ -7084,10 +7145,18 @@ function EditorView({
                 <button 
                   onClick={() => setEditorTab('midia')}
                   className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center p-3' : 'gap-3 px-3 py-2'} font-medium text-sm rounded transition-colors ${editorTab === 'midia' ? 'bg-[#D05634] text-white' : 'text-gray-600 hover:bg-gray-50'}`}
-                  title={isSidebarCollapsed ? "Mídia" : undefined}
+                  title={isSidebarCollapsed ? "Fotos" : undefined}
                 >
                   <ImageIcon className="w-4 h-4 shrink-0" />
-                  {!isSidebarCollapsed && <span>Mídia</span>}
+                  {!isSidebarCollapsed && <span>Fotos</span>}
+                </button>
+                <button 
+                  onClick={() => setEditorTab('videos')}
+                  className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center p-3' : 'gap-3 px-3 py-2'} font-medium text-sm rounded transition-colors ${editorTab === 'videos' ? 'bg-[#D05634] text-white' : 'text-gray-600 hover:bg-gray-50'}`}
+                  title={isSidebarCollapsed ? "Vídeos" : undefined}
+                >
+                  <Video className="w-4 h-4 shrink-0" />
+                  {!isSidebarCollapsed && <span>Vídeos</span>}
                 </button>
                 <button 
                   onClick={() => setEditorTab('design')}
@@ -7636,10 +7705,10 @@ function EditorView({
               </div>
             )}
           </div>
-        ) : editorTab === 'design' || editorTab === 'layout' || editorTab === 'privacidade' || editorTab === 'download' || editorTab === 'aparencia' || editorTab === 'loja' || editorTab === 'album' || editorTab === 'slideshow' || editorTab === 'rostos' ? (
+        ) : editorTab === 'videos' || editorTab === 'design' || editorTab === 'layout' || editorTab === 'privacidade' || editorTab === 'download' || editorTab === 'aparencia' || editorTab === 'loja' || editorTab === 'album' || editorTab === 'slideshow' || editorTab === 'rostos' ? (
           <div className="flex-1 flex min-h-0 overflow-hidden bg-[#fafafa] dark:bg-zinc-950">
             {/* Sidebar */}
-            <div className={`${editorTab === 'rostos' ? 'w-96' : 'w-80'} border-r border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-y-auto min-h-0 h-full shrink-0 ${editorTab === 'design' ? 'p-4 space-y-3' : 'p-6 space-y-8'}`}>
+            <div className={`${editorTab === 'rostos' || editorTab === 'videos' ? 'w-96' : 'w-80'} border-r border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-y-auto min-h-0 h-full shrink-0 ${editorTab === 'design' ? 'p-4 space-y-3' : 'p-6 space-y-8'}`}>
               {editorTab === 'design' ? (
                 <>
                   {/* Hidden file input dedicated to cover video upload */}
@@ -8898,6 +8967,33 @@ function EditorView({
                           </div>
                         )}
                       </div>
+
+                      {/* Degradê Inferior da Capa (Transição suave para a galeria) */}
+                      <div className="pt-3 border-t border-gray-100 dark:border-zinc-800">
+                        <CoverBottomFadeControls
+                          mode={(collection?.coverBottomFadeMode as CoverBottomFadeMode) || 'none'}
+                          customColor={collection?.coverBottomFadeColor || '#FFFFFF'}
+                          heightPct={collection?.coverBottomFadeHeight ?? 48}
+                          pageBgColor={previewTheme.bg}
+                          heroTextColor={collection?.coverHeroTextColor || ''}
+                          showHeroTextColorPicker={collection?.coverLayout !== 'editorial' && collection?.coverLayout !== 'dividida'}
+                          onChangeMode={(mode) =>
+                            onUpdateCollection(collection.id, {
+                              coverBottomFadeMode: mode,
+                              coverBottomFadeHeight: collection?.coverBottomFadeHeight ?? 48,
+                            })
+                          }
+                          onChangeCustomColor={(hex) =>
+                            onUpdateCollection(collection.id, { coverBottomFadeColor: hex })
+                          }
+                          onChangeHeightPct={(pct) =>
+                            onUpdateCollection(collection.id, { coverBottomFadeHeight: pct })
+                          }
+                          onChangeHeroTextColor={(hex) =>
+                            onUpdateCollection(collection.id, { coverHeroTextColor: hex })
+                          }
+                        />
+                      </div>
                     </div>
                   </EditorAccordionSection>
                 </>
@@ -9621,6 +9717,11 @@ function EditorView({
                   '*'
                 );
               }}
+            />
+          ) : editorTab === 'videos' ? (
+            <VideoGallerySettingsPanel
+              collection={collection}
+              onUpdateCollection={onUpdateCollection}
             />
           ) : editorTab === 'rostos' ? (
             <FaceIndexManagerPanel
@@ -12438,6 +12539,11 @@ function PublicFolderView({
         overlayOpacity={folderOverlay}
         grainEnabled={folderGrainEnabled}
         grainIntensity={folderGrainIntensity}
+        bottomFadeMode={(folder?.coverBottomFadeMode as CoverBottomFadeMode) || 'none'}
+        bottomFadeColor={folder?.coverBottomFadeColor}
+        bottomFadeHeight={folder?.coverBottomFadeHeight ?? 48}
+        pageBgColor="#FAFAFA"
+        scrollCueDarkInk={Boolean(folder?.coverHeroTextColor && !isLightHexColor(folder?.coverHeroTextColor))}
         fullScreen={folderFullScreen}
         showScrollCue={folderFullScreen}
         scrollCueLabel="Ver Galerias"
@@ -12448,8 +12554,8 @@ function PublicFolderView({
           folderFullScreen
             ? folderFullScreenMargin > 0
               ? 'w-full h-full shadow-lg rounded-[2px]'
-              : 'h-[100dvh] min-h-[100svh] shadow-lg mb-12'
-            : 'w-full aspect-[4/5] min-h-[340px] sm:min-h-0 sm:aspect-[896/500] max-h-[68vh] mb-12 shadow-md'
+              : `h-[100dvh] min-h-[100svh] mb-12 ${folder?.coverBottomFadeMode && folder.coverBottomFadeMode !== 'none' ? '' : 'shadow-lg'}`
+            : `w-full aspect-[4/5] min-h-[340px] sm:min-h-0 sm:aspect-[896/500] max-h-[68vh] mb-12 ${folder?.coverBottomFadeMode && folder.coverBottomFadeMode !== 'none' ? '' : 'shadow-md'}`
         }
       >
         <div
@@ -12470,6 +12576,7 @@ function PublicFolderView({
           }`}
         >
           <div
+            style={folder?.coverHeroTextColor ? { color: folder.coverHeroTextColor } : undefined}
             className={`flex flex-col max-w-full ${
               folderLayout === 'left-aligned'
                 ? 'items-start text-left'
@@ -12486,11 +12593,11 @@ function PublicFolderView({
                 : 'items-center text-center'
             }`}
           >
-            {folderLayout === 'divisor' && <div className="w-10 sm:w-12 h-0.5 bg-white mb-4 sm:mb-6 opacity-60" />}
+            {folderLayout === 'divisor' && <div className="w-10 sm:w-12 h-0.5 bg-current mb-4 sm:mb-6 opacity-60" />}
             {folderEyebrow && (
               <p
                 style={{ fontFamily: folderDateFont }}
-                className="text-[11px] sm:text-xs font-medium uppercase tracking-[0.22em] text-white/80 mb-2"
+                className={`text-[11px] sm:text-xs font-medium uppercase tracking-[0.22em] mb-2 ${folder?.coverHeroTextColor ? 'opacity-80' : 'text-white/80'}`}
               >
                 {folderEyebrow}
               </p>
@@ -12500,10 +12607,13 @@ function PublicFolderView({
                 style={{
                   fontFamily: folderTitleFont,
                   letterSpacing: folderTitleTracking,
+                  ...(folder?.coverHeroTextColor ? { color: folder.coverHeroTextColor } : {}),
                   ['--fs-mob' as any]: `${folderTitleMob}px`,
                   ['--fs-desk' as any]: `${folderTitleDesk}px`,
                 }}
-                className={`font-bold text-white leading-[1.12] break-words [text-wrap:balance] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                className={`font-bold leading-[1.12] break-words [text-wrap:balance] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                  folder?.coverHeroTextColor ? '' : 'text-white'
+                } ${
                   folderLayout === 'left-aligned'
                     ? 'text-left max-w-2xl'
                     : folderLayout === 'novela'
@@ -12511,7 +12621,7 @@ function PublicFolderView({
                     : folderLayout === 'diario'
                     ? 'font-light text-left'
                     : folderLayout === 'contorno'
-                    ? 'text-transparent [-webkit-text-stroke:1px_white] text-center'
+                    ? 'text-transparent [-webkit-text-stroke:1px_currentColor] text-center'
                     : 'text-center max-w-4xl'
                 }`}
               >
@@ -12524,7 +12634,9 @@ function PublicFolderView({
                 ['--fs-mob' as any]: `${folderDateMob}px`,
                 ['--fs-desk' as any]: `${folderDateDesk}px`,
               }}
-              className={`flex flex-wrap items-center gap-3 text-white/85 text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+              className={`flex flex-wrap items-center gap-3 text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                folder?.coverHeroTextColor ? 'opacity-85' : 'text-white/85'
+              } ${
                 folderLayout === 'novela'
                   ? 'tracking-[0.2em] uppercase mt-2.5 sm:mt-4 justify-center'
                   : folderLayout === 'vintage'
@@ -14487,6 +14599,10 @@ function PublicGalleryView({
                   overlayOpacity={collection?.coverOverlayOpacity ?? 0}
                   grainEnabled={Boolean(collection?.coverGrainEnabled)}
                   grainIntensity={collection?.coverGrainIntensity ?? 32}
+                  bottomFadeMode={(collection?.coverBottomFadeMode as CoverBottomFadeMode) || 'none'}
+                  bottomFadeColor={collection?.coverBottomFadeColor}
+                  bottomFadeHeight={collection?.coverBottomFadeHeight ?? 48}
+                  pageBgColor={themeVars.bg}
                   className={`h-[340px] md:h-full ${edPhotoRight ? 'md:order-2' : 'md:order-1'}`}
                 />
 
@@ -14700,12 +14816,20 @@ function PublicGalleryView({
                   overlayOpacity={collection?.coverOverlayOpacity ?? 0}
                   grainEnabled={Boolean(collection?.coverGrainEnabled)}
                   grainIntensity={collection?.coverGrainIntensity ?? 32}
+                  bottomFadeMode={(collection?.coverBottomFadeMode as CoverBottomFadeMode) || 'none'}
+                  bottomFadeColor={collection?.coverBottomFadeColor}
+                  bottomFadeHeight={collection?.coverBottomFadeHeight ?? 48}
+                  pageBgColor={themeVars.bg}
                   className="h-full min-h-[280px]"
                 />
               </div>
             </div>
           );
         }
+
+        const hasPublicBottomFade =
+          Boolean(collection?.coverBottomFadeMode) && collection?.coverBottomFadeMode !== 'none';
+        const customHeroTextColor = collection?.coverHeroTextColor?.trim() || '';
 
         const heroEl = (
           <CoverHeroMedia
@@ -14728,16 +14852,21 @@ function PublicGalleryView({
             overlayOpacity={collection?.coverOverlayOpacity ?? 30}
             grainEnabled={Boolean(collection?.coverGrainEnabled)}
             grainIntensity={collection?.coverGrainIntensity ?? 32}
+            bottomFadeMode={(collection?.coverBottomFadeMode as CoverBottomFadeMode) || 'none'}
+            bottomFadeColor={collection?.coverBottomFadeColor}
+            bottomFadeHeight={collection?.coverBottomFadeHeight ?? 48}
+            pageBgColor={themeVars.bg}
+            scrollCueDarkInk={Boolean(customHeroTextColor && !isLightHexColor(customHeroTextColor))}
             className={
               isPublicFullScreen
                 ? fullScreenMarginPx > 0
                   ? 'w-full h-full shadow-lg rounded-[2px]'
-                  : `h-[100dvh] min-h-[100svh] shadow-lg ${hasEditorialHeader ? 'mb-0' : 'mb-10 sm:mb-16'}`
-                : `aspect-[4/5] min-h-[360px] sm:min-h-0 sm:aspect-[896/500] max-h-[85vh] shadow-lg ${hasEditorialHeader ? 'mb-0' : 'mb-10 sm:mb-16'}`
+                  : `h-[100dvh] min-h-[100svh] ${hasPublicBottomFade ? '' : 'shadow-lg'} ${hasEditorialHeader ? 'mb-0' : 'mb-10 sm:mb-16'}`
+                : `aspect-[4/5] min-h-[360px] sm:min-h-0 sm:aspect-[896/500] max-h-[85vh] ${hasPublicBottomFade ? '' : 'shadow-lg'} ${hasEditorialHeader ? 'mb-0' : 'mb-10 sm:mb-16'}`
             }
           >
             {coverFloatingButtons}
-            <div className={`absolute inset-0 flex flex-col ${
+            <div className={`absolute inset-0 z-20 flex flex-col ${
               collection.coverLayout === 'left-aligned' ? 'items-start justify-center px-6 sm:px-16 lg:px-32' :
               collection.coverLayout === 'novela'
                 ? (isPublicFullScreen && collection?.coverFullScreenShowScrollCue !== false
@@ -14750,7 +14879,9 @@ function PublicGalleryView({
               collection.coverLayout === 'selo' ? 'items-end justify-start pt-16 p-6 sm:p-12' :
               'items-center justify-center px-5 sm:px-8'
             }`}>
-              <div className={`flex flex-col max-w-full ${
+              <div
+                style={customHeroTextColor ? { color: customHeroTextColor } : undefined}
+                className={`flex flex-col max-w-full ${
                 collection.coverLayout === 'left-aligned' ? 'items-start text-left' :
                 collection.coverLayout === 'novela' ? 'items-center text-center space-y-1.5 sm:space-y-2' :
                 collection.coverLayout === 'moldura' ? 'border-2 border-white/40 px-5 py-6 sm:p-8 md:p-12 backdrop-blur-sm items-center text-center' :
@@ -14760,21 +14891,24 @@ function PublicGalleryView({
                 collection.coverLayout === 'diario' ? 'items-start text-left' :
                 'items-center text-center'
               }`}>
-                {collection.coverLayout === 'divisor' && <div className="w-10 sm:w-12 h-0.5 bg-white mb-4 sm:mb-6 opacity-60"></div>}
+                {collection.coverLayout === 'divisor' && <div className="w-10 sm:w-12 h-0.5 bg-current mb-4 sm:mb-6 opacity-60"></div>}
 
                 {collection.showTitleOnCover !== false && (
                   <h1
                     style={{
                       fontFamily: pubTitleFont,
                       letterSpacing: pubTitleTracking,
+                      ...(customHeroTextColor ? { color: customHeroTextColor } : {}),
                       ['--fs-mob' as any]: `${pubTitleMob}px`,
                       ['--fs-desk' as any]: `${pubTitleDesk}px`,
                     }}
-                    className={`font-bold text-white leading-[1.12] break-words [text-wrap:balance] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                    className={`font-bold leading-[1.12] break-words [text-wrap:balance] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                      customHeroTextColor ? '' : 'text-white'
+                    } ${
                       collection.coverLayout === 'left-aligned' ? 'text-left max-w-2xl' :
                       collection.coverLayout === 'novela' ? 'uppercase text-center' :
                       collection.coverLayout === 'diario' ? 'font-light text-left' :
-                      collection.coverLayout === 'contorno' ? 'text-transparent [-webkit-text-stroke:1px_white] text-center' :
+                      collection.coverLayout === 'contorno' ? 'text-transparent [-webkit-text-stroke:1px_currentColor] text-center' :
                       'text-center max-w-4xl'
                     }`}
                   >
@@ -14786,12 +14920,15 @@ function PublicGalleryView({
                   <p
                     style={{
                       fontFamily: pubDateFont,
+                      ...(customHeroTextColor ? { color: customHeroTextColor } : {}),
                       ['--fs-mob' as any]: `${pubDateMob}px`,
                       ['--fs-desk' as any]: `${pubDateDesk}px`,
                     }}
-                    className={`text-white/90 font-medium leading-snug break-words text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                    className={`font-medium leading-snug break-words text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                      customHeroTextColor ? 'opacity-85' : 'text-white/90'
+                    } ${
                       collection.coverLayout === 'novela' ? 'tracking-[0.2em] uppercase mt-2.5 sm:mt-4' :
-                      collection.coverLayout === 'vintage' ? 'mt-2.5 sm:mt-4 border-t border-b border-white/30 py-1.5 sm:py-2 px-4 sm:px-6 italic' :
+                      collection.coverLayout === 'vintage' ? 'mt-2.5 sm:mt-4 border-t border-b border-current/30 py-1.5 sm:py-2 px-4 sm:px-6 italic' :
                       collection.coverLayout === 'diario' ? 'mt-1.5 sm:mt-2 opacity-75 font-mono' :
                       'mt-2.5 sm:mt-4'
                     }`}
@@ -14806,10 +14943,13 @@ function PublicGalleryView({
                       key={extra.id}
                       style={{
                         fontFamily: resolveCoverFontStack(extra.fontFamily || pubBaseFont),
+                        ...(customHeroTextColor ? { color: customHeroTextColor } : {}),
                         ['--fs-mob' as any]: `${extra.sizeMobile}px`,
                         ['--fs-desk' as any]: `${extra.sizeDesktop}px`,
                       }}
-                      className={`text-white/95 leading-snug break-words mt-2 sm:mt-3 text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                      className={`leading-snug break-words mt-2 sm:mt-3 text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                        customHeroTextColor ? 'opacity-90' : 'text-white/95'
+                      } ${
                         extra.weight === 'bold'
                           ? 'font-bold'
                           : extra.weight === 'semibold'
@@ -14824,7 +14964,7 @@ function PublicGalleryView({
                   ) : null
                 )}
 
-                {collection.coverLayout === 'divisor' && <div className="w-10 sm:w-12 h-0.5 bg-white mt-4 sm:mt-6 opacity-60"></div>}
+                {collection.coverLayout === 'divisor' && <div className="w-10 sm:w-12 h-0.5 bg-current mt-4 sm:mt-6 opacity-60"></div>}
 
                 {/* Overlaid Association Seals on Public Gallery Cover */}
                 {collection?.associationSeals && collection.associationSeals.length > 0 && (
@@ -14886,7 +15026,7 @@ function PublicGalleryView({
           onOpenCart={() => setShowCart(true)}
           storeEnabled={Boolean(collection.storeEnabled)}
           albumEnabled={Boolean(collection.albumEnabled)}
-          allowDownload={collection.allowDownload !== false}
+          allowDownload={collection?.videoGalleryMode === 'videos_only' ? false : collection.allowDownload !== false}
           purchasedCount={purchasedPhotosUrls.length}
           selectionCount={photobookSelection.length}
           quickSelectHint={quickSelectHint}
@@ -14897,7 +15037,7 @@ function PublicGalleryView({
           onDownloadAll={handleDownloadAllClick}
           onShare={handleShareClick}
           copied={copied}
-          slideshowEnabled={collection?.slideshowEnabled !== false && Array.isArray(collection?.media) && collection.media.length > 0}
+          slideshowEnabled={collection?.videoGalleryMode === 'videos_only' ? false : collection?.slideshowEnabled !== false && Array.isArray(collection?.media) && collection.media.length > 0}
           onOpenSlideshow={() => {
             unlockSlideshowAudioOnGesture();
             setSlideshowInitialIndex(0);
@@ -14906,7 +15046,7 @@ function PublicGalleryView({
           clientEmail={clientEmail}
           onClientLogout={handleClientLogout}
           ownerProfile={ownerProfile}
-          hasVisibleFaces={hasVisibleFaces}
+          hasVisibleFaces={collection?.videoGalleryMode === 'videos_only' ? false : hasVisibleFaces}
           faceIndex={faceIndex}
           selectedFaceIds={selectedFaceIds}
           onOpenFaceDrawer={() => setFaceDrawerOpen(true)}
@@ -14914,7 +15054,7 @@ function PublicGalleryView({
             setSelectedFaceIds([]);
             setFaceSearchKeyword('');
           }}
-          categories={populatedCategories.map((p) => ({
+          categories={collection?.videoGalleryMode === 'videos_only' ? [] : populatedCategories.map((p) => ({
             id: p.cat.id,
             name: p.cat.name,
             count: p.media.length,
@@ -14961,7 +15101,7 @@ function PublicGalleryView({
                 )}
 
                 {/* Baixar todas as fotos */}
-                {collection.allowDownload !== false && !collection.storeEnabled && (
+                {collection.allowDownload !== false && !collection.storeEnabled && collection?.videoGalleryMode !== 'videos_only' && (
                   <button 
                     onClick={handleDownloadAllClick}
                     className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider border border-gray-300 dark:border-neutral-700 bg-transparent hover:bg-gray-50 transition-all cursor-pointer"
@@ -14980,7 +15120,7 @@ function PublicGalleryView({
                   <span>{copied ? 'Copiado!' : 'Compartilhar'}</span>
                 </button>
 
-                {collection?.slideshowEnabled !== false && Array.isArray(collection?.media) && collection.media.length > 0 && (
+                {collection?.videoGalleryMode !== 'videos_only' && collection?.slideshowEnabled !== false && Array.isArray(collection?.media) && collection.media.length > 0 && (
                   <button
                     type="button"
                     onClick={() => {
@@ -15229,6 +15369,46 @@ function PublicGalleryView({
             setLightboxIndex(originalIndex >= 0 ? originalIndex : fallbackIndex);
           };
 
+          const galleryVideos = Array.isArray(collection?.galleryVideos) ? collection.galleryVideos : [];
+          const isVideosOnlyMode = collection?.videoGalleryMode === 'videos_only';
+          const videoHudConfig = resolveVideoPlayingHudConfig(collection);
+          const partitionedVideos = groupGalleryVideosByPlacement(
+            galleryVideos,
+            collection,
+            populatedCategories[0]?.cat?.id || null
+          );
+
+          let renderedVideoHeaderOnce = false;
+          const renderVideoBlock = (
+            subsetVideos: GalleryVideoItem[],
+            keySuffix = 'main'
+          ) => {
+            if (!isVideosOnlyMode && subsetVideos.length === 0) return null;
+            const showHeader = !renderedVideoHeaderOnce;
+            renderedVideoHeaderOnce = true;
+            return (
+              <div key={`video-block-${keySuffix}`} className={isVideosOnlyMode ? 'my-4' : 'my-10 sm:my-14'}>
+                <VideoGallerySection
+                  videos={subsetVideos}
+                  layoutStyle={collection?.videoLayoutStyle}
+                  playerStyle={collection?.videoPlayerStyle}
+                  buttonColor={collection?.videoPlayerButtonColor}
+                  orientation={collection?.videoOrientation === 'vertical' ? 'vertical' : 'horizontal'}
+                  sectionTitle={showHeader ? collection?.videoSectionTitle : undefined}
+                  sectionSubtitle={showHeader ? collection?.videoSectionSubtitle : undefined}
+                  isDarkTheme={themeVars.isDark}
+                  fullWidthGrid={collection?.gridWidth === 'full'}
+                  mode={isVideosOnlyMode ? 'videos_only' : 'integrated'}
+                  hudConfig={videoHudConfig}
+                />
+              </div>
+            );
+          };
+
+          if (isVideosOnlyMode) {
+            return renderVideoBlock(galleryVideos, 'videos-only');
+          }
+
           return (
             <>
               {!editorialHeaderEnabled && !isFaceSearchActive && hasVisibleFaces && faceIndex ? (
@@ -15246,6 +15426,8 @@ function PublicGalleryView({
               ) : !editorialHeaderEnabled && !isFaceSearchActive && categoryNavElement ? (
                 categoryNavElement
               ) : null}
+
+              {partitionedVideos.top.length > 0 && renderVideoBlock(partitionedVideos.top, 'top')}
 
               {isFaceSearchActive && faceIndex && (
                 <GalleryFaceResultsHeader
@@ -15316,68 +15498,113 @@ function PublicGalleryView({
                     </button>
                   </div>
                 </div>
-              ) : !isFaceSearchActive && hasPublicCategories && publicCategoryMode === 'sections' ? (
-                <div className="space-y-14 sm:space-y-20">
-                  {populatedCategories.map(({ cat, media: catMedia }, catIdx) => (
-                    <section
-                      key={cat.id}
-                      id={`gallery-cat-${cat.id}`}
-                      data-category-id={cat.id}
-                      className="scroll-mt-24"
-                    >
-                      {cat.bannerImage ? (
-                        <GalleryCategoryBanner
-                          category={cat}
-                          collection={collection}
-                          isPriority={catIdx === 0}
-                          className="mb-5 sm:mb-7"
-                        />
-                      ) : (
+              ) : !isFaceSearchActive && hasPublicCategories && publicCategoryMode === 'sections' ? (() => {
+                let runningPhotoCount = 0;
+                const placedCountGroups = new Set<number>();
+                const placedCategories = new Set<string>();
+                const remainingCountVideos: GalleryVideoItem[] = [];
+
+                return (
+                  <div className="space-y-14 sm:space-y-20">
+                    {populatedCategories.map(({ cat, media: catMedia }, catIdx) => {
+                      runningPhotoCount += catMedia.length;
+                      const isLastCategory = catIdx === populatedCategories.length - 1;
+                      const videosAfterThisCat: GalleryVideoItem[] = [];
+
+                      const catAssigned = partitionedVideos.afterCategoryMap[cat.id];
+                      if (catAssigned && catAssigned.length > 0) {
+                        placedCategories.add(cat.id);
+                        videosAfterThisCat.push(...catAssigned);
+                      }
+
+                      partitionedVideos.afterCountGroups.forEach((grp) => {
+                        if (
+                          !placedCountGroups.has(grp.count) &&
+                          (runningPhotoCount >= grp.count || isLastCategory)
+                        ) {
+                          placedCountGroups.add(grp.count);
+                          videosAfterThisCat.push(...grp.videos);
+                        }
+                      });
+
+                      if (isLastCategory) {
+                        Object.entries(partitionedVideos.afterCategoryMap).forEach(([cid, vids]) => {
+                          if (!placedCategories.has(cid)) {
+                            placedCategories.add(cid);
+                            remainingCountVideos.push(...vids);
+                          }
+                        });
+                      }
+
+                      return (
+                        <React.Fragment key={cat.id}>
+                          <section
+                            id={`gallery-cat-${cat.id}`}
+                            data-category-id={cat.id}
+                            className="scroll-mt-24"
+                          >
+                            {cat.bannerImage ? (
+                              <GalleryCategoryBanner
+                                category={cat}
+                                collection={collection}
+                                isPriority={catIdx === 0}
+                                pageBgColor={themeVars.bg}
+                                className="mb-5 sm:mb-7"
+                              />
+                            ) : (
+                              <div className="flex items-center justify-between gap-4 mb-5 sm:mb-7 pb-3 border-b border-current/10">
+                                <h3 className="text-sm sm:text-base font-medium tracking-[0.18em] uppercase opacity-90">
+                                  {cat.name}
+                                </h3>
+                                <span className="text-[11px] opacity-45 tabular-nums whitespace-nowrap">
+                                  {catMedia.length} {catMedia.length === 1 ? 'foto' : 'fotos'}
+                                </span>
+                              </div>
+                            )}
+                            <GalleryGrid
+                              collection={collection}
+                              media={catMedia}
+                              photobookSelection={photobookSelection}
+                              togglePhotobookSelection={togglePhotobookSelection}
+                              clientEmail={clientEmail}
+                              onImageClick={(index) => openLightboxForUrl(catMedia[index], index)}
+                            />
+                          </section>
+                          {videosAfterThisCat.length > 0 &&
+                            renderVideoBlock(videosAfterThisCat, `sec-${cat.id}`)}
+                          {isLastCategory &&
+                            remainingCountVideos.length > 0 &&
+                            renderVideoBlock(remainingCountVideos, 'sec-fallback')}
+                        </React.Fragment>
+                      );
+                    })}
+
+                    {uncategorizedPublicMedia.length > 0 && (
+                      <section className="scroll-mt-24">
                         <div className="flex items-center justify-between gap-4 mb-5 sm:mb-7 pb-3 border-b border-current/10">
-                          <h3 className="text-sm sm:text-base font-medium tracking-[0.18em] uppercase opacity-90">
-                            {cat.name}
+                          <h3 className="text-sm sm:text-base font-medium tracking-[0.18em] uppercase opacity-75">
+                            Outras fotos
                           </h3>
                           <span className="text-[11px] opacity-45 tabular-nums whitespace-nowrap">
-                            {catMedia.length} {catMedia.length === 1 ? 'foto' : 'fotos'}
+                            {uncategorizedPublicMedia.length}{' '}
+                            {uncategorizedPublicMedia.length === 1 ? 'foto' : 'fotos'}
                           </span>
                         </div>
-                      )}
-                      <GalleryGrid
-                        collection={collection}
-                        media={catMedia}
-                        photobookSelection={photobookSelection}
-                        togglePhotobookSelection={togglePhotobookSelection}
-                        clientEmail={clientEmail}
-                        onImageClick={(index) => openLightboxForUrl(catMedia[index], index)}
-                      />
-                    </section>
-                  ))}
-
-                  {uncategorizedPublicMedia.length > 0 && (
-                    <section className="scroll-mt-24">
-                      <div className="flex items-center justify-between gap-4 mb-5 sm:mb-7 pb-3 border-b border-current/10">
-                        <h3 className="text-sm sm:text-base font-medium tracking-[0.18em] uppercase opacity-75">
-                          Outras fotos
-                        </h3>
-                        <span className="text-[11px] opacity-45 tabular-nums whitespace-nowrap">
-                          {uncategorizedPublicMedia.length}{' '}
-                          {uncategorizedPublicMedia.length === 1 ? 'foto' : 'fotos'}
-                        </span>
-                      </div>
-                      <GalleryGrid
-                        collection={collection}
-                        media={uncategorizedPublicMedia}
-                        photobookSelection={photobookSelection}
-                        togglePhotobookSelection={togglePhotobookSelection}
-                        clientEmail={clientEmail}
-                        onImageClick={(index) =>
-                          openLightboxForUrl(uncategorizedPublicMedia[index], index)
-                        }
-                      />
-                    </section>
-                  )}
-                </div>
-              ) : (() => {
+                        <GalleryGrid
+                          collection={collection}
+                          media={uncategorizedPublicMedia}
+                          photobookSelection={photobookSelection}
+                          togglePhotobookSelection={togglePhotobookSelection}
+                          clientEmail={clientEmail}
+                          onImageClick={(index) =>
+                            openLightboxForUrl(uncategorizedPublicMedia[index], index)
+                          }
+                        />
+                      </section>
+                    )}
+                  </div>
+                );
+              })() : (() => {
                 const activeFilteredCategory =
                   !isFaceSearchActive &&
                   hasPublicCategories &&
@@ -15386,6 +15613,71 @@ function PublicGalleryView({
                     ? populatedCategories.find((p) => p.cat.id === effectiveSectionActiveId)?.cat || null
                     : null;
 
+                // Build multi-breakpoint flat segments when photos are interleaved with videos at custom counts
+                const flatSegments: {
+                  offset: number;
+                  media: string[];
+                  videosAfter: GalleryVideoItem[];
+                  key: string;
+                }[] = [];
+
+                if (!isFaceSearchActive && displayedGalleryMedia.length > 0) {
+                  const totalLen = displayedGalleryMedia.length;
+                  const bucketByIdx = new Map<number, GalleryVideoItem[]>();
+
+                  partitionedVideos.afterCountGroups.forEach((grp) => {
+                    const splitAt = Math.max(1, Math.min(grp.count, totalLen));
+                    const existing = bucketByIdx.get(splitAt) || [];
+                    existing.push(...grp.videos);
+                    bucketByIdx.set(splitAt, existing);
+                  });
+
+                  const activeCatVideos = activeFilteredCategory
+                    ? partitionedVideos.afterCategoryMap[activeFilteredCategory.id] || []
+                    : Object.values(partitionedVideos.afterCategoryMap).flat();
+                  if (activeCatVideos.length > 0) {
+                    const existing = bucketByIdx.get(totalLen) || [];
+                    existing.push(...activeCatVideos);
+                    bucketByIdx.set(totalLen, existing);
+                  }
+
+                  const sortedBreaks = Array.from(bucketByIdx.keys()).sort((a, b) => a - b);
+                  let cursor = 0;
+                  for (const brk of sortedBreaks) {
+                    const slice = displayedGalleryMedia.slice(cursor, brk);
+                    flatSegments.push({
+                      offset: cursor,
+                      media: slice,
+                      videosAfter: bucketByIdx.get(brk) || [],
+                      key: `seg-${cursor}-${brk}`,
+                    });
+                    cursor = brk;
+                  }
+                  if (cursor < totalLen) {
+                    flatSegments.push({
+                      offset: cursor,
+                      media: displayedGalleryMedia.slice(cursor),
+                      videosAfter: [],
+                      key: `seg-${cursor}-end`,
+                    });
+                  }
+                  if (flatSegments.length === 0) {
+                    flatSegments.push({
+                      offset: 0,
+                      media: displayedGalleryMedia,
+                      videosAfter: [],
+                      key: 'seg-all',
+                    });
+                  }
+                } else {
+                  flatSegments.push({
+                    offset: 0,
+                    media: displayedGalleryMedia,
+                    videosAfter: [],
+                    key: 'seg-default',
+                  });
+                }
+
                 return (
                   <>
                     {activeFilteredCategory?.bannerImage && (
@@ -15393,20 +15685,36 @@ function PublicGalleryView({
                         category={activeFilteredCategory}
                         collection={collection}
                         isPriority={true}
+                        pageBgColor={themeVars.bg}
                         className="mb-5 sm:mb-7"
                       />
                     )}
-                    <GalleryGrid 
-                      collection={collection} 
-                      media={displayedGalleryMedia} 
-                      photobookSelection={photobookSelection}
-                      togglePhotobookSelection={togglePhotobookSelection}
-                      clientEmail={clientEmail}
-                      onImageClick={(index) => openLightboxForUrl(displayedGalleryMedia[index], index)}
-                    />
+                    {flatSegments.map((seg, sIdx) => (
+                      <React.Fragment key={seg.key}>
+                        {seg.media.length > 0 && (
+                          <div className={sIdx > 0 ? 'mt-4' : ''}>
+                            <GalleryGrid
+                              collection={collection}
+                              media={seg.media}
+                              photobookSelection={photobookSelection}
+                              togglePhotobookSelection={togglePhotobookSelection}
+                              clientEmail={clientEmail}
+                              onImageClick={(index) =>
+                                openLightboxForUrl(seg.media[index], seg.offset + index)
+                              }
+                            />
+                          </div>
+                        )}
+                        {seg.videosAfter.length > 0 &&
+                          renderVideoBlock(seg.videosAfter, `mid-${seg.key}`)}
+                      </React.Fragment>
+                    ))}
                   </>
                 );
               })()}
+
+              {partitionedVideos.bottom.length > 0 &&
+                renderVideoBlock(partitionedVideos.bottom, 'bottom')}
 
               {hasVisibleFaces && faceIndex && (
                 <GalleryFaceSearchDrawer

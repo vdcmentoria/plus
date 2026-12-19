@@ -1,0 +1,2667 @@
+me envie todo o codigo do player que voce fez aqui na página de orçamento e exatamente o que foi feito para contornar o o logo do youtube que funcionou, me envie essa configuraçao atual que está boa, para eu enviar para o frameplus fazer igual meu outro app do google ai studio
+Gemini Hydrogen
+Ran for 5 min 5 s
+
+Worked for 5 min 5 s
+Aqui está a explicação exata de como o contorno do YouTube funciona sem dar zoom no vídeo, a configuração atual ativa e todo o código completo dos 4 arquivos usados no player da página de orçamento para você enviar ao FramePlus.
+1. Exatamente o que foi feito para contornar o logo e a interface do YouTube (sem zoom)
+O segredo está na combinação de 5 camadas trabalhando juntas:
+Parâmetros contra-intuitivos da URL (youtubeDeadZone: true em collectionVideoUtils.ts):
+Usa o domínio https://www.youtube-nocookie.com/embed/${videoId}.
+Define controls=1 (e NÃO 0): Quando se usa controls=0, o YouTube coloca ícones/botões (|< || >| e logo) no meio do vídeo. Com controls=1, o YouTube joga a barra de título/canal exclusivamente para o topo e a barra de controles + logo do YouTube exclusivamente para o rodapé, deixando o centro do vídeo 100% limpo.
+Omite playlist= e deixa loop=0 na URL: Passar loop=1&playlist=ID ativa UI extra de playlist dentro do player. O loop contínuo é feito via postMessage (seekTo + playVideo) quando o vídeo termina.
+Além disso: rel=0, modestbranding=1, iv_load_policy=3, disablekb=1, fs=0, playsinline=1, enablejsapi=1, origin=${window.location.origin}.
+Dead-Zone Vertical sem Zoom Horizontal (top: -160px, height: calc(100% + 320px)):
+O container pai tem overflow-hidden pointer-events-none.
+O <iframe> mantém left: 0 e width: 100% (0% de zoom/corte lateral), mas recebe top: '-160px' e height: 'calc(100% + 320px)'.
+Como o iframe do YouTube centraliza o quadro 16:9 verticalmente, os 160px extras no topo e os 160px extras embaixo ficam fora da área visível (overflow-hidden), cortando completamente a barra de título superior, a barra inferior de progresso e o logo do YouTube sem distorcer nem dar zoom na imagem.
+(Nos cards sem controles CleanCollectionVideo.tsx, o mesmo efeito é feito com containerType: 'size', top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 e + 320px na altura).
+Escudo Invisível z-20 + pointer-events-none no Iframe:
+O iframe e seu wrapper têm pointer-events-none e tabIndex={-1}.
+Por cima existe uma div transparente cobrindo 100% do player (absolute inset-0 z-20 cursor-pointer bg-transparent) que intercepta todos os cliques e movimentos do mouse. Isso impede que o mouse ative o hover do YouTube ou que o usuário clique para abrir youtube.com.
+Pré-Play sem Iframe + Máscara Opaca na Pausa + opacity-100 na Inicialização:
+Antes do Play (!hasActivated): O <iframe> nem sequer é montado; só aparece a capa (resolvedPoster) com o botão de Play customizado.
+Na Pausa (hasActivated && !playingState): Um overlay opaco preto (bg-black) com a thumbnail e o botão Play cobre todo o player (z-20), escondendo totalmente a tela de "Mais vídeos" e o logo vermelho que o YouTube exibe ao pausar.
+Transição suave (opacity-100 por trás da thumbnail): Quando há thumbnailUrl personalizada, o iframe é montado já com opacity-100 atrás dela (nunca opacity: 0, pois o Chrome congela/atrasa os timers internos do YouTube) e só revela após o postMessage confirmar playerState === 1 / currentTime > 0 (com fallback de 650ms no player principal ou 2800ms–3500ms nos cards com autoplay).
+Controle 100% White-Label + Loop + Tela Cheia via postMessage (enablejsapi=1):
+Após o onLoad do iframe, o player dispara um handshake a cada 350ms por até 4s:
+{"event":"listening","id":playerInstanceId,"channel":"widget"}
+{"event":"command","func":"addEventListener","args":["onStateChange"],"id":playerInstanceId}
+Escuta infoDelivery (duration, currentTime, playerState: 1 = tocando, 2 = pausado, 0 = fim) e envia comandos playVideo, pauseVideo, mute, unMute, setVolume ([100]) e seekTo ([segundos, true]).
+O Fullscreen é acionado no stageRef.current (o container pai do player), preservando o corte da dead-zone e a barra HUD customizada mesmo em tela cheia.
+2. Configuração Atual (que está funcionando)
+Parâmetros de Embed gerados para o YouTube (youtubeDeadZone: true):
+Ts
+autoplay: hasActivated ? '1' : '0',
+mute: initialMuted ? '1' : '0',
+loop: '0',            // omitir playlist= evita UI extra do YouTube; o loop é via postMessage
+controls: '1',        // mantém controles só nas bordas (cortadas pelos -160px / +320px), zero ícones no centro
+rel: '0',
+modestbranding: '1',
+iv_load_policy: '3',
+disablekb: '1',
+fs: '0',
+playsinline: '1',
+enablejsapi: '1',
+origin: window.location.origin
+DEFAULT_VIDEO_PLAYER_SETTINGS atual:
+Ts
+export const DEFAULT_VIDEO_PLAYER_SETTINGS: VideoPlayerSettings = {
+  layout: 'cinema',
+  playButtonStyle: 'circle',
+  playButtonLabel: 'Assistir Filme',
+  playButtonColor: '#F97316',
+  playIconColor: '#FFFFFF',
+  accentColor: '#D4AF37',
+  playerBgColor: '#000000',
+  navButtonStyle: 'floating',
+  autoplay: false,
+  muted: false,
+  loop: false,
+  showControls: true,
+  showCaption: true,
+  aspectRatio: '16/9',
+  borderRadius: '2xl',
+  maskStyle: 'cinema',
+  maskBarColor: '#0F172A',
+  maskBarOpacity: 0,
+  maskProgressColor: '#F97316',
+  maskTextColor: '#FFFFFF',
+  maskAutoHide: true,
+  showProgressBar: true,
+  showTime: true,
+  showVolumeControl: true,
+  showFullscreenControl: true,
+  maskWatermarkText: '',
+};
+3. Código Completo do Player
+Arquivo 1: src/lib/collectionVideoUtils.ts
+Ts
+export type CollectionVideoKind = 'youtube' | 'vimeo' | 'direct' | 'none';
+
+export interface ParsedCollectionVideo {
+  kind: CollectionVideoKind;
+  originalUrl: string;
+  embedUrl: string;
+  directUrl: string;
+  posterUrl?: string;
+  fallbackPosterUrl?: string;
+  videoId?: string;
+  isVertical?: boolean;
+}
+
+/**
+ * Sanitizes and normalizes user-supplied video URLs.
+ * Allows only safe http(s) URLs (blocks javascript:, data:, vbscript:, etc.).
+ */
+export function sanitizeCollectionVideoUrl(raw?: string | null): string {
+  if (!raw || typeof raw !== 'string') return '';
+  let trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  // Support pasting an <iframe> snippet
+  const iframeSrcMatch = trimmed.match(/<iframe[^>]+src=["']([^"']+)["']/i);
+  if (iframeSrcMatch && iframeSrcMatch[1]) {
+    trimmed = iframeSrcMatch[1].trim();
+  }
+
+  trimmed = trimmed.replace(/^["']|["']$/g, '').trim();
+  if (!trimmed) return '';
+
+  // Reject dangerous schemes explicitly
+  if (/^(javascript|data|vbscript|file):/i.test(trimmed)) {
+    return '';
+  }
+
+  if (!/^https?:\/\//i.test(trimmed)) {
+    trimmed = `https://${trimmed}`;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+
+export function parseCollectionVideoSource(
+  rawUrl?: string | null,
+  options?: {
+    autoplay?: boolean;
+    muted?: boolean;
+    controls?: boolean;
+    loop?: boolean;
+    youtubeDeadZone?: boolean;
+  }
+): ParsedCollectionVideo {
+  const safeUrl = sanitizeCollectionVideoUrl(rawUrl);
+  if (!safeUrl) {
+    return { kind: 'none', originalUrl: '', embedUrl: '', directUrl: '' };
+  }
+
+  const autoplay = Boolean(options?.autoplay);
+  const muted = options?.muted !== false;
+  const showControls = Boolean(options?.controls);
+  const loop = options?.loop !== false;
+  const youtubeDeadZone = Boolean(options?.youtubeDeadZone);
+
+  // 1. YouTube (watch, youtu.be, shorts, embed, live, youtube-nocookie)
+  const isShorts = /youtube(?:-nocookie)?\.com\/shorts\//i.test(safeUrl);
+  const ytMatch = safeUrl.match(
+    /(?:youtube(?:-nocookie)?\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([^"&?/\s]{11})/i
+  );
+  if (ytMatch && ytMatch[1]) {
+    const videoId = ytMatch[1];
+    // When rendered inside a zero-zoom vertical dead-zone wrapper (+320px height),
+    // using controls=1 and omitting playlist= eliminates YouTube's center "|< || >|" overlay
+    // and keeps all YouTube controls exclusively in the clipped top/bottom dead-zones.
+    // Looping is then handled seamlessly via JS postMessage seekTo(0).
+    const useNativeBottomControls = showControls || youtubeDeadZone;
+    const usePlaylistLoop = loop && !youtubeDeadZone;
+    const params = new URLSearchParams({
+      autoplay: autoplay ? '1' : '0',
+      mute: muted ? '1' : '0',
+      loop: usePlaylistLoop ? '1' : '0',
+      controls: useNativeBottomControls ? '1' : '0',
+      rel: '0',
+      modestbranding: '1',
+      iv_load_policy: '3',
+      disablekb: showControls ? '0' : '1',
+      fs: showControls ? '1' : '0',
+      playsinline: '1',
+      enablejsapi: '1',
+    });
+    if (usePlaylistLoop) {
+      params.set('playlist', videoId);
+    }
+    if (
+      typeof window !== 'undefined' &&
+      window.location?.origin &&
+      /^https?:\/\//i.test(window.location.origin)
+    ) {
+      params.set('origin', window.location.origin);
+    }
+    return {
+      kind: 'youtube',
+      originalUrl: safeUrl,
+      videoId,
+      isVertical: isShorts,
+      embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?${params.toString()}`,
+      directUrl: '',
+      posterUrl: `https://img.youtube.com/vi/${videoId}/maxresdefault.jpg`,
+      fallbackPosterUrl: `https://img.youtube.com/vi/${videoId}/mqdefault.jpg`,
+    };
+  }
+
+  // 2. Vimeo (vimeo.com/ID, vimeo.com/ID/HASH, player.vimeo.com/video/ID, ?h=HASH)
+  const vimeoMatch = safeUrl.match(
+    /(?:vimeo\.com\/(?:video\/|manage\/videos\/|channels\/[^/]+\/|showcase\/[^/]+\/video\/)?|player\.vimeo\.com\/video\/)([0-9]+)(?:\/([a-zA-Z0-9]+))?/i
+  );
+  if (vimeoMatch && vimeoMatch[1]) {
+    const videoId = vimeoMatch[1];
+    let privacyHash = vimeoMatch[2] || '';
+    if (!privacyHash) {
+      const hMatch = safeUrl.match(/[?&]h=([a-zA-Z0-9]+)/i);
+      if (hMatch && hMatch[1]) privacyHash = hMatch[1];
+    }
+
+    // Note: Vimeo's background=1 forces muted=1, autoplay=1 & controls=0, so only enable it when all match.
+    const params = new URLSearchParams({
+      autoplay: autoplay ? '1' : '0',
+      muted: muted ? '1' : '0',
+      loop: loop ? '1' : '0',
+      controls: showControls ? '1' : '0',
+      title: '0',
+      byline: '0',
+      portrait: '0',
+      dnt: '1',
+      playsinline: '1',
+      api: '1',
+    });
+    if (autoplay && muted && !showControls) {
+      params.set('background', '1');
+    }
+    if (privacyHash) {
+      params.set('h', privacyHash);
+    }
+
+    return {
+      kind: 'vimeo',
+      originalUrl: safeUrl,
+      videoId,
+      embedUrl: `https://player.vimeo.com/video/${videoId}?${params.toString()}`,
+      directUrl: '',
+      posterUrl: `https://vumbnail.com/${videoId}.jpg`,
+    };
+  }
+
+  // 3. Google Drive share URL -> direct streamable URL
+  const driveMatch = safeUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (driveMatch && driveMatch[1]) {
+    const fileId = driveMatch[1];
+    return {
+      kind: 'direct',
+      originalUrl: safeUrl,
+      videoId: fileId,
+      embedUrl: '',
+      directUrl: `https://drive.google.com/uc?export=download&id=${fileId}`,
+    };
+  }
+
+  // 4. Direct video URL (.mp4, .webm, .mov, CDN/Storage video link, etc.)
+  return {
+    kind: 'direct',
+    originalUrl: safeUrl,
+    embedUrl: '',
+    directUrl: safeUrl,
+  };
+}
+Arquivo 2: src/lib/videoGalleryUtils.ts
+Ts
+export type VideoGalleryLayout =
+  | 'cinema'
+  | 'playlist'
+  | 'grid'
+  | 'showcase'
+  | 'reels';
+
+export type VideoPlayButtonStyle =
+  | 'circle'
+  | 'glass'
+  | 'outline'
+  | 'square'
+  | 'pill'
+  | 'clean';
+
+export type VideoPlayerMaskStyle =
+  | 'cinema'
+  | 'minimal'
+  | 'bar'
+  | 'editorial'
+  | 'none';
+
+export type VideoNavButtonStyle = 'floating' | 'bar' | 'minimal';
+
+export type VideoAspectRatio = '16/9' | '21/9' | '4/3' | '9/16' | '1/1';
+
+export type VideoBorderRadius = 'none' | 'md' | 'xl' | '2xl';
+
+export interface VideoGalleryItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  duration?: string;
+  url: string;
+  thumbnailUrl?: string;
+}
+
+export interface VideoGalleryGroup {
+  id: string;
+  name: string;
+  description?: string;
+  videos: VideoGalleryItem[];
+}
+
+export interface VideoPlayerSettings {
+  layout: VideoGalleryLayout;
+  playButtonStyle: VideoPlayButtonStyle;
+  playButtonLabel: string;
+  playButtonColor: string;
+  playIconColor: string;
+  accentColor: string;
+  playerBgColor: string;
+  navButtonStyle: VideoNavButtonStyle;
+  autoplay: boolean;
+  muted: boolean;
+  loop: boolean;
+  showControls: boolean;
+  showCaption: boolean;
+  aspectRatio: VideoAspectRatio;
+  borderRadius: VideoBorderRadius;
+  // Editable white-label player mask
+  maskStyle: VideoPlayerMaskStyle;
+  maskBarColor: string;
+  maskBarOpacity: number;
+  maskProgressColor: string;
+  maskTextColor: string;
+  maskAutoHide: boolean;
+  showProgressBar: boolean;
+  showTime: boolean;
+  showVolumeControl: boolean;
+  showFullscreenControl: boolean;
+  maskWatermarkText: string;
+}
+
+export const DEFAULT_VIDEO_PLAYER_SETTINGS: VideoPlayerSettings = {
+  layout: 'cinema',
+  playButtonStyle: 'circle',
+  playButtonLabel: 'Assistir Filme',
+  playButtonColor: '#F97316',
+  playIconColor: '#FFFFFF',
+  accentColor: '#D4AF37',
+  playerBgColor: '#000000',
+  navButtonStyle: 'floating',
+  autoplay: false,
+  muted: false,
+  loop: false,
+  showControls: true,
+  showCaption: true,
+  aspectRatio: '16/9',
+  borderRadius: '2xl',
+  maskStyle: 'cinema',
+  maskBarColor: '#0F172A',
+  maskBarOpacity: 0,
+  maskProgressColor: '#F97316',
+  maskTextColor: '#FFFFFF',
+  maskAutoHide: true,
+  showProgressBar: true,
+  showTime: true,
+  showVolumeControl: true,
+  showFullscreenControl: true,
+  maskWatermarkText: '',
+};
+
+export function createVideoGalleryItem(
+  partial?: Partial<VideoGalleryItem>,
+  index = 1
+): VideoGalleryItem {
+  return {
+    id: partial?.id || `vid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    title: partial?.title ?? `Vídeo ${index}`,
+    subtitle: partial?.subtitle ?? '',
+    duration: partial?.duration ?? '',
+    url: partial?.url ?? '',
+    thumbnailUrl: partial?.thumbnailUrl ?? '',
+  };
+}
+
+export function createVideoGalleryGroup(
+  partial?: Partial<VideoGalleryGroup>,
+  index = 1
+): VideoGalleryGroup {
+  return {
+    id: partial?.id || `gal-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: partial?.name ?? `Galeria ${index}`,
+    description: partial?.description ?? '',
+    videos: Array.isArray(partial?.videos) ? partial.videos : [],
+  };
+}
+
+/**
+ * Normalizes block content into an array of VideoGalleryGroup.
+ * Backward compatible with legacy single-video blocks (`content.url` / `content.videoUrl`).
+ */
+export function normalizeVideoGalleries(content: any): VideoGalleryGroup[] {
+  if (Array.isArray(content?.galleries) && content.galleries.length > 0) {
+    return content.galleries.map((gal: any, gIdx: number) => ({
+      id: String(gal?.id || `gal-${gIdx + 1}`),
+      name: String(gal?.name || `Galeria ${gIdx + 1}`),
+      description: typeof gal?.description === 'string' ? gal.description : '',
+      videos: Array.isArray(gal?.videos)
+        ? gal.videos.map((v: any, vIdx: number) => ({
+            id: String(v?.id || `vid-${gIdx + 1}-${vIdx + 1}`),
+            title: String(v?.title || ''),
+            subtitle: typeof v?.subtitle === 'string' ? v.subtitle : '',
+            duration: typeof v?.duration === 'string' ? v.duration : '',
+            url: String(v?.url || v?.videoUrl || '').trim(),
+            thumbnailUrl: typeof v?.thumbnailUrl === 'string' ? v.thumbnailUrl.trim() : '',
+          }))
+        : [],
+    }));
+  }
+
+  const legacyUrl = String(
+    content?.url || content?.videoUrl || content?.video_url || content?.link || ''
+  ).trim();
+
+  if (legacyUrl) {
+    return [
+      {
+        id: 'gallery-main',
+        name: 'Galeria Principal',
+        description: '',
+        videos: [
+          {
+            id: 'vid-main-1',
+            title: String(content?.title || 'Teaser'),
+            subtitle: String(content?.subtitle || ''),
+            duration: '',
+            url: legacyUrl,
+            thumbnailUrl: String(content?.thumbnailUrl || '').trim(),
+          },
+        ],
+      },
+    ];
+  }
+
+  return [];
+}
+
+/**
+ * Resolves VideoPlayerSettings merging defaults, style.playerConfig, and legacy style props.
+ */
+export function resolveVideoPlayerSettings(
+  content: any,
+  style: any,
+  fallbackAccent = '#D4AF37'
+): VideoPlayerSettings {
+  const cfg = {
+    ...(content?.playerConfig || {}),
+    ...(style?.playerConfig || {}),
+  };
+
+  const validLayouts: VideoGalleryLayout[] = ['cinema', 'playlist', 'grid', 'showcase', 'reels'];
+  const validPlayStyles: VideoPlayButtonStyle[] = [
+    'circle',
+    'glass',
+    'outline',
+    'square',
+    'pill',
+    'clean',
+  ];
+  const validMaskStyles: VideoPlayerMaskStyle[] = ['cinema', 'minimal', 'bar', 'editorial', 'none'];
+  const validNavStyles: VideoNavButtonStyle[] = ['floating', 'bar', 'minimal'];
+  const validRatios: VideoAspectRatio[] = ['16/9', '21/9', '4/3', '9/16', '1/1'];
+  const validRadii: VideoBorderRadius[] = ['none', 'md', 'xl', '2xl'];
+
+  const rawLayout = cfg.layout || style?.galleryLayout || content?.galleryLayout;
+  const rawPlayStyle = cfg.playButtonStyle;
+  const rawMaskStyle = cfg.maskStyle;
+  const rawNavStyle = cfg.navButtonStyle;
+  const rawRatio = cfg.aspectRatio || style?.aspectRatio;
+  const rawRadius = cfg.borderRadius;
+
+  const resolvedPlayColor =
+    typeof cfg.playButtonColor === 'string' && cfg.playButtonColor.trim()
+      ? cfg.playButtonColor
+      : fallbackAccent || DEFAULT_VIDEO_PLAYER_SETTINGS.playButtonColor;
+
+  const resolvedAccent =
+    typeof cfg.accentColor === 'string' && cfg.accentColor.trim()
+      ? cfg.accentColor
+      : style?.accentColor || fallbackAccent || DEFAULT_VIDEO_PLAYER_SETTINGS.accentColor;
+
+  const showControls = cfg.showControls !== undefined ? Boolean(cfg.showControls) : true;
+  const resolvedMaskStyle: VideoPlayerMaskStyle = !showControls
+    ? 'none'
+    : validMaskStyles.includes(rawMaskStyle)
+      ? rawMaskStyle
+      : DEFAULT_VIDEO_PLAYER_SETTINGS.maskStyle;
+
+  const parsedOpacity = Number(cfg.maskBarOpacity);
+  const clampedOpacity = Number.isFinite(parsedOpacity)
+    ? Math.max(0, Math.min(100, Math.round(parsedOpacity)))
+    : DEFAULT_VIDEO_PLAYER_SETTINGS.maskBarOpacity;
+
+  return {
+    layout: validLayouts.includes(rawLayout) ? rawLayout : DEFAULT_VIDEO_PLAYER_SETTINGS.layout,
+    playButtonStyle: validPlayStyles.includes(rawPlayStyle)
+      ? rawPlayStyle
+      : DEFAULT_VIDEO_PLAYER_SETTINGS.playButtonStyle,
+    playButtonLabel:
+      typeof cfg.playButtonLabel === 'string' && cfg.playButtonLabel.trim()
+        ? cfg.playButtonLabel
+        : DEFAULT_VIDEO_PLAYER_SETTINGS.playButtonLabel,
+    playButtonColor: resolvedPlayColor,
+    playIconColor:
+      typeof cfg.playIconColor === 'string' && cfg.playIconColor.trim()
+        ? cfg.playIconColor
+        : DEFAULT_VIDEO_PLAYER_SETTINGS.playIconColor,
+    accentColor: resolvedAccent,
+    playerBgColor:
+      typeof cfg.playerBgColor === 'string' && cfg.playerBgColor.trim()
+        ? cfg.playerBgColor
+        : DEFAULT_VIDEO_PLAYER_SETTINGS.playerBgColor,
+    navButtonStyle: validNavStyles.includes(rawNavStyle)
+      ? rawNavStyle
+      : DEFAULT_VIDEO_PLAYER_SETTINGS.navButtonStyle,
+    autoplay: Boolean(cfg.autoplay),
+    muted: cfg.muted !== undefined ? Boolean(cfg.muted) : Boolean(cfg.autoplay),
+    loop: Boolean(cfg.loop),
+    showControls,
+    showCaption: cfg.showCaption !== undefined ? Boolean(cfg.showCaption) : true,
+    aspectRatio: validRatios.includes(rawRatio) ? rawRatio : DEFAULT_VIDEO_PLAYER_SETTINGS.aspectRatio,
+    borderRadius: validRadii.includes(rawRadius)
+      ? rawRadius
+      : DEFAULT_VIDEO_PLAYER_SETTINGS.borderRadius,
+    maskStyle: resolvedMaskStyle,
+    maskBarColor:
+      typeof cfg.maskBarColor === 'string' && cfg.maskBarColor.trim()
+        ? cfg.maskBarColor
+        : DEFAULT_VIDEO_PLAYER_SETTINGS.maskBarColor,
+    maskBarOpacity: clampedOpacity,
+    maskProgressColor:
+      typeof cfg.maskProgressColor === 'string' && cfg.maskProgressColor.trim()
+        ? cfg.maskProgressColor
+        : resolvedPlayColor,
+    maskTextColor:
+      typeof cfg.maskTextColor === 'string' && cfg.maskTextColor.trim()
+        ? cfg.maskTextColor
+        : DEFAULT_VIDEO_PLAYER_SETTINGS.maskTextColor,
+    maskAutoHide: cfg.maskAutoHide !== undefined ? Boolean(cfg.maskAutoHide) : true,
+    showProgressBar: cfg.showProgressBar !== undefined ? Boolean(cfg.showProgressBar) : true,
+    showTime: cfg.showTime !== undefined ? Boolean(cfg.showTime) : true,
+    showVolumeControl: cfg.showVolumeControl !== undefined ? Boolean(cfg.showVolumeControl) : true,
+    showFullscreenControl:
+      cfg.showFullscreenControl !== undefined ? Boolean(cfg.showFullscreenControl) : true,
+    maskWatermarkText:
+      typeof cfg.maskWatermarkText === 'string' ? cfg.maskWatermarkText : '',
+  };
+}
+
+export function getNextVideoIndex(
+  currentIndex: number,
+  total: number,
+  direction: 'next' | 'prev'
+): number {
+  if (total <= 1) return 0;
+  const safeCurrent = ((currentIndex % total) + total) % total;
+  return direction === 'next' ? (safeCurrent + 1) % total : (safeCurrent - 1 + total) % total;
+}
+
+export function getVideoRadiusClass(radius: VideoBorderRadius): string {
+  switch (radius) {
+    case 'none':
+      return 'rounded-none';
+    case 'md':
+      return 'rounded-lg';
+    case 'xl':
+      return 'rounded-2xl';
+    case '2xl':
+    default:
+      return 'rounded-2xl sm:rounded-3xl';
+  }
+}
+
+export function formatVideoTime(rawSeconds: number): string {
+  if (!Number.isFinite(rawSeconds) || rawSeconds < 0) return '0:00';
+  const total = Math.floor(rawSeconds);
+  const hours = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (hours > 0) {
+    return `${hours}:${pad(mins)}:${pad(secs)}`;
+  }
+  return `${mins}:${pad(secs)}`;
+}
+
+export function hexToRgba(hex: string, opacityPercent: number): string {
+  const alpha = Math.max(0, Math.min(1, opacityPercent / 100));
+  const clean = (hex || '#0F172A').trim().replace('#', '');
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) {
+    return `rgba(15, 23, 42, ${alpha})`;
+  }
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+Arquivo 3: src/components/builder/VideoGalleryPlayer.tsx (Player White-Label Principal)
+Tsx
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  ListVideo,
+  Maximize,
+  Minimize,
+  Pause,
+  Play,
+  Video as VideoIcon,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { parseCollectionVideoSource } from '../../lib/collectionVideoUtils';
+import {
+  VideoGalleryGroup,
+  VideoGalleryItem,
+  VideoPlayerSettings,
+  formatVideoTime,
+  getNextVideoIndex,
+  getVideoRadiusClass,
+  hexToRgba,
+} from '../../lib/videoGalleryUtils';
+
+interface VideoGalleryPlayerProps {
+  galleries: VideoGalleryGroup[];
+  settings: VideoPlayerSettings;
+  sectionTitle?: string;
+  sectionSubtitle?: string;
+  isDark?: boolean;
+  isMobileMode?: boolean;
+  onVideoWatch?: (seconds: number) => void;
+}
+
+interface CustomVideoStageProps {
+  video: VideoGalleryItem;
+  settings: VideoPlayerSettings;
+  isPlaying: boolean;
+  onStartPlay: () => void;
+  onEnded?: () => void;
+  aspectRatioOverride?: string;
+  compact?: boolean;
+  onVideoWatch?: (seconds: number) => void;
+}
+
+const CustomVideoStage: React.FC<CustomVideoStageProps> = ({
+  video,
+  settings,
+  isPlaying,
+  onStartPlay,
+  onEnded,
+  aspectRatioOverride,
+  compact = false,
+  onVideoWatch,
+}) => {
+  // Has the video been started (either via autoplay or user clicking play)?
+  const hasActivated = isPlaying || settings.autoplay;
+  const initialMuted = isPlaying ? (settings.autoplay ? settings.muted : false) : settings.muted;
+
+  // For YouTube, youtubeDeadZone keeps all native controls in the clipped top/bottom dead-zones (no center "|< || >|" overlay).
+  const parsed = useMemo(
+    () =>
+      parseCollectionVideoSource(video.url, {
+        autoplay: hasActivated,
+        muted: initialMuted,
+        controls: false,
+        loop: settings.loop,
+        youtubeDeadZone: true,
+      }),
+    [video.url, hasActivated, initialMuted, settings.loop]
+  );
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
+  const revealTimerRef = useRef<number | null>(null);
+  const onEndedRef = useRef(onEnded);
+  onEndedRef.current = onEnded;
+
+  const [posterStep, setPosterStep] = useState(0);
+  const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [iframePlaybackStarted, setIframePlaybackStarted] = useState(false);
+  const [playingState, setPlayingState] = useState(hasActivated);
+  const [mutedState, setMutedState] = useState(initialMuted);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [hudVisible, setHudVisible] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const playerInstanceId = useMemo(
+    () => `fp-vid-${video.id}-${Math.random().toString(36).slice(2, 6)}`,
+    [video.id]
+  );
+
+  const scheduleIframeReveal = useCallback((delayMs = 0) => {
+    if (delayMs <= 0) {
+      if (revealTimerRef.current) {
+        window.clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+      setIframePlaybackStarted(true);
+      return;
+    }
+    if (revealTimerRef.current) return;
+    revealTimerRef.current = window.setTimeout(() => {
+      revealTimerRef.current = null;
+      setIframePlaybackStarted(true);
+    }, delayMs);
+  }, []);
+
+  const posterCandidates = useMemo(() => {
+    const list: string[] = [];
+    if (video.thumbnailUrl) list.push(video.thumbnailUrl);
+    if (parsed.posterUrl) list.push(parsed.posterUrl);
+    if (parsed.fallbackPosterUrl) list.push(parsed.fallbackPosterUrl);
+    return list;
+  }, [video.thumbnailUrl, parsed.posterUrl, parsed.fallbackPosterUrl]);
+
+  const resolvedPoster = posterCandidates[posterStep] || '';
+
+  const directSrc = useMemo(() => {
+    if (parsed.kind !== 'direct' || !parsed.directUrl) return '';
+    if (hasActivated || resolvedPoster || parsed.directUrl.includes('#')) {
+      return parsed.directUrl;
+    }
+    return `${parsed.directUrl}#t=0.001`;
+  }, [parsed.kind, parsed.directUrl, hasActivated, resolvedPoster]);
+
+  // Reset per-video state when switching videos
+  useEffect(() => {
+    if (revealTimerRef.current) {
+      window.clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    setPosterStep(0);
+    setIframeLoaded(false);
+    setIframePlaybackStarted(false);
+    setPlayingState(hasActivated);
+    setMutedState(initialMuted);
+    setCurrentTime(0);
+    setDuration(0);
+    setHudVisible(true);
+  }, [video.id, video.url, video.thumbnailUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (revealTimerRef.current) {
+        window.clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setPlayingState(hasActivated);
+  }, [hasActivated]);
+
+  // Fast safety reveal fallback right after iframe loads so video starts visibly immediately
+  useEffect(() => {
+    if (!hasActivated || !iframeLoaded || iframePlaybackStarted) return;
+    if (parsed.kind !== 'youtube' && parsed.kind !== 'vimeo') return;
+    const t = window.setTimeout(() => {
+      setIframePlaybackStarted(true);
+    }, 650);
+    return () => window.clearTimeout(t);
+  }, [hasActivated, iframeLoaded, iframePlaybackStarted, parsed.kind, parsed.embedUrl, video.id]);
+
+  useEffect(() => {
+    setMutedState(initialMuted);
+  }, [initialMuted]);
+
+  // Fullscreen change listener
+  useEffect(() => {
+    const handleFsChange = () => {
+      const fsEl = document.fullscreenElement;
+      setIsFullscreen(Boolean(fsEl && stageRef.current && fsEl === stageRef.current));
+    };
+    document.addEventListener('fullscreenchange', handleFsChange);
+    return () => document.removeEventListener('fullscreenchange', handleFsChange);
+  }, []);
+
+  // Auto-hide HUD timer when playing
+  const bumpHud = useCallback(() => {
+    setHudVisible(true);
+    if (hideTimerRef.current) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+    if (settings.maskAutoHide && playingState) {
+      hideTimerRef.current = window.setTimeout(() => {
+        setHudVisible(false);
+      }, 2600);
+    }
+  }, [settings.maskAutoHide, playingState]);
+
+  useEffect(() => {
+    if (!playingState || !settings.maskAutoHide) {
+      setHudVisible(true);
+      if (hideTimerRef.current) {
+        window.clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+      return;
+    }
+    bumpHud();
+    return () => {
+      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+    };
+  }, [playingState, settings.maskAutoHide, bumpHud]);
+
+  // Watch-time analytics while actively playing
+  useEffect(() => {
+    if (!playingState || !onVideoWatch || parsed.kind === 'none') return;
+    let watched = 0;
+    const timer = window.setInterval(() => {
+      watched += 1;
+      onVideoWatch(watched);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [playingState, parsed.kind, video.id, onVideoWatch]);
+
+  // Helper to send commands to YouTube / Vimeo iframes
+  const sendEmbedCommand = useCallback(
+    (action: 'play' | 'pause' | 'mute' | 'unmute' | 'seek' | 'listen', value?: number) => {
+      const win = iframeRef.current?.contentWindow;
+      if (!win) return;
+      try {
+        if (parsed.kind === 'youtube') {
+          if (action === 'listen') {
+            win.postMessage(
+              JSON.stringify({ event: 'listening', id: playerInstanceId, channel: 'widget' }),
+              '*'
+            );
+            win.postMessage(
+              JSON.stringify({
+                event: 'command',
+                func: 'addEventListener',
+                args: ['onStateChange'],
+                id: playerInstanceId,
+              }),
+              '*'
+            );
+          } else if (action === 'play') {
+            win.postMessage(JSON.stringify({ event: 'command', func: 'playVideo', args: [] }), '*');
+          } else if (action === 'pause') {
+            win.postMessage(JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }), '*');
+          } else if (action === 'mute') {
+            win.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*');
+          } else if (action === 'unmute') {
+            win.postMessage(JSON.stringify({ event: 'command', func: 'unMute', args: [] }), '*');
+            win.postMessage(JSON.stringify({ event: 'command', func: 'setVolume', args: [100] }), '*');
+          } else if (action === 'seek' && typeof value === 'number') {
+            win.postMessage(
+              JSON.stringify({ event: 'command', func: 'seekTo', args: [value, true] }),
+              '*'
+            );
+          }
+        } else if (parsed.kind === 'vimeo') {
+          if (action === 'listen') {
+            ['timeupdate', 'play', 'pause', 'ended'].forEach((evt) => {
+              win.postMessage(JSON.stringify({ method: 'addEventListener', value: evt }), '*');
+            });
+            win.postMessage(JSON.stringify({ method: 'getDuration' }), '*');
+          } else if (action === 'play') {
+            win.postMessage(JSON.stringify({ method: 'play' }), '*');
+          } else if (action === 'pause') {
+            win.postMessage(JSON.stringify({ method: 'pause' }), '*');
+          } else if (action === 'mute') {
+            win.postMessage(JSON.stringify({ method: 'setVolume', value: 0 }), '*');
+          } else if (action === 'unmute') {
+            win.postMessage(JSON.stringify({ method: 'setVolume', value: 1 }), '*');
+          } else if (action === 'seek' && typeof value === 'number') {
+            win.postMessage(JSON.stringify({ method: 'setCurrentTime', value }), '*');
+          }
+        }
+      } catch {}
+    },
+    [parsed.kind, playerInstanceId]
+  );
+
+  // Listen for YouTube & Vimeo postMessage telemetry (currentTime, duration, play/pause/ended)
+  useEffect(() => {
+    if (!hasActivated || (parsed.kind !== 'youtube' && parsed.kind !== 'vimeo')) return;
+
+    const handleMessage = (event: MessageEvent) => {
+      if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+
+      let data: any = event.data;
+      if (typeof data === 'string') {
+        try {
+          data = JSON.parse(data);
+        } catch {
+          return;
+        }
+      }
+      if (!data || typeof data !== 'object') return;
+
+      if (parsed.kind === 'youtube') {
+        if (data.event === 'infoDelivery' && data.info) {
+          if (typeof data.info.duration === 'number' && data.info.duration > 0) {
+            setDuration(data.info.duration);
+          }
+          if (typeof data.info.currentTime === 'number' && data.info.currentTime >= 0) {
+            setCurrentTime(data.info.currentTime);
+            if (data.info.currentTime > 0) {
+              setIframePlaybackStarted(true);
+            }
+          }
+          if (typeof data.info.playerState === 'number') {
+            if (data.info.playerState === 1) {
+              setPlayingState(true);
+              scheduleIframeReveal(0);
+            } else if (data.info.playerState === 2) {
+              setPlayingState(false);
+            } else if (data.info.playerState === 0) {
+              if (settings.loop) {
+                sendEmbedCommand('seek', 0.1);
+                sendEmbedCommand('play');
+              } else {
+                setPlayingState(false);
+                onEndedRef.current?.();
+              }
+            }
+          }
+        } else if (data.event === 'onStateChange') {
+          if (data.info === 1) {
+            setPlayingState(true);
+            scheduleIframeReveal(0);
+          } else if (data.info === 2) {
+            setPlayingState(false);
+          } else if (data.info === 0) {
+            if (settings.loop) {
+              sendEmbedCommand('seek', 0.1);
+              sendEmbedCommand('play');
+            } else {
+              setPlayingState(false);
+              onEndedRef.current?.();
+            }
+          }
+        }
+      } else if (parsed.kind === 'vimeo') {
+        if (data.event === 'timeupdate' && data.data) {
+          if (typeof data.data.seconds === 'number') {
+            setCurrentTime(data.data.seconds);
+            if (data.data.seconds > 0) setIframePlaybackStarted(true);
+          }
+          if (typeof data.data.duration === 'number' && data.data.duration > 0) {
+            setDuration(data.data.duration);
+          }
+        } else if (data.method === 'getDuration' && typeof data.value === 'number') {
+          setDuration(data.value);
+        } else if (data.event === 'play') {
+          setPlayingState(true);
+          scheduleIframeReveal(0);
+        } else if (data.event === 'pause') {
+          setPlayingState(false);
+        } else if (data.event === 'ended') {
+          setPlayingState(false);
+          onEndedRef.current?.();
+        }
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    // Ping listener handshake shortly after mount so YouTube/Vimeo begin sending progress updates
+    const handshakeTimer = window.setInterval(() => {
+      sendEmbedCommand('listen');
+    }, 350);
+    const stopHandshake = window.setTimeout(() => window.clearInterval(handshakeTimer), 4000);
+
+    return () => {
+      window.removeEventListener('message', handleMessage);
+      window.clearInterval(handshakeTimer);
+      window.clearTimeout(stopHandshake);
+    };
+  }, [hasActivated, parsed.kind, parsed.embedUrl, settings.loop, sendEmbedCommand, scheduleIframeReveal]);
+
+  // Direct <video> playback with graceful unmuted autoplay fallback
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || parsed.kind !== 'direct') return;
+
+    let cancelled = false;
+    let unlockCleanup: (() => void) | null = null;
+
+    if (!hasActivated) {
+      try {
+        el.pause();
+      } catch {}
+      return;
+    }
+
+    const start = async () => {
+      el.muted = initialMuted;
+      if (!initialMuted) el.volume = 1;
+      try {
+        await el.play();
+        if (!cancelled) setPlayingState(true);
+      } catch {
+        if (cancelled) return;
+        if (!initialMuted) {
+          el.muted = true;
+          setMutedState(true);
+          try {
+            await el.play();
+            if (!cancelled) setPlayingState(true);
+          } catch {}
+          const unlock = () => {
+            if (!videoRef.current || cancelled) return;
+            videoRef.current.muted = false;
+            videoRef.current.volume = 1;
+            setMutedState(false);
+            const p = videoRef.current.play();
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          };
+          window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+          window.addEventListener('keydown', unlock, { once: true, passive: true });
+          unlockCleanup = () => {
+            window.removeEventListener('pointerdown', unlock);
+            window.removeEventListener('keydown', unlock);
+          };
+        }
+      }
+    };
+
+    start();
+    return () => {
+      cancelled = true;
+      if (unlockCleanup) unlockCleanup();
+    };
+  }, [parsed.kind, parsed.directUrl, hasActivated, initialMuted]);
+
+  const handleTogglePlay = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    bumpHud();
+
+    if (!hasActivated) {
+      onStartPlay();
+      setPlayingState(true);
+      return;
+    }
+
+    if (parsed.kind === 'direct' && videoRef.current) {
+      if (videoRef.current.paused) {
+        const p = videoRef.current.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+        setPlayingState(true);
+      } else {
+        videoRef.current.pause();
+        setPlayingState(false);
+      }
+      return;
+    }
+
+    if (playingState) {
+      sendEmbedCommand('pause');
+      setPlayingState(false);
+    } else {
+      sendEmbedCommand('play');
+      setPlayingState(true);
+    }
+  };
+
+  const handleToggleMute = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    bumpHud();
+    const nextMuted = !mutedState;
+    setMutedState(nextMuted);
+
+    if (parsed.kind === 'direct' && videoRef.current) {
+      videoRef.current.muted = nextMuted;
+      if (!nextMuted) videoRef.current.volume = 1;
+    } else {
+      sendEmbedCommand(nextMuted ? 'mute' : 'unmute');
+    }
+  };
+
+  const handleSeek = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    bumpHud();
+    if (!duration || duration <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const targetSec = ratio * duration;
+    setCurrentTime(targetSec);
+
+    if (parsed.kind === 'direct' && videoRef.current) {
+      videoRef.current.currentTime = targetSec;
+    } else {
+      sendEmbedCommand('seek', targetSec);
+    }
+  };
+
+  const handleToggleFullscreen = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    bumpHud();
+    const target = stageRef.current;
+    if (!target) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else if (target.requestFullscreen) {
+      target.requestFullscreen().catch(() => {});
+    }
+  };
+
+  const radiusClass = isFullscreen ? 'rounded-none' : getVideoRadiusClass(settings.borderRadius);
+  const aspectStyle = aspectRatioOverride || settings.aspectRatio || '16/9';
+  const progressPercent = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+
+  const renderPlayButton = () => {
+    if (settings.playButtonStyle === 'clean') return null;
+
+    const btnSize = compact ? 'w-12 h-12' : 'w-16 h-16 sm:w-20 sm:h-20';
+    const iconSize = compact ? 'w-5 h-5' : 'w-7 h-7 sm:w-8 sm:h-8';
+
+    if (settings.playButtonStyle === 'pill') {
+      return (
+        <span
+          className={`inline-flex items-center gap-2.5 ${
+            compact ? 'px-4 py-2 text-xs' : 'px-6 py-3 sm:px-7 sm:py-3.5 text-xs sm:text-sm'
+          } rounded-full font-bold tracking-wide shadow-2xl transition-transform duration-300 group-hover/stage:scale-105`}
+          style={{
+            backgroundColor: settings.playButtonColor,
+            color: settings.playIconColor,
+          }}
+        >
+          <Play className="w-4 h-4 fill-current shrink-0" />
+          <span>{settings.playButtonLabel || 'Assistir Filme'}</span>
+        </span>
+      );
+    }
+
+    if (settings.playButtonStyle === 'glass') {
+      return (
+        <span
+          className={`${btnSize} rounded-full flex items-center justify-center backdrop-blur-md border-2 shadow-2xl transition-transform duration-300 group-hover/stage:scale-110`}
+          style={{
+            backgroundColor: `${settings.playButtonColor}38`,
+            borderColor: settings.playIconColor,
+            color: settings.playIconColor,
+          }}
+        >
+          <Play className={`${iconSize} fill-current ml-0.5`} />
+        </span>
+      );
+    }
+
+    if (settings.playButtonStyle === 'outline') {
+      return (
+        <span
+          className={`${btnSize} rounded-full flex items-center justify-center border-2 bg-black/25 shadow-2xl transition-transform duration-300 group-hover/stage:scale-110`}
+          style={{
+            borderColor: settings.playButtonColor,
+            color: settings.playIconColor,
+          }}
+        >
+          <Play className={`${iconSize} fill-current ml-0.5`} />
+        </span>
+      );
+    }
+
+    if (settings.playButtonStyle === 'square') {
+      return (
+        <span
+          className={`${btnSize} rounded-xl flex items-center justify-center shadow-2xl transition-transform duration-300 group-hover/stage:scale-105`}
+          style={{
+            backgroundColor: settings.playButtonColor,
+            color: settings.playIconColor,
+          }}
+        >
+          <Play className={`${iconSize} fill-current ml-0.5`} />
+        </span>
+      );
+    }
+
+    return (
+      <span
+        className={`${btnSize} rounded-full flex items-center justify-center shadow-2xl ring-4 ring-white/20 transition-transform duration-300 group-hover/stage:scale-110`}
+        style={{
+          backgroundColor: settings.playButtonColor,
+          color: settings.playIconColor,
+        }}
+      >
+        <Play className={`${iconSize} fill-current ml-0.5`} />
+      </span>
+    );
+  };
+
+  const renderEditableMaskHud = () => {
+    if (!hasActivated || !settings.showControls || settings.maskStyle === 'none') {
+      return null;
+    }
+
+    const hasOptionalTint = settings.maskBarOpacity > 0;
+    const optionalTintStyle: React.CSSProperties | undefined = hasOptionalTint
+      ? { backgroundColor: hexToRgba(settings.maskBarColor, settings.maskBarOpacity) }
+      : undefined;
+    const textColor = settings.maskTextColor || '#FFFFFF';
+    const progressColor = settings.maskProgressColor || settings.playButtonColor;
+    const isVisible = !settings.maskAutoHide || hudVisible || !playingState;
+    const iconShadowClass = 'drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]';
+
+    const controlButtons = (
+      <div className="flex items-center gap-2.5 sm:gap-3.5 w-full">
+        {/* Play / Pause */}
+        <button
+          type="button"
+          onClick={handleTogglePlay}
+          aria-label={playingState ? 'Pausar vídeo' : 'Reproduzir vídeo'}
+          className={`p-1 bg-transparent border-0 hover:scale-110 transition-transform cursor-pointer shrink-0 ${iconShadowClass}`}
+          style={{ color: textColor }}
+        >
+          {playingState ? (
+            <Pause className="w-4 h-4 sm:w-[18px] sm:h-[18px] fill-current" />
+          ) : (
+            <Play className="w-4 h-4 sm:w-[18px] sm:h-[18px] fill-current ml-0.5" />
+          )}
+        </button>
+
+        {/* Time */}
+        {settings.showTime && (
+          <span
+            className={`text-[11px] sm:text-xs font-semibold tabular-nums shrink-0 ${iconShadowClass}`}
+            style={{ color: textColor }}
+          >
+            {formatVideoTime(currentTime)}
+            {duration > 0 ? ` / ${formatVideoTime(duration)}` : ''}
+          </span>
+        )}
+
+        {/* Interactive Progress Bar */}
+        {settings.showProgressBar ? (
+          <div
+            role="slider"
+            aria-label="Progresso do vídeo"
+            aria-valuemin={0}
+            aria-valuemax={Math.round(duration || 100)}
+            aria-valuenow={Math.round(currentTime)}
+            onClick={handleSeek}
+            className="group/prog relative flex-1 h-5 flex items-center cursor-pointer"
+          >
+            <div className="w-full h-1 rounded-full bg-white/30 overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.5)]">
+              <div
+                className="h-full rounded-full transition-[width] duration-150"
+                style={{
+                  width: `${progressPercent}%`,
+                  backgroundColor: progressColor,
+                }}
+              />
+            </div>
+            <span
+              className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full shadow-md opacity-0 group-hover/prog:opacity-100 transition-opacity pointer-events-none"
+              style={{
+                left: `${progressPercent}%`,
+                backgroundColor: progressColor,
+              }}
+            />
+          </div>
+        ) : (
+          <div className="flex-1" />
+        )}
+
+        {/* Volume / Mute */}
+        {settings.showVolumeControl && (
+          <button
+            type="button"
+            onClick={handleToggleMute}
+            aria-label={mutedState ? 'Ativar som' : 'Silenciar'}
+            className={`p-1 bg-transparent border-0 hover:scale-110 transition-transform cursor-pointer shrink-0 ${iconShadowClass}`}
+            style={{ color: textColor }}
+          >
+            {mutedState ? (
+              <VolumeX className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+            ) : (
+              <Volume2 className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+            )}
+          </button>
+        )}
+
+        {/* Fullscreen */}
+        {settings.showFullscreenControl && (
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            aria-label={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+            className={`p-1 bg-transparent border-0 hover:scale-110 transition-transform cursor-pointer shrink-0 ${iconShadowClass}`}
+            style={{ color: textColor }}
+          >
+            {isFullscreen ? (
+              <Minimize className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+            ) : (
+              <Maximize className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
+            )}
+          </button>
+        )}
+      </div>
+    );
+
+    if (settings.maskStyle === 'minimal') {
+      return (
+        <div
+          className={`absolute inset-x-0 bottom-0 z-30 transition-opacity duration-300 ${
+            isVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
+          style={optionalTintStyle}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between px-3.5 pb-2.5">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={handleTogglePlay}
+                className={`p-1 bg-transparent border-0 cursor-pointer hover:scale-110 transition-transform ${iconShadowClass}`}
+                style={{ color: textColor }}
+              >
+                {playingState ? (
+                  <Pause className="w-4 h-4 fill-current" />
+                ) : (
+                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                )}
+              </button>
+              {settings.showTime && duration > 0 && (
+                <span
+                  className={`text-[11px] font-semibold tabular-nums ${iconShadowClass}`}
+                  style={{ color: textColor }}
+                >
+                  {formatVideoTime(currentTime)} / {formatVideoTime(duration)}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              {settings.showVolumeControl && (
+                <button
+                  type="button"
+                  onClick={handleToggleMute}
+                  className={`p-1 bg-transparent border-0 cursor-pointer hover:scale-110 transition-transform ${iconShadowClass}`}
+                  style={{ color: textColor }}
+                >
+                  {mutedState ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+              )}
+              {settings.showFullscreenControl && (
+                <button
+                  type="button"
+                  onClick={handleToggleFullscreen}
+                  className={`p-1 bg-transparent border-0 cursor-pointer hover:scale-110 transition-transform ${iconShadowClass}`}
+                  style={{ color: textColor }}
+                >
+                  {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {settings.showProgressBar && (
+            <div
+              onClick={handleSeek}
+              className="w-full h-1 bg-white/25 cursor-pointer hover:h-1.5 transition-all"
+            >
+              <div
+                className="h-full transition-[width] duration-150"
+                style={{
+                  width: `${progressPercent}%`,
+                  backgroundColor: progressColor,
+                }}
+              />
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (settings.maskStyle === 'editorial') {
+      return (
+        <div
+          className={`absolute inset-x-0 bottom-0 z-30 px-4 sm:px-5 pb-3 pt-2 space-y-1.5 transition-opacity duration-300 ${
+            isVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
+          style={optionalTintStyle}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {settings.showProgressBar && (
+            <div
+              onClick={handleSeek}
+              className="group/prog relative w-full h-4 flex items-center cursor-pointer"
+            >
+              <div className="w-full h-[3px] rounded-full bg-white/30 overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.45)]">
+                <div
+                  className="h-full rounded-full transition-[width] duration-150"
+                  style={{
+                    width: `${progressPercent}%`,
+                    backgroundColor: progressColor,
+                  }}
+                />
+              </div>
+              <span
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full shadow opacity-0 group-hover/prog:opacity-100 transition-opacity pointer-events-none"
+                style={{
+                  left: `${progressPercent}%`,
+                  backgroundColor: progressColor,
+                }}
+              />
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={handleTogglePlay}
+                className={`p-0.5 bg-transparent border-0 hover:scale-110 transition-transform cursor-pointer ${iconShadowClass}`}
+                style={{ color: textColor }}
+              >
+                {playingState ? (
+                  <Pause className="w-4 h-4 fill-current" />
+                ) : (
+                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                )}
+              </button>
+              {settings.showTime && (
+                <span
+                  className={`text-[11px] font-semibold tabular-nums ${iconShadowClass}`}
+                  style={{ color: textColor }}
+                >
+                  {formatVideoTime(currentTime)}
+                  {duration > 0 ? ` / ${formatVideoTime(duration)}` : ''}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-3">
+              {settings.showVolumeControl && (
+                <button
+                  type="button"
+                  onClick={handleToggleMute}
+                  className={`p-0.5 bg-transparent border-0 hover:scale-110 transition-transform cursor-pointer ${iconShadowClass}`}
+                  style={{ color: textColor }}
+                >
+                  {mutedState ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+              )}
+              {settings.showFullscreenControl && (
+                <button
+                  type="button"
+                  onClick={handleToggleFullscreen}
+                  className={`p-0.5 bg-transparent border-0 hover:scale-110 transition-transform cursor-pointer ${iconShadowClass}`}
+                  style={{ color: textColor }}
+                >
+                  {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (settings.maskStyle === 'bar') {
+      return (
+        <div
+          className={`absolute inset-x-0 bottom-0 z-30 px-3.5 sm:px-5 py-3 transition-opacity duration-300 ${
+            isVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          }`}
+          style={optionalTintStyle}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {controlButtons}
+        </div>
+      );
+    }
+
+    // Default: 'cinema' — clean floating borderless icons directly over the video (no box, no outline, no background unless user raises opacity)
+    return (
+      <div
+        className={`absolute inset-x-0 bottom-0 z-30 px-3.5 sm:px-5 py-3 transition-opacity duration-300 ${
+          isVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+        style={optionalTintStyle}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {controlButtons}
+      </div>
+    );
+  };
+
+  if (parsed.kind === 'none') {
+    return (
+      <div
+        className={`relative w-full overflow-hidden ${radiusClass} border border-white/10 flex flex-col items-center justify-center text-slate-400 gap-2 p-6 text-center`}
+        style={{ aspectRatio: aspectStyle, backgroundColor: settings.playerBgColor }}
+      >
+        <VideoIcon className="w-9 h-9 opacity-40" />
+        <p className="text-xs font-semibold">Cole um link do YouTube, Vimeo ou vídeo MP4</p>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      ref={stageRef}
+      onMouseMove={bumpHud}
+      onMouseEnter={bumpHud}
+      className={`group/stage relative w-full overflow-hidden ${radiusClass} shadow-2xl border border-white/10 select-none`}
+      style={{
+        aspectRatio: isFullscreen ? undefined : aspectStyle,
+        backgroundColor: settings.playerBgColor || '#000000',
+      }}
+    >
+      {/* Poster / Thumbnail layer ONLY before activation (never flashes YouTube thumbnail when autoplaying) */}
+      {!hasActivated && resolvedPoster && (
+        <img
+          src={resolvedPoster}
+          alt={video.title || 'Vídeo'}
+          draggable={false}
+          referrerPolicy="no-referrer"
+          onError={() => setPosterStep((prev) => prev + 1)}
+          className="absolute inset-0 w-full h-full object-cover pointer-events-none transition-transform duration-500 group-hover/stage:scale-[1.02]"
+        />
+      )}
+
+      {/* Active Playback Layer (100% White-Label: Zero zoom, Zero YouTube/Vimeo icons, titles, or "Mais vídeos") */}
+      {hasActivated ? (
+        parsed.kind === 'direct' ? (
+          <video
+            key={`${video.id}-${directSrc}`}
+            ref={videoRef}
+            src={directSrc}
+            autoPlay
+            muted={mutedState}
+            loop={settings.loop}
+            playsInline
+            controls={false}
+            disablePictureInPicture
+            controlsList="nodownload noplaybackrate noremoteplayback"
+            onLoadedMetadata={(e) => {
+              const d = e.currentTarget.duration;
+              if (Number.isFinite(d) && d > 0) setDuration(d);
+            }}
+            onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+            onPlay={() => setPlayingState(true)}
+            onPause={() => setPlayingState(false)}
+            onEnded={() => {
+              setPlayingState(false);
+              onEnded?.();
+            }}
+            className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+          />
+        ) : (
+          <div className="absolute inset-0 overflow-hidden pointer-events-none">
+            <iframe
+              key={`${video.id}-${parsed.embedUrl}`}
+              ref={iframeRef}
+              src={parsed.embedUrl}
+              title={video.title || 'Vídeo'}
+              tabIndex={-1}
+              allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+              referrerPolicy="strict-origin-when-cross-origin"
+              onLoad={() => {
+                setIframeLoaded(true);
+                sendEmbedCommand('listen');
+              }}
+              className="absolute left-0 w-full border-0 pointer-events-none opacity-100"
+              style={
+                parsed.kind === 'youtube' && (!parsed.isVertical || aspectStyle === '9/16')
+                  ? {
+                      // Zero-zoom vertical dead-zone: keeps exact 100% width (0% zoom) while clipping
+                      // YouTube's top title bar and bottom control bar cleanly outside.
+                      top: '-160px',
+                      height: 'calc(100% + 320px)',
+                    }
+                  : {
+                      top: 0,
+                      height: '100%',
+                    }
+              }
+            />
+            {/* Only fade photographer's custom thumbnail (never a black screen or YouTube thumbnail) */}
+            {video.thumbnailUrl && (
+              <div
+                className={`absolute inset-0 z-10 pointer-events-none transition-opacity duration-200 ${
+                  iframePlaybackStarted ? 'opacity-0' : 'opacity-100'
+                }`}
+              >
+                <img
+                  src={video.thumbnailUrl}
+                  alt={video.title || 'Vídeo'}
+                  draggable={false}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover pointer-events-none"
+                />
+              </div>
+            )}
+          </div>
+        )
+      ) : (
+        /* Direct video first frame when not yet activated and no poster exists */
+        parsed.kind === 'direct' && !resolvedPoster && (
+          <video
+            src={directSrc}
+            muted
+            playsInline
+            preload="metadata"
+            controls={false}
+            className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+          />
+        )
+      )}
+
+      {/* Full-bleed invisible shield over active video: blocks ALL iframe hover chrome & handles click-to-play/pause */}
+      {hasActivated && (
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label={playingState ? 'Pausar vídeo' : 'Continuar vídeo'}
+          onClick={handleTogglePlay}
+          onKeyDown={(e) => {
+            if (e.key === ' ' || e.key === 'Enter') {
+              e.preventDefault();
+              handleTogglePlay();
+            }
+          }}
+          className="absolute inset-0 z-20 cursor-pointer bg-transparent"
+        />
+      )}
+
+      {/* Clean paused overlay when activated & paused (completely hides YouTube paused "Mais vídeos" & links without zooming!) */}
+      {hasActivated && !playingState && (
+        <div
+          onClick={handleTogglePlay}
+          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-black cursor-pointer transition-opacity overflow-hidden"
+        >
+          {resolvedPoster && (
+            <img
+              src={resolvedPoster}
+              alt={video.title || 'Vídeo pausado'}
+              draggable={false}
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover opacity-75 pointer-events-none"
+            />
+          )}
+          <div className="relative z-10">{renderPlayButton()}</div>
+        </div>
+      )}
+
+      {/* Initial Pre-Play Cover Overlay */}
+      {!hasActivated && (
+        <>
+          {(settings.playButtonStyle !== 'clean' || settings.showCaption) && (
+            <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-black/15 pointer-events-none transition-opacity group-hover/stage:from-black/60" />
+          )}
+
+          <button
+            type="button"
+            onClick={handleTogglePlay}
+            aria-label={`Reproduzir ${video.title || 'vídeo'}`}
+            className="absolute inset-0 z-20 w-full h-full flex flex-col items-center justify-center gap-3 cursor-pointer bg-transparent border-0 p-4"
+          >
+            {renderPlayButton()}
+            {settings.showCaption && video.title && !compact && settings.playButtonStyle !== 'clean' && (
+              <span className="px-3.5 py-1 rounded-full bg-black/65 backdrop-blur-md text-white text-xs sm:text-sm font-semibold max-w-[85%] truncate border border-white/15">
+                {video.title}
+              </span>
+            )}
+          </button>
+        </>
+      )}
+
+      {/* Optional Editable Watermark / Brand Badge */}
+      {settings.maskWatermarkText && settings.maskWatermarkText.trim() !== '' && (
+        <div
+          className="absolute top-3 left-3 z-30 px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wider uppercase backdrop-blur-md border border-white/15 pointer-events-none"
+          style={{
+            backgroundColor: hexToRgba(settings.maskBarColor, Math.min(85, settings.maskBarOpacity)),
+            color: settings.maskTextColor,
+          }}
+        >
+          {settings.maskWatermarkText}
+        </div>
+      )}
+
+      {/* Editable White-Label Player Mask HUD */}
+      {renderEditableMaskHud()}
+    </div>
+  );
+};
+
+const VideoThumbPreview: React.FC<{ video: VideoGalleryItem }> = ({ video }) => {
+  const parsed = useMemo(() => parseCollectionVideoSource(video.url), [video.url]);
+  const [step, setStep] = useState(0);
+
+  const candidates = useMemo(() => {
+    const list: string[] = [];
+    if (video.thumbnailUrl) list.push(video.thumbnailUrl);
+    if (parsed.posterUrl) list.push(parsed.posterUrl);
+    if (parsed.fallbackPosterUrl) list.push(parsed.fallbackPosterUrl);
+    return list;
+  }, [video.thumbnailUrl, parsed.posterUrl, parsed.fallbackPosterUrl]);
+
+  useEffect(() => {
+    setStep(0);
+  }, [video.id, video.url, video.thumbnailUrl]);
+
+  const src = candidates[step] || '';
+
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt={video.title || 'Miniatura'}
+        draggable={false}
+        referrerPolicy="no-referrer"
+        onError={() => setStep((p) => p + 1)}
+        className="w-full h-full object-cover"
+      />
+    );
+  }
+
+  if (parsed.kind === 'direct' && parsed.directUrl) {
+    const previewSrc = parsed.directUrl.includes('#')
+      ? parsed.directUrl
+      : `${parsed.directUrl}#t=0.001`;
+    return (
+      <video
+        src={previewSrc}
+        muted
+        playsInline
+        preload="metadata"
+        controls={false}
+        className="w-full h-full object-cover pointer-events-none"
+      />
+    );
+  }
+
+  return (
+    <div className="w-full h-full bg-slate-900 flex items-center justify-center text-white/40">
+      <VideoIcon className="w-5 h-5" />
+    </div>
+  );
+};
+
+export const VideoGalleryPlayer: React.FC<VideoGalleryPlayerProps> = ({
+  galleries,
+  settings,
+  sectionTitle,
+  sectionSubtitle,
+  isDark = false,
+  isMobileMode = false,
+  onVideoWatch,
+}) => {
+  const [activeGalleryIdx, setActiveGalleryIdx] = useState(0);
+  const [activeVideoIdx, setActiveVideoIdx] = useState(0);
+  const [isPlayingActive, setIsPlayingActive] = useState(false);
+  const [playingCardIds, setPlayingCardIds] = useState<Record<string, boolean>>({});
+
+  const safeGalleryIdx = galleries.length > 0 ? Math.min(activeGalleryIdx, galleries.length - 1) : 0;
+  const activeGallery = galleries[safeGalleryIdx] || null;
+  const videos = activeGallery?.videos || [];
+  const safeVideoIdx = videos.length > 0 ? Math.min(activeVideoIdx, videos.length - 1) : 0;
+  const activeVideo = videos[safeVideoIdx] || null;
+
+  useEffect(() => {
+    if (activeGalleryIdx !== safeGalleryIdx) setActiveGalleryIdx(safeGalleryIdx);
+  }, [activeGalleryIdx, safeGalleryIdx]);
+
+  useEffect(() => {
+    if (activeVideoIdx !== safeVideoIdx) setActiveVideoIdx(safeVideoIdx);
+  }, [activeVideoIdx, safeVideoIdx]);
+
+  const handleSelectGallery = (idx: number, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setActiveGalleryIdx(idx);
+    setActiveVideoIdx(0);
+    setIsPlayingActive(false);
+    setPlayingCardIds({});
+  };
+
+  const handleSelectVideo = (idx: number, autoStart = true, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setActiveVideoIdx(idx);
+    setIsPlayingActive(autoStart);
+  };
+
+  const handleStep = (direction: 'prev' | 'next', e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    if (videos.length <= 1) return;
+    const nextIdx = getNextVideoIndex(safeVideoIdx, videos.length, direction);
+    setActiveVideoIdx(nextIdx);
+    setIsPlayingActive(true);
+  };
+
+  const handleVideoEnded = () => {
+    if (!settings.loop && videos.length > 1) {
+      handleStep('next');
+    }
+  };
+
+  const cardSurfaceClass = isDark
+    ? 'bg-white/[0.04] border-white/10 text-white'
+    : 'bg-slate-900/[0.03] border-slate-200/80 text-slate-900';
+
+  const mutedTextClass = isDark ? 'text-white/65' : 'text-slate-600';
+
+  if (galleries.length === 0 || !activeGallery || videos.length === 0) {
+    return (
+      <div className="max-w-4xl mx-auto">
+        {sectionTitle && (
+          <div className="text-center max-w-2xl mx-auto mb-6 sm:mb-8 space-y-2 px-2">
+            <h2 className="text-xl sm:text-3xl font-black tracking-tight break-words">{sectionTitle}</h2>
+            {sectionSubtitle && <p className="text-xs sm:text-sm opacity-80 break-words">{sectionSubtitle}</p>}
+          </div>
+        )}
+        <div
+          className={`w-full ${getVideoRadiusClass(settings.borderRadius)} border border-white/10 flex flex-col items-center justify-center text-slate-400 gap-2 p-8 text-center`}
+          style={{ aspectRatio: settings.aspectRatio || '16/9', backgroundColor: settings.playerBgColor }}
+        >
+          <VideoIcon className="w-10 h-10 opacity-40" />
+          <p className="text-xs font-bold">Adicione um ou mais links de vídeo nas configurações do bloco</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={
+        settings.layout === 'playlist' || settings.layout === 'grid' || settings.layout === 'reels'
+          ? 'max-w-6xl mx-auto'
+          : 'max-w-4xl mx-auto'
+      }
+    >
+      {/* Section Header */}
+      {(sectionTitle || sectionSubtitle) && (
+        <div className="text-center max-w-2xl mx-auto mb-6 sm:mb-8 space-y-2 px-2">
+          {sectionTitle && (
+            <h2 className="text-xl sm:text-3xl font-black tracking-tight break-words">
+              {sectionTitle}
+            </h2>
+          )}
+          {sectionSubtitle && (
+            <p className="text-xs sm:text-sm opacity-80 break-words">{sectionSubtitle}</p>
+          )}
+        </div>
+      )}
+
+      {/* Multi-Gallery Switcher Tabs */}
+      {galleries.length > 1 && (
+        <div className="flex flex-wrap items-center justify-center gap-5 sm:gap-7 mb-6 sm:mb-8 border-b border-current/10 pb-2.5 px-2">
+          {galleries.map((gal, idx) => {
+            const isSelected = idx === safeGalleryIdx;
+            return (
+              <button
+                key={gal.id}
+                type="button"
+                onClick={(e) => handleSelectGallery(idx, e)}
+                className={`relative pb-2 text-xs sm:text-sm font-bold tracking-wide transition-colors cursor-pointer bg-transparent border-0 ${
+                  isSelected ? 'opacity-100' : 'opacity-55 hover:opacity-85'
+                }`}
+                style={{
+                  color: isSelected ? settings.accentColor : undefined,
+                }}
+              >
+                <span>{gal.name}</span>
+                <span className="ml-1.5 text-[10px] opacity-65">({gal.videos.length})</span>
+                {isSelected && (
+                  <span
+                    className="absolute left-0 right-0 -bottom-[11px] h-0.5 rounded-full"
+                    style={{ backgroundColor: settings.accentColor }}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {activeGallery.description && galleries.length > 1 && (
+        <p className={`text-center text-xs sm:text-sm max-w-xl mx-auto -mt-3 mb-6 ${mutedTextClass}`}>
+          {activeGallery.description}
+        </p>
+      )}
+
+      {/* LAYOUT 1: CINEMA / CARROSSEL COM PRÓXIMO VÍDEO */}
+      {settings.layout === 'cinema' && activeVideo && (
+        <div className="space-y-4">
+          <div className="relative">
+            <CustomVideoStage
+              key={`${activeGallery.id}-${activeVideo.id}-${safeVideoIdx}-${activeVideo.url}`}
+              video={activeVideo}
+              settings={settings}
+              isPlaying={isPlayingActive}
+              onStartPlay={() => setIsPlayingActive(true)}
+              onEnded={handleVideoEnded}
+              onVideoWatch={onVideoWatch}
+            />
+
+            {/* Floating Prev / Next Arrows */}
+            {videos.length > 1 && settings.navButtonStyle === 'floating' && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => handleStep('prev', e)}
+                  aria-label="Vídeo anterior"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 z-30 w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center bg-black/55 hover:bg-black/80 text-white backdrop-blur-md border border-white/20 shadow-lg transition-all hover:scale-105 cursor-pointer"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => handleStep('next', e)}
+                  aria-label="Próximo vídeo"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 z-30 w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center bg-black/55 hover:bg-black/80 text-white backdrop-blur-md border border-white/20 shadow-lg transition-all hover:scale-105 cursor-pointer"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Video Info + Prev/Next Bar */}
+          {videos.length > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+              <div className="min-w-0 flex-1">
+                {settings.showCaption && (
+                  <>
+                    <p className="text-sm sm:text-base font-bold truncate">
+                      {activeVideo.title || `Vídeo ${safeVideoIdx + 1}`}
+                    </p>
+                    {activeVideo.subtitle && (
+                      <p className={`text-xs truncate ${mutedTextClass}`}>{activeVideo.subtitle}</p>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <span className={`text-xs font-semibold tabular-nums ${mutedTextClass}`}>
+                  {safeVideoIdx + 1} / {videos.length}
+                </span>
+                {settings.navButtonStyle === 'bar' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={(e) => handleStep('prev', e)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold border border-current/15 hover:opacity-85 transition-opacity cursor-pointer"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      Anterior
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => handleStep('next', e)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold shadow-sm transition-opacity hover:opacity-90 cursor-pointer"
+                      style={{
+                        backgroundColor: settings.accentColor,
+                        color: settings.playIconColor,
+                      }}
+                    >
+                      Próximo vídeo
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Thumbnail Filmstrip */}
+          {videos.length > 1 && (
+            <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1.5 custom-scrollbar">
+              {videos.map((vid, idx) => {
+                const isCurrent = idx === safeVideoIdx;
+                return (
+                  <button
+                    key={vid.id}
+                    type="button"
+                    onClick={(e) => handleSelectVideo(idx, true, e)}
+                    className={`group/thumb shrink-0 w-36 sm:w-44 text-left rounded-xl overflow-hidden border transition-all cursor-pointer ${
+                      isCurrent ? 'ring-2 shadow-md' : 'opacity-70 hover:opacity-100 border-current/10'
+                    }`}
+                    style={
+                      isCurrent
+                        ? {
+                            borderColor: settings.accentColor,
+                            boxShadow: `0 0 0 1px ${settings.accentColor}`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <div className="relative aspect-video bg-black overflow-hidden">
+                      <VideoThumbPreview video={vid} />
+                      <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
+                        <span
+                          className="w-7 h-7 rounded-full flex items-center justify-center shadow"
+                          style={{
+                            backgroundColor: isCurrent ? settings.accentColor : 'rgba(0,0,0,0.6)',
+                            color: '#FFFFFF',
+                          }}
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                        </span>
+                      </div>
+                      {vid.duration && (
+                        <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/75 text-[9px] font-bold text-white">
+                          {vid.duration}
+                        </span>
+                      )}
+                    </div>
+                    <div className={`px-2.5 py-1.5 ${isDark ? 'bg-white/[0.04]' : 'bg-black/[0.03]'}`}>
+                      <p className="text-[11px] font-bold truncate">
+                        {vid.title || `Vídeo ${idx + 1}`}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* LAYOUT 2: PLAYER + PLAYLIST LATERAL */}
+      {settings.layout === 'playlist' && activeVideo && (
+        <div
+          className={
+            isMobileMode ? 'grid grid-cols-1 gap-4' : 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start'
+          }
+        >
+          <div className={isMobileMode ? 'w-full space-y-3' : 'lg:col-span-8 space-y-3'}>
+            <CustomVideoStage
+              key={`${activeGallery.id}-${activeVideo.id}-${safeVideoIdx}-${activeVideo.url}`}
+              video={activeVideo}
+              settings={settings}
+              isPlaying={isPlayingActive}
+              onStartPlay={() => setIsPlayingActive(true)}
+              onEnded={handleVideoEnded}
+              onVideoWatch={onVideoWatch}
+            />
+            {settings.showCaption && (
+              <div className="flex items-center justify-between gap-3 px-1">
+                <div className="min-w-0">
+                  <p className="text-base font-bold truncate">
+                    {activeVideo.title || `Vídeo ${safeVideoIdx + 1}`}
+                  </p>
+                  {activeVideo.subtitle && (
+                    <p className={`text-xs truncate ${mutedTextClass}`}>{activeVideo.subtitle}</p>
+                  )}
+                </div>
+                {videos.length > 1 && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => handleStep('prev', e)}
+                      aria-label="Anterior"
+                      className="p-2 rounded-lg border border-current/15 hover:opacity-80 cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => handleStep('next', e)}
+                      aria-label="Próximo vídeo"
+                      className="inline-flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-bold cursor-pointer"
+                      style={{
+                        backgroundColor: settings.accentColor,
+                        color: settings.playIconColor,
+                      }}
+                    >
+                      Próximo
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div
+            className={`${isMobileMode ? 'w-full' : 'lg:col-span-4'} rounded-2xl border p-3 sm:p-4 space-y-2.5 ${cardSurfaceClass}`}
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-current/10">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider">
+                <ListVideo className="w-4 h-4" style={{ color: settings.accentColor }} />
+                <span>{activeGallery.name}</span>
+              </div>
+              <span className={`text-[11px] font-semibold tabular-nums ${mutedTextClass}`}>
+                {safeVideoIdx + 1}/{videos.length}
+              </span>
+            </div>
+
+            <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1 custom-scrollbar">
+              {videos.map((vid, idx) => {
+                const isCurrent = idx === safeVideoIdx;
+                return (
+                  <button
+                    key={vid.id}
+                    type="button"
+                    onClick={(e) => handleSelectVideo(idx, true, e)}
+                    className={`w-full flex items-center gap-2.5 p-2 rounded-xl text-left transition-all cursor-pointer border ${
+                      isCurrent
+                        ? 'shadow-sm'
+                        : 'border-transparent hover:bg-current/5 opacity-80 hover:opacity-100'
+                    }`}
+                    style={
+                      isCurrent
+                        ? {
+                            borderColor: settings.accentColor,
+                            backgroundColor: `${settings.accentColor}16`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <div className="relative w-20 aspect-video rounded-lg overflow-hidden bg-black shrink-0">
+                      <VideoThumbPreview video={vid} />
+                      <div className="absolute inset-0 bg-black/25 flex items-center justify-center">
+                        <Play className="w-3.5 h-3.5 text-white fill-current" />
+                      </div>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold truncate">
+                        {vid.title || `Vídeo ${idx + 1}`}
+                      </p>
+                      {(vid.subtitle || vid.duration) && (
+                        <p className={`text-[11px] truncate mt-0.5 ${mutedTextClass}`}>
+                          {vid.subtitle || vid.duration}
+                        </p>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* LAYOUT 3: GRADE PORTFÓLIO */}
+      {settings.layout === 'grid' && (
+        <div
+          className={
+            isMobileMode
+              ? 'grid grid-cols-1 gap-4'
+              : `grid grid-cols-1 ${
+                  videos.length === 1
+                    ? 'max-w-3xl mx-auto'
+                    : videos.length === 2
+                      ? 'md:grid-cols-2'
+                      : 'md:grid-cols-2 lg:grid-cols-3'
+                } gap-5`
+          }
+        >
+          {videos.map((vid, idx) => (
+            <div key={vid.id} className="space-y-2">
+              <CustomVideoStage
+                video={vid}
+                settings={settings}
+                compact={videos.length > 1}
+                isPlaying={Boolean(playingCardIds[vid.id])}
+                onStartPlay={() => setPlayingCardIds({ [vid.id]: true })}
+                onVideoWatch={onVideoWatch}
+              />
+              {settings.showCaption && (vid.title || vid.subtitle) && (
+                <div className="px-1 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold truncate">{vid.title || `Vídeo ${idx + 1}`}</p>
+                    {vid.subtitle && (
+                      <p className={`text-xs truncate ${mutedTextClass}`}>{vid.subtitle}</p>
+                    )}
+                  </div>
+                  {vid.duration && (
+                    <span className={`text-[11px] font-semibold shrink-0 ${mutedTextClass}`}>
+                      {vid.duration}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* LAYOUT 4: DESTAQUE + MINIATURAS */}
+      {settings.layout === 'showcase' && activeVideo && (
+        <div className="space-y-5">
+          <CustomVideoStage
+            key={`${activeGallery.id}-${activeVideo.id}-${safeVideoIdx}-${activeVideo.url}`}
+            video={activeVideo}
+            settings={settings}
+            isPlaying={isPlayingActive}
+            onStartPlay={() => setIsPlayingActive(true)}
+            onEnded={handleVideoEnded}
+            onVideoWatch={onVideoWatch}
+          />
+
+          {videos.length > 1 && (
+            <div
+              className={
+                isMobileMode ? 'grid grid-cols-2 gap-3' : 'grid grid-cols-2 sm:grid-cols-3 gap-4'
+              }
+            >
+              {videos.map((vid, idx) => {
+                const isCurrent = idx === safeVideoIdx;
+                return (
+                  <button
+                    key={vid.id}
+                    type="button"
+                    onClick={(e) => handleSelectVideo(idx, true, e)}
+                    className={`group/card text-left rounded-xl overflow-hidden border transition-all cursor-pointer ${
+                      isCurrent ? 'shadow-md' : 'opacity-80 hover:opacity-100 border-current/10'
+                    }`}
+                    style={
+                      isCurrent
+                        ? {
+                            borderColor: settings.accentColor,
+                            boxShadow: `0 0 0 1px ${settings.accentColor}`,
+                          }
+                        : undefined
+                    }
+                  >
+                    <div className="relative aspect-video bg-black overflow-hidden">
+                      <VideoThumbPreview video={vid} />
+                      <div className="absolute inset-0 bg-black/25 group-hover/card:bg-black/10 transition-colors flex items-center justify-center">
+                        <span
+                          className="w-9 h-9 rounded-full flex items-center justify-center shadow-lg transition-transform group-hover/card:scale-110"
+                          style={{
+                            backgroundColor: isCurrent ? settings.accentColor : settings.playButtonColor,
+                            color: settings.playIconColor,
+                          }}
+                        >
+                          <Play className="w-4 h-4 fill-current ml-0.5" />
+                        </span>
+                      </div>
+                    </div>
+                    <div className={`p-2.5 ${isDark ? 'bg-white/[0.04]' : 'bg-black/[0.03]'}`}>
+                      <p className="text-xs font-bold truncate">
+                        {vid.title || `Vídeo ${idx + 1}`}
+                      </p>
+                      {vid.subtitle && (
+                        <p className={`text-[11px] truncate mt-0.5 ${mutedTextClass}`}>
+                          {vid.subtitle}
+                        </p>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* LAYOUT 5: VERTICAL / REELS (9:16) */}
+      {settings.layout === 'reels' && (
+        <div className="space-y-4">
+          <div
+            className={
+              isMobileMode
+                ? 'grid grid-cols-1 max-w-[300px] mx-auto gap-4'
+                : `grid grid-cols-1 ${
+                    videos.length === 1
+                      ? 'max-w-[340px] mx-auto'
+                      : videos.length === 2
+                        ? 'sm:grid-cols-2 max-w-2xl mx-auto'
+                        : 'sm:grid-cols-2 lg:grid-cols-3'
+                  } gap-5`
+            }
+          >
+            {videos.map((vid, idx) => (
+              <div key={vid.id} className="space-y-2">
+                <CustomVideoStage
+                  video={vid}
+                  settings={settings}
+                  aspectRatioOverride="9/16"
+                  compact
+                  isPlaying={Boolean(playingCardIds[vid.id])}
+                  onStartPlay={() => setPlayingCardIds({ [vid.id]: true })}
+                  onVideoWatch={onVideoWatch}
+                />
+                {settings.showCaption && (vid.title || vid.subtitle) && (
+                  <div className="text-center px-1">
+                    <p className="text-xs sm:text-sm font-bold truncate">
+                      {vid.title || `Vídeo ${idx + 1}`}
+                    </p>
+                    {vid.subtitle && (
+                      <p className={`text-[11px] truncate ${mutedTextClass}`}>{vid.subtitle}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+Arquivo 4: src/components/builder/CleanCollectionVideo.tsx (Player Chromeless para Cards de Coleções/Pacotes)
+Tsx
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { parseCollectionVideoSource } from '../../lib/collectionVideoUtils';
+
+interface CleanCollectionVideoProps {
+  videoUrl: string;
+  autoplay?: boolean;
+  posterUrl?: string;
+  fit?: 'cover' | 'contain';
+  objectPosition?: string;
+  title?: string;
+}
+
+/**
+ * Chromeless, non-interactive, button-free video preview for Collection / Package cards.
+ * - Supports YouTube, Vimeo, and direct video URLs (MP4/WebM/MOV/Google Drive/CDN).
+ * - Optional muted looping autoplay when enabled by the photographer.
+ */
+export const CleanCollectionVideo: React.FC<CleanCollectionVideoProps> = ({
+  videoUrl,
+  autoplay = false,
+  posterUrl,
+  fit = 'cover',
+  objectPosition = '50% 50%',
+  title = 'Vídeo da coleção',
+}) => {
+  const parsed = useMemo(
+    () => parseCollectionVideoSource(videoUrl, { autoplay, youtubeDeadZone: true }),
+    [videoUrl, autoplay]
+  );
+
+  const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [iframePlaybackReady, setIframePlaybackReady] = useState(false);
+  const [posterStep, setPosterStep] = useState(0);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const revealTimerRef = useRef<number | null>(null);
+  const durationRef = useRef<number>(0);
+  const loopLockRef = useRef<boolean>(false);
+  const cardPlayerId = useMemo(
+    () => `fp-col-${Math.random().toString(36).slice(2, 8)}`,
+    []
+  );
+
+  const scheduleIframeReveal = useCallback((delayMs = 0) => {
+    if (delayMs <= 0) {
+      if (revealTimerRef.current) {
+        window.clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+      setIframePlaybackReady(true);
+      return;
+    }
+    if (revealTimerRef.current) return;
+    revealTimerRef.current = window.setTimeout(() => {
+      revealTimerRef.current = null;
+      setIframePlaybackReady(true);
+    }, delayMs);
+  }, []);
+
+  const posterCandidates = useMemo(() => {
+    const list: string[] = [];
+    if (posterUrl) list.push(posterUrl);
+    if (parsed.posterUrl) list.push(parsed.posterUrl);
+    if (parsed.fallbackPosterUrl) list.push(parsed.fallbackPosterUrl);
+    return list;
+  }, [posterUrl, parsed.posterUrl, parsed.fallbackPosterUrl]);
+
+  useEffect(() => {
+    if (revealTimerRef.current) {
+      window.clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    durationRef.current = 0;
+    loopLockRef.current = false;
+    setIframeLoaded(false);
+    setIframePlaybackReady(false);
+    setPosterStep(0);
+  }, [parsed.embedUrl, parsed.directUrl, posterUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (revealTimerRef.current) {
+        window.clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el || parsed.kind !== 'direct') return;
+    if (autoplay) {
+      el.muted = true;
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {});
+      }
+    } else {
+      try {
+        el.pause();
+      } catch {}
+    }
+  }, [autoplay, parsed.kind, parsed.directUrl]);
+
+  const resolvedPoster = posterCandidates[posterStep] || '';
+  const isContain = fit === 'contain';
+
+  // For Safari/iOS when paused without a poster image, appending #t=0.001 renders the first video frame cleanly
+  const directSrc = useMemo(() => {
+    if (parsed.kind !== 'direct' || !parsed.directUrl) return '';
+    if (autoplay || resolvedPoster || parsed.directUrl.includes('#')) {
+      return parsed.directUrl;
+    }
+    return `${parsed.directUrl}#t=0.001`;
+  }, [parsed.kind, parsed.directUrl, autoplay, resolvedPoster]);
+
+  const sendEmbedListenHandshake = useCallback(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    try {
+      if (parsed.kind === 'youtube') {
+        win.postMessage(
+          JSON.stringify({ event: 'listening', id: cardPlayerId, channel: 'widget' }),
+          '*'
+        );
+        win.postMessage(
+          JSON.stringify({
+            event: 'command',
+            func: 'addEventListener',
+            args: ['onStateChange'],
+            id: cardPlayerId,
+          }),
+          '*'
+        );
+      } else if (parsed.kind === 'vimeo') {
+        ['play', 'timeupdate'].forEach((evt) => {
+          win.postMessage(JSON.stringify({ method: 'addEventListener', value: evt }), '*');
+        });
+      }
+    } catch {}
+  }, [parsed.kind, cardPlayerId]);
+
+  useEffect(() => {
+    const shouldRenderIframe =
+      (parsed.kind === 'youtube' || parsed.kind === 'vimeo') &&
+      (autoplay || !resolvedPoster);
+    if (!shouldRenderIframe) return;
+
+    const handleMessage = (event: MessageEvent) => {
+      if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+      let data: any = event.data;
+      if (typeof data === 'string') {
+        try {
+          data = JSON.parse(data);
+        } catch {
+          return;
+        }
+      }
+      if (!data || typeof data !== 'object') return;
+
+      if (parsed.kind === 'youtube') {
+        const restartYoutubeLoop = () => {
+          if (loopLockRef.current) return;
+          loopLockRef.current = true;
+          const win = iframeRef.current?.contentWindow;
+          try {
+            win?.postMessage(
+              JSON.stringify({ event: 'command', func: 'seekTo', args: [0.2, true] }),
+              '*'
+            );
+            win?.postMessage(
+              JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+              '*'
+            );
+          } catch {}
+          window.setTimeout(() => {
+            loopLockRef.current = false;
+          }, 1200);
+        };
+
+        if (data.event === 'infoDelivery' && data.info) {
+          if (typeof data.info.duration === 'number' && data.info.duration > 0) {
+            durationRef.current = data.info.duration;
+          }
+          if (typeof data.info.currentTime === 'number') {
+            if (posterUrl) {
+              if (data.info.currentTime >= 2.8) {
+                scheduleIframeReveal(0);
+              }
+            } else if (data.info.currentTime > 0) {
+              setIframePlaybackReady(true);
+            }
+            if (
+              durationRef.current > 2 &&
+              data.info.currentTime >= durationRef.current - 0.6
+            ) {
+              restartYoutubeLoop();
+            }
+          }
+          if (data.info.playerState === 1) {
+            scheduleIframeReveal(posterUrl ? 2800 : 0);
+          } else if (data.info.playerState === 0) {
+            restartYoutubeLoop();
+          }
+        } else if (data.event === 'onStateChange') {
+          if (data.info === 1) {
+            scheduleIframeReveal(posterUrl ? 2800 : 0);
+          } else if (data.info === 0) {
+            restartYoutubeLoop();
+          }
+        }
+      } else if (parsed.kind === 'vimeo') {
+        if (data.event === 'timeupdate' && data.data?.seconds > 0) {
+          setIframePlaybackReady(true);
+        } else if (data.event === 'play') {
+          scheduleIframeReveal(0);
+        }
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    const handshakeTimer = window.setInterval(() => {
+      sendEmbedListenHandshake();
+    }, 350);
+    const stopHandshake = window.setTimeout(() => window.clearInterval(handshakeTimer), 4000);
+
+    return () => {
+      window.removeEventListener('message', handleMessage);
+      window.clearInterval(handshakeTimer);
+      window.clearTimeout(stopHandshake);
+    };
+  }, [
+    parsed.kind,
+    parsed.embedUrl,
+    autoplay,
+    resolvedPoster,
+    posterUrl,
+    sendEmbedListenHandshake,
+    scheduleIframeReveal,
+  ]);
+
+  // Safety reveal fallback: immediate when no custom cover photo, or ~3.5s when a custom photo is masking YouTube's startup pause icon
+  useEffect(() => {
+    if (!iframeLoaded || iframePlaybackReady) return;
+    if (parsed.kind !== 'youtube' && parsed.kind !== 'vimeo') return;
+    const waitMs = parsed.kind === 'youtube' && Boolean(posterUrl) ? 3500 : 650;
+    const fallbackReveal = window.setTimeout(() => {
+      setIframePlaybackReady(true);
+    }, waitMs);
+    return () => window.clearTimeout(fallbackReveal);
+  }, [iframeLoaded, iframePlaybackReady, parsed.kind, parsed.embedUrl, posterUrl]);
+
+  if (parsed.kind === 'none') return null;
+
+  const handlePosterError = () => {
+    setPosterStep((prev) => prev + 1);
+  };
+
+  const isYoutube = parsed.kind === 'youtube';
+  const iframeCoverStyle: React.CSSProperties = isContain
+    ? {
+        width: '100%',
+        height: isYoutube ? 'calc(100% + 320px)' : '100%',
+        transform: 'translate(-50%, -50%)',
+      }
+    : parsed.isVertical
+      ? {
+          width: 'max(100%, 56.25cqh)',
+          height: isYoutube
+            ? 'max(calc(100% + 320px), calc(177.78cqw + 320px))'
+            : 'max(100%, 177.78cqw)',
+          transform: 'translate(-50%, -50%)',
+        }
+      : {
+          width: 'max(100%, 177.78cqh)',
+          height: isYoutube
+            ? 'max(calc(100% + 320px), calc(56.25cqw + 320px))'
+            : 'max(100%, 56.25cqw)',
+          transform: 'translate(-50%, -50%)',
+        };
+
+  return (
+    <div className="relative w-full h-full overflow-hidden select-none bg-black">
+      {/* 1. Direct video link (MP4, WebM, MOV, Google Drive, CDN/Storage) */}
+      {parsed.kind === 'direct' && (
+        <video
+          ref={videoRef}
+          src={directSrc}
+          poster={autoplay ? undefined : resolvedPoster || undefined}
+          autoPlay={autoplay}
+          muted
+          loop
+          playsInline
+          preload={autoplay ? 'auto' : 'metadata'}
+          controls={false}
+          disablePictureInPicture
+          controlsList="nodownload noplaybackrate noremoteplayback"
+          className={`absolute inset-0 w-full h-full ${
+            isContain ? 'object-contain' : 'object-cover'
+          } pointer-events-none`}
+          style={{ objectPosition }}
+        />
+      )}
+
+      {/* 2. YouTube / Vimeo chromeless iframe kept at full opacity-100 behind opaque top cover so Chrome finishes startup autohide cleanly */}
+      {(parsed.kind === 'youtube' || parsed.kind === 'vimeo') &&
+        (autoplay || !resolvedPoster) && (
+          <div
+            className="absolute inset-0 overflow-hidden pointer-events-none"
+            style={{ containerType: 'size' }}
+          >
+            <iframe
+              key={parsed.embedUrl}
+              ref={iframeRef}
+              src={parsed.embedUrl}
+              title={title}
+              tabIndex={-1}
+              allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+              referrerPolicy="strict-origin-when-cross-origin"
+              onLoad={() => {
+                setIframeLoaded(true);
+                sendEmbedListenHandshake();
+              }}
+              className="absolute top-1/2 left-1/2 border-0 pointer-events-none opacity-100"
+              style={iframeCoverStyle}
+            />
+          </div>
+        )}
+
+      {/* Only show a cover layer if autoplay is OFF, or if the photographer uploaded their own custom card photo (never a black screen or YouTube thumbnail) */}
+      {(parsed.kind === 'youtube' || parsed.kind === 'vimeo') &&
+        (!autoplay ? Boolean(resolvedPoster) : Boolean(posterUrl)) && (
+          <div
+            className={`absolute inset-0 z-10 pointer-events-none transition-opacity duration-500 ${
+              autoplay && iframePlaybackReady ? 'opacity-0' : 'opacity-100'
+            }`}
+          >
+            <img
+              src={autoplay ? posterUrl! : resolvedPoster}
+              alt={title}
+              draggable={false}
+              referrerPolicy="no-referrer"
+              onError={() => {
+                if (!autoplay) handlePosterError();
+              }}
+              className={`w-full h-full ${
+                isContain ? 'object-contain' : 'object-cover'
+              } pointer-events-none`}
+              style={{ objectPosition }}
+            />
+          </div>
+        )}
+
+      {/* Full-bleed transparent non-interactive shield so clicks/hovers never reach the embed */}
+      <div className="absolute inset-0 z-20 bg-transparent" aria-hidden="true" />
+    </div>
+  );
+};
