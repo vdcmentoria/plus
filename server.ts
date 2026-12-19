@@ -1192,10 +1192,23 @@ async function startServer() {
       'video/x-matroska': '.mkv',
       'video/ogg': '.ogv',
       'video/3gpp': '.3gp',
-      'video/mpeg': '.mpeg'
+      'video/mpeg': '.mpeg',
+      'audio/mpeg': '.mp3',
+      'audio/mp3': '.mp3',
+      'audio/mp4': '.m4a',
+      'audio/x-m4a': '.m4a',
+      'audio/m4a': '.m4a',
+      'audio/wav': '.wav',
+      'audio/x-wav': '.wav',
+      'audio/wave': '.wav',
+      'audio/ogg': '.ogg',
+      'audio/aac': '.aac',
+      'audio/flac': '.flac',
+      'audio/webm': '.webm'
     };
     if (map[clean]) return map[clean];
     if (clean.startsWith('video/')) return '.mp4';
+    if (clean.startsWith('audio/')) return '.mp3';
     return '.jpg';
   };
 
@@ -1453,7 +1466,19 @@ async function startServer() {
                 ? 'video/webm'
                 : fileExtension === '.webp'
                   ? 'image/webp'
-                  : 'application/octet-stream';
+                  : fileExtension === '.mp3'
+                    ? 'audio/mpeg'
+                    : fileExtension === '.m4a'
+                      ? 'audio/mp4'
+                      : fileExtension === '.wav'
+                        ? 'audio/wav'
+                        : fileExtension === '.ogg'
+                          ? 'audio/ogg'
+                          : fileExtension === '.aac'
+                            ? 'audio/aac'
+                            : fileExtension === '.flac'
+                              ? 'audio/flac'
+                              : 'application/octet-stream';
 
       if (isR2Configured()) {
         const client = getS3Client();
@@ -10903,6 +10928,296 @@ ${urls.map(u => `  <url>
       return null;
     }
   };
+
+  // ============================================================================
+  // Music Catalog Proxy (Deezer Public REST + YouTube.js / Innertube)
+  // Provides album artwork, search, wedding 2026/2027 suggestions, and full-song YouTube IDs with TTL cache
+  // ============================================================================
+  type MusicCacheEntry<T> = { data: T; expiresAt: number };
+  const musicSearchCache = new Map<string, MusicCacheEntry<any[]>>();
+  const musicResolveCache = new Map<string, MusicCacheEntry<any>>();
+  let suggestedMusicCache: MusicCacheEntry<any[]> | null = null;
+  let innertubeClientPromise: Promise<any | null> | null = null;
+
+  const getInnertube = async (): Promise<any | null> => {
+    if (!innertubeClientPromise) {
+      innertubeClientPromise = (async () => {
+        try {
+          const ytMod: any = await import('youtubei.js');
+          const InnertubeCls = ytMod.Innertube || ytMod.default?.Innertube || ytMod.default;
+          if (!InnertubeCls || typeof InnertubeCls.create !== 'function') return null;
+          return await InnertubeCls.create({
+            lang: 'pt',
+            location: 'BR',
+            retrieve_player: false,
+            generate_session_locally: true,
+          });
+        } catch (err) {
+          console.warn('[MusicProxy] youtubei.js init failed:', err);
+          return null;
+        }
+      })();
+    }
+    const client = await innertubeClientPromise;
+    if (!client) {
+      innertubeClientPromise = null;
+    }
+    return client;
+  };
+
+  const CURATED_WEDDING_SEEDS: Array<{ id: string; title: string; artist: string; tag: string; query: string }> = [
+    { id: 'seed:dog-days', title: 'Dog Days Are Over', artist: 'Florence + The Machine', tag: 'Festa & Entrada', query: 'Dog Days Are Over Florence The Machine' },
+    { id: 'seed:thousand-years', title: 'A Thousand Years', artist: 'Christina Perri', tag: 'Cerimônia', query: 'A Thousand Years Christina Perri' },
+    { id: 'seed:perfect', title: 'Perfect', artist: 'Ed Sheeran', tag: 'Primeira Dança', query: 'Perfect Ed Sheeran' },
+    { id: 'seed:barao-vermelho', title: 'Pro Dia Nascer Feliz', artist: 'Barão Vermelho', tag: 'Clássico BR', query: 'Pro Dia Nascer Feliz Barao Vermelho' },
+    { id: 'seed:por-voce-barao', title: 'Por Você', artist: 'Barão Vermelho', tag: 'Clássico BR', query: 'Por Voce Barao Vermelho' },
+    { id: 'seed:die-with-a-smile', title: 'Die With A Smile', artist: 'Lady Gaga & Bruno Mars', tag: 'Hit 2026', query: 'Die With A Smile Lady Gaga Bruno Mars' },
+    { id: 'seed:ordinary', title: 'Ordinary', artist: 'Alex Warren', tag: 'Tendência 2026', query: 'Ordinary Alex Warren' },
+    { id: 'seed:birds-of-a-feather', title: 'Birds of a Feather', artist: 'Billie Eilish', tag: 'Tendência 2026', query: 'Birds of a Feather Billie Eilish' },
+    { id: 'seed:beautiful-things', title: 'Beautiful Things', artist: 'Benson Boone', tag: 'Tendência 2026', query: 'Beautiful Things Benson Boone' },
+    { id: 'seed:until-i-found-you', title: 'Until I Found You', artist: 'Stephen Sanchez', tag: 'Romântica', query: 'Until I Found You Stephen Sanchez' },
+    { id: 'seed:lover', title: 'Lover', artist: 'Taylor Swift', tag: 'Primeira Dança', query: 'Lover Taylor Swift' },
+    { id: 'seed:yellow', title: 'Yellow', artist: 'Coldplay', tag: 'Emocionante', query: 'Yellow Coldplay' },
+    { id: 'seed:all-of-me', title: 'All of Me', artist: 'John Legend', tag: 'Cerimônia', query: 'All of Me John Legend' },
+    { id: 'seed:cant-help-falling', title: "Can't Help Falling in Love", artist: 'Haley Reinhart', tag: 'Altar', query: "Can't Help Falling in Love Haley Reinhart" },
+    { id: 'seed:partilhar', title: 'Partilhar', artist: 'Rubel & ANAVITÓRIA', tag: 'Casamento BR', query: 'Partilhar Rubel Anavitoria' },
+    { id: 'seed:trevo-tu', title: 'Trevo (Tu)', artist: 'ANAVITÓRIA & Tiago Iorc', tag: 'Casamento BR', query: 'Trevo Tu Anavitoria Tiago Iorc' },
+    { id: 'seed:janeiro-a-janeiro', title: 'De Janeiro a Janeiro', artist: 'Roberta Campos & Nando Reis', tag: 'Casamento BR', query: 'De Janeiro a Janeiro Roberta Campos Nando Reis' },
+    { id: 'seed:pra-voce-guardei', title: 'Pra Você Guardei o Amor', artist: 'Nando Reis & Ana Cañas', tag: 'Casamento BR', query: 'Pra Voce Guardei o Amor Nando Reis Ana Canas' },
+  ];
+
+  const fetchDeezerSearch = async (q: string, limit = 15): Promise<any[]> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6500);
+    try {
+      const resp = await fetch(
+        `https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=${Math.min(25, Math.max(1, limit))}`,
+        {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        }
+      );
+      if (!resp.ok) return [];
+      const json: any = await resp.json();
+      const rows = Array.isArray(json?.data) ? json.data : [];
+      return rows
+        .filter((r: any) => r && r.title && r.artist?.name)
+        .map((r: any) => ({
+          id: `deezer:${r.id}`,
+          title: String(r.title_short || r.title),
+          artist: String(r.artist.name),
+          album: String(r.album?.title || ''),
+          coverUrl: String(r.album?.cover_medium || r.album?.cover || r.artist?.picture_medium || ''),
+          previewUrl: r.preview ? String(r.preview) : undefined,
+          durationSec: Number(r.duration || 0) || undefined,
+          source: 'catalog' as const,
+          searchQuery: `${r.title_short || r.title} ${r.artist.name}`,
+        }));
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const resolveYoutubeTrack = async (query: string): Promise<{ youtubeId: string; title: string; artist: string; coverUrl: string; durationSec?: number } | null> => {
+    const cleanQ = String(query || '').trim().slice(0, 140);
+    if (!cleanQ) return null;
+
+    const cacheKey = cleanQ.toLowerCase();
+    const cached = musicResolveCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+
+    const yt = await getInnertube();
+    if (!yt) return null;
+
+    try {
+      // Try YouTube Music first for clean official audio tracks
+      let items: any[] = [];
+      try {
+        const musicRes = await yt.music.search(cleanQ, { type: 'song' });
+        if (Array.isArray(musicRes?.songs?.contents)) {
+          items = musicRes.songs.contents;
+        } else if (Array.isArray(musicRes?.contents?.[0]?.contents)) {
+          items = musicRes.contents[0].contents;
+        }
+      } catch {}
+
+      if (items.length === 0) {
+        try {
+          const webRes = await yt.search(cleanQ + ' official audio', { type: 'video' });
+          items = Array.isArray(webRes?.videos) ? webRes.videos : Array.isArray(webRes?.results) ? webRes.results : [];
+        } catch {}
+      }
+
+      for (const item of items.slice(0, 6)) {
+        const videoId = String(item?.id || item?.video_id || '').trim();
+        if (!videoId || videoId.length < 8) continue;
+        const thumbs = item?.thumbnails || item?.thumbnail?.contents || [];
+        const coverUrl = String(
+          (Array.isArray(thumbs) && thumbs.length > 0 ? thumbs[thumbs.length - 1]?.url || thumbs[0]?.url : '') ||
+          `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+        );
+        const title = String(item?.title?.text || item?.title || cleanQ);
+        const artist = String(
+          item?.artists?.[0]?.name ||
+          item?.author?.name ||
+          item?.authors?.[0]?.name ||
+          ''
+        );
+        const durationSec = Number(item?.duration?.seconds || 0) || undefined;
+        const resolved = { youtubeId: videoId, title, artist, coverUrl, durationSec };
+        musicResolveCache.set(cacheKey, {
+          data: resolved,
+          expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+        });
+        return resolved;
+      }
+      return null;
+    } catch (err) {
+      console.warn('[MusicProxy] resolveYoutubeTrack error:', err);
+      return null;
+    }
+  };
+
+  app.get('/api/music/search', async (req, res) => {
+    try {
+      const q = String(req.query.q || '').trim().slice(0, 120);
+      if (q.length < 2) {
+        return res.json({ results: [] });
+      }
+      const cacheKey = q.toLowerCase();
+      const cached = musicSearchCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return res.json({ results: cached.data, cached: true });
+      }
+
+      let results = await fetchDeezerSearch(q, 16);
+
+      // Fallback directly to youtubei.js if Deezer returned nothing
+      if (results.length === 0) {
+        const yt = await getInnertube();
+        if (yt) {
+          try {
+            const musicRes = await yt.music.search(q, { type: 'song' });
+            const rawItems =
+              (Array.isArray(musicRes?.songs?.contents) && musicRes.songs.contents) ||
+              (Array.isArray(musicRes?.contents?.[0]?.contents) && musicRes.contents[0].contents) ||
+              [];
+            results = rawItems
+              .slice(0, 15)
+              .filter((item: any) => item?.id || item?.video_id)
+              .map((item: any) => {
+                const videoId = String(item.id || item.video_id);
+                const thumbs = item?.thumbnails || item?.thumbnail?.contents || [];
+                const coverUrl = String(
+                  (Array.isArray(thumbs) && thumbs.length > 0 ? thumbs[thumbs.length - 1]?.url || thumbs[0]?.url : '') ||
+                  `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`
+                );
+                const artist = String(item?.artists?.[0]?.name || item?.author?.name || 'YouTube Music');
+                const title = String(item?.title?.text || item?.title || q);
+                return {
+                  id: `yt:${videoId}`,
+                  title,
+                  artist,
+                  coverUrl,
+                  youtubeId: videoId,
+                  durationSec: Number(item?.duration?.seconds || 0) || undefined,
+                  source: 'youtube' as const,
+                  searchQuery: `${title} ${artist}`,
+                };
+              });
+          } catch {}
+        }
+      }
+
+      if (musicSearchCache.size > 300) {
+        const oldest = musicSearchCache.keys().next().value;
+        if (oldest) musicSearchCache.delete(oldest);
+      }
+      musicSearchCache.set(cacheKey, {
+        data: results,
+        expiresAt: Date.now() + 6 * 60 * 60 * 1000,
+      });
+
+      return res.json({ results });
+    } catch (err) {
+      console.error('[MusicProxy] /api/music/search error:', err);
+      return res.json({ results: [] });
+    }
+  });
+
+  app.get('/api/music/resolve', async (req, res) => {
+    try {
+      const q = String(req.query.q || '').trim().slice(0, 140);
+      if (!q) return res.status(400).json({ error: 'Query obrigatória.' });
+
+      const ytResolved = await resolveYoutubeTrack(q);
+      if (ytResolved) {
+        return res.json({ resolved: ytResolved });
+      }
+
+      const dz = await fetchDeezerSearch(q, 1);
+      if (dz[0]) {
+        return res.json({
+          resolved: {
+            previewUrl: dz[0].previewUrl,
+            title: dz[0].title,
+            artist: dz[0].artist,
+            coverUrl: dz[0].coverUrl,
+            durationSec: dz[0].durationSec,
+          },
+        });
+      }
+      return res.status(404).json({ error: 'Faixa não encontrada.' });
+    } catch (err) {
+      console.error('[MusicProxy] /api/music/resolve error:', err);
+      return res.status(500).json({ error: 'Erro ao resolver faixa.' });
+    }
+  });
+
+  app.get('/api/music/suggested', async (_req, res) => {
+    try {
+      if (suggestedMusicCache && suggestedMusicCache.expiresAt > Date.now()) {
+        return res.json({ tracks: suggestedMusicCache.data, cached: true });
+      }
+
+      const enriched = await Promise.all(
+        CURATED_WEDDING_SEEDS.map(async (seed) => {
+          const hits = await fetchDeezerSearch(seed.query, 1);
+          const match = hits[0];
+          return {
+            id: seed.id,
+            title: seed.title,
+            artist: seed.artist,
+            tag: seed.tag,
+            coverUrl: match?.coverUrl || '',
+            previewUrl: match?.previewUrl || undefined,
+            durationSec: match?.durationSec || undefined,
+            source: 'catalog' as const,
+            searchQuery: seed.query,
+          };
+        })
+      );
+
+      suggestedMusicCache = {
+        data: enriched,
+        expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+      };
+      return res.json({ tracks: enriched });
+    } catch (err) {
+      console.error('[MusicProxy] /api/music/suggested error:', err);
+      return res.json({
+        tracks: CURATED_WEDDING_SEEDS.map((s) => ({
+          ...s,
+          source: 'catalog' as const,
+          searchQuery: s.query,
+        })),
+      });
+    }
+  });
 
   app.get('/api/og-image/:collectionId', async (req, res) => {
     try {

@@ -34,7 +34,12 @@ export interface GalleryCategory {
   bannerHeight?: GalleryCategoryBannerHeight;
   bannerShowTitle?: boolean;
   bannerFontStyle?: GalleryCategoryBannerFontStyle;
+  bannerGrainEnabled?: boolean;
+  bannerGrainIntensity?: number;
 }
+
+const CATEGORY_FILM_GRAIN_URI =
+  "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E\")";
 
 export type GalleryCategoryDisplayMode = 'sections' | 'filter';
 
@@ -131,6 +136,11 @@ export function GalleryCategoryBanner({
       : 45;
   const showTitle = category.bannerShowTitle !== false;
   const isGrayscale = Boolean(category.bannerGrayscale);
+  const grainEnabled = Boolean(category.bannerGrainEnabled);
+  const grainIntensity =
+    typeof category.bannerGrainIntensity === 'number'
+      ? Math.min(100, Math.max(5, category.bannerGrainIntensity))
+      : 32;
   const fontStyle: GalleryCategoryBannerFontStyle =
     category.bannerFontStyle === 'modern' ? 'modern' : 'editorial';
   const heightClass = resolveCategoryBannerHeightClass(category.bannerHeight);
@@ -164,6 +174,16 @@ export function GalleryCategoryBanner({
           className="absolute inset-0 pointer-events-none"
           style={{
             background: `linear-gradient(180deg, rgba(0,0,0,${(overlayPct * 0.85 / 100).toFixed(3)}) 0%, rgba(0,0,0,${(overlayPct / 100).toFixed(3)}) 50%, rgba(0,0,0,${(Math.min(92, overlayPct * 1.1) / 100).toFixed(3)}) 100%)`,
+          }}
+        />
+      )}
+
+      {grainEnabled && (
+        <div
+          className="absolute inset-0 pointer-events-none mix-blend-overlay"
+          style={{
+            backgroundImage: CATEGORY_FILM_GRAIN_URI,
+            opacity: Math.min(0.45, Math.max(0.04, (grainIntensity / 100) * 0.42)),
           }}
         />
       )}
@@ -683,6 +703,12 @@ export function CategoryBannerModal({
   const [bannerFontStyle, setBannerFontStyle] = useState<GalleryCategoryBannerFontStyle>(
     category.bannerFontStyle === 'modern' ? 'modern' : 'editorial'
   );
+  const [bannerGrainEnabled, setBannerGrainEnabled] = useState<boolean>(
+    Boolean(category.bannerGrainEnabled)
+  );
+  const [bannerGrainIntensity, setBannerGrainIntensity] = useState<number>(
+    typeof category.bannerGrainIntensity === 'number' ? category.bannerGrainIntensity : 32
+  );
   const [photoSourceTab, setPhotoSourceTab] = useState<'category' | 'all'>('category');
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -762,6 +788,8 @@ export function CategoryBannerModal({
     bannerHeight,
     bannerShowTitle,
     bannerFontStyle,
+    bannerGrainEnabled,
+    bannerGrainIntensity,
   };
 
   const handleSaveClick = () => {
@@ -773,6 +801,8 @@ export function CategoryBannerModal({
       bannerHeight,
       bannerShowTitle,
       bannerFontStyle,
+      bannerGrainEnabled,
+      bannerGrainIntensity,
     });
     onClose();
   };
@@ -1006,7 +1036,37 @@ export function CategoryBannerModal({
                   />
                   <span>Exibir nome da categoria sobre a foto</span>
                 </label>
+
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-gray-700 dark:text-zinc-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={bannerGrainEnabled}
+                    onChange={(e) => setBannerGrainEnabled(e.target.checked)}
+                    className="w-4 h-4 accent-[#D05634] rounded cursor-pointer"
+                  />
+                  <span>Grão de filme (35mm)</span>
+                </label>
               </div>
+
+              {bannerGrainEnabled && (
+                <div className="sm:col-span-2 space-y-1.5 pt-2 border-t border-gray-200/70 dark:border-zinc-700/70">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-gray-700 dark:text-zinc-200">
+                      Intensidade do grão
+                    </span>
+                    <span className="text-[11px] text-gray-500 tabular-nums">{bannerGrainIntensity}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={100}
+                    step={5}
+                    value={bannerGrainIntensity}
+                    onChange={(e) => setBannerGrainIntensity(Number(e.target.value))}
+                    className="w-full accent-[#D05634] cursor-pointer"
+                  />
+                </div>
+              )}
             </div>
           )}
 

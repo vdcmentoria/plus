@@ -3,7 +3,9 @@ import {
   Check,
   ChevronDown,
   Download,
+  LogOut,
   Menu,
+  Play,
   Search,
   Share2,
   ShoppingBag,
@@ -37,6 +39,10 @@ export interface GalleryEditorialHeaderProps {
   onDownloadAll: () => void;
   onShare: () => void;
   copied: boolean;
+  slideshowEnabled?: boolean;
+  onOpenSlideshow?: () => void;
+  clientEmail?: string;
+  onClientLogout?: () => void;
   ownerProfile?: any;
   hasVisibleFaces: boolean;
   faceIndex: GalleryFaceIndex | null;
@@ -71,7 +77,10 @@ export function GalleryEditorialHeader({
   onDownloadAll,
   onShare,
   copied,
-  ownerProfile,
+  slideshowEnabled = false,
+  onOpenSlideshow,
+  clientEmail,
+  onClientLogout,
   hasVisibleFaces,
   faceIndex,
   selectedFaceIds,
@@ -186,12 +195,6 @@ export function GalleryEditorialHeader({
       } as React.CSSProperties)
     : undefined;
 
-  const hasBrand = Boolean(
-    ownerProfile?.photoURL ||
-      ownerProfile?.avatar_url ||
-      ownerProfile?.studioName ||
-      ownerProfile?.displayName
-  );
 
   const renderPrimaryTabs = () => (
     <nav className="flex items-center gap-5 sm:gap-7 overflow-x-auto no-scrollbar" aria-label="Navegação principal">
@@ -259,6 +262,19 @@ export function GalleryEditorialHeader({
           }`}
         >
           {quickSelectHint ? 'Selecionando' : 'Selecionar'}
+        </button>
+      )}
+
+      {slideshowEnabled && onOpenSlideshow && (
+        <button
+          type="button"
+          onClick={onOpenSlideshow}
+          title="Iniciar slideshow com música"
+          aria-label="Iniciar slideshow"
+          className="inline-flex items-center gap-1.5 p-1.5 sm:px-2.5 sm:py-1 text-xs sm:text-[13px] font-normal tracking-tight opacity-75 hover:opacity-100 transition-opacity cursor-pointer whitespace-nowrap"
+        >
+          <Play className="w-[15px] h-[15px] stroke-[1.6]" />
+          <span className="hidden md:inline">Slideshow</span>
         </button>
       )}
 
@@ -394,6 +410,20 @@ export function GalleryEditorialHeader({
                 Baixar todas as fotos
               </button>
             )}
+            {slideshowEnabled && onOpenSlideshow && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenSlideshow();
+                }}
+                className={`w-full text-left px-4 py-2 text-[13px] transition-colors cursor-pointer ${
+                  themeVars.isDark ? 'hover:bg-white/10' : 'hover:bg-zinc-50'
+                }`}
+              >
+                Iniciar Slideshow
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -406,32 +436,36 @@ export function GalleryEditorialHeader({
             >
               {copied ? 'Link copiado!' : 'Compartilhar galeria'}
             </button>
+            {clientEmail && onClientLogout && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onClientLogout();
+                }}
+                className={`w-full text-left px-4 py-2 text-[13px] border-t mt-1 pt-2 transition-colors cursor-pointer ${
+                  themeVars.isDark
+                    ? 'border-white/10 text-white/75 hover:bg-white/10 hover:text-white'
+                    : 'border-zinc-100 text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900'
+                }`}
+              >
+                Sair / alterar conta
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      {opts.showBrand && hasBrand && (
-        <>
-          <span
-            className={`hidden sm:block h-6 w-px ${
-              themeVars.isDark ? 'bg-white/15' : 'bg-zinc-200'
-            }`}
-            aria-hidden="true"
-          />
-          <div className="hidden sm:flex items-center max-w-[120px]">
-            {ownerProfile?.photoURL || ownerProfile?.avatar_url ? (
-              <img
-                src={ownerProfile.photoURL || ownerProfile.avatar_url}
-                alt={ownerProfile?.studioName || ownerProfile?.displayName || 'Fotógrafo'}
-                className="h-7 sm:h-8 w-auto max-w-[110px] object-contain opacity-90"
-              />
-            ) : (
-              <span className="text-xs font-medium tracking-wider uppercase opacity-75 truncate">
-                {ownerProfile?.studioName || ownerProfile?.displayName}
-              </span>
-            )}
-          </div>
-        </>
+      {clientEmail && onClientLogout && (
+        <button
+          type="button"
+          onClick={onClientLogout}
+          title={`Sair / alterar conta (${clientEmail})`}
+          aria-label="Sair ou alterar conta"
+          className="p-1.5 opacity-55 hover:opacity-100 transition-opacity cursor-pointer"
+        >
+          <LogOut className="w-[15px] h-[15px] stroke-[1.5]" />
+        </button>
       )}
     </div>
   );

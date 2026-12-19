@@ -51,6 +51,8 @@ export interface FaceScanProgress {
   total: number;
   detectedFaces: number;
   message: string;
+  photosPerSec?: number;
+  coresUsed?: number;
 }
 
 export interface SelfieMatchResult {
@@ -103,11 +105,43 @@ async function getFaceApi(): Promise<FaceApiModule> {
   return faceApiPromise;
 }
 
+function getDeviceScanProfile() {
+  const rawCores = typeof navigator !== 'undefined' ? Number(navigator.hardwareConcurrency) : 4;
+  const cpuCores = Number.isFinite(rawCores) && rawCores >= 1 ? Math.min(16, Math.max(2, Math.round(rawCores))) : 4;
+  const rawMem = typeof navigator !== 'undefined' ? Number((navigator as any).deviceMemory) : 4;
+  const memoryGB = Number.isFinite(rawMem) && rawMem > 0 ? Math.min(32, Math.max(2, rawMem)) : 4;
+  // Scale concurrent network fetch + off-thread decode workers aggressively to saturate device bandwidth & CPU decoders
+  const prefetchConcurrency = Math.max(4, Math.min(12, Math.round(cpuCores * 0.8 + memoryGB * 0.45)));
+  // Keep enough decoded images ready in memory without risking OOM on low-RAM phones
+  const maxBufferedImages = Math.max(6, Math.min(20, Math.round(memoryGB * 2.5)));
+  return { cpuCores, memoryGB, prefetchConcurrency, maxBufferedImages };
+}
+
 export async function ensureFaceModelsLoaded(): Promise<FaceApiModule> {
   if (modelsLoadedPromise) return modelsLoadedPromise;
 
   modelsLoadedPromise = (async () => {
     const faceapi = await getFaceApi();
+    // Maximize GPU/WebGL acceleration before loading neural networks
+    try {
+      const tf: any = (faceapi as any).tf;
+      if (tf && typeof tf.setBackend === 'function') {
+        try {
+          if (typeof tf.env === 'function') {
+            tf.env().set('WEBGL_PACK', true);
+            tf.env().set('WEBGL_CONV_IM2COL', true);
+            tf.env().set('WEBGL_DELETE_TEXTURE_THRESHOLD', 0);
+          }
+        } catch {}
+        if (tf.getBackend && tf.getBackend() !== 'webgl') {
+          await tf.setBackend('webgl').catch(() => tf.setBackend('cpu').catch(() => {}));
+        }
+        if (typeof tf.ready === 'function') {
+          await tf.ready().catch(() => {});
+        }
+      }
+    } catch {}
+
     const modelBaseCandidates = [
       '/api/face-models',
       'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model'
@@ -270,11 +304,11 @@ function buildCorsSafeScanUrl(rawUrl: string): string {
   if (!clean) return '';
   if (clean.startsWith('data:') || clean.startsWith('blob:')) return clean;
   if (clean.startsWith('/api/drive-media/')) {
-    return `/api/thumb-small?url=${encodeURIComponent(clean)}&w=1600`;
+    return `/api/thumb-small?url=${encodeURIComponent(clean)}&w=1280`;
   }
   if (clean.startsWith('/')) return clean;
-  // Route external, R2, and Google Drive URLs through same-origin /api/thumb-small (w=1600)
-  return `/api/thumb-small?url=${encodeURIComponent(clean)}&w=1600`;
+  // Route external, R2, and Google Drive URLs through same-origin /api/thumb-small (w=1280: crisp accuracy + faster bandwidth/decode)
+  return `/api/thumb-small?url=${encodeURIComponent(clean)}&w=1280`;
 }
 
 function loadHtmlImage(src: string, timeoutMs = 16000): Promise<HTMLImageElement> {
@@ -289,15 +323,21 @@ function loadHtmlImage(src: string, timeoutMs = 16000): Promise<HTMLImageElement
         reject(new Error('Timeout ao carregar imagem para análise facial'));
       }
     }, timeoutMs);
+    const finish = () => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        resolve(img);
+      } else {
+        reject(new Error('Imagem com dimensões inválidas'));
+      }
+    };
     img.onload = () => {
-      if (!done) {
-        done = true;
-        window.clearTimeout(timer);
-        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-          resolve(img);
-        } else {
-          reject(new Error('Imagem com dimensões inválidas'));
-        }
+      if (typeof img.decode === 'function') {
+        img.decode().then(finish).catch(finish);
+      } else {
+        finish();
       }
     };
     img.onerror = () => {
@@ -544,10 +584,11 @@ async function detectAllFacesHighPrecision(
     (mx, c) => Math.max(mx, Math.max(c.box.width, c.box.height)),
     0
   );
+  // Skip redundant 5-tile re-inference when prominent faces are already clearly detected (saves ~4-5x GPU/CPU time on portraits)
   const needsZoomTiles =
-    naturalW >= 500 &&
-    naturalH >= 500 &&
-    (preliminary.length <= 2 || maxFaceSize < imgMinDim * 0.14);
+    naturalW >= 520 &&
+    naturalH >= 520 &&
+    (preliminary.length === 0 || maxFaceSize < imgMinDim * 0.16);
 
   if (needsZoomTiles) {
     const tileW = Math.round(naturalW * 0.55);
@@ -1317,24 +1358,92 @@ export async function scanCollectionFaces(options: {
   const allDetections: RawDetectedFace[] = [];
   const scannedEmptyKeys: string[] = [];
   const reusableTileCanvas = document.createElement('canvas');
+  const deviceProfile = getDeviceScanProfile();
   let processed = 0;
 
-  for (const item of toScan) {
+  // Pipelined Producer-Consumer Scanner:
+  // Saturates device network & CPU image decoding in parallel so neural inference never stalls on I/O
+  const readyQueue: Array<{ item: { url: string; photoKey: string }; img: HTMLImageElement | null; error?: any }> = [];
+  let nextFetchIdx = 0;
+  let activePrefetchers = 0;
+  let waiters: Array<() => void> = [];
+
+  const wakeConsumer = () => {
+    const list = waiters;
+    waiters = [];
+    for (const fn of list) fn();
+  };
+
+  const waitForReadyItem = () =>
+    new Promise<void>((resolve) => {
+      waiters.push(resolve);
+    });
+
+  const launchPrefetchWorkers = () => {
+    while (
+      !signal?.aborted &&
+      activePrefetchers < deviceProfile.prefetchConcurrency &&
+      nextFetchIdx < toScan.length &&
+      readyQueue.length + activePrefetchers < deviceProfile.maxBufferedImages
+    ) {
+      const idx = nextFetchIdx++;
+      const item = toScan[idx];
+      activePrefetchers += 1;
+      const scanUrl = buildCorsSafeScanUrl(item.url);
+      loadHtmlImage(scanUrl)
+        .then((img) => {
+          readyQueue.push({ item, img });
+        })
+        .catch((error) => {
+          readyQueue.push({ item, img: null, error });
+        })
+        .finally(() => {
+          activePrefetchers -= 1;
+          wakeConsumer();
+          launchPrefetchWorkers();
+        });
+    }
+  };
+
+  launchPrefetchWorkers();
+  const scanStartedAt = performance.now();
+  let lastYieldAt = scanStartedAt;
+
+  while (processed < toScan.length) {
     if (signal?.aborted) throw new DOMException('Cancelado', 'AbortError');
+    if (readyQueue.length === 0) {
+      launchPrefetchWorkers();
+      if (activePrefetchers === 0 && nextFetchIdx >= toScan.length) break;
+      await waitForReadyItem();
+      continue;
+    }
+
+    const packet = readyQueue.shift()!;
+    launchPrefetchWorkers();
     processed += 1;
+
+    const elapsedSec = Math.max(0.2, (performance.now() - scanStartedAt) / 1000);
+    const photosPerSec = Number((processed / elapsedSec).toFixed(1));
 
     onProgress?.({
       phase: 'scanning',
       current: processed,
       total: toScan.length,
       detectedFaces: allDetections.length,
-      message: `Analisando foto ${processed} de ${toScan.length}...`
+      photosPerSec,
+      coresUsed: deviceProfile.cpuCores,
+      message: `Analisando foto ${processed} de ${toScan.length} (${photosPerSec}/s)...`
     });
 
-    try {
-      const scanUrl = buildCorsSafeScanUrl(item.url);
-      const img = await loadHtmlImage(scanUrl);
+    if (!packet.img) {
+      console.warn('[FaceAI] Ignorando foto com erro de leitura:', packet.item.url, packet.error);
+      continue;
+    }
 
+    const img = packet.img;
+    const item = packet.item;
+
+    try {
       const candidates = await detectAllFacesHighPrecision(faceapi, img, reusableTileCanvas);
       const imgMinDim = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
 
@@ -1373,11 +1482,18 @@ export async function scanCollectionFaces(options: {
         scannedEmptyKeys.push(item.photoKey);
       }
     } catch (err) {
-      console.warn('[FaceAI] Ignorando foto com erro de leitura:', item.url, err);
+      console.warn('[FaceAI] Ignorando foto com erro de análise:', item.url, err);
+    } finally {
+      // Release decoded bitmap memory eagerly so high-volume galleries stay fast
+      img.src = '';
     }
 
-    // Yield to browser UI thread every photo to prevent freezing
-    await new Promise((r) => window.setTimeout(r, 15));
+    // Adaptive non-blocking frame yield (~85ms budget keeps CPU/GPU saturated without freezing UI)
+    const now = performance.now();
+    if (now - lastYieldAt >= 85) {
+      lastYieldAt = now;
+      await new Promise<void>((r) => window.requestAnimationFrame(() => r()));
+    }
   }
 
   onProgress?.({

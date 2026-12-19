@@ -504,13 +504,14 @@ export function FaceIndexManagerPanel({
               />
             </div>
             <div className="flex items-center justify-between text-[11px] text-gray-500">
-              <span className="tabular-nums">
+              <span className="tabular-nums truncate pr-2">
                 {progress.detectedFaces} {progress.detectedFaces === 1 ? 'rosto detectado' : 'rostos detectados'}
+                {progress.coresUsed ? ` · ${progress.coresUsed} núcleos` : ''}
               </span>
               <button
                 type="button"
                 onClick={() => abortRef.current?.abort()}
-                className="text-red-600 hover:underline font-medium cursor-pointer"
+                className="text-red-600 hover:underline font-medium cursor-pointer shrink-0"
               >
                 Cancelar
               </button>
