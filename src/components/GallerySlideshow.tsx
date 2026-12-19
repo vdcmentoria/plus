@@ -176,7 +176,6 @@ export function GallerySlideshow({
   >({});
   const [isMusicPlaying, setIsMusicPlaying] = useState(false);
   const [isMusicLoading, setIsMusicLoading] = useState(false);
-  const [isAudioBlocked, setIsAudioBlocked] = useState(false);
   const [awaitingMobileStart, setAwaitingMobileStart] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [volume, setVolume] = useState(0.6);
@@ -258,27 +257,8 @@ export function GallerySlideshow({
     setSearchResults([]);
     setHasSearched(false);
     setAudioHint(null);
-    setIsAudioBlocked(false);
     slideStartedAtRef.current = Date.now();
   }, [isOpen, initialIndex, slides, configuredInterval, defaultTrackId, isMobileDevice]);
-
-  // If mobile autoplay was still blocked on first load, unlock synchronously on the very first touch/click anywhere
-  useEffect(() => {
-    if (!isOpen || !isAudioBlocked) return;
-    const handleFirstGesture = () => {
-      const engine = engineRef.current;
-      if (!engine) return;
-      if (engine.unlockAndPlay()) {
-        setIsAudioBlocked(false);
-      }
-    };
-    document.addEventListener('touchend', handleFirstGesture, { passive: true, once: true });
-    document.addEventListener('click', handleFirstGesture, { passive: true, once: true });
-    return () => {
-      document.removeEventListener('touchend', handleFirstGesture);
-      document.removeEventListener('click', handleFirstGesture);
-    };
-  }, [isOpen, isAudioBlocked]);
 
   // Body scroll lock while slideshow is open
   useEffect(() => {
@@ -327,8 +307,8 @@ export function GallerySlideshow({
     }
   }, [isTrackMenuOpen, allowVisitorTrackSwitch]);
 
-  // Play track helper
-  const startTrack = useCallback(async (track: SlideshowTrack, fromSearch = false) => {
+  // Play track helper (calls synchronous gesture unlock first so mobile track switches work on first tap)
+  const startTrack = useCallback((track: SlideshowTrack, fromSearch = false) => {
     setActiveTrackId(track.id);
     if (fromSearch) {
       setActiveSearchTrack(track);
@@ -341,9 +321,11 @@ export function GallerySlideshow({
       setIsMusicLoading(false);
       return;
     }
-    const ok = await engineRef.current.playTrack(track);
-    setIsMusicLoading(false);
-    setIsMusicPlaying(ok);
+    const initiated = engineRef.current.unlockAndPlayTrack(track);
+    if (!initiated) {
+      setIsMusicLoading(false);
+      setIsMusicPlaying(false);
+    }
   }, []);
 
   const tracksRef = useRef(tracks);
@@ -386,13 +368,11 @@ export function GallerySlideshow({
         setIsMusicPlaying(playing);
         if (playing) {
           setIsMusicLoading(false);
-          setIsAudioBlocked(false);
         }
       },
       onPlaybackBlocked: () => {
         setIsMusicPlaying(false);
         setIsMusicLoading(false);
-        setIsAudioBlocked(true);
       },
       onResolvedMeta: (meta) => {
         const tid = activeTrackIdRef.current;
@@ -412,18 +392,23 @@ export function GallerySlideshow({
     engine.setMuted(isMuted);
     engineRef.current = engine;
 
-    if (autoplayMusic && activeTrack && !isMobileDevice) {
-      setIsMusicLoading(true);
-      engine
-        .playTrack(activeTrack)
-        .then((ok) => {
-          setIsMusicPlaying(ok);
-          setIsMusicLoading(false);
-        })
-        .catch(() => {
-          setIsMusicPlaying(false);
-          setIsMusicLoading(false);
-        });
+    if (autoplayMusic && activeTrack) {
+      if (isMobileDevice) {
+        // Pre-prepare track metadata & cue YT.Player while awaiting the user's Play tap
+        void engine.prepareTrack(activeTrack);
+      } else {
+        setIsMusicLoading(true);
+        engine
+          .playTrack(activeTrack)
+          .then((ok) => {
+            setIsMusicPlaying(ok);
+            setIsMusicLoading(false);
+          })
+          .catch(() => {
+            setIsMusicPlaying(false);
+            setIsMusicLoading(false);
+          });
+      }
     }
 
     return () => {
@@ -431,7 +416,6 @@ export function GallerySlideshow({
       engineRef.current = null;
       setIsMusicPlaying(false);
       setIsMusicLoading(false);
-      setIsAudioBlocked(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
@@ -439,22 +423,15 @@ export function GallerySlideshow({
   const handleStartMobileSlideshow = useCallback(() => {
     unlockSlideshowAudioOnGesture();
     setAwaitingMobileStart(false);
-    setIsAudioBlocked(false);
     setIsPlayingSlide(true);
     slideStartedAtRef.current = Date.now();
     setSlideProgress(0);
     if (autoplayMusic && activeTrack && engineRef.current) {
       setIsMusicLoading(true);
-      engineRef.current
-        .playTrack(activeTrack)
-        .then((ok) => {
-          setIsMusicPlaying(ok);
-          setIsMusicLoading(false);
-        })
-        .catch(() => {
-          setIsMusicPlaying(false);
-          setIsMusicLoading(false);
-        });
+      const started = engineRef.current.unlockAndPlayTrack(activeTrack);
+      if (!started) {
+        setIsMusicLoading(false);
+      }
     }
   }, [autoplayMusic, activeTrack]);
 
@@ -738,7 +715,11 @@ export function GallerySlideshow({
   }, [isTrackMenuOpen]);
 
   // Music toggle handlers
-  const handleToggleMusic = useCallback(async () => {
+  const handleToggleMusic = useCallback(() => {
+    if (awaitingMobileStart) {
+      handleStartMobileSlideshow();
+      return;
+    }
     const engine = engineRef.current;
     if (!engine || !activeTrack) return;
     if (isMusicPlaying) {
@@ -746,16 +727,13 @@ export function GallerySlideshow({
       setIsMusicPlaying(false);
     } else {
       setIsMusicLoading(true);
-      const ok = await engine.resume();
-      if (!ok) {
-        const played = await engine.playTrack(activeTrack);
-        setIsMusicPlaying(played);
-      } else {
-        setIsMusicPlaying(true);
+      const started = engine.unlockAndPlayTrack(activeTrack);
+      if (!started) {
+        setIsMusicLoading(false);
+        setIsMusicPlaying(false);
       }
-      setIsMusicLoading(false);
     }
-  }, [activeTrack, isMusicPlaying]);
+  }, [awaitingMobileStart, handleStartMobileSlideshow, activeTrack, isMusicPlaying]);
 
   const handleToggleMute = useCallback(() => {
     setIsMuted((prev) => {
@@ -1211,29 +1189,6 @@ export function GallerySlideshow({
             <Play className="w-8 h-8 fill-current ml-1" style={{ color: effectiveAccent }} />
           </button>
         </div>
-      )}
-
-      {/* Mobile-only tap-to-enable audio pill when mobile browser still blocked autoplay */}
-      {isAudioBlocked && !awaitingMobileStart && !audioHint && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (engineRef.current?.unlockAndPlay()) {
-              setIsAudioBlocked(false);
-              setIsMusicLoading(true);
-            }
-          }}
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-2 px-4 py-2 rounded-full text-[12px] font-semibold backdrop-blur-md shadow-xl border cursor-pointer transition-transform active:scale-95"
-          style={{
-            backgroundColor: effectiveAccent,
-            borderColor: 'rgba(255,255,255,0.22)',
-            color: '#FFFFFF',
-          }}
-        >
-          <Volume2 className="w-3.5 h-3.5" />
-          <span>Toque para ativar o som</span>
-        </button>
       )}
 
       {/* Audio status hint toast */}

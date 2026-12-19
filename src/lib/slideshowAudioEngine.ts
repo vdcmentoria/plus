@@ -214,19 +214,139 @@ export function unlockSlideshowAudioOnGesture(): void {
   void loadYouTubeIframeApi();
 }
 
-// Preload YouTube IFrame API & resolve the default track while user views the gallery
-// so tapping "Slideshow" on mobile doesn't lose the gesture token waiting on fetch/script.
+// Pre-warmed singleton YouTube player host so mobile taps execute unMute()+playVideo()
+// synchronously inside the user's click/tap gesture without losing the activation token.
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+let sharedYtHostEl: HTMLDivElement | null = null;
+let sharedYtPlayer: any = null;
+let sharedYtReady = false;
+let sharedYtCreating = false;
+let sharedYtVideoId: string | null = null;
+let sharedYtPendingCueId: string | null = null;
+let activeYtOwner: SlideshowAudioEngine | null = null;
+
+function ensureSharedYtHost(): HTMLDivElement | null {
+  if (typeof document === 'undefined') return null;
+  if (sharedYtHostEl && document.body.contains(sharedYtHostEl)) {
+    return sharedYtHostEl;
+  }
+  const host = document.createElement('div');
+  host.setAttribute('aria-hidden', 'true');
+  host.style.position = 'fixed';
+  host.style.width = '2px';
+  host.style.height = '2px';
+  host.style.opacity = '0.01';
+  host.style.pointerEvents = 'none';
+  host.style.bottom = '0';
+  host.style.right = '0';
+  host.style.overflow = 'hidden';
+  host.style.zIndex = '0';
+  const inner = document.createElement('div');
+  inner.id = `fp-yt-audio-${Math.random().toString(36).slice(2, 9)}`;
+  host.appendChild(inner);
+  document.body.appendChild(host);
+  sharedYtHostEl = host;
+  sharedYtPlayer = null;
+  sharedYtReady = false;
+  sharedYtCreating = false;
+  return host;
+}
+
+async function prewarmSharedYoutubePlayer(videoId?: string): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (videoId) {
+    sharedYtPendingCueId = videoId;
+  }
+  const YT = (window as any).YT?.Player ? (window as any).YT : await loadYouTubeIframeApi();
+  if (!YT?.Player) return;
+
+  const host = ensureSharedYtHost();
+  const targetNode = host?.firstElementChild as HTMLElement | null;
+  if (!targetNode) return;
+
+  if (!sharedYtPlayer && !sharedYtCreating) {
+    const initialVideoId = sharedYtPendingCueId || videoId;
+    if (!initialVideoId) return;
+    sharedYtCreating = true;
+    sharedYtReady = false;
+    sharedYtVideoId = initialVideoId;
+    sharedYtPendingCueId = null;
+
+    sharedYtPlayer = new YT.Player(targetNode, {
+      width: '2',
+      height: '2',
+      videoId: initialVideoId,
+      playerVars: {
+        autoplay: 0,
+        controls: 0,
+        disablekb: 1,
+        fs: 0,
+        modestbranding: 1,
+        playsinline: 1,
+        rel: 0,
+        origin: window.location.origin,
+      },
+      events: {
+        onReady: (ev: any) => {
+          sharedYtReady = true;
+          sharedYtCreating = false;
+          if (activeYtOwner && activeYtOwner.shouldAutoplayOnYtReady()) {
+            activeYtOwner.onSharedYtReady(ev.target);
+            return;
+          }
+          if (sharedYtPendingCueId && sharedYtPendingCueId !== sharedYtVideoId) {
+            try {
+              sharedYtVideoId = sharedYtPendingCueId;
+              ev.target.cueVideoById?.(sharedYtPendingCueId);
+              sharedYtPendingCueId = null;
+            } catch {}
+          }
+        },
+        onStateChange: (ev: any) => {
+          activeYtOwner?.onSharedYtStateChange(ev);
+        },
+        onError: () => {
+          activeYtOwner?.onSharedYtError();
+        },
+      },
+    });
+    return;
+  }
+
+  if (
+    sharedYtPlayer &&
+    sharedYtReady &&
+    videoId &&
+    sharedYtVideoId !== videoId &&
+    !activeYtOwner?.shouldAutoplayOnYtReady()
+  ) {
+    try {
+      sharedYtVideoId = videoId;
+      sharedYtPendingCueId = null;
+      sharedYtPlayer.cueVideoById?.(videoId);
+    } catch {}
+  }
+}
+
+// Preload YouTube IFrame API, resolve the default track & cue the hidden YT.Player early
+// so tapping Play on mobile calls unMute() + playVideo() synchronously in the tap gesture.
 export function preloadSlideshowAudioResources(defaultTrack?: SlideshowTrack | null): void {
   if (typeof window === 'undefined') return;
   void loadYouTubeIframeApi();
-  if (
-    defaultTrack &&
-    defaultTrack.source !== 'upload' &&
-    defaultTrack.source !== 'url' &&
-    !defaultTrack.youtubeId
-  ) {
-    void resolveTrackPlayable(defaultTrack);
+  if (!defaultTrack || defaultTrack.source === 'upload' || defaultTrack.source === 'url') {
+    return;
   }
+  if (defaultTrack.youtubeId) {
+    void prewarmSharedYoutubePlayer(defaultTrack.youtubeId);
+    return;
+  }
+  void resolveTrackPlayable(defaultTrack).then((resolved) => {
+    if (resolved?.youtubeId) {
+      void prewarmSharedYoutubePlayer(resolved.youtubeId);
+    }
+  });
 }
 
 // Lazy loader for official YouTube IFrame Player API (plays full-length catalog tracks)
@@ -270,10 +390,8 @@ export class SlideshowAudioEngine {
   private audioEl: HTMLAudioElement | null = null;
   private mediaSourceNode: MediaElementAudioSourceNode | null = null;
   private mediaConnectedToAnalyser = false;
+  private silentUnlockInFlight = false;
 
-  private ytHostEl: HTMLDivElement | null = null;
-  private ytPlayer: any = null;
-  private ytReady = false;
   private ytPendingVideoId: string | null = null;
   private ytMode = false;
   private ytVerifyTimer: number | null = null;
@@ -307,6 +425,65 @@ export class SlideshowAudioEngine {
     this.onPlaybackBlockedCallback = callbacks?.onPlaybackBlocked || null;
   }
 
+  public shouldAutoplayOnYtReady(): boolean {
+    return this.ytMode && this.wantsToPlay && !this.intentionallyPaused;
+  }
+
+  public onSharedYtReady(playerTarget: any) {
+    try {
+      activatePlaybackAudioSession();
+      playerTarget.setVolume?.(Math.round(this.volume * 100));
+      if (this.isMuted) playerTarget.mute?.();
+      else playerTarget.unMute?.();
+
+      const targetId = this.ytPendingVideoId || sharedYtPendingCueId;
+      this.ytPendingVideoId = null;
+      sharedYtPendingCueId = null;
+
+      if (targetId && targetId !== sharedYtVideoId) {
+        sharedYtVideoId = targetId;
+        playerTarget.loadVideoById?.(targetId);
+      }
+      if (this.wantsToPlay && !this.intentionallyPaused) {
+        playerTarget.playVideo?.();
+        this.scheduleYtPlaybackVerify(this.playSeq);
+      }
+    } catch {}
+  }
+
+  public onSharedYtStateChange(ev: any) {
+    if (!this.ytMode) return;
+    // 0 = ENDED
+    if (ev.data === 0) {
+      this.clearYtVerifyTimer();
+      this.onEndedCallback?.();
+    } else if (ev.data === 1) {
+      // 1 = PLAYING
+      this.clearYtVerifyTimer();
+      this.isPlaying = true;
+      this.playbackBlocked = false;
+      this.onPlayingChangeCallback?.(true);
+    } else if (ev.data === 2 && this.intentionallyPaused) {
+      // 2 = PAUSED (intentional)
+      this.isPlaying = false;
+      this.onPlayingChangeCallback?.(false);
+    }
+  }
+
+  public onSharedYtError() {
+    if (!this.ytMode) return;
+    this.clearYtVerifyTimer();
+    const fb =
+      this.currentTrack?.previewUrl ||
+      getCachedResolvedTrack(this.currentTrack)?.previewUrl;
+    if (fb) {
+      this.onResolvedMetaCallback?.({ isPreview: true });
+      void this.playHtmlAudio(fb, this.playSeq, true);
+    } else {
+      this.onEndedCallback?.();
+    }
+  }
+
   private clearYtVerifyTimer() {
     if (this.ytVerifyTimer !== null) {
       window.clearTimeout(this.ytVerifyTimer);
@@ -321,10 +498,10 @@ export class SlideshowAudioEngine {
       if (seq !== this.playSeq || !this.ytMode || !this.wantsToPlay || this.intentionallyPaused) {
         return;
       }
-      if (!this.ytPlayer || !this.ytReady) return;
+      if (!sharedYtPlayer || !sharedYtReady) return;
       let state = -1;
       try {
-        state = Number(this.ytPlayer.getPlayerState?.());
+        state = Number(sharedYtPlayer.getPlayerState?.());
       } catch {}
       // 1 = PLAYING, 3 = BUFFERING
       if (state === 1 || state === 3) {
@@ -335,21 +512,29 @@ export class SlideshowAudioEngine {
         }
         return;
       }
-      // Retry once automatically before marking autoplay as blocked
+      // Retry once automatically
       if (!this.ytRetryAttempted) {
         this.ytRetryAttempted = true;
         try {
           activatePlaybackAudioSession();
           if (!this.isMuted) {
-            this.ytPlayer.unMute?.();
-            this.ytPlayer.setVolume?.(Math.round(this.volume * 100));
+            sharedYtPlayer.unMute?.();
+            sharedYtPlayer.setVolume?.(Math.round(this.volume * 100));
           }
-          this.ytPlayer.playVideo?.();
+          sharedYtPlayer.playVideo?.();
         } catch {}
         this.scheduleYtPlaybackVerify(seq);
         return;
       }
-      // Still not playing on mobile -> reflect real state and allow one-tap unlock anywhere
+      // If YouTube embed still didn't enter playing state on mobile, fall back to unlocked HTMLAudio preview
+      const fb =
+        this.currentTrack?.previewUrl ||
+        getCachedResolvedTrack(this.currentTrack)?.previewUrl;
+      if (fb) {
+        this.onResolvedMetaCallback?.({ isPreview: true });
+        void this.playHtmlAudio(fb, seq, true);
+        return;
+      }
       this.isPlaying = false;
       this.playbackBlocked = true;
       this.onPlayingChangeCallback?.(false);
@@ -377,27 +562,76 @@ export class SlideshowAudioEngine {
     return this.ctx;
   }
 
-  private ensureYtHost(): HTMLDivElement | null {
-    if (typeof document === 'undefined') return null;
-    if (!this.ytHostEl) {
-      const host = document.createElement('div');
-      host.setAttribute('aria-hidden', 'true');
-      host.style.position = 'fixed';
-      host.style.width = '2px';
-      host.style.height = '2px';
-      host.style.opacity = '0.01';
-      host.style.pointerEvents = 'none';
-      host.style.bottom = '0';
-      host.style.right = '0';
-      host.style.overflow = 'hidden';
-      host.style.zIndex = '0';
-      const inner = document.createElement('div');
-      inner.id = `fp-yt-audio-${Math.random().toString(36).slice(2, 9)}`;
-      host.appendChild(inner);
-      document.body.appendChild(host);
-      this.ytHostEl = host;
+  private ensureAudioElement(isPreview: boolean): HTMLAudioElement {
+    if (!this.audioEl) {
+      const el = new Audio();
+      el.preload = 'auto';
+      el.setAttribute('playsinline', 'true');
+      el.setAttribute('webkit-playsinline', 'true');
+      if (!isPreview) {
+        el.crossOrigin = 'anonymous';
+      }
+      el.addEventListener('ended', () => {
+        if (this.silentUnlockInFlight) return;
+        if (!this.ytMode) this.onEndedCallback?.();
+      });
+      el.addEventListener('playing', () => {
+        if (this.silentUnlockInFlight) return;
+        if (!this.ytMode) {
+          this.isPlaying = true;
+          this.playbackBlocked = false;
+          this.onPlayingChangeCallback?.(true);
+        }
+      });
+      el.addEventListener('pause', () => {
+        if (this.silentUnlockInFlight) return;
+        if (!this.ytMode && this.intentionallyPaused) {
+          this.isPlaying = false;
+          this.onPlayingChangeCallback?.(false);
+        }
+      });
+      el.addEventListener('error', () => {
+        if (this.silentUnlockInFlight) return;
+        if (!this.ytMode) {
+          this.isPlaying = false;
+          this.onPlayingChangeCallback?.(false);
+          this.onErrorCallback?.('Não foi possível reproduzir esta faixa.');
+        }
+      });
+      this.audioEl = el;
     }
-    return this.ytHostEl;
+    return this.audioEl;
+  }
+
+  // Synchronously unlocks the HTMLAudioElement inside a user tap so async fallback streams
+  // (e.g. Deezer preview if YouTube embed fails) also play without requiring a second tap.
+  private primeHtmlAudioOnGesture() {
+    try {
+      const el = this.ensureAudioElement(true);
+      if (el.src && el.src !== SILENT_WAV_DATA_URI && !el.paused) return;
+      this.silentUnlockInFlight = true;
+      const hadRealSrc = Boolean(el.src && el.src !== SILENT_WAV_DATA_URI);
+      if (!hadRealSrc) {
+        el.src = SILENT_WAV_DATA_URI;
+      }
+      const p = el.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (!hadRealSrc) {
+            try { el.pause(); } catch {}
+          }
+          window.setTimeout(() => {
+            this.silentUnlockInFlight = false;
+          }, 80);
+        }).catch(() => {
+          this.silentUnlockInFlight = false;
+        });
+      } else {
+        this.silentUnlockInFlight = false;
+      }
+    } catch {
+      this.silentUnlockInFlight = false;
+    }
   }
 
   private stopAudioElement() {
@@ -409,55 +643,63 @@ export class SlideshowAudioEngine {
   }
 
   private stopYoutube() {
-    if (this.ytPlayer && this.ytReady) {
+    if (sharedYtPlayer && sharedYtReady) {
       try {
-        this.ytPlayer.pauseVideo();
+        sharedYtPlayer.pauseVideo?.();
       } catch {}
     }
     this.ytPendingVideoId = null;
   }
 
+  // Pre-prepares track metadata & cues the YouTube iframe while awaiting mobile Play tap
+  public async prepareTrack(track: SlideshowTrack): Promise<void> {
+    this.currentTrack = track;
+    if ((track.source === 'upload' || track.source === 'url') && track.url) {
+      const el = this.ensureAudioElement(false);
+      if (el.src !== track.url) {
+        el.src = track.url;
+        el.preload = 'auto';
+      }
+      return;
+    }
+    const cached = getCachedResolvedTrack(track);
+    const knownId = track.youtubeId || cached?.youtubeId;
+    if (knownId) {
+      if (cached?.coverUrl) {
+        this.onResolvedMetaCallback?.({
+          coverUrl: cached.coverUrl,
+          youtubeId: knownId,
+          isPreview: false,
+        });
+      }
+      await prewarmSharedYoutubePlayer(knownId);
+      return;
+    }
+    const resolved = await resolveTrackPlayable(track);
+    if (resolved?.coverUrl || resolved?.youtubeId) {
+      this.onResolvedMetaCallback?.({
+        coverUrl: resolved.coverUrl,
+        youtubeId: resolved.youtubeId,
+        isPreview: !resolved.youtubeId && Boolean(resolved.previewUrl),
+      });
+    }
+    if (resolved?.youtubeId) {
+      await prewarmSharedYoutubePlayer(resolved.youtubeId);
+    }
+  }
+
   private async playHtmlAudio(url: string, seq: number, isPreview = false): Promise<boolean> {
     this.ytMode = false;
+    this.silentUnlockInFlight = false;
     this.clearYtVerifyTimer();
     this.stopYoutube();
     activatePlaybackAudioSession();
     try {
-      if (!this.audioEl) {
-        this.audioEl = new Audio();
-        this.audioEl.preload = 'auto';
-        this.audioEl.setAttribute('playsinline', 'true');
-        this.audioEl.setAttribute('webkit-playsinline', 'true');
-        if (!isPreview) {
-          this.audioEl.crossOrigin = 'anonymous';
-        }
-        this.audioEl.addEventListener('ended', () => {
-          if (!this.ytMode) this.onEndedCallback?.();
-        });
-        this.audioEl.addEventListener('playing', () => {
-          if (!this.ytMode) {
-            this.isPlaying = true;
-            this.playbackBlocked = false;
-            this.onPlayingChangeCallback?.(true);
-          }
-        });
-        this.audioEl.addEventListener('pause', () => {
-          if (!this.ytMode && this.intentionallyPaused) {
-            this.isPlaying = false;
-            this.onPlayingChangeCallback?.(false);
-          }
-        });
-        this.audioEl.addEventListener('error', () => {
-          if (!this.ytMode) {
-            this.isPlaying = false;
-            this.onPlayingChangeCallback?.(false);
-            this.onErrorCallback?.('Não foi possível reproduzir esta faixa.');
-          }
-        });
+      const el = this.ensureAudioElement(isPreview);
+      if (el.src !== url) {
+        el.src = url;
       }
-
-      this.audioEl.src = url;
-      this.audioEl.volume = this.isMuted ? 0 : this.volume;
+      el.volume = this.isMuted ? 0 : this.volume;
 
       const isMobile =
         typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
@@ -465,22 +707,22 @@ export class SlideshowAudioEngine {
         const ctx = this.ensureAudioContext();
         if (ctx && this.masterGain && !this.mediaSourceNode) {
           try {
-            this.mediaSourceNode = ctx.createMediaElementSource(this.audioEl);
+            this.mediaSourceNode = ctx.createMediaElementSource(el);
             this.mediaSourceNode.connect(this.masterGain);
             this.mediaConnectedToAnalyser = true;
-            this.audioEl.volume = 1;
+            el.volume = 1;
           } catch {
             this.mediaConnectedToAnalyser = false;
           }
         }
       }
       if (this.mediaConnectedToAnalyser) {
-        this.audioEl.volume = 1;
+        el.volume = 1;
       }
 
-      await this.audioEl.play();
+      await el.play();
       if (seq !== this.playSeq) {
-        this.audioEl.pause();
+        el.pause();
         return false;
       }
       this.isPlaying = true;
@@ -503,6 +745,7 @@ export class SlideshowAudioEngine {
     this.wantsToPlay = true;
     this.intentionallyPaused = false;
     this.playbackBlocked = false;
+    activeYtOwner = this;
     activatePlaybackAudioSession();
 
     const YT = (window as any).YT?.Player ? (window as any).YT : await loadYouTubeIframeApi();
@@ -518,87 +761,28 @@ export class SlideshowAudioEngine {
       return false;
     }
 
-    const host = this.ensureYtHost();
-    const targetNode = host?.firstElementChild as HTMLElement | null;
-    if (!targetNode) return false;
-
-    if (!this.ytPlayer) {
+    if (!sharedYtPlayer) {
       this.ytPendingVideoId = videoId;
-      this.ytReady = false;
-      this.ytPlayer = new YT.Player(targetNode, {
-        width: '2',
-        height: '2',
-        videoId,
-        playerVars: {
-          autoplay: 1,
-          controls: 0,
-          disablekb: 1,
-          fs: 0,
-          modestbranding: 1,
-          playsinline: 1,
-          rel: 0,
-          origin: window.location.origin,
-        },
-        events: {
-          onReady: (ev: any) => {
-            this.ytReady = true;
-            try {
-              activatePlaybackAudioSession();
-              ev.target.setVolume(Math.round(this.volume * 100));
-              if (this.isMuted) ev.target.mute();
-              else ev.target.unMute();
-              if (this.ytPendingVideoId) {
-                ev.target.loadVideoById(this.ytPendingVideoId);
-                this.ytPendingVideoId = null;
-              }
-              if (this.wantsToPlay && !this.intentionallyPaused) {
-                ev.target.playVideo();
-                this.scheduleYtPlaybackVerify(this.playSeq);
-              }
-            } catch {}
-          },
-          onStateChange: (ev: any) => {
-            if (!this.ytMode) return;
-            // 0 = ENDED
-            if (ev.data === 0) {
-              this.clearYtVerifyTimer();
-              this.onEndedCallback?.();
-            } else if (ev.data === 1) {
-              // 1 = PLAYING
-              this.clearYtVerifyTimer();
-              this.isPlaying = true;
-              this.playbackBlocked = false;
-              this.onPlayingChangeCallback?.(true);
-            } else if (ev.data === 2 && this.intentionallyPaused) {
-              // 2 = PAUSED (intentional)
-              this.isPlaying = false;
-              this.onPlayingChangeCallback?.(false);
-            }
-          },
-          onError: () => {
-            if (!this.ytMode) return;
-            this.clearYtVerifyTimer();
-            // Error 101/150: video embed blocked -> seamlessly fall back to Deezer MP3 preview
-            const fb = this.currentTrack?.previewUrl;
-            if (fb) {
-              this.onResolvedMetaCallback?.({ isPreview: true });
-              this.playHtmlAudio(fb, this.playSeq, true);
-            } else {
-              this.onEndedCallback?.();
-            }
-          },
-        },
-      });
+      await prewarmSharedYoutubePlayer(videoId);
+      if (seq !== this.playSeq) return false;
+      if (sharedYtPlayer && sharedYtReady) {
+        this.onSharedYtReady(sharedYtPlayer);
+      }
       return true;
     }
 
-    if (this.ytReady) {
+    if (sharedYtReady) {
       try {
-        this.ytPlayer.setVolume(Math.round(this.volume * 100));
-        if (this.isMuted) this.ytPlayer.mute();
-        else this.ytPlayer.unMute();
-        this.ytPlayer.loadVideoById(videoId);
-        this.ytPlayer.playVideo();
+        sharedYtPlayer.setVolume?.(Math.round(this.volume * 100));
+        if (this.isMuted) sharedYtPlayer.mute?.();
+        else sharedYtPlayer.unMute?.();
+        if (sharedYtVideoId === videoId) {
+          sharedYtPlayer.playVideo?.();
+        } else {
+          sharedYtVideoId = videoId;
+          sharedYtPlayer.loadVideoById?.(videoId);
+          sharedYtPlayer.playVideo?.();
+        }
         this.scheduleYtPlaybackVerify(seq);
         return true;
       } catch {
@@ -612,6 +796,7 @@ export class SlideshowAudioEngine {
       }
     } else {
       this.ytPendingVideoId = videoId;
+      sharedYtPendingCueId = videoId;
       return true;
     }
   }
@@ -622,6 +807,7 @@ export class SlideshowAudioEngine {
     this.wantsToPlay = true;
     this.intentionallyPaused = false;
     this.playbackBlocked = false;
+    activeYtOwner = this;
     activatePlaybackAudioSession();
 
     // 1. Direct upload / external audio URL
@@ -678,22 +864,86 @@ export class SlideshowAudioEngine {
     return this.playbackBlocked;
   }
 
+  // Must be called SYNCHRONOUSLY inside a user click/tap gesture on mobile (e.g. center Play button).
+  // Runs unlockSlideshowAudioOnGesture() + audioEl unlock + direct unMute/playVideo without awaiting.
+  public unlockAndPlayTrack(track?: SlideshowTrack | null): boolean {
+    activatePlaybackAudioSession();
+    unlockSlideshowAudioOnGesture();
+    const targetTrack = track || this.currentTrack;
+    if (!targetTrack) return false;
+
+    this.currentTrack = targetTrack;
+    this.wantsToPlay = true;
+    this.intentionallyPaused = false;
+    this.playbackBlocked = false;
+    this.ytRetryAttempted = false;
+    activeYtOwner = this;
+
+    // 1. Direct upload / URL track -> play synchronously in gesture
+    if ((targetTrack.source === 'upload' || targetTrack.source === 'url') && targetTrack.url) {
+      const seq = ++this.playSeq;
+      void this.playHtmlAudio(targetTrack.url, seq, false);
+      return true;
+    }
+
+    // Prime HTMLAudio synchronously in case we later fall back to Deezer 30s preview
+    this.primeHtmlAudioOnGesture();
+
+    // 2. If YT player is already pre-warmed and track YouTube ID is known -> unMute + playVideo synchronously!
+    const cached = getCachedResolvedTrack(targetTrack);
+    const youtubeId = targetTrack.youtubeId || cached?.youtubeId;
+    if (youtubeId && sharedYtPlayer && sharedYtReady) {
+      const seq = ++this.playSeq;
+      this.stopAudioElement();
+      this.ytMode = true;
+      if (cached?.coverUrl) {
+        this.onResolvedMetaCallback?.({
+          coverUrl: cached.coverUrl,
+          youtubeId,
+          isPreview: false,
+        });
+      }
+      try {
+        sharedYtPlayer.setVolume?.(Math.round(this.volume * 100));
+        if (this.isMuted) sharedYtPlayer.mute?.();
+        else sharedYtPlayer.unMute?.();
+        if (sharedYtVideoId === youtubeId) {
+          sharedYtPlayer.playVideo?.();
+        } else {
+          sharedYtVideoId = youtubeId;
+          sharedYtPlayer.loadVideoById?.(youtubeId);
+          sharedYtPlayer.playVideo?.();
+        }
+        this.scheduleYtPlaybackVerify(seq);
+        return true;
+      } catch {}
+    }
+
+    // 3. Fallback when YT iframe or track resolution is still completing -> async playTrack (audioEl is already unlocked)
+    void this.playTrack(targetTrack);
+    return true;
+  }
+
   // Must be called synchronously inside a touchend/click/pointerdown gesture on mobile
   public unlockAndPlay(): boolean {
+    if (this.currentTrack) {
+      return this.unlockAndPlayTrack(this.currentTrack);
+    }
     activatePlaybackAudioSession();
     unlockSlideshowAudioOnGesture();
     this.wantsToPlay = true;
     this.intentionallyPaused = false;
     this.playbackBlocked = false;
     this.ytRetryAttempted = false;
+    activeYtOwner = this;
 
-    if (this.ytMode && this.ytPlayer && this.ytReady) {
+    if (this.ytMode && sharedYtPlayer && sharedYtReady) {
       try {
         if (!this.isMuted) {
-          this.ytPlayer.unMute?.();
-          this.ytPlayer.setVolume?.(Math.round(this.volume * 100));
+          sharedYtPlayer.unMute?.();
+          sharedYtPlayer.setVolume?.(Math.round(this.volume * 100));
         }
-        this.ytPlayer.playVideo?.();
+        sharedYtPlayer.playVideo?.();
         this.scheduleYtPlaybackVerify(this.playSeq);
         return true;
       } catch {}
@@ -732,14 +982,15 @@ export class SlideshowAudioEngine {
     this.intentionallyPaused = false;
     this.playbackBlocked = false;
     this.ytRetryAttempted = false;
+    activeYtOwner = this;
     activatePlaybackAudioSession();
-    if (this.ytMode && this.ytPlayer && this.ytReady) {
+    if (this.ytMode && sharedYtPlayer && sharedYtReady) {
       try {
         if (!this.isMuted) {
-          this.ytPlayer.unMute?.();
-          this.ytPlayer.setVolume?.(Math.round(this.volume * 100));
+          sharedYtPlayer.unMute?.();
+          sharedYtPlayer.setVolume?.(Math.round(this.volume * 100));
         }
-        this.ytPlayer.playVideo?.();
+        sharedYtPlayer.playVideo?.();
         this.scheduleYtPlaybackVerify(this.playSeq);
         return true;
       } catch {}
@@ -758,10 +1009,10 @@ export class SlideshowAudioEngine {
 
   public setVolume(vol: number) {
     this.volume = Math.max(0, Math.min(1, vol));
-    if (this.ytPlayer && this.ytReady) {
+    if (sharedYtPlayer && sharedYtReady) {
       try {
-        this.ytPlayer.setVolume(Math.round(this.volume * 100));
-        if (this.volume > 0 && !this.isMuted) this.ytPlayer.unMute();
+        sharedYtPlayer.setVolume?.(Math.round(this.volume * 100));
+        if (this.volume > 0 && !this.isMuted) sharedYtPlayer.unMute?.();
       } catch {}
     }
     if (this.masterGain && this.ctx) {
@@ -777,12 +1028,12 @@ export class SlideshowAudioEngine {
 
   public setMuted(muted: boolean) {
     this.isMuted = muted;
-    if (this.ytPlayer && this.ytReady) {
+    if (sharedYtPlayer && sharedYtReady) {
       try {
-        if (muted) this.ytPlayer.mute();
+        if (muted) sharedYtPlayer.mute?.();
         else {
-          this.ytPlayer.unMute();
-          this.ytPlayer.setVolume(Math.round(this.volume * 100));
+          sharedYtPlayer.unMute?.();
+          sharedYtPlayer.setVolume?.(Math.round(this.volume * 100));
         }
       } catch {}
     }
@@ -837,17 +1088,9 @@ export class SlideshowAudioEngine {
       this.audioEl.src = '';
       this.audioEl = null;
     }
-    if (this.ytPlayer) {
-      try {
-        this.ytPlayer.destroy();
-      } catch {}
-      this.ytPlayer = null;
-    }
-    if (this.ytHostEl) {
-      try {
-        this.ytHostEl.remove();
-      } catch {}
-      this.ytHostEl = null;
+    if (activeYtOwner === this) {
+      this.stopYoutube();
+      activeYtOwner = null;
     }
     try {
       this.mediaSourceNode?.disconnect();
