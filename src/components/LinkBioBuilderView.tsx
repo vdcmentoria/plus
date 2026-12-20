@@ -476,6 +476,7 @@ export function LinkBioBuilderView({
   const [saveFeedback, setSaveFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [activeEditorTab, setActiveEditorTab] = useState<'links' | 'cards' | 'perfil' | 'aparencia' | 'compartilhar'>('links');
   const [previewDevice, setPreviewDevice] = useState<'mobile' | 'desktop'>('mobile');
+  const [mobilePane, setMobilePane] = useState<'editor' | 'preview'>('editor');
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [expandedLinkId, setExpandedLinkId] = useState<string | null>(null);
   const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
@@ -1324,7 +1325,7 @@ export function LinkBioBuilderView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-2.5 sm:gap-4">
             {/* Inline Slug Input */}
             <div className="flex items-center border-b border-gray-300 dark:border-zinc-700 px-1 py-1 text-xs focus-within:border-[#D05634]">
               <span className="text-gray-400 dark:text-zinc-500 select-none font-mono">/bio/</span>
@@ -1333,7 +1334,7 @@ export function LinkBioBuilderView({
                 value={bio.slug}
                 onChange={(e) => updateBio({ slug: sanitizeSlug(e.target.value) })}
                 placeholder="seu-estudio"
-                className="bg-transparent text-gray-900 dark:text-white font-semibold font-mono outline-none w-32 sm:w-40"
+                className="bg-transparent text-gray-900 dark:text-white font-semibold font-mono outline-none w-28 sm:w-40"
               />
             </div>
 
@@ -1430,9 +1431,35 @@ export function LinkBioBuilderView({
       </div>
 
       {/* Main Split Workspace */}
-      <div className="flex-1 max-w-[1520px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="flex-1 max-w-[1520px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
+        {/* Mobile & Tablet Portrait Switcher: Editar vs Preview */}
+        <div className="lg:hidden grid grid-cols-2 gap-1 p-1 bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 rounded-xl shadow-xs">
+          <button
+            type="button"
+            onClick={() => setMobilePane('editor')}
+            className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              mobilePane === 'editor'
+                ? 'bg-[#D05634] text-white shadow-xs'
+                : 'text-gray-600 dark:text-zinc-400'
+            }`}
+          >
+            Editar Página
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobilePane('preview')}
+            className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              mobilePane === 'preview'
+                ? 'bg-[#D05634] text-white shadow-xs'
+                : 'text-gray-600 dark:text-zinc-400'
+            }`}
+          >
+            Ver Preview
+          </button>
+        </div>
+
         {/* LEFT COLUMN: Editor Controls */}
-        <div className="lg:col-span-6 xl:col-span-5 bg-white dark:bg-zinc-900 rounded-2xl border border-gray-200/80 dark:border-zinc-800 shadow-xs overflow-hidden flex flex-col">
+        <div className={`${mobilePane === 'editor' ? 'flex' : 'hidden'} lg:flex lg:col-span-6 xl:col-span-5 bg-white dark:bg-zinc-900 rounded-2xl border border-gray-200/80 dark:border-zinc-800 shadow-xs overflow-hidden flex-col`}>
           {/* Editor Sub-tabs (Text-only navigation, zero button backgrounds) */}
           <div className="flex items-center justify-between border-b border-gray-100 dark:border-zinc-800 px-4 sm:px-6 gap-2 overflow-x-auto">
             {[
@@ -3580,12 +3607,12 @@ export function LinkBioBuilderView({
         </div>
 
         {/* RIGHT COLUMN: Live Mobile / Desktop Preview */}
-        <div className="lg:col-span-6 xl:col-span-7 flex flex-col items-center">
-          <div className="w-full flex items-center justify-between mb-3 px-1">
+        <div className={`${mobilePane === 'preview' ? 'flex' : 'hidden'} lg:flex lg:col-span-6 xl:col-span-7 flex-col items-center`}>
+          <div className="w-full flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />
               <span className="text-xs font-bold text-gray-600 dark:text-zinc-300 uppercase tracking-wider">
-                Pré-visualização em Tempo Real
+                Pré-visualização
               </span>
             </div>
 
@@ -3618,7 +3645,7 @@ export function LinkBioBuilderView({
           {previewDevice === 'mobile' ? (
             <div className="w-full max-w-[404px] bg-zinc-900 rounded-[44px] p-3 shadow-2xl border border-zinc-800">
               <div className="w-28 h-5 bg-zinc-900 rounded-b-2xl mx-auto -mb-2 relative z-20" />
-              <div className="theme-preview-isolation w-full h-[700px] rounded-[34px] overflow-y-auto overflow-x-hidden bg-white shadow-inner">
+              <div className="theme-preview-isolation w-full h-[560px] sm:h-[700px] rounded-[34px] overflow-y-auto overflow-x-hidden bg-white shadow-inner">
                 <BioPageCanvas data={bio} isPreview />
               </div>
             </div>
@@ -3634,7 +3661,7 @@ export function LinkBioBuilderView({
                   {publicUrl}
                 </div>
               </div>
-              <div className="theme-preview-isolation h-[680px] overflow-y-auto">
+              <div className="theme-preview-isolation h-[520px] sm:h-[680px] overflow-y-auto">
                 <BioPageCanvas data={bio} isPreview />
               </div>
             </div>

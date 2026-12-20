@@ -1,0 +1,33 @@
+[
+  {
+    "id": "trash_1797727104046_518360a8",
+    "type": "collection",
+    "originalId": "smoke_trash_col_1797727103716",
+    "parentId": null,
+    "title": "Galeria Teste Lixeira",
+    "coverImage": null,
+    "ownerId": "trash_smoke_a",
+    "ownerEmail": "smoke-a@example.invalid",
+    "storageProvider": null,
+    "driveFolderName": null,
+    "deletedAt": "2026-12-20T00:38:24.046Z",
+    "expiresAt": "2027-01-19T00:38:24.046Z",
+    "itemCount": 0,
+    "mediaCount": 0,
+    "sizeBytes": 0,
+    "payload": {
+      "id": "smoke_trash_col_1797727103716",
+      "type": "collection",
+      "title": "Galeria Teste Lixeira",
+      "slug": "smoketeste/galeria-1797727103716",
+      "ownerId": "trash_smoke_a",
+      "ownerEmail": "smoke-a@example.invalid",
+      "media": [],
+      "linkPrefix": "smoketeste",
+      "linkName": "galeria-1797727103716",
+      "createdAt": "2026-12-20T00:38:23.719Z",
+      "updatedAt": "2026-12-20T00:38:23.719Z",
+      "image": ""
+    }
+  }
+]

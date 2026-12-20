@@ -1861,7 +1861,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           <X className="w-5 h-5" />
         </button>
 
-        <div className="bg-white rounded-3xl p-8 md:p-10 max-w-3xl w-full shadow-xl flex flex-col items-center">
+        <div className="bg-white rounded-3xl p-5 sm:p-8 md:p-10 max-w-3xl w-full shadow-xl flex flex-col items-center">
           <div className="flex items-center gap-2 text-[#D05634] text-[10px] font-bold uppercase tracking-[0.22em] mb-2">
             <BookOpen className="w-3.5 h-3.5" /> Estúdio de Fotolivro
           </div>
@@ -2186,18 +2186,18 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           </div>
         </div>
 
-        <div className="fixed bottom-0 left-0 right-0 py-4 px-8 bg-white border-t border-gray-200 flex justify-between items-center z-20">
+        <div className="fixed bottom-0 left-0 right-0 py-3 sm:py-4 px-4 sm:px-8 bg-white border-t border-gray-200 flex justify-between items-center gap-3 z-20">
           <button
             type="button"
             onClick={() => setStep('format')}
-            className="text-xs font-bold uppercase tracking-wider text-gray-500 hover:text-gray-900 cursor-pointer"
+            className="text-xs font-bold uppercase tracking-wider text-gray-500 hover:text-gray-900 cursor-pointer shrink-0"
           >
             Voltar
           </button>
           <button
             type="button"
             onClick={handleStartEditor}
-            className="px-9 py-3 bg-[#fcd436] hover:bg-[#ebd24b] text-gray-900 font-bold rounded-lg shadow-sm text-xs uppercase tracking-wider transition-all cursor-pointer"
+            className="px-4 sm:px-9 py-2.5 sm:py-3 bg-[#fcd436] hover:bg-[#ebd24b] text-gray-900 font-bold rounded-lg shadow-sm text-[11px] sm:text-xs uppercase tracking-wider transition-all cursor-pointer truncate"
           >
             Diagramar Álbum Automaticamente
           </button>

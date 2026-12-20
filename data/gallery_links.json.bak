@@ -15,7 +15,7 @@
     "name": "rafaela-e-thomas",
     "fullLink": "rafaela-e-thomas",
     "createdAt": "2026-11-09T13:47:23.085Z",
-    "updatedAt": "2026-12-19T15:47:24.904Z"
+    "updatedAt": "2026-12-19T15:47:29.668Z"
   },
   "album-viviane-cesco-056c": {
     "collectionId": "col_1796490792371_69dba180",
@@ -178,5 +178,14 @@
     "fullLink": "felipe/karol-davi",
     "createdAt": "2026-12-18T14:15:28.494Z",
     "updatedAt": "2026-12-18T14:36:55.549Z"
+  },
+  "smoketeste/galeria-1797727103716": {
+    "collectionId": "smoke_trash_col_1797727103716",
+    "ownerId": "trash_smoke_a",
+    "prefix": "smoketeste",
+    "name": "galeria-1797727103716",
+    "fullLink": "smoketeste/galeria-1797727103716",
+    "createdAt": "2026-12-20T00:38:23.719Z",
+    "updatedAt": "2026-12-20T00:38:24.401Z"
   }
 }

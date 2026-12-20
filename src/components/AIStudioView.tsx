@@ -171,6 +171,7 @@ export function AIStudioView({
   const [aiMode, setAiMode] = useState<'gemini' | 'demo'>('gemini');
   const [customInstruction, setCustomInstruction] = useState<string>('');
   const [filterMode, setFilterMode] = useState<'all' | 'edited' | 'starred' | 'raw'>('all');
+  const [mobilePanel, setMobilePanel] = useState<'photos' | 'canvas' | 'adjust'>('canvas');
 
   const [isAnalyzingSingle, setIsAnalyzingSingle] = useState<boolean>(false);
   const [isSavingJpgs, setIsSavingJpgs] = useState<boolean>(false);
@@ -1935,9 +1936,31 @@ export function AIStudioView({
           </div>
         </div>
       ) : (
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-[640px]">
+        <div className="flex-1 flex flex-col lg:grid lg:grid-cols-12 min-h-[560px] lg:min-h-[640px]">
+          {/* Mobile & Tablet Portrait Panel Switcher */}
+          <div className="lg:hidden grid grid-cols-3 gap-1 p-2 bg-[#14171C] border-b border-white/10 shrink-0 sticky top-0 z-20">
+            {[
+              { id: 'photos', label: `Fotos (${filteredPhotos.length})` },
+              { id: 'canvas', label: 'Visualizar' },
+              { id: 'adjust', label: 'Ajustes IA' },
+            ].map((pane) => (
+              <button
+                key={pane.id}
+                type="button"
+                onClick={() => setMobilePanel(pane.id as 'photos' | 'canvas' | 'adjust')}
+                className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer truncate ${
+                  mobilePanel === pane.id
+                    ? 'bg-[#D05634] text-white shadow-sm'
+                    : 'bg-[#0F1115] text-zinc-400 hover:text-white'
+                }`}
+              >
+                {pane.label}
+              </button>
+            ))}
+          </div>
+
           {/* LEFT PANEL: Filmstrip / Direct Folder Grid */}
-          <aside className="lg:col-span-3 xl:col-span-2 bg-[#181B20] border-r border-white/10 flex flex-col max-h-[calc(100vh-140px)]">
+          <aside className={`${mobilePanel === 'photos' ? 'flex' : 'hidden'} lg:flex lg:col-span-3 xl:col-span-2 bg-[#181B20] lg:border-r border-white/10 flex-col lg:max-h-[calc(100vh-140px)]`}>
             <div className="p-3 border-b border-white/10 space-y-2.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-semibold text-zinc-200 tabular-nums">
@@ -2051,7 +2074,7 @@ export function AIStudioView({
           </aside>
 
           {/* CENTER PANEL: Live Edited / Split / Original Canvas + Diagnostic Strip */}
-          <section className="lg:col-span-6 xl:col-span-7 bg-[#0F1115] flex flex-col min-h-[540px] max-h-[calc(100vh-140px)]">
+          <section className={`${mobilePanel === 'canvas' ? 'flex' : 'hidden'} lg:flex lg:col-span-6 xl:col-span-7 bg-[#0F1115] flex-col min-h-[420px] lg:min-h-[540px] lg:max-h-[calc(100vh-140px)]`}>
             {/* Viewport Top Bar */}
             <div className="px-4 py-2.5 border-b border-white/10 flex flex-wrap items-center justify-between gap-2 bg-[#14171C]">
               <div className="flex items-center gap-2 text-xs text-zinc-300 min-w-0">
@@ -2347,7 +2370,7 @@ export function AIStudioView({
           </section>
 
           {/* RIGHT PANEL: Develop Sliders (Lightroom Module) */}
-          <aside className="lg:col-span-3 bg-[#181B20] border-l border-white/10 flex flex-col max-h-[calc(100vh-140px)]">
+          <aside className={`${mobilePanel === 'adjust' ? 'flex' : 'hidden'} lg:flex lg:col-span-3 bg-[#181B20] lg:border-l border-white/10 flex-col lg:max-h-[calc(100vh-140px)]`}>
             <div className="p-3 border-b border-white/10 flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-white">Revelação & Sliders</span>
               <div className="flex items-center gap-1">

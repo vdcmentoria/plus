@@ -1,0 +1,55 @@
+{
+  "test_pay_owner_a": {
+    "preferredMethod": "pix_manual",
+    "whatsappCredit": {
+      "enabled": true,
+      "phone": "71988887777",
+      "messageTemplate": "Olá! Gostaria de solicitar um link de pagamento no cartão de crédito para o pedido {pedido} da galeria \"{galeria}\" ({qtd_fotos} fotos) no valor de {valor}, em até {parcelas}x.",
+      "maxInstallments": 6
+    },
+    "asaas": {
+      "enabled": true,
+      "environment": "sandbox",
+      "apiKey": "$aact_SUPER_SECRET_TEST_KEY_9876",
+      "webhookToken": "wh_tok_1234",
+      "walletId": "",
+      "maxInstallments": 8,
+      "interestFreeInstallments": 3,
+      "minInstallmentValue": 10,
+      "allowCreditCard": true,
+      "allowPix": true,
+      "allowBoleto": false
+    },
+    "mercadopago": {
+      "enabled": false,
+      "environment": "sandbox",
+      "accessToken": "",
+      "publicKey": "",
+      "maxInstallments": 12,
+      "allowCreditCard": true,
+      "allowPix": true
+    },
+    "pagarme": {
+      "enabled": false,
+      "environment": "sandbox",
+      "secretKey": "",
+      "maxInstallments": 12,
+      "allowCreditCard": true,
+      "allowPix": true
+    },
+    "stripe": {
+      "enabled": false,
+      "environment": "sandbox",
+      "secretKey": "",
+      "webhookSecret": "",
+      "currency": "brl"
+    },
+    "infinitepay": {
+      "enabled": true,
+      "handle": "meu-estudio",
+      "customLinkBase": "",
+      "note": ""
+    },
+    "updatedAt": "2026-12-20T01:28:32.042Z"
+  }
+}

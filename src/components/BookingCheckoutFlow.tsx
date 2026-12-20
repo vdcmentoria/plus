@@ -746,7 +746,7 @@ export function PublicBookingCheckoutWidget({
 
           {/* ADD-ONS SHOWCASE PREVIEW */}
           {config.addonsEnabled && config.addons.length > 0 && !showCheckoutWizard && (
-            <div className="rounded-3xl bg-[#171210]/85 border border-white/10 p-8 space-y-6">
+            <div className="rounded-3xl bg-[#171210]/85 border border-white/10 p-5 sm:p-8 space-y-6">
               <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
                 <div>
                   <span className="text-[10px] font-black uppercase tracking-widest text-[#D4AF37] block">

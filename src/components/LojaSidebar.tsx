@@ -21,6 +21,8 @@ import {
 } from 'lucide-react';
 import { VaultSafeThumb } from './SecurePhotoProtection';
 import { EditorAccordionSection } from './EditorAccordionSection';
+import { PaymentGatewaysSettings } from './PaymentGatewaysSettings';
+import { PAYMENT_METHOD_LABELS, PaymentMethodId } from '../types/payments';
 
 interface StoreOrderItem {
   id: string;
@@ -56,6 +58,12 @@ interface StoreOrderItem {
   fraudFlag?: 'clean' | 'suspicious' | 'high_risk' | null;
   fraudScore?: number | null;
   fraudSignals?: string[];
+  paymentProvider?: PaymentMethodId | string;
+  installmentCount?: number;
+  installmentValue?: number;
+  checkoutUrl?: string | null;
+  whatsappUrl?: string | null;
+  environment?: 'sandbox' | 'production' | null;
   createdAt: string;
   paidAt?: string | null;
 }
@@ -110,6 +118,7 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile, reque
   const [syncGlobalPix, setSyncGlobalPix] = useState<boolean>(true);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
   const [savedConfigMsg, setSavedConfigMsg] = useState(false);
+  const [activeGatewayLabels, setActiveGatewayLabels] = useState<string[]>([]);
 
   // Real PIX orders history
   const [orders, setOrders] = useState<StoreOrderItem[]>([]);
@@ -951,6 +960,12 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile, reque
                         <div className="text-[10px] text-gray-400">
                           {order.photoCount || order.photoIndices?.length || 0} fotos
                         </div>
+                        {order.paymentProvider && (
+                          <div className="text-[9px] font-semibold text-gray-500">
+                            {PAYMENT_METHOD_LABELS[order.paymentProvider as PaymentMethodId] || order.paymentProvider}
+                            {order.installmentCount && order.installmentCount > 1 ? ` · ${order.installmentCount}x` : ''}
+                          </div>
+                        )}
                         <div className="text-[9px] text-gray-400">
                           {new Date(order.createdAt).toLocaleDateString('pt-BR')} {new Date(order.createdAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
                         </div>
@@ -1040,17 +1055,20 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile, reque
         </EditorAccordionSection>
 
         <EditorAccordionSection
-          title="PIX e Acesso"
+          title="Pagamentos e Acesso"
           icon={<QrCode className="w-4 h-4" />}
-          summary={`${hasPixKeyConfigured ? 'Configurado' : 'Pendente'}${pixEnabled ? '' : ' · Desativado'}`}
+          summary={`${hasPixKeyConfigured ? 'PIX' : 'Pendente'}${activeGatewayLabels.length > 0 ? ` + ${activeGatewayLabels.length}` : ''}`}
           isOpen={Boolean(openSections.pix)}
           onToggle={() => toggleSection('pix')}
         >
-          {/* PIX Direto */}
+          {/* PIX Direto (Preferencial) */}
           <div className="space-y-3.5 pb-4 border-b border-gray-100">
             <div className="flex justify-between items-start gap-2">
               <div>
-                <div className="text-xs font-bold text-gray-900">PIX Direto (QR Code + IA)</div>
+                <div className="text-xs font-bold text-gray-900 flex items-center gap-1.5 flex-wrap">
+                  <span>PIX Direto (Chave + Comprovante)</span>
+                  <span className="text-[9px] font-bold uppercase text-emerald-700">Preferencial</span>
+                </div>
                 <div className="text-[11px] text-gray-500">Zero taxa de gateway · TXID no BR Code</div>
               </div>
               <button
@@ -1214,14 +1232,22 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile, reque
           >
             {savedConfigMsg ? (
               <>
-                <Check className="w-4 h-4" /> Configurações PIX Salvas!
+                <Check className="w-4 h-4" /> Configurações PIX e Acesso Salvas!
               </>
             ) : isSavingConfig ? (
               'Salvando...'
             ) : (
-              'Salvar Configurações da Loja'
+              'Salvar PIX e Acesso'
             )}
           </button>
+
+          {/* Gateways alternativos: WhatsApp crédito, Asaas, Mercado Pago, Pagar.me, Stripe, InfinitePay */}
+          <PaymentGatewaysSettings
+            ownerId={userProfile?.uid || collection?.ownerId}
+            userEmail={userProfile?.email}
+            fallbackPhone={pixWhatsapp || userProfile?.studioPhone || ''}
+            onConfigSummaryChange={setActiveGatewayLabels}
+          />
         </EditorAccordionSection>
       </div>
 

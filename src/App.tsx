@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { get, set } from 'idb-keyval';
+import type { PaymentMethodId, PublicPaymentOption, PublicPaymentOptionsResponse } from './types/payments';
 import { 
   Moon, 
   Sun,
@@ -97,7 +98,8 @@ import {
   Music2,
   Pause,
   SkipForward,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Menu
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import JSZip from 'jszip';
@@ -134,6 +136,13 @@ import {
 import { auth, db, checkConnection } from './lib/firebase';
 import { LojaSidebar } from './components/LojaSidebar';
 import { EditorAccordionSection } from './components/EditorAccordionSection';
+import { TrashBinPage } from './components/TrashBinPage';
+import { MacTrashIcon } from './components/MacTrashIcon';
+import {
+  DragToTrashLayer,
+  type ActiveDragTrashItem,
+  type FallingPaperDrop,
+} from './components/DragToTrashLayer';
 import { PublicWebsiteView } from './components/PublicWebsiteView';
 import { SiteBuilderView } from './components/SiteBuilderView';
 import { AIStudioView } from './components/AIStudioView';
@@ -662,6 +671,7 @@ const APP_TAB_TO_PATH: Record<string, string> = {
   inicio: '/inicio',
   planos: '/planos',
   colecoes: '/galerias',
+  lixeira: '/lixeira',
   site: '/site',
   'link-bio': '/link',
   'ai-studio': '/estudio-ia',
@@ -677,6 +687,7 @@ const APP_PATH_TO_TAB: Record<string, string> = {
   planos: 'planos',
   galerias: 'colecoes',
   colecoes: 'colecoes',
+  lixeira: 'lixeira',
   site: 'site',
   link: 'link-bio',
   'link-bio': 'link-bio',
@@ -696,6 +707,7 @@ const APP_RESERVED_PATHS = [
   'planos',
   'colecoes',
   'galerias',
+  'lixeira',
   'inicio',
   'editor',
   'login',
@@ -770,6 +782,7 @@ function Navbar({
 }) {
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isDriveMenuOpen, setIsDriveMenuOpen] = useState(false);
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [driveStatus, setDriveStatus] = useState<{ connected: boolean; account: DriveAccountInfo | null }>({
     connected: false,
     account: null,
@@ -778,6 +791,7 @@ function Navbar({
   const [avatarLoadError, setAvatarLoadError] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const driveMenuRef = useRef<HTMLDivElement>(null);
+  const mobileNavRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     return subscribeDriveAuth((state) => {
@@ -812,6 +826,9 @@ function Navbar({
       if (driveMenuRef.current && !driveMenuRef.current.contains(event.target as Node)) {
         setIsDriveMenuOpen(false);
       }
+      if (mobileNavRef.current && !mobileNavRef.current.contains(event.target as Node)) {
+        setIsMobileNavOpen(false);
+      }
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
@@ -828,8 +845,8 @@ function Navbar({
   const visibleTabs = allTabs.filter((tab) => !(hiddenNavMenus || []).includes(tab.id));
 
   return (
-    <nav className="shrink-0 flex items-center justify-between px-3 sm:px-6 md:px-8 py-3 sm:py-4 border-b border-gray-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 sticky top-0 z-[9990]">
-      <div className="flex items-center gap-2 cursor-pointer shrink-0" onClick={() => setActiveTab('inicio')}>
+    <nav ref={mobileNavRef} className="relative shrink-0 flex items-center justify-between px-3 sm:px-6 md:px-8 py-3 sm:py-4 border-b border-gray-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 sticky top-0 z-[9990]">
+      <div className="flex items-center gap-2 cursor-pointer shrink-0" onClick={() => { setActiveTab('inicio'); setIsMobileNavOpen(false); }}>
         <img 
           src="https://cdn.plus.framepro.click/uploads/m30bw01epp9ab69/1778538221316-logo%20frame%20plus.png" 
           alt="Frame+" 
@@ -838,7 +855,8 @@ function Navbar({
         />
       </div>
 
-      <div className="flex space-x-2 sm:space-x-4 overflow-x-auto no-scrollbar py-0.5 mx-2">
+      {/* Desktop Inline Tabs */}
+      <div className="hidden lg:flex space-x-2 xl:space-x-4 overflow-x-auto no-scrollbar py-0.5 mx-2">
         {visibleTabs.map(tab => (
           <a
             key={tab.id}
@@ -849,7 +867,7 @@ function Navbar({
                 setActiveTab(tab.id);
               }
             }}
-            className={`px-2 sm:px-3 py-1.5 sm:py-2 border-b-2 text-xs sm:text-sm font-medium transition-colors shrink-0 whitespace-nowrap ${
+            className={`px-2.5 xl:px-3 py-2 border-b-2 text-xs xl:text-sm font-medium transition-colors shrink-0 whitespace-nowrap ${
               activeTab === tab.id 
                 ? 'border-[#D05634] text-[#D05634] dark:text-[#ff7854]' 
                 : 'border-transparent text-gray-500 hover:text-gray-900 dark:text-zinc-400 dark:hover:text-white'
@@ -859,6 +877,40 @@ function Navbar({
           </a>
         ))}
       </div>
+
+      {/* Mobile & Tablet Drawer Dropdown */}
+      <AnimatePresence>
+        {isMobileNavOpen && (
+          <motion.div
+            initial={{ opacity: 0, y: -8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.16 }}
+            className="lg:hidden absolute top-full left-0 right-0 bg-white dark:bg-zinc-900 border-b border-gray-200 dark:border-zinc-800 shadow-xl z-[9998] px-3 py-2.5 space-y-1"
+          >
+            {visibleTabs.map(tab => (
+              <a
+                key={tab.id}
+                href={getAppPathForRoute(tab.id)}
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                    e.preventDefault();
+                    setActiveTab(tab.id);
+                    setIsMobileNavOpen(false);
+                  }
+                }}
+                className={`flex items-center px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors ${
+                  activeTab === tab.id
+                    ? 'bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634] dark:text-[#ff8361]'
+                    : 'text-gray-700 dark:text-zinc-200 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                }`}
+              >
+                {tab.label}
+              </a>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
         {/* Google Drive Status Button (only visible on Coleções tab) */}
@@ -1137,21 +1189,33 @@ function Navbar({
             </AnimatePresence>
           </div>
         ) : (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <button 
               onClick={() => setActiveTab('login')}
-              className="px-4 py-2 text-sm font-bold text-gray-700 hover:text-[#D05634] transition-colors"
+              className="px-2.5 sm:px-4 py-1.5 sm:py-2 text-xs sm:text-sm font-bold text-gray-700 hover:text-[#D05634] transition-colors whitespace-nowrap"
             >
               Entrar
             </button>
             <button 
               onClick={() => setActiveTab('cadastro')}
-              className="bg-[#D05634] text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-[#b84a2b] transition-colors shadow-sm"
+              className="bg-[#D05634] text-white px-3.5 sm:px-5 py-1.5 sm:py-2 rounded-full text-xs sm:text-sm font-bold hover:bg-[#b84a2b] transition-colors shadow-sm whitespace-nowrap"
             >
               Cadastrar
             </button>
           </div>
         )}
+        <button
+          type="button"
+          onClick={() => {
+            setIsMobileNavOpen((prev) => !prev);
+            setIsProfileMenuOpen(false);
+            setIsDriveMenuOpen(false);
+          }}
+          className="lg:hidden p-2 rounded-xl text-gray-600 dark:text-zinc-300 hover:bg-gray-100 dark:hover:bg-zinc-800 transition-colors shrink-0"
+          aria-label={isMobileNavOpen ? 'Fechar menu' : 'Abrir menu'}
+        >
+          {isMobileNavOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+        </button>
       </div>
     </nav>
   );
@@ -1667,34 +1731,34 @@ function HomeView({ setActiveTab }: { setActiveTab: (t: string) => void }) {
   return (
     <div className="bg-[#FAFAFA] dark:bg-[#121212] min-h-screen">
       {/* 1. Hero Section */}
-      <div className="max-w-7xl mx-auto px-8 py-20 flex flex-col lg:flex-row items-center justify-between gap-12">
-        <div className="flex-1 max-w-xl">
-          <div className="inline-flex items-center gap-2 bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634] dark:text-[#ff8361] px-4 py-1.5 rounded-full text-sm font-medium mb-6">
-            <div className="w-2 h-2 rounded-full bg-[#D05634]"></div>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-16 lg:py-20 flex flex-col lg:flex-row items-center justify-between gap-10 lg:gap-12">
+        <div className="flex-1 max-w-xl w-full">
+          <div className="inline-flex items-center gap-2 bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634] dark:text-[#ff8361] px-3.5 sm:px-4 py-1.5 rounded-full text-xs sm:text-sm font-medium mb-5 sm:mb-6">
+            <div className="w-2 h-2 rounded-full bg-[#D05634] shrink-0"></div>
             A plataforma definitiva para fotógrafos
           </div>
           
-          <h1 className="text-[3.5rem] font-bold text-gray-900 leading-[1.1] mb-6 tracking-tight">
+          <h1 className="text-[2.25rem] sm:text-5xl lg:text-[3.5rem] font-bold text-gray-900 leading-[1.1] mb-5 sm:mb-6 tracking-tight">
             Entregue<br />
             galerias incríveis<br />
             em segundos.
           </h1>
           
-          <p className="text-gray-500 text-lg mb-10 leading-relaxed">
+          <p className="text-gray-500 text-base sm:text-lg mb-8 sm:mb-10 leading-relaxed">
             A escolha dos profissionais para entrega de imagens. Faça upload de fotos em alta resolução, personalize sua marca e compartilhe links privados lindos com seus clientes de forma rápida e segura.
           </p>
           
-          <div className="flex gap-4">
+          <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
             <button 
               onClick={() => setActiveTab('cadastro')}
-              className="bg-[#D05634] text-white px-8 py-3.5 rounded-full font-medium hover:bg-[#b84a2b] transition-colors flex items-center gap-2 shadow-lg shadow-[#D05634]/20"
+              className="w-full sm:w-auto justify-center whitespace-nowrap bg-[#D05634] text-white px-7 sm:px-8 py-3.5 rounded-full font-medium hover:bg-[#b84a2b] transition-colors flex items-center gap-2 shadow-lg shadow-[#D05634]/20"
             >
               Começar Agora
-              <ArrowRight className="w-5 h-5" />
+              <ArrowRight className="w-5 h-5 shrink-0" />
             </button>
             <button 
               onClick={() => setActiveTab('login')}
-              className="border-2 border-gray-200 text-gray-700 px-8 py-3.5 rounded-full font-medium hover:bg-gray-50 transition-colors"
+              className="w-full sm:w-auto justify-center whitespace-nowrap border-2 border-gray-200 text-gray-700 px-7 sm:px-8 py-3.5 rounded-full font-medium hover:bg-gray-50 transition-colors"
             >
               Acessar Conta
             </button>
@@ -1702,9 +1766,9 @@ function HomeView({ setActiveTab }: { setActiveTab: (t: string) => void }) {
         </div>
 
         <div className="flex-1 relative w-full lg:max-w-xl">
-          <div className="bg-[#111111] rounded-[2rem] shadow-2xl p-6 aspect-[4/3] flex flex-col relative overflow-hidden border-8 border-gray-900">
+          <div className="bg-[#111111] rounded-[1.5rem] sm:rounded-[2rem] shadow-2xl p-3.5 sm:p-6 aspect-[4/3] flex flex-col relative overflow-hidden border-4 sm:border-8 border-gray-900">
             {/* Mock app UI Header */}
-            <div className="flex items-center justify-between text-gray-400 mb-6 text-sm">
+            <div className="flex items-center justify-between text-gray-400 mb-3 sm:mb-6 text-xs sm:text-sm">
               <div className="flex items-center gap-4">
                 <span>3:50</span>
               </div>
@@ -1742,24 +1806,24 @@ function HomeView({ setActiveTab }: { setActiveTab: (t: string) => void }) {
             </div>
 
             {/* Mock Bottom Tab Bar */}
-            <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-8 text-xs text-white/70 bg-black/80 px-8 py-3 rounded-2xl backdrop-blur-sm">
-              <div className="flex flex-col items-center gap-1"><Grid className="w-5 h-5 text-white" /><span className="text-white">View</span></div>
-              <div className="flex flex-col items-center gap-1 opacity-50"><ArrowRight className="w-5 h-5" /><span>Jump</span></div>
-              <div className="flex flex-col items-center gap-1 opacity-50"><FolderPlus className="w-5 h-5" /><span>Import</span></div>
-              <div className="flex flex-col items-center gap-1 opacity-50"><Settings className="w-5 h-5" /><span>Apps</span></div>
-              <div className="flex flex-col items-center gap-1 opacity-50"><span className="w-5 h-5 block text-center leading-none">🗑</span><span>Delete</span></div>
+            <div className="absolute bottom-2.5 sm:bottom-5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 sm:gap-6 md:gap-8 text-[9px] sm:text-xs text-white/70 bg-black/85 px-3.5 sm:px-7 py-2 sm:py-2.5 rounded-xl sm:rounded-2xl backdrop-blur-sm max-w-[92%]">
+              <div className="flex flex-col items-center gap-0.5 sm:gap-1"><Grid className="w-4 h-4 sm:w-5 sm:h-5 text-white" /><span className="text-white">View</span></div>
+              <div className="flex flex-col items-center gap-0.5 sm:gap-1 opacity-50"><ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" /><span>Jump</span></div>
+              <div className="flex flex-col items-center gap-0.5 sm:gap-1 opacity-50"><FolderPlus className="w-4 h-4 sm:w-5 sm:h-5" /><span>Import</span></div>
+              <div className="flex flex-col items-center gap-0.5 sm:gap-1 opacity-50"><Settings className="w-4 h-4 sm:w-5 sm:h-5" /><span>Apps</span></div>
+              <div className="flex flex-col items-center gap-0.5 sm:gap-1 opacity-50"><span className="w-4 h-4 sm:w-5 sm:h-5 block text-center leading-none">🗑</span><span>Delete</span></div>
             </div>
           </div>
           
           {/* Soft blob shadow behind the device */}
-          <div className="absolute top-10 right-10 w-full h-full bg-[#FFF0EB] dark:bg-[#D05634]/15 rounded-full blur-[100px] -z-10 opacity-70"></div>
+          <div className="absolute top-10 right-10 w-full h-full bg-[#FFF0EB] dark:bg-[#D05634]/15 rounded-full blur-[100px] -z-10 opacity-70 pointer-events-none"></div>
         </div>
       </div>
 
       {/* 2. First Fold: Tudo o que você precisa */}
-      <div className="max-w-7xl mx-auto px-8 py-24 border-t border-gray-100 dark:border-zinc-800">
-        <div className="max-w-4xl mx-auto text-center mb-20">
-          <h2 className="text-3xl md:text-5xl font-extrabold text-[#111827] dark:text-white tracking-tight leading-tight">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 lg:py-24 border-t border-gray-100 dark:border-zinc-800">
+        <div className="max-w-4xl mx-auto text-center mb-12 sm:mb-20">
+          <h2 className="text-2xl sm:text-3xl md:text-5xl font-extrabold text-[#111827] dark:text-white tracking-tight leading-tight">
             Tudo o que você precisa para<br />gerenciar seu negócio de fotografia
           </h2>
           <p className="text-gray-500 text-sm md:text-base max-w-2xl mx-auto mt-4 leading-relaxed">
@@ -1804,19 +1868,19 @@ function HomeView({ setActiveTab }: { setActiveTab: (t: string) => void }) {
           </div>
 
           <div className="lg:col-span-7">
-            <div className="bg-white border border-gray-100 p-8 rounded-[2.5rem] shadow-sm space-y-4">
-              <div className="flex gap-4 items-end">
+            <div className="bg-white border border-gray-100 p-4 sm:p-8 rounded-[1.75rem] sm:rounded-[2.5rem] shadow-sm space-y-3 sm:space-y-4">
+              <div className="flex gap-3 sm:gap-4 items-end">
                 <div className="w-[60%]">
                   <img 
                     src="https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=600&q=80" 
-                    className="rounded-3xl w-full h-48 object-cover shadow-sm hover:scale-[1.01] transition-transform"
+                    className="rounded-2xl sm:rounded-3xl w-full h-36 sm:h-48 object-cover shadow-sm hover:scale-[1.01] transition-transform"
                     alt="Casamento sparklers"
                   />
                 </div>
                 <div className="w-[40%]">
                   <img 
                     src="https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=600&q=80" 
-                    className="rounded-3xl w-full h-64 object-cover shadow-sm hover:scale-[1.01] transition-transform"
+                    className="rounded-2xl sm:rounded-3xl w-full h-44 sm:h-64 object-cover shadow-sm hover:scale-[1.01] transition-transform"
                     alt="Casamento pôr do sol"
                   />
                 </div>
@@ -1824,7 +1888,7 @@ function HomeView({ setActiveTab }: { setActiveTab: (t: string) => void }) {
               <div>
                 <img 
                   src="https://images.unsplash.com/photo-1519225495810-7517c31d2d32?auto=format&fit=crop&w=1200&q=80" 
-                  className="rounded-3xl w-full h-40 object-cover shadow-sm hover:scale-[1.005] transition-transform"
+                  className="rounded-2xl sm:rounded-3xl w-full h-32 sm:h-40 object-cover shadow-sm hover:scale-[1.005] transition-transform"
                   alt="Comemoração casamento"
                 />
               </div>
@@ -1834,10 +1898,10 @@ function HomeView({ setActiveTab }: { setActiveTab: (t: string) => void }) {
       </div>
 
       {/* 3. Second Fold: Rastreamento de armazenamento transparente */}
-      <div className="max-w-7xl mx-auto px-8 py-24 border-t border-gray-100">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 lg:py-24 border-t border-gray-100">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
           <div className="lg:col-span-5 order-2 lg:order-1">
-            <div className="bg-white border border-gray-100 p-10 rounded-[2.5rem] shadow-sm flex flex-col justify-center max-w-sm w-full mx-auto">
+            <div className="bg-white border border-gray-100 p-6 sm:p-10 rounded-[2rem] sm:rounded-[2.5rem] shadow-sm flex flex-col justify-center max-w-sm w-full mx-auto">
               <div className="flex justify-between items-center text-sm font-bold text-gray-800">
                 <span className="font-sans font-semibold text-gray-800">Armazenamento</span>
                 <span className="text-gray-500 font-medium">750 GB de 1 TB</span>
@@ -1889,9 +1953,9 @@ function HomeView({ setActiveTab }: { setActiveTab: (t: string) => void }) {
       </div>
 
       {/* 4. Third Fold: Planos de Armazenamento */}
-      <div className="max-w-7xl mx-auto px-8 py-24 border-t border-gray-100 dark:border-zinc-800">
-        <div className="text-center mb-16">
-          <h2 className="text-3xl md:text-5xl font-extrabold text-[#111827] dark:text-white tracking-tight leading-none mb-4">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 lg:py-24 border-t border-gray-100 dark:border-zinc-800">
+        <div className="text-center mb-10 sm:mb-16">
+          <h2 className="text-2xl sm:text-3xl md:text-5xl font-extrabold text-[#111827] dark:text-white tracking-tight leading-tight mb-3 sm:mb-4">
             Planos de Armazenamento
           </h2>
           <p className="text-gray-500 text-sm md:text-base max-w-2xl mx-auto">
@@ -1899,13 +1963,13 @@ function HomeView({ setActiveTab }: { setActiveTab: (t: string) => void }) {
           </p>
           
           {/* Toggle billing */}
-          <div className="flex justify-center items-center gap-4 mt-10">
+          <div className="flex flex-wrap justify-center items-center gap-3 sm:gap-4 mt-8 sm:mt-10">
             <span className={`text-sm font-semibold transition-colors ${!isAnnualPlan ? 'text-gray-900' : 'text-gray-400'}`}>
               Mensal
             </span>
             <button 
               onClick={() => setIsAnnualPlan(!isAnnualPlan)}
-              className="w-14 h-8 bg-[#D05634] rounded-full p-1 cursor-pointer transition-colors flex items-center relative"
+              className="w-14 h-8 bg-[#D05634] rounded-full p-1 cursor-pointer transition-colors flex items-center relative shrink-0"
             >
               <div className={`w-6 h-6 bg-white rounded-full shadow-md transform transition-all duration-300 ${isAnnualPlan ? 'translate-x-6' : 'translate-x-0'}`}></div>
             </button>
@@ -1913,7 +1977,7 @@ function HomeView({ setActiveTab }: { setActiveTab: (t: string) => void }) {
               <span className={`text-sm font-semibold transition-colors ${isAnnualPlan ? 'text-gray-900 font-bold' : 'text-gray-400'}`}>
                 Anual
               </span>
-              <span className="bg-[#FFF0EB] text-[#D05634] text-[9px] font-black tracking-widest px-2.5 py-1 rounded-full uppercase">
+              <span className="bg-[#FFF0EB] text-[#D05634] text-[9px] font-black tracking-widest px-2.5 py-1 rounded-full uppercase whitespace-nowrap">
                 Economize 20%
               </span>
             </div>
@@ -1921,17 +1985,17 @@ function HomeView({ setActiveTab }: { setActiveTab: (t: string) => void }) {
         </div>
 
         {/* Row 1 Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6 mb-6 sm:mb-8">
           {plansRow1.map(p => renderPlanCard(p))}
         </div>
 
         {/* Row 2 Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
           {plansRow2.map(p => renderPlanCard(p))}
         </div>
 
         {/* Bottom link */}
-        <div className="text-center mt-12">
+        <div className="text-center mt-10 sm:mt-12">
           <button 
             onClick={() => setActiveTab('planos')}
             className="inline-flex items-center gap-2 text-[#D05634] font-bold text-sm tracking-tight hover:underline transition-all group"
@@ -1943,8 +2007,8 @@ function HomeView({ setActiveTab }: { setActiveTab: (t: string) => void }) {
       </div>
 
       {/* 5. Footer */}
-      <footer className="border-t border-gray-100 bg-white py-12">
-        <div className="max-w-7xl mx-auto px-8 flex flex-col md:flex-row items-center justify-between gap-6">
+      <footer className="border-t border-gray-100 bg-white py-10 sm:py-12">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col md:flex-row items-center justify-between gap-6">
           <div className="flex items-center gap-2.5">
             <img 
               src="https://cdn.plus.framepro.click/uploads/m30bw01epp9ab69/1778538221316-logo%20frame%20plus.png" 
@@ -2446,12 +2510,12 @@ function PricingView({ plans, isAdmin, onEditPlan, onAddPlan, onDeletePlan, user
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="rounded-2xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 flex flex-col justify-between gap-4">
           <div>
-            <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <span className="text-xs font-bold uppercase tracking-wider text-[#D05634]">
                 1. Plano de Uso (Acesso ao App)
               </span>
               {userProfile && (
-                <span className={`text-xs font-bold px-2.5 py-0.5 rounded-md ${
+                <span className={`text-xs font-bold px-2.5 py-0.5 rounded-md whitespace-nowrap shrink-0 ${
                   usageActive
                     ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
                     : 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300'
@@ -2502,12 +2566,12 @@ function PricingView({ plans, isAdmin, onEditPlan, onAddPlan, onDeletePlan, user
 
         <div className="rounded-2xl border border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 flex flex-col justify-between gap-4">
           <div>
-            <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <span className="text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-zinc-300">
                 2. Plano de Armazenamento (Contratado à Parte)
               </span>
               {storageInfo && (
-                <span className="text-xs font-bold text-[#D05634]">
+                <span className="text-xs font-bold text-[#D05634] whitespace-nowrap shrink-0">
                   Atual: {storageInfo.formattedLimit}
                 </span>
               )}
@@ -2547,13 +2611,13 @@ function PricingView({ plans, isAdmin, onEditPlan, onAddPlan, onDeletePlan, user
         )}
       </div>
 
-      <div className="flex justify-center items-center gap-4 mb-8">
+      <div className="flex flex-wrap justify-center items-center gap-3 sm:gap-4 mb-8">
         <span className={`text-sm font-semibold transition-colors ${!isAnnualPlan ? 'text-gray-900' : 'text-gray-400'}`}>
           Mensal
         </span>
         <button 
           onClick={() => setIsAnnualPlan(!isAnnualPlan)}
-          className="w-14 h-8 bg-[#D05634] rounded-full p-1 cursor-pointer transition-colors flex items-center relative"
+          className="w-14 h-8 bg-[#D05634] rounded-full p-1 cursor-pointer transition-colors flex items-center relative shrink-0"
         >
           <div className={`w-6 h-6 bg-white rounded-full shadow-md transform transition-all duration-300 ${isAnnualPlan ? 'translate-x-6' : 'translate-x-0'}`}></div>
         </button>
@@ -2561,7 +2625,7 @@ function PricingView({ plans, isAdmin, onEditPlan, onAddPlan, onDeletePlan, user
           <span className={`text-sm font-semibold transition-colors ${isAnnualPlan ? 'text-gray-900 font-bold' : 'text-gray-400'}`}>
             Anual
           </span>
-          <span className="bg-[#FFF0EB] text-[#D05634] text-[9px] font-black tracking-widest px-2.5 py-1 rounded-full uppercase">
+          <span className="bg-[#FFF0EB] text-[#D05634] text-[9px] font-black tracking-widest px-2.5 py-1 rounded-full uppercase whitespace-nowrap">
             Economize 20%
           </span>
         </div>
@@ -2661,6 +2725,32 @@ function CollectionsView({
   const [paymentWarningCollection, setPaymentWarningCollection] = useState<any | null>(null);
   const [copiedFolderId, setCopiedFolderId] = useState<string | null>(null);
   const [folderToast, setFolderToast] = useState<string | null>(null);
+  const [trashCount, setTrashCount] = useState<number>(0);
+  const [draggingTrashItem, setDraggingTrashItem] = useState<ActiveDragTrashItem | null>(null);
+  const [isOverTrash, setIsOverTrash] = useState(false);
+  const [fallingDrop, setFallingDrop] = useState<FallingPaperDrop | null>(null);
+  const [trashImpactPulse, setTrashImpactPulse] = useState(false);
+  const trashButtonRef = useRef<HTMLButtonElement | null>(null);
+  const draggingTrashItemRef = useRef<ActiveDragTrashItem | null>(null);
+  const isOverTrashRef = useRef(false);
+  const pointerPendingRef = useRef<{
+    pointerId: number;
+    pointerType: string;
+    item: any;
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
+  const touchDragTimerRef = useRef<number | null>(null);
+  const suppressNextClickRef = useRef(false);
+
+  useEffect(() => {
+    draggingTrashItemRef.current = draggingTrashItem;
+  }, [draggingTrashItem]);
+
+  useEffect(() => {
+    isOverTrashRef.current = isOverTrash;
+  }, [isOverTrash]);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() =>
     typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
   );
@@ -2674,6 +2764,28 @@ function CollectionsView({
     observer.observe(root, { attributes: true, attributeFilter: ['class'] });
     return () => observer.disconnect();
   }, []);
+
+  const refreshTrashCount = useCallback(async () => {
+    if (!user) return;
+    const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
+    if (!user.uid && !ownerEmail) return;
+    try {
+      const res = await fetch('/api/trash', {
+        headers: {
+          ...(user.uid ? { 'x-user-id': user.uid } : {}),
+          ...(ownerEmail ? { 'x-user-email': ownerEmail } : {}),
+        },
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      if (typeof data?.count === 'number') setTrashCount(data.count);
+      else if (Array.isArray(data?.items)) setTrashCount(data.items.length);
+    } catch {}
+  }, [user, userProfile?.email]);
+
+  useEffect(() => {
+    void refreshTrashCount();
+  }, [refreshTrashCount]);
 
   const copyFolderPublicLink = useCallback(async (folder: any) => {
     const url = getFolderPublicUrl(folder);
@@ -2941,7 +3053,17 @@ function CollectionsView({
           const errPayload = await res.json().catch(() => ({}));
           throw new Error(errPayload?.error || `HTTP ${res.status} ao excluir no servidor`);
         }
-        console.log("[Wipe] Servidor sincronizado e fotos excluídas do Cloudflare R2.");
+        const payload = await res.json().catch(() => ({}));
+        if (payload?.trashed) {
+          setTrashCount((prev) => prev + 1);
+          setFolderToast(
+            item.type === 'folder'
+              ? 'Pasta movida para a lixeira (disponível por 30 dias).'
+              : 'Coleção movida para a lixeira (disponível por 30 dias).'
+          );
+          window.setTimeout(() => setFolderToast(null), 4000);
+        }
+        console.log("[Wipe] Servidor sincronizado e item movido para a lixeira (30 dias).");
       } catch (err: any) {
         console.error("[Wipe] Erro ao deletar galeria:", err);
         setCollections(previousCollections);
@@ -3347,188 +3469,400 @@ function CollectionsView({
     }
   };
 
-  const handleDragStart = (e: React.DragEvent, item: any) => {
-    if (isReorderMode) {
-      e.dataTransfer.effectAllowed = 'move';
-      const idStr = item.id.toString();
-      e.dataTransfer.setData('reorderItemId', idStr);
-      setDraggedReorderId(idStr);
-      return;
-    }
-    e.dataTransfer.setData('itemId', item.id.toString());
-  };
-
-  const handleDragOver = (e: React.DragEvent, targetFolder: any) => {
-    if (isReorderMode) return;
-    e.preventDefault();
-    setDragOverFolderId(targetFolder.id);
-  };
-
-  const handleDragLeave = (e: React.DragEvent, targetFolder: any) => {
-    if (isReorderMode) return;
-    e.preventDefault();
-    setDragOverFolderId(null);
-  };
-
-  const handleDrop = async (e: React.DragEvent, targetFolder: any) => {
-    if (isReorderMode) {
-      e.preventDefault();
-      setDragOverFolderId(null);
-      return;
-    }
-    e.preventDefault();
-    e.stopPropagation();
-    setDragOverFolderId(null);
-    const itemIdString = e.dataTransfer.getData('itemId');
-    if (!itemIdString) return;
-    const itemId = itemIdString.toString();
-    if (itemId === targetFolder.id.toString()) return;
-
-    const item = collections.find((c: any) => c.id.toString() === itemId);
-    if (!item) return;
-
-    const prevParentId = item.parentId ?? null;
-    const nextParentId = targetFolder.id;
-
-    // Prevent cycles when moving a folder into its own descendant
-    if (item.type === 'folder') {
-      const visited = new Set<string>([itemId]);
-      let cursor: any = targetFolder.parentId;
-      while (cursor !== null && cursor !== undefined && String(cursor).trim() !== '') {
-        const cursorStr = String(cursor).trim();
-        if (visited.has(cursorStr)) return;
-        visited.add(cursorStr);
-        const parentObj = collections.find((c: any) => c.id?.toString() === cursorStr);
-        cursor = parentObj ? parentObj.parentId : null;
+  const getTrashItemPreview = useCallback(
+    (item: any): string | null => {
+      if (!item) return null;
+      if (item.image) return String(item.image);
+      if (Array.isArray(item.media) && item.media[0]) return String(item.media[0]);
+      if (item.type === 'folder') {
+        const child = (collections || []).find(
+          (c: any) => c?.parentId?.toString() === item.id?.toString() && (c?.image || (Array.isArray(c?.media) && c.media[0]))
+        );
+        if (child) return String(child.image || child.media[0]);
       }
-    }
+      return null;
+    },
+    [collections]
+  );
 
-    setCollections((prev: any) => {
-      if (!prev) return prev;
-      return prev.map((c: any) => c.id.toString() === itemId ? { ...c, parentId: nextParentId } : c);
-    });
+  const isPointOverTrash = useCallback((clientX: number, clientY: number): boolean => {
+    const el = trashButtonRef.current;
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    const pad = 28;
+    return (
+      clientX >= rect.left - pad &&
+      clientX <= rect.right + pad &&
+      clientY >= rect.top - pad &&
+      clientY <= rect.bottom + pad
+    );
+  }, []);
 
-    if (user) {
-      const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
-      try {
-        const response = await fetch('/api/collections/move', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(ownerEmail ? { 'x-user-email': ownerEmail } : {}),
-            ...(user?.uid ? { 'x-user-id': user.uid } : {}),
-          },
-          body: JSON.stringify({
-            id: itemId,
-            parentId: nextParentId,
-          }),
-          keepalive: true,
-        });
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status} moving collection to folder`);
-        }
-        const savedDoc = await response.json().catch(() => null);
-        if (savedDoc && savedDoc.id && (savedDoc.title || savedDoc.type)) {
-          setCollections((prev: any) => {
-            if (!Array.isArray(prev)) return prev;
-            return prev.map((c: any) =>
-              c.id.toString() === itemId ? { ...c, ...savedDoc, parentId: nextParentId } : c
-            );
-          });
-        }
-        setFolderToast(`"${item.title || 'Galeria'}" movida para "${targetFolder.title}"`);
-        window.setTimeout(() => setFolderToast(null), 2600);
-      } catch (err) {
-        console.error("[DropToFolder] Error:", err);
-        setCollections((prev: any) => {
-          if (!prev) return prev;
-          return prev.map((c: any) => c.id.toString() === itemId ? { ...c, parentId: prevParentId } : c);
-        });
-        setFolderToast('Erro ao mover galeria para a pasta. Tente novamente.');
-        window.setTimeout(() => setFolderToast(null), 3200);
-      }
-    }
-  };
+  const triggerDropToTrash = useCallback(
+    (itemId: string, startX: number, startY: number, previewUrl: string | null, isFolder: boolean) => {
+      const el = trashButtonRef.current;
+      const rect = el?.getBoundingClientRect();
+      const targetX = rect ? rect.left + rect.width / 2 : 52;
+      const targetY = rect ? rect.top + 22 : window.innerHeight - 52;
 
-  const handleReorderDragOver = (e: React.DragEvent, targetItem: any) => {
-    if (!isReorderMode) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
-    const targetIdStr = targetItem.id.toString();
-    if (dragOverReorderId !== targetIdStr) {
-      setDragOverReorderId(targetIdStr);
-    }
-  };
-
-  const handleReorderDragLeave = (e: React.DragEvent, targetItem: any) => {
-    if (!isReorderMode) return;
-    const targetIdStr = targetItem.id.toString();
-    if (dragOverReorderId === targetIdStr) {
+      setDraggingTrashItem(null);
+      draggingTrashItemRef.current = null;
+      setIsOverTrash(false);
+      isOverTrashRef.current = false;
+      setDraggedReorderId(null);
       setDragOverReorderId(null);
+      setDragOverFolderId(null);
+
+      const dropKey = `drop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      setFallingDrop({
+        id: dropKey,
+        startX,
+        startY,
+        targetX,
+        targetY,
+        previewUrl,
+        isFolder,
+      });
+
+      // Right as the crumpled paper ball lands inside the trash opening: bounce + fill + soft-delete
+      window.setTimeout(() => {
+        setTrashImpactPulse(true);
+        window.setTimeout(() => setTrashImpactPulse(false), 380);
+        void executeDelete(itemId);
+      }, 290);
+
+      window.setTimeout(() => {
+        setFallingDrop((prev) => (prev?.id === dropKey ? null : prev));
+      }, 480);
+    },
+    [executeDelete]
+  );
+
+  const findCardDropTarget = useCallback((clientX: number, clientY: number, draggedId: string): { id: string; type: string } | null => {
+    if (typeof document === 'undefined' || !document.elementsFromPoint) return null;
+    const els = document.elementsFromPoint(clientX, clientY);
+    for (const el of els) {
+      const card = (el as HTMLElement)?.closest?.('[data-collection-card-id]') as HTMLElement | null;
+      if (!card) continue;
+      const id = card.getAttribute('data-collection-card-id') || '';
+      const type = card.getAttribute('data-collection-card-type') || 'collection';
+      if (id && id !== draggedId) {
+        return { id, type };
+      }
+    }
+    return null;
+  }, []);
+
+  const moveItemToFolderById = useCallback(
+    async (itemId: string, targetFolderId: string) => {
+      if (!itemId || !targetFolderId || itemId === targetFolderId) return;
+      const item = (collections || []).find((c: any) => c.id.toString() === itemId);
+      const targetFolder = (collections || []).find((c: any) => c.id.toString() === targetFolderId);
+      if (!item || !targetFolder || targetFolder.type !== 'folder') return;
+
+      const prevParentId = item.parentId ?? null;
+      const nextParentId = targetFolder.id;
+
+      // Prevent cycles when moving a folder into its own descendant
+      if (item.type === 'folder') {
+        const visited = new Set<string>([itemId]);
+        let cursor: any = targetFolder.parentId;
+        while (cursor !== null && cursor !== undefined && String(cursor).trim() !== '') {
+          const cursorStr = String(cursor).trim();
+          if (visited.has(cursorStr)) return;
+          visited.add(cursorStr);
+          const parentObj = (collections || []).find((c: any) => c.id?.toString() === cursorStr);
+          cursor = parentObj ? parentObj.parentId : null;
+        }
+      }
+
+      setCollections((prev: any) => {
+        if (!prev) return prev;
+        return prev.map((c: any) => (c.id.toString() === itemId ? { ...c, parentId: nextParentId } : c));
+      });
+
+      if (user) {
+        const ownerEmail = (userProfile?.email || user?.email || '').toLowerCase().trim();
+        try {
+          const response = await fetch('/api/collections/move', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(ownerEmail ? { 'x-user-email': ownerEmail } : {}),
+              ...(user?.uid ? { 'x-user-id': user.uid } : {}),
+            },
+            body: JSON.stringify({
+              id: itemId,
+              parentId: nextParentId,
+            }),
+            keepalive: true,
+          });
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status} moving collection to folder`);
+          }
+          const savedDoc = await response.json().catch(() => null);
+          if (savedDoc && savedDoc.id && (savedDoc.title || savedDoc.type)) {
+            setCollections((prev: any) => {
+              if (!Array.isArray(prev)) return prev;
+              return prev.map((c: any) =>
+                c.id.toString() === itemId ? { ...c, ...savedDoc, parentId: nextParentId } : c
+              );
+            });
+          }
+          setFolderToast(`"${item.title || 'Galeria'}" movida para "${targetFolder.title}"`);
+          window.setTimeout(() => setFolderToast(null), 2600);
+        } catch (err) {
+          console.error('[DropToFolder] Error:', err);
+          setCollections((prev: any) => {
+            if (!prev) return prev;
+            return prev.map((c: any) => (c.id.toString() === itemId ? { ...c, parentId: prevParentId } : c));
+          });
+          setFolderToast('Erro ao mover galeria para a pasta. Tente novamente.');
+          window.setTimeout(() => setFolderToast(null), 3200);
+        }
+      }
+    },
+    [collections, setCollections, user, userProfile?.email]
+  );
+
+  const reorderItemsById = useCallback(
+    async (draggedId: string, targetId: string) => {
+      if (!draggedId || !targetId || draggedId === targetId) return;
+      const folderId = currentFolderId?.toString() || null;
+      const isVisibleItem = (c: any) => (c?.parentId?.toString() || null) === folderId;
+
+      const visibleItems = (collections || []).filter(isVisibleItem);
+      const fromIdx = visibleItems.findIndex((c: any) => c.id.toString() === draggedId);
+      const toIdx = visibleItems.findIndex((c: any) => c.id.toString() === targetId);
+      if (fromIdx === -1 || toIdx === -1) return;
+
+      const reorderedVisible = [...visibleItems];
+      const [movedItem] = reorderedVisible.splice(fromIdx, 1);
+      reorderedVisible.splice(toIdx, 0, movedItem);
+
+      let visCursor = 0;
+      const nextCollections = (collections || [])
+        .map((c: any) => {
+          if (isVisibleItem(c)) {
+            const replacement = reorderedVisible[visCursor];
+            visCursor += 1;
+            return replacement;
+          }
+          return c;
+        })
+        .map((c: any, idx: number) => ({ ...c, displayOrder: idx }));
+
+      setCollections(nextCollections);
+
+      if (user) {
+        try {
+          await fetch('/api/collections/reorder', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(userProfile?.email || user?.email ? { 'x-user-email': String(userProfile?.email || user?.email) } : {}),
+              ...(user?.uid ? { 'x-user-id': user.uid } : {}),
+            },
+            body: JSON.stringify({
+              orderedIds: nextCollections.map((c: any) => c.id.toString()),
+            }),
+          });
+        } catch (err) {
+          console.error('[ReorderCollections] Error:', err);
+        }
+      }
+    },
+    [collections, currentFolderId, setCollections, user, userProfile?.email]
+  );
+
+  const clearTouchDragTimer = useCallback(() => {
+    if (touchDragTimerRef.current !== null) {
+      window.clearTimeout(touchDragTimerRef.current);
+      touchDragTimerRef.current = null;
+    }
+  }, []);
+
+  const activatePointerDrag = useCallback(
+    (item: any, clientX: number, clientY: number) => {
+      const idStr = item.id.toString();
+      suppressNextClickRef.current = true;
+      const next: ActiveDragTrashItem = {
+        id: idStr,
+        title: String(item.title || (item.type === 'folder' ? 'Pasta' : 'Coleção')),
+        previewUrl: getTrashItemPreview(item),
+        isFolder: item.type === 'folder',
+        x: clientX,
+        y: clientY,
+      };
+      draggingTrashItemRef.current = next;
+      setDraggingTrashItem(next);
+      if (isReorderMode) {
+        setDraggedReorderId(idStr);
+      }
+      const over = isPointOverTrash(clientX, clientY);
+      isOverTrashRef.current = over;
+      setIsOverTrash(over);
+      if (typeof document !== 'undefined') {
+        document.body.style.userSelect = 'none';
+      }
+    },
+    [getTrashItemPreview, isPointOverTrash, isReorderMode]
+  );
+
+  const handleCardPointerDown = (e: React.PointerEvent, item: any) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, input, select, textarea, [data-no-drag]')) return;
+
+    clearTouchDragTimer();
+    const pending = {
+      pointerId: e.pointerId,
+      pointerType: e.pointerType,
+      item,
+      startX: e.clientX,
+      startY: e.clientY,
+      active: false,
+    };
+    pointerPendingRef.current = pending;
+
+    if (e.pointerType === 'touch') {
+      touchDragTimerRef.current = window.setTimeout(() => {
+        if (!pointerPendingRef.current || pointerPendingRef.current.pointerId !== e.pointerId) return;
+        pointerPendingRef.current.active = true;
+        activatePointerDrag(item, pending.startX, pending.startY);
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          try { navigator.vibrate(18); } catch {}
+        }
+      }, 320);
     }
   };
 
-  const handleReorderDrop = async (e: React.DragEvent, targetItem: any) => {
-    if (!isReorderMode) return;
-    e.preventDefault();
-    e.stopPropagation();
-
-    const draggedId = (draggedReorderId || e.dataTransfer.getData('reorderItemId') || '').toString();
-    const targetId = targetItem.id.toString();
-    setDraggedReorderId(null);
-    setDragOverReorderId(null);
-    setDragOverFolderId(null);
-
-    if (!draggedId || draggedId === targetId) return;
-
-    const folderId = currentFolderId?.toString() || null;
-    const isVisibleItem = (c: any) => (c?.parentId?.toString() || null) === folderId;
-
-    const visibleItems = (collections || []).filter(isVisibleItem);
-    const fromIdx = visibleItems.findIndex((c: any) => c.id.toString() === draggedId);
-    const toIdx = visibleItems.findIndex((c: any) => c.id.toString() === targetId);
-    if (fromIdx === -1 || toIdx === -1) return;
-
-    const reorderedVisible = [...visibleItems];
-    const [movedItem] = reorderedVisible.splice(fromIdx, 1);
-    reorderedVisible.splice(toIdx, 0, movedItem);
-
-    let visCursor = 0;
-    const nextCollections = (collections || []).map((c: any) => {
-      if (isVisibleItem(c)) {
-        const replacement = reorderedVisible[visCursor];
-        visCursor += 1;
-        return replacement;
+  useEffect(() => {
+    const finishPointerDrag = (clientX: number, clientY: number, cancelled: boolean) => {
+      clearTouchDragTimer();
+      const pending = pointerPendingRef.current;
+      pointerPendingRef.current = null;
+      if (typeof document !== 'undefined') {
+        document.body.style.userSelect = '';
       }
-      return c;
-    }).map((c: any, idx: number) => ({ ...c, displayOrder: idx }));
 
-    setCollections(nextCollections);
+      if (!pending || !pending.active) return;
 
-    if (user) {
-      try {
-        await fetch('/api/collections/reorder', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(userProfile?.email || user?.email ? { 'x-user-email': String(userProfile?.email || user?.email) } : {}),
-            ...(user?.uid ? { 'x-user-id': user.uid } : {})
-          },
-          body: JSON.stringify({
-            orderedIds: nextCollections.map((c: any) => c.id.toString())
-          })
-        });
-      } catch (err) {
-        console.error('[ReorderCollections] Error:', err);
+      const active = draggingTrashItemRef.current;
+      setDraggingTrashItem(null);
+      draggingTrashItemRef.current = null;
+      setIsOverTrash(false);
+      isOverTrashRef.current = false;
+      setDraggedReorderId(null);
+      setDragOverReorderId(null);
+      setDragOverFolderId(null);
+
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 120);
+
+      if (cancelled || !active) return;
+
+      if (isPointOverTrash(clientX, clientY)) {
+        triggerDropToTrash(active.id, clientX, clientY, active.previewUrl, active.isFolder);
+        return;
       }
-    }
-  };
 
-  const handleReorderDragEnd = () => {
-    setDraggedReorderId(null);
-    setDragOverReorderId(null);
-    setDragOverFolderId(null);
-  };
+      const target = findCardDropTarget(clientX, clientY, active.id);
+      if (target) {
+        if (isReorderMode) {
+          void reorderItemsById(active.id, target.id);
+        } else if (target.type === 'folder') {
+          void moveItemToFolderById(active.id, target.id);
+        }
+      }
+    };
+
+    const onWindowPointerMove = (e: PointerEvent) => {
+      const pending = pointerPendingRef.current;
+      if (!pending || pending.pointerId !== e.pointerId) return;
+
+      if (!pending.active) {
+        const dist = Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY);
+        if (pending.pointerType === 'touch') {
+          if (dist > 10) {
+            clearTouchDragTimer();
+            pointerPendingRef.current = null;
+          }
+          return;
+        }
+        if (dist > 6) {
+          pending.active = true;
+          activatePointerDrag(pending.item, e.clientX, e.clientY);
+        } else {
+          return;
+        }
+      }
+
+      const over = isPointOverTrash(e.clientX, e.clientY);
+      if (over !== isOverTrashRef.current) {
+        isOverTrashRef.current = over;
+        setIsOverTrash(over);
+      }
+      setDraggingTrashItem((prev) => (prev ? { ...prev, x: e.clientX, y: e.clientY } : null));
+
+      if (over) {
+        setDragOverFolderId(null);
+        setDragOverReorderId(null);
+      } else {
+        const target = findCardDropTarget(e.clientX, e.clientY, String(pending.item.id));
+        if (isReorderMode) {
+          setDragOverReorderId(target ? target.id : null);
+          setDragOverFolderId(null);
+        } else {
+          setDragOverFolderId(target && target.type === 'folder' ? target.id : null);
+          setDragOverReorderId(null);
+        }
+      }
+    };
+
+    const onWindowPointerUp = (e: PointerEvent) => {
+      const pending = pointerPendingRef.current;
+      if (!pending || pending.pointerId !== e.pointerId) return;
+      finishPointerDrag(e.clientX, e.clientY, false);
+    };
+
+    const onWindowPointerCancel = (e: PointerEvent) => {
+      const pending = pointerPendingRef.current;
+      if (!pending || pending.pointerId !== e.pointerId) return;
+      finishPointerDrag(e.clientX, e.clientY, true);
+    };
+
+    const onTouchMovePreventScroll = (e: TouchEvent) => {
+      if (pointerPendingRef.current?.active) {
+        e.preventDefault();
+      }
+    };
+
+    window.addEventListener('pointermove', onWindowPointerMove, { passive: true });
+    window.addEventListener('pointerup', onWindowPointerUp);
+    window.addEventListener('pointercancel', onWindowPointerCancel);
+    window.addEventListener('touchmove', onTouchMovePreventScroll, { passive: false });
+
+    return () => {
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', onWindowPointerUp);
+      window.removeEventListener('pointercancel', onWindowPointerCancel);
+      window.removeEventListener('touchmove', onTouchMovePreventScroll);
+      if (typeof document !== 'undefined') {
+        document.body.style.userSelect = '';
+      }
+    };
+  }, [
+    activatePointerDrag,
+    clearTouchDragTimer,
+    findCardDropTarget,
+    isPointOverTrash,
+    isReorderMode,
+    moveItemToFolderById,
+    reorderItemsById,
+    triggerDropToTrash,
+  ]);
 
   const visibleCollections = (collections || [])
     .filter(c => {
@@ -3552,7 +3886,7 @@ function CollectionsView({
   const accessLabel = getAccessSourceLabel(userProfile, user);
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 pt-3 sm:pt-4 pb-8 sm:pb-12">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 pt-3 sm:pt-4 pb-28 sm:pb-32">
       {userProfile && !isUserAdmin(user, userProfile) && (
         <div className="mb-5">
           {isExpired ? (
@@ -3643,7 +3977,7 @@ function CollectionsView({
         }`}
       >
         <div>
-          <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs mb-1.5">
             <div className="flex items-center gap-1.5 min-w-0">
               <div className={`w-1.5 h-1.5 rounded-full shrink-0 ${computedStorage.isOverLimit ? 'bg-red-500' : 'bg-[#D05634]'}`} />
               <span className="font-semibold text-gray-700 dark:text-zinc-200 truncate">Armazenamento</span>
@@ -3682,7 +4016,7 @@ function CollectionsView({
           const isDriveNearLimit = hasLimit && drivePercent >= 95;
           return (
             <div className="md:border-l md:border-gray-200/70 dark:md:border-zinc-800 md:pl-6">
-              <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs mb-1.5">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <GoogleDriveLogo className="w-3.5 h-3.5 shrink-0" />
                   <span className="font-semibold text-gray-700 dark:text-zinc-200 shrink-0">Google Drive</span>
@@ -3838,8 +4172,8 @@ function CollectionsView({
       {/* Grid */}
       <div className={`grid transition-all duration-500 ${
         viewMode === 'dense' 
-          ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-6" 
-          : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-8"
+          ? "grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3.5 sm:gap-6" 
+          : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 sm:gap-8"
       }`}>
         {visibleCollections.length === 0 ? (
           <div className="col-span-full py-20 flex flex-col items-center justify-center text-center bg-white rounded-[2rem] border-2 border-dashed border-gray-100">
@@ -3870,50 +4204,29 @@ function CollectionsView({
         ) : (
           visibleCollections.map((item) => {
             const itemIdStr = item.id.toString();
-            const isBeingDragged = isReorderMode && draggedReorderId === itemIdStr;
+            const isBeingDragged = (isReorderMode && draggedReorderId === itemIdStr) || draggingTrashItem?.id === itemIdStr;
             const isReorderDropTarget = isReorderMode && dragOverReorderId === itemIdStr && draggedReorderId !== itemIdStr;
             return (
             <div 
               key={item.id} 
-              className={`flex flex-col group relative animate-in fade-in slide-in-from-bottom-4 duration-500 transition-transform duration-300 ${
+              data-collection-card-id={itemIdStr}
+              data-collection-card-type={item.type || 'collection'}
+              draggable={false}
+              onDragStart={(e) => e.preventDefault()}
+              onPointerDown={(e) => handleCardPointerDown(e, item)}
+              className={`flex flex-col group relative select-none animate-in fade-in slide-in-from-bottom-4 duration-500 transition-all duration-200 ${
                 item.type === 'folder' ? 'hover:z-30 focus-within:z-30' : ''
               } ${
-                isReorderMode
-                  ? `cursor-grab active:cursor-grabbing ${isBeingDragged ? 'opacity-40 scale-95' : ''} ${isReorderDropTarget ? 'ring-2 ring-[#D05634] ring-offset-4 rounded-[2rem] scale-[1.02]' : ''}`
-                  : item.type === 'folder'
-                    ? 'cursor-pointer'
-                    : 'cursor-pointer hover:scale-[1.03]'
+                isBeingDragged
+                  ? 'opacity-0 pointer-events-none'
+                  : isReorderMode
+                    ? `cursor-grab active:cursor-grabbing ${isReorderDropTarget ? 'ring-2 ring-[#D05634] ring-offset-4 rounded-[2rem] scale-[1.02]' : ''}`
+                    : item.type === 'folder'
+                      ? 'cursor-pointer'
+                      : 'cursor-pointer hover:scale-[1.03]'
               }`} 
-              draggable={isReorderMode || item.type === 'collection'}
-              onDragStart={(e) => {
-                if (isReorderMode || item.type === 'collection') {
-                  handleDragStart(e, item);
-                }
-              }}
-              onDragOver={(e) => {
-                if (isReorderMode) {
-                  handleReorderDragOver(e, item);
-                } else if (item.type === 'folder') {
-                  handleDragOver(e, item);
-                }
-              }}
-              onDragLeave={(e) => {
-                if (isReorderMode) {
-                  handleReorderDragLeave(e, item);
-                } else if (item.type === 'folder') {
-                  handleDragLeave(e, item);
-                }
-              }}
-              onDrop={(e) => {
-                if (isReorderMode) {
-                  handleReorderDrop(e, item);
-                } else if (item.type === 'folder') {
-                  handleDrop(e, item);
-                }
-              }}
-              onDragEnd={handleReorderDragEnd}
               onClick={() => {
-                if (isReorderMode) return;
+                if (isReorderMode || suppressNextClickRef.current) return;
                 if (item.type === 'folder') {
                   setCurrentFolderId(item.id);
                 } else {
@@ -4686,10 +4999,10 @@ function CollectionsView({
               </h3>
               <p className="text-gray-500 leading-relaxed">
                 {itemToDelete.type === 'folder'
-                  ? `A pasta "${itemToDelete.title}" e tudo o que estiver dentro dela será removido permanentemente.`
+                  ? `A pasta "${itemToDelete.title}" e tudo o que estiver dentro dela serão movidos para a lixeira e ficarão disponíveis para restauração por 30 dias.`
                   : itemToDelete.storageProvider === 'google_drive'
-                    ? `A galeria "${itemToDelete.title}" será removida apenas do painel Frame+. Suas fotos originais na pasta "${itemToDelete.driveFolderName || 'Google Drive'}" permanecerão intactas no Google Drive.`
-                    : `A coleção "${itemToDelete.title}" e todas as suas fotos serão removidas permanentemente.`}
+                    ? `A galeria "${itemToDelete.title}" será movida para a lixeira do Frame+ por 30 dias. Suas fotos originais na pasta "${itemToDelete.driveFolderName || 'Google Drive'}" permanecerão intactas no Google Drive.`
+                    : `A coleção "${itemToDelete.title}" e todas as suas fotos serão movidas para a lixeira e ficarão disponíveis para restauração por 30 dias.`}
               </p>
             </div>
             <div className="p-6 bg-gray-50 flex gap-4">
@@ -4706,7 +5019,7 @@ function CollectionsView({
                 }}
                 className="flex-1 bg-red-500 text-white px-6 py-4 rounded-2xl font-bold hover:bg-red-600 transition-all shadow-lg shadow-red-500/20 text-lg"
               >
-                Sim
+                Mover para lixeira
               </button>
             </div>
           </div>
@@ -4735,7 +5048,7 @@ function CollectionsView({
             <div>
               <h3 className="text-xl font-bold text-gray-900">Configure a parte de pagamento</h3>
               <p className="text-sm text-gray-600 mt-2 leading-relaxed">
-                A loja da galeria <strong>{paymentWarningCollection.title}</strong> está ativada, mas nenhum método de pagamento (Chave PIX ou Cartão) foi configurado ainda. Configure o pagamento antes de abrir ou enviar a galeria.
+                A loja da galeria <strong>{paymentWarningCollection.title}</strong> está ativada, mas nenhum método de pagamento (Chave PIX, WhatsApp, Asaas ou outro gateway) foi configurado ainda. Configure o pagamento antes de abrir ou enviar a galeria.
               </p>
             </div>
             <div className="flex gap-3 pt-1">
@@ -4760,6 +5073,58 @@ function CollectionsView({
             </div>
           </div>
         </div>
+      )}
+      {/* Floating drag card -> crumpled paper ball animation layer */}
+      <DragToTrashLayer
+        draggingItem={draggingTrashItem}
+        isOverTrash={isOverTrash}
+        fallingDrop={fallingDrop}
+      />
+
+      {/* Standalone bottom-left frosted-gray Trash icon (no background, empty/full state, drag-drop target) */}
+      {user && (
+        <button
+          ref={trashButtonRef}
+          type="button"
+          onClick={() => {
+            if (suppressNextClickRef.current) return;
+            setActiveTab('lixeira');
+          }}
+          title={trashCount > 0 ? `Lixeira (${trashCount}) — arraste uma galeria ou pasta para mover` : 'Lixeira — vazia (arraste uma galeria ou pasta para mover)'}
+          aria-label={trashCount > 0 ? `Abrir lixeira com ${trashCount} itens` : 'Abrir lixeira vazia'}
+          data-testid="trash-bin-fab"
+          className="group fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] sm:bottom-5 sm:left-5 z-40 bg-transparent border-0 p-0 flex flex-col items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-400/60 rounded-2xl cursor-pointer"
+        >
+          <span
+            className={`pointer-events-none transition-opacity duration-150 mb-1 px-2.5 py-0.5 rounded-full bg-gray-900/80 dark:bg-white/90 text-white dark:text-zinc-900 text-[11px] font-medium whitespace-nowrap shadow-sm ${
+              isOverTrash ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+            }`}
+          >
+            {isOverTrash ? 'Solte para mover à lixeira' : trashCount > 0 ? `Lixeira (${trashCount})` : 'Lixeira'}
+          </span>
+          <motion.div
+            animate={
+              trashImpactPulse
+                ? { scaleX: [1.14, 1.1, 0.96, 1.02, 1], scaleY: [1.14, 0.84, 1.06, 0.98, 1], rotate: [-4, 2, -1, 0] }
+                : isOverTrash
+                  ? { scale: 1.16, rotate: -4 }
+                  : { scale: 1, rotate: 0 }
+            }
+            whileHover={!draggingTrashItem ? { scale: 1.06 } : undefined}
+            whileTap={{ scale: 0.95 }}
+            transition={
+              trashImpactPulse
+                ? { duration: 0.36, ease: 'easeOut' }
+                : { type: 'spring', stiffness: 420, damping: 24 }
+            }
+            style={{ transformOrigin: 'bottom center' }}
+          >
+            <MacTrashIcon
+              full={trashCount > 0}
+              className="w-[62px] h-[62px] sm:w-[74px] sm:h-[74px] drop-shadow-[0_6px_12px_rgba(0,0,0,0.08)]"
+            />
+          </motion.div>
+        </button>
       )}
     </div>
   );
@@ -5247,6 +5612,7 @@ function EditorView({
   setActiveTab, 
   collection,
   onUpdateCollection,
+  user,
   userProfile,
   storageInfo,
   lowResJob,
@@ -5257,6 +5623,7 @@ function EditorView({
   setActiveTab: (t: string) => void;
   collection: any;
   onUpdateCollection: (id: number | string, updates: any) => void;
+  user?: User | null;
   userProfile?: any;
   storageInfo?: StorageInfo;
   lowResJob?: DriveLowResJobStatus | null;
@@ -5352,6 +5719,7 @@ function EditorView({
   }, [initialLinkParts.prefix, initialLinkParts.name]);
 
   const [editorTab, setEditorTab] = useState<'midia' | 'videos' | 'design' | 'layout' | 'loja' | 'aparencia' | 'privacidade' | 'download' | 'album' | 'slideshow' | 'rostos'>('midia');
+  const [mobileEditorPane, setMobileEditorPane] = useState<'settings' | 'preview'>('settings');
   const [showPaymentWarningModal, setShowPaymentWarningModal] = useState(false);
   const [requestedLojaTab, setRequestedLojaTab] = useState<'geral' | 'marca' | 'escolhas' | 'historico' | 'config' | undefined>(undefined);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'mobile'>('desktop');
@@ -6243,16 +6611,38 @@ function EditorView({
 
       onUpdateCollection(collection.id, nextUpdates);
 
-      const r2OnlyUrls = urlsToWipe.filter((u) => !isGoogleDriveUrl(u));
-      if (r2OnlyUrls.length > 0) {
-        fetch('/api/delete-files', {
+      // Soft-delete individual media into the 30-day Trash Bin (do NOT permanently wipe R2 yet)
+      const ownerIdHeader = user?.uid || userProfile?.uid || userProfile?.id || '';
+      const ownerEmailHeader = (userProfile?.email || user?.email || '').toLowerCase().trim();
+      if ((ownerIdHeader || ownerEmailHeader) && deletedUrls.length > 0) {
+        const trashPayloadItems = deletedUrls.map((u) => {
+          const meta = currentMetaArr.find((m: any) => m?.url === u) || null;
+          const isDrive = isGoogleDriveUrl(u);
+          const isVid = isVideoUrl(u, currentMetaArr);
+          const thumb = collection?.mediaThumbnails?.[u] || meta?.posterUrl || null;
+          const sizeBytes = Number(collection?.mediaSizes?.[u] || 0);
+          return {
+            collectionId: String(collection.id),
+            collectionTitle: String(collection.title || 'Coleção'),
+            url: u,
+            thumbnailUrl: thumb,
+            title: meta?.name || undefined,
+            mediaSize: Number.isFinite(sizeBytes) && sizeBytes > 0 ? sizeBytes : 0,
+            mediaMeta: meta,
+            isDrive,
+            isVideo: isVid,
+            wasCover: Boolean(collection?.image && collection.image === u),
+          };
+        });
+        fetch('/api/trash', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            urls: r2OnlyUrls,
-            ignoreCollectionId: collection.id
-          })
-        }).catch(e => console.warn('R2 delete error:', e));
+          headers: {
+            'Content-Type': 'application/json',
+            ...(ownerIdHeader ? { 'x-user-id': String(ownerIdHeader) } : {}),
+            ...(ownerEmailHeader ? { 'x-user-email': ownerEmailHeader } : {}),
+          },
+          body: JSON.stringify({ items: trashPayloadItems }),
+        }).catch((e) => console.warn('Trash move error:', e));
       }
     };
 
@@ -6974,7 +7364,7 @@ function EditorView({
       />
 
       {/* Secondary Topbar */}
-      <div className="flex items-center justify-between px-6 py-3 bg-white shadow-sm z-10 shrink-0 relative gap-3 flex-wrap">
+      <div className="flex items-center justify-between px-3 sm:px-6 py-2.5 sm:py-3 bg-white shadow-sm z-10 shrink-0 relative gap-2 sm:gap-3 flex-wrap">
         <div className="flex items-center gap-3 flex-wrap">
           <button 
             onClick={() => setActiveTab('colecoes')}
@@ -7167,9 +7557,47 @@ function EditorView({
         onClose={() => setEditorPermissionModal(null)}
       />
 
+      {/* Mobile & Tablet Portrait Horizontal Editor Navigation */}
+      <div className="lg:hidden bg-white dark:bg-zinc-900 border-b border-gray-200 dark:border-zinc-800 px-2 py-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
+        {[
+          { id: 'midia', label: 'Fotos', icon: ImageIcon },
+          { id: 'videos', label: 'Vídeos', icon: Video },
+          { id: 'design', label: 'Capa', icon: Sparkles },
+          { id: 'layout', label: 'Layout', icon: LayoutGrid },
+          { id: 'loja', label: 'Loja', icon: ShoppingBag },
+          { id: 'aparencia', label: 'Config.', icon: Settings },
+          { id: 'privacidade', label: 'Privacidade', icon: Lock },
+          { id: 'download', label: 'Download', icon: Download },
+          { id: 'album', label: 'Álbum', icon: BookOpen },
+          { id: 'slideshow', label: 'Slideshow', icon: Film },
+          { id: 'rostos', label: 'Rostos', icon: ScanFace },
+        ].map((item) => {
+          const Icon = item.icon;
+          const active = editorTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setEditorTab(item.id as typeof editorTab);
+                setMobileEditorPane('settings');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                active
+                  ? 'bg-[#D05634] text-white shadow-xs'
+                  : 'text-gray-600 dark:text-zinc-300 hover:bg-gray-100 dark:hover:bg-zinc-800'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Sidebar */}
-        <div className={`${isSidebarCollapsed ? 'w-20' : 'w-64'} bg-white border-r border-gray-200 flex flex-col py-4 shrink-0 shadow-sm z-0 transition-all duration-300 overflow-x-hidden overflow-y-auto min-h-0`}>
+        {/* Sidebar (Desktop / Tablet Landscape >=1024px) */}
+        <div className={`hidden lg:flex ${isSidebarCollapsed ? 'w-20' : 'w-64'} bg-white border-r border-gray-200 flex-col py-4 shrink-0 shadow-sm z-0 transition-all duration-300 overflow-x-hidden overflow-y-auto min-h-0`}>
           <div className="flex flex-col space-y-6">
             <div>
               <div className={`flex items-center ${isSidebarCollapsed ? 'justify-center mx-auto' : 'justify-between px-6'} mb-4`}>
@@ -7287,7 +7715,7 @@ function EditorView({
 
         {/* Main Editor Area */}
         {editorTab === 'midia' ? (
-          <div className="flex-1 bg-[#fcfcfc] dark:bg-[#121212] flex flex-col p-8 min-w-0 min-h-0 overflow-y-auto">
+          <div className="flex-1 bg-[#fcfcfc] dark:bg-[#121212] flex flex-col p-3 sm:p-6 lg:p-8 min-w-0 min-h-0 overflow-y-auto">
             {/* Toolbar */}
             <div ref={mediaToolbarRef} className="flex flex-col gap-3 mb-5 pb-3.5 border-b border-gray-200 dark:border-zinc-800 shrink-0">
               <div className="flex flex-wrap items-center justify-between gap-4">
@@ -7342,18 +7770,18 @@ function EditorView({
                 </label>
               )}
               
-              <div className="flex items-center gap-6">
+              <div className="flex flex-wrap items-center gap-3 sm:gap-6">
                 <div className="relative" ref={sortMenuRef}>
                   <div 
                     onClick={() => setIsSortMenuOpen(!isSortMenuOpen)}
-                    className="flex items-center gap-2 text-sm text-[#D05634] bg-[#FFF0EB] border border-transparent hover:border-[#D05634]/30 px-3 py-1.5 rounded-md font-medium cursor-pointer transition-colors"
+                    className="flex items-center gap-2 text-xs sm:text-sm text-[#D05634] bg-[#FFF0EB] border border-transparent hover:border-[#D05634]/30 px-2.5 sm:px-3 py-1.5 rounded-md font-medium cursor-pointer transition-colors"
                   >
                     {isSortingMedia ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
                       <ArrowDownUp className="w-4 h-4" />
                     )}
-                    <span>{isSortingMedia ? 'Ordenando...' : currentSort}</span>
+                    <span className="whitespace-nowrap">{isSortingMedia ? 'Ordenando...' : currentSort}</span>
                     <ChevronDown className="w-4 h-4 ml-1 opacity-70" />
                   </div>
 
@@ -7376,7 +7804,7 @@ function EditorView({
                   )}
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2 sm:gap-3">
                   <button 
                     onClick={() => setEditorZoom(prev => Math.max(50, prev - 10))}
                     className="text-gray-900 hover:text-black bg-gray-100 p-1 rounded-full border border-transparent focus:outline-none"
@@ -7389,7 +7817,7 @@ function EditorView({
                     max="150" 
                     value={editorZoom} 
                     onChange={e => setEditorZoom(Number(e.target.value))}
-                    className="w-24 accent-[#D05634] h-1 bg-gray-200 rounded-lg appearance-none cursor-pointer" 
+                    className="w-16 sm:w-24 accent-[#D05634] h-1 bg-gray-200 rounded-lg appearance-none cursor-pointer" 
                   />
                   <button 
                     onClick={() => setEditorZoom(prev => Math.min(150, prev + 10))}
@@ -7397,7 +7825,7 @@ function EditorView({
                   >
                     <ZoomIn className="w-3.5 h-3.5"/>
                   </button>
-                  <span className="text-sm text-gray-500 font-medium w-10 text-right">{editorZoom}%</span>
+                  <span className="text-xs sm:text-sm text-gray-500 font-medium w-9 sm:w-10 text-right">{editorZoom}%</span>
                 </div>
               </div>
               </div>
@@ -7514,7 +7942,7 @@ function EditorView({
                   }
                 }}
                 className="grid gap-[2px] content-start min-h-[400px] shrink-0 pb-8"
-                style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${200 * (100 / editorZoom)}px, 1fr))` }}
+                style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${Math.round(160 * (100 / editorZoom))}px), 1fr))` }}
               >
                 {visibleEditorMediaItems.map(({ url, originalIndex: i }) => {
                   const itemIsVideo = isVideoUrl(url, collection?.mediaMetadata);
@@ -7590,10 +8018,10 @@ function EditorView({
             {selectedMediaIndices.length > 0 && isToolbarOutOfView && (
               <div
                 ref={floatingSelectionMenuRef}
-                className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[120] flex flex-col items-center animate-in fade-in slide-in-from-bottom-4 duration-200"
+                className="fixed bottom-4 sm:bottom-6 left-1/2 -translate-x-1/2 z-[120] flex flex-col items-center max-w-[calc(100vw-1rem)] animate-in fade-in slide-in-from-bottom-4 duration-200"
               >
                 {isFloatingSelectionMenuOpen && (
-                  <div className="mb-2.5 w-72 bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-zinc-700 py-2 overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-150">
+                  <div className="mb-2.5 w-[calc(100vw-2rem)] max-w-72 bg-white dark:bg-zinc-900 rounded-2xl shadow-2xl border border-gray-200 dark:border-zinc-700 py-2 overflow-hidden animate-in fade-in slide-in-from-bottom-2 duration-150">
                     <div className="px-4 py-2 border-b border-gray-100 dark:border-zinc-800 text-[11px] font-bold uppercase tracking-wider text-gray-400 dark:text-zinc-500">
                       Ações da Seleção ({selectedMediaIndices.length})
                     </div>
@@ -7750,9 +8178,34 @@ function EditorView({
             )}
           </div>
         ) : editorTab === 'videos' || editorTab === 'design' || editorTab === 'layout' || editorTab === 'privacidade' || editorTab === 'download' || editorTab === 'aparencia' || editorTab === 'loja' || editorTab === 'album' || editorTab === 'slideshow' || editorTab === 'rostos' ? (
-          <div className="flex-1 flex min-h-0 overflow-hidden bg-[#fafafa] dark:bg-zinc-950">
+          <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#fafafa] dark:bg-zinc-950">
+            {/* Mobile & Tablet Portrait Switcher: Ajustes vs Preview */}
+            <div className="lg:hidden grid grid-cols-2 gap-1 p-2 bg-white dark:bg-zinc-900 border-b border-gray-200 dark:border-zinc-800 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMobileEditorPane('settings')}
+                className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  mobileEditorPane === 'settings'
+                    ? 'bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634] dark:text-[#FF9E80]'
+                    : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                }`}
+              >
+                Configurar
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileEditorPane('preview')}
+                className={`py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  mobileEditorPane === 'preview'
+                    ? 'bg-[#FFF0EB] dark:bg-[#D05634]/20 text-[#D05634] dark:text-[#FF9E80]'
+                    : 'text-gray-500 dark:text-zinc-400 hover:bg-gray-50 dark:hover:bg-zinc-800'
+                }`}
+              >
+                Ver Preview
+              </button>
+            </div>
             {/* Sidebar */}
-            <div className={`${editorTab === 'rostos' || editorTab === 'videos' ? 'w-96' : 'w-80'} border-r border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-y-auto min-h-0 h-full shrink-0 p-4 space-y-3`}>
+            <div className={`${mobileEditorPane === 'settings' ? 'block' : 'hidden'} lg:block w-full ${editorTab === 'rostos' || editorTab === 'videos' ? 'lg:w-96' : 'lg:w-80'} lg:border-r border-gray-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-y-auto min-h-0 flex-1 lg:flex-none lg:h-full shrink-0 p-4 space-y-3`}>
               {editorTab === 'design' ? (
                 <div className="space-y-3">
                   <div className="pb-2 border-b border-gray-100 dark:border-zinc-800">
@@ -10206,7 +10659,7 @@ function EditorView({
         </div>
 
         {/* Live Replica Preview — exact PublicGalleryView rendered inside true Mobile (390px) or PC Desktop (1280px) viewport, pinned flush to bottom */}
-        <div className="flex-1 min-h-0 h-full overflow-hidden px-4 sm:px-6 pt-3 sm:pt-4 pb-0 relative flex flex-col items-center">
+        <div className={`${mobileEditorPane === 'preview' ? 'flex' : 'hidden'} lg:flex flex-1 min-h-0 h-full overflow-hidden px-2 sm:px-6 pt-3 sm:pt-4 pb-0 relative flex-col items-center`}>
               <div className="shrink-0 mb-3 flex items-center gap-1 bg-white dark:bg-zinc-900 p-1 rounded-full shadow-sm border border-gray-200 dark:border-zinc-700 text-sm font-medium z-20">
                 <button
                   type="button"
@@ -11456,17 +11909,80 @@ function StoreCartModal({
       ? Boolean(galleryCollection.cardEnabled)
       : Boolean(ownerProfile?.cardEnabled);
 
-  const [selectedMethod, setSelectedMethod] = useState<'pix' | 'card'>('pix');
+  const [publicOptions, setPublicOptions] = useState<PublicPaymentOptionsResponse | null>(null);
+  const [loadingPublicOptions, setLoadingPublicOptions] = useState(true);
+  const [selectedMethod, setSelectedMethod] = useState<PaymentMethodId>('pix_manual');
+  const [selectedInstallments, setSelectedInstallments] = useState<number>(1);
+  const [asaasBillingType, setAsaasBillingType] = useState<'CREDIT_CARD' | 'PIX' | 'BOLETO'>('CREDIT_CARD');
+  const [gatewayOrder, setGatewayOrder] = useState<any | null>(null);
+  const [gatewayError, setGatewayError] = useState<string | null>(null);
+  const [isCreatingGatewayOrder, setIsCreatingGatewayOrder] = useState(false);
+  const [copiedGatewayPix, setCopiedGatewayPix] = useState(false);
 
   useEffect(() => {
-    if (!isLoadingOwner) {
-      if (isPixActive) {
-        setSelectedMethod('pix');
-      } else if (isCardActive) {
-        setSelectedMethod('card');
+    let active = true;
+    const loadOpts = async () => {
+      setLoadingPublicOptions(true);
+      try {
+        const res = await fetch(`/api/payments/public-options?collectionId=${encodeURIComponent(galleryCollection.id)}`);
+        if (res.ok) {
+          const data: PublicPaymentOptionsResponse = await res.json();
+          if (active) {
+            setPublicOptions(data);
+            if (data.methods.length > 0) {
+              const preferred = data.methods.find((m) => m.id === data.preferredMethod) || data.methods[0];
+              setSelectedMethod(preferred.id);
+              if (preferred.id === 'asaas' && preferred.billingTypes) {
+                if (preferred.billingTypes.creditCard) setAsaasBillingType('CREDIT_CARD');
+                else if (preferred.billingTypes.pix) setAsaasBillingType('PIX');
+                else if (preferred.billingTypes.boleto) setAsaasBillingType('BOLETO');
+              }
+            }
+          }
+        }
+      } catch {
+        // Fallback gracefully to legacy pix/card flags
+      } finally {
+        if (active) setLoadingPublicOptions(false);
       }
+    };
+    loadOpts();
+    return () => {
+      active = false;
+    };
+  }, [galleryCollection.id]);
+
+  const availableMethods: PublicPaymentOption[] = useMemo(() => {
+    if (publicOptions && publicOptions.methods.length > 0) {
+      return publicOptions.methods;
     }
-  }, [isLoadingOwner, isPixActive, isCardActive]);
+    const fallback: PublicPaymentOption[] = [];
+    if (isPixActive) {
+      fallback.push({
+        id: 'pix_manual',
+        label: 'PIX Direto (Chave própria)',
+        subtitle: 'Envio de comprovante · Validação automática · Zero taxa',
+        preferred: true,
+        supportsInstallments: false,
+        maxInstallments: 1,
+        interestFreeInstallments: 0,
+        minInstallmentValue: 0,
+      });
+    }
+    return fallback;
+  }, [publicOptions, isPixActive]);
+
+  const activeMethodObj = useMemo(
+    () => availableMethods.find((m) => m.id === selectedMethod) || availableMethods[0] || null,
+    [availableMethods, selectedMethod]
+  );
+
+  useEffect(() => {
+    if (!activeMethodObj) return;
+    if (selectedInstallments > (activeMethodObj.maxInstallments || 1)) {
+      setSelectedInstallments(1);
+    }
+  }, [activeMethodObj, selectedInstallments]);
 
   const [processingPayment, setProcessingPayment] = useState(false);
   const [paymentSuccess, setPaymentSuccess] = useState(false);
@@ -11676,6 +12192,64 @@ function StoreCartModal({
     }
   };
 
+  const createGatewayOrder = async (methodId: PaymentMethodId) => {
+    setIsCreatingGatewayOrder(true);
+    setGatewayError(null);
+    setGatewayOrder(null);
+    try {
+      const res = await fetch('/api/payments/create-checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          collectionId: galleryCollection.id,
+          photoIndices: currentIndices,
+          clientEmail: finalEmail,
+          clientName: albumDetails.nome || finalEmail,
+          clientWhatsapp: albumDetails.whatsapp || '',
+          isAlbum,
+          albumDetails: isAlbum ? albumDetails : null,
+          provider: methodId,
+          installments: selectedInstallments,
+          billingType: methodId === 'asaas' ? asaasBillingType : 'CREDIT_CARD',
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'Não foi possível iniciar o pagamento.');
+      }
+      setGatewayOrder(data.order);
+    } catch (err: any) {
+      setGatewayError(err?.message || 'Erro ao criar link de pagamento.');
+    } finally {
+      setIsCreatingGatewayOrder(false);
+    }
+  };
+
+  const handleCheckGatewayStatus = async () => {
+    if (!gatewayOrder?.orderCode) return;
+    setIsCheckingStatus(true);
+    setGatewayError(null);
+    try {
+      const res = await fetch(`/api/payments/status/${encodeURIComponent(gatewayOrder.orderCode)}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.status === 'paid') {
+          setPixOrder(gatewayOrder);
+          setValidationResult(data);
+          setPixStage('approved');
+          setPaymentSuccess(true);
+          syncUnlockedPhotosLocally(Array.isArray(data.unlockedIndices) ? data.unlockedIndices : currentIndices);
+        } else {
+          setGatewayError('Pagamento ainda aguardando confirmação. Assim que concluir, clique novamente para liberar suas fotos.');
+        }
+      }
+    } catch {
+      setGatewayError('Não foi possível consultar o status agora.');
+    } finally {
+      setIsCheckingStatus(false);
+    }
+  };
+
   const handleDownloadAllAsZip = async () => {
     if (isDownloadingZip || images.length === 0) return;
     setIsDownloadingZip(true);
@@ -11837,13 +12411,15 @@ function StoreCartModal({
       await completeFully();
     } else {
       setCheckoutStep(3);
-      if (selectedMethod === 'pix') {
+      if (selectedMethod === 'pix_manual') {
         await createRealPixOrder();
+      } else {
+        await createGatewayOrder(selectedMethod);
       }
     }
   };
 
-  const effectiveAmountDisplay = pixOrder?.expectedAmount ?? totalPrice;
+  const effectiveAmountDisplay = pixOrder?.expectedAmount ?? gatewayOrder?.expectedAmount ?? totalPrice;
   const whatsappClean = String(pixOrder?.photographerWhatsapp || ownerProfile?.studioPhone || '').replace(/\D/g, '');
   const whatsappLink = whatsappClean
     ? `https://wa.me/${whatsappClean.startsWith('55') ? whatsappClean : `55${whatsappClean}`}?text=${encodeURIComponent(
@@ -11896,7 +12472,11 @@ function StoreCartModal({
                     ? 'Enviar Comprovante PIX'
                     : pixStage === 'manual_review'
                     ? 'Comprovante em Análise'
-                    : 'Pagamento via PIX'}
+                    : selectedMethod === 'pix_manual'
+                    ? 'Pagamento via PIX'
+                    : selectedMethod === 'whatsapp_credit'
+                    ? 'Link de Crédito no WhatsApp'
+                    : 'Finalizar Pagamento'}
                 </h2>
                 <p className="text-[10px] text-gray-400 font-bold uppercase tracking-widest">
                   {checkoutStep === 0
@@ -11907,8 +12487,8 @@ function StoreCartModal({
                       : 'Identificação para liberar suas fotos'
                     : checkoutStep === 2
                     ? 'Escolha como deseja pagar'
-                    : pixOrder?.orderCode
-                    ? `Pedido ${pixOrder.orderCode} · Liberação Automática`
+                    : (pixOrder?.orderCode || gatewayOrder?.orderCode)
+                    ? `Pedido ${pixOrder?.orderCode || gatewayOrder?.orderCode}`
                     : 'Checkout Seguro'}
                 </p>
               </div>
@@ -11933,7 +12513,9 @@ function StoreCartModal({
                     <CheckCircle2 className="w-9 h-9" />
                   </div>
                   <div>
-                    <h3 className="text-2xl font-black text-gray-900">Pagamento PIX Confirmado!</h3>
+                    <h3 className="text-2xl font-black text-gray-900">
+                      {selectedMethod === 'pix_manual' ? 'Pagamento PIX Confirmado!' : 'Pagamento Confirmado!'}
+                    </h3>
                     <p className="text-sm text-gray-600 mt-1 max-w-md mx-auto">
                       {validationResult?.message ||
                         `Pagamento de R$ ${Number(effectiveAmountDisplay).toFixed(2).replace('.', ',')} validado com sucesso. A marca d'água foi removida e suas fotos em alta resolução estão liberadas.`}
@@ -12066,19 +12648,25 @@ function StoreCartModal({
                     Voltar para a galeria (Minhas Fotos)
                   </button>
                 </div>
-              ) : processingPayment || isCreatingOrder ? (
+              ) : processingPayment || isCreatingOrder || isCreatingGatewayOrder ? (
                 <div className="p-8 flex flex-col items-center justify-center text-center py-20">
                   <div className="w-12 h-12 border-4 border-[#D05634] border-t-transparent rounded-full animate-spin mb-5"></div>
                   <h3 className="text-lg font-bold text-gray-900 mb-1">
-                    {isCreatingOrder ? 'Gerando QR Code PIX...' : 'Processando Pagamento...'}
+                    {isCreatingOrder
+                      ? 'Gerando QR Code PIX...'
+                      : isCreatingGatewayOrder
+                      ? selectedMethod === 'whatsapp_credit'
+                        ? 'Preparando pedido para o WhatsApp...'
+                        : 'Gerando link seguro de pagamento...'
+                      : 'Processando Pagamento...'}
                   </h3>
                   <p className="text-xs text-gray-500 max-w-xs leading-relaxed">
                     {isCreatingOrder
                       ? 'Criando código identificador exclusivo (TXID) padrão Banco Central para o seu pedido.'
-                      : 'Aguarde um instante enquanto confirmamos a transação.'}
+                      : 'Aguarde um instante enquanto registramos seu pedido com segurança.'}
                   </p>
                 </div>
-              ) : selectedMethod === 'pix' ? (
+              ) : selectedMethod === 'pix_manual' ? (
                 pixOrderError ? (
                   <div className="p-6 sm:p-8 bg-red-50/70 border border-red-200 rounded-[2rem] text-center space-y-4">
                     <div className="w-14 h-14 bg-red-100 text-red-600 rounded-2xl flex items-center justify-center mx-auto">
@@ -12393,73 +12981,179 @@ function StoreCartModal({
                   </div>
                 )
               ) : (
-                <form onSubmit={handleCardSubmit} className="p-6 bg-white border border-gray-100 rounded-[2.5rem] flex flex-col space-y-6">
-                  <div className="text-center">
-                    <div className="w-12 h-12 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-3">
-                      <CreditCard className="w-6 h-6" />
-                    </div>
-                    <h3 className="text-lg font-bold text-gray-900 font-sans">Cartão de Crédito</h3>
-                    <p className="text-xs text-gray-500">Insira os dados do cartão para finalizar o pagamento.</p>
-                  </div>
-
-                  <div className="space-y-4">
-                    <div>
-                      <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block">Nome no Cartão</label>
-                      <input
-                        type="text"
-                        required
-                        className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] rounded-xl text-xs font-medium outline-none"
-                        placeholder="Ex: JOAO DA SILVA"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block">Número do Cartão</label>
-                      <input
-                        type="text"
-                        required
-                        className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] rounded-xl text-xs font-medium outline-none font-mono"
-                        placeholder="4000 1234 5678 9010"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block font-sans">Validade</label>
-                        <input
-                          type="text"
-                          required
-                          className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] rounded-xl text-xs font-medium outline-none font-mono"
-                          placeholder="MM/AA"
-                        />
+                <div className="p-6 sm:p-8 bg-white border border-gray-100 rounded-[2rem] flex flex-col items-center text-center space-y-5">
+                  {gatewayError && !gatewayOrder ? (
+                    <>
+                      <div className="w-14 h-14 bg-red-100 text-red-600 rounded-2xl flex items-center justify-center mx-auto">
+                        <AlertTriangle className="w-7 h-7" />
+                      </div>
+                      <h3 className="text-lg font-bold text-gray-900">Não foi possível gerar o pagamento</h3>
+                      <p className="text-xs text-red-700 max-w-md mx-auto leading-relaxed">{gatewayError}</p>
+                      <div className="flex flex-col sm:flex-row gap-3 w-full max-w-md pt-2">
+                        <button
+                          type="button"
+                          onClick={() => setCheckoutStep(2)}
+                          className="flex-1 py-3.5 bg-gray-100 text-gray-700 rounded-xl text-xs font-bold cursor-pointer"
+                        >
+                          Escolher outra forma
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => createGatewayOrder(selectedMethod)}
+                          className="flex-1 py-3.5 bg-[#D05634] text-white rounded-xl text-xs font-bold cursor-pointer"
+                        >
+                          Tentar novamente
+                        </button>
+                      </div>
+                    </>
+                  ) : selectedMethod === 'whatsapp_credit' && gatewayOrder?.whatsappUrl ? (
+                    <>
+                      <div className="w-14 h-14 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center mx-auto">
+                        <MessageCircle className="w-7 h-7" />
                       </div>
                       <div>
-                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest mb-1.5 block font-sans">Código CVV</label>
-                        <input
-                          type="text"
-                          required
-                          maxLength={4}
-                          className="w-full px-4 py-3 bg-gray-50 border border-gray-100 focus:border-[#D05634] rounded-xl text-xs font-medium outline-none font-mono"
-                          placeholder="123"
-                        />
+                        <h3 className="text-xl font-black text-gray-900">Solicitar Link no Crédito</h3>
+                        <p className="text-xs text-gray-500 mt-1 max-w-md">
+                          Seu pedido <strong className="font-mono text-gray-900">{gatewayOrder.orderCode}</strong> foi registrado. Clique abaixo para enviar no WhatsApp o valor exato e receber o link de pagamento no cartão.
+                        </p>
                       </div>
-                    </div>
-                  </div>
+                      <div className="w-full max-w-md p-4 bg-gray-50 border border-gray-200 rounded-2xl text-left text-xs space-y-2">
+                        <div className="flex justify-between">
+                          <span className="text-gray-500">Valor total</span>
+                          <span className="font-black text-gray-900">
+                            R$ {Number(gatewayOrder.expectedAmount).toFixed(2).replace('.', ',')}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-gray-500">Parcelas solicitadas</span>
+                          <span className="font-bold text-gray-800">
+                            {gatewayOrder.installmentCount > 1
+                              ? `${gatewayOrder.installmentCount}x de R$ ${Number(gatewayOrder.installmentValue).toFixed(2).replace('.', ',')}`
+                              : 'À vista (1x)'}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-gray-500">Código</span>
+                          <span className="font-mono font-bold text-gray-800">{gatewayOrder.orderCode}</span>
+                        </div>
+                      </div>
+                      <div className="flex flex-col sm:flex-row gap-3 w-full max-w-md">
+                        <button
+                          type="button"
+                          onClick={() => setCheckoutStep(2)}
+                          className="sm:flex-1 py-4 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-2xl text-xs font-bold uppercase cursor-pointer"
+                        >
+                          Voltar
+                        </button>
+                        <a
+                          href={String(gatewayOrder.whatsappUrl).startsWith('https://wa.me/') ? gatewayOrder.whatsappUrl : '#'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="sm:flex-[2] py-4 px-5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold uppercase tracking-wider shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2"
+                        >
+                          <MessageCircle className="w-4 h-4" />
+                          Pedir Link no WhatsApp
+                        </a>
+                      </div>
+                      <p className="text-[11px] text-gray-400 max-w-sm">
+                        Assim que o pagamento for confirmado pelo fotógrafo, suas fotos serão liberadas automaticamente.
+                      </p>
+                    </>
+                  ) : gatewayOrder ? (
+                    <>
+                      <div className="w-14 h-14 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center mx-auto">
+                        <CreditCard className="w-7 h-7" />
+                      </div>
+                      <div>
+                        <h3 className="text-xl font-black text-gray-900">
+                          {activeMethodObj?.label || 'Checkout Seguro'}
+                        </h3>
+                        <p className="text-xs text-gray-500 mt-1 max-w-md">
+                          Pedido <strong className="font-mono text-gray-900">{gatewayOrder.orderCode}</strong> criado com sucesso.
+                          {gatewayOrder.environment === 'sandbox' ? ' (Ambiente de teste)' : ''}
+                        </p>
+                      </div>
 
-                  <div className="flex gap-3 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => setCheckoutStep(2)}
-                      className="flex-1 py-4 bg-gray-100 text-gray-500 rounded-2xl text-xs font-bold uppercase transition-all font-sans cursor-pointer"
-                    >
-                      Voltar
-                    </button>
-                    <button
-                      type="submit"
-                      className="flex-[2] py-4 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl text-xs font-bold uppercase transition-all shadow-lg active:scale-95 flex items-center justify-center gap-1.5 font-sans cursor-pointer"
-                    >
-                      <CreditCard className="w-4 h-4" /> Concluir e Processar Cartão
-                    </button>
-                  </div>
-                </form>
+                      <div className="w-full max-w-md p-4 bg-gray-50 border border-gray-200 rounded-2xl text-left text-xs space-y-2">
+                        <div className="flex justify-between">
+                          <span className="text-gray-500">Valor total</span>
+                          <span className="font-black text-gray-900">
+                            R$ {Number(gatewayOrder.expectedAmount).toFixed(2).replace('.', ',')}
+                          </span>
+                        </div>
+                        {gatewayOrder.installmentCount > 1 && (
+                          <div className="flex justify-between">
+                            <span className="text-gray-500">Parcelamento</span>
+                            <span className="font-bold text-emerald-700">
+                              {gatewayOrder.installmentCount}x de R$ {Number(gatewayOrder.installmentValue).toFixed(2).replace('.', ',')}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {gatewayOrder.pixQrImage && (
+                        <div className="w-full max-w-md space-y-3">
+                          <img
+                            src={gatewayOrder.pixQrImage}
+                            alt="QR Code Pix"
+                            className="w-48 h-48 mx-auto rounded-xl border border-gray-200 p-2 bg-white"
+                          />
+                          {gatewayOrder.pixQrPayload && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(gatewayOrder.pixQrPayload);
+                                setCopiedGatewayPix(true);
+                                setTimeout(() => setCopiedGatewayPix(false), 2500);
+                              }}
+                              className="w-full py-2.5 bg-gray-900 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              {copiedGatewayPix ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                              {copiedGatewayPix ? 'Pix Copia e Cola copiado!' : 'Copiar código Pix'}
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {gatewayError && (
+                        <p className="text-xs text-amber-700 max-w-md">{gatewayError}</p>
+                      )}
+
+                      <div className="flex flex-col sm:flex-row gap-3 w-full max-w-md pt-1">
+                        {gatewayOrder.checkoutUrl && String(gatewayOrder.checkoutUrl).startsWith('https://') && (
+                          <a
+                            href={gatewayOrder.checkoutUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-1 py-4 px-5 bg-[#D05634] hover:brightness-110 text-white rounded-2xl text-xs font-bold uppercase tracking-wider shadow-lg shadow-[#D05634]/20 flex items-center justify-center gap-2"
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                            Abrir Página de Pagamento
+                          </a>
+                        )}
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row gap-3 w-full max-w-md">
+                        <button
+                          type="button"
+                          onClick={() => setCheckoutStep(2)}
+                          className="sm:flex-1 py-3.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-2xl text-xs font-bold cursor-pointer"
+                        >
+                          Voltar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isCheckingStatus}
+                          onClick={handleCheckGatewayStatus}
+                          className="sm:flex-[2] py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw className={`w-4 h-4 ${isCheckingStatus ? 'animate-spin' : ''}`} />
+                          {isCheckingStatus ? 'Verificando...' : 'Já paguei — Verificar e Liberar'}
+                        </button>
+                      </div>
+                    </>
+                  ) : null}
+                </div>
               )}
             </div>
           ) : checkoutStep === 1 ? (
@@ -12566,80 +13260,209 @@ function StoreCartModal({
                     Selecione como deseja pagar o pedido de <span className="font-bold text-gray-900">R$ {totalPrice.toFixed(2).replace('.', ',')}</span>.
                   </p>
 
-                  <div className="grid grid-cols-1 gap-3 w-full mb-7">
-                     {/* PIX Option */}
-                     {isPixActive ? (
-                       <button 
-                         type="button"
-                         onClick={() => setSelectedMethod('pix')}
-                         className={`flex items-center justify-between p-5 bg-white border-2 rounded-2xl transition-all group cursor-pointer ${selectedMethod === 'pix' ? 'border-emerald-500 shadow-sm' : 'border-gray-100 hover:border-gray-200'}`}
-                       >
-                          <div className="flex items-center gap-4">
-                             <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl font-black text-xs uppercase">PIX</div>
-                             <div className="text-left">
-                                 <p className="text-sm font-bold text-gray-900">PIX QR Code + Comprovante</p>
-                                 <p className="text-[10px] text-emerald-600 font-bold uppercase">Validação Automática · Liberação Imediata</p>
-                             </div>
-                          </div>
-                          <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all ${selectedMethod === 'pix' ? 'border-emerald-500 bg-emerald-500' : 'border-gray-200 group-hover:border-gray-300'}`}>
-                             {selectedMethod === 'pix' && <div className="w-2 h-2 bg-white rounded-full"></div>}
-                          </div>
-                       </button>
-                     ) : (
-                       <div className="flex items-center justify-between p-5 bg-gray-50 border border-gray-100 rounded-2xl opacity-40 cursor-not-allowed">
-                          <div className="flex items-center gap-4 py-1">
-                             <div className="p-3 bg-gray-100 text-gray-400 rounded-xl font-bold text-xs uppercase">PIX</div>
-                             <div className="text-left">
-                                 <p className="text-sm font-bold text-gray-400">Pix Indisponível</p>
-                                 <p className="text-[10px] text-gray-400 font-bold uppercase">Fotógrafo não habilitou nesta loja</p>
-                             </div>
-                          </div>
-                       </div>
-                     )}
-                     
-                     {/* Credit Card Option */}
-                     {isCardActive && (
-                       <button 
-                         type="button"
-                         onClick={() => setSelectedMethod('card')}
-                         className={`flex items-center justify-between p-5 bg-white border-2 rounded-2xl transition-all group cursor-pointer ${selectedMethod === 'card' ? 'border-[#D05634] shadow-sm' : 'border-gray-100 hover:border-gray-200'}`}
-                       >
-                          <div className="flex items-center gap-4">
-                             <div className="p-3 bg-[#EBF5FF] text-[#0080FF] rounded-xl">
-                                <CreditCard className="w-5 h-5" />
-                             </div>
-                             <div className="text-left">
-                                 <p className="text-sm font-bold text-gray-900">Cartão de Crédito</p>
-                                 <p className="text-[10px] text-blue-500 font-bold uppercase">Até 12x</p>
-                             </div>
-                          </div>
-                          <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all ${selectedMethod === 'card' ? 'border-[#D05634] bg-[#D05634]' : 'border-gray-200 group-hover:border-gray-300'}`}>
-                             {selectedMethod === 'card' && <div className="w-2 h-2 bg-white rounded-full"></div>}
-                          </div>
-                       </button>
-                     )}
+                  <div className="grid grid-cols-1 gap-2.5 w-full mb-5">
+                    {loadingPublicOptions && availableMethods.length === 0 ? (
+                      <div className="py-8 flex items-center justify-center gap-2 text-xs text-gray-400">
+                        <Loader2 className="w-4 h-4 animate-spin" /> Carregando formas de pagamento...
+                      </div>
+                    ) : (
+                      availableMethods.map((method) => {
+                        const isSelected = selectedMethod === method.id;
+                        const isPix = method.id === 'pix_manual';
+                        const isWa = method.id === 'whatsapp_credit';
+                        const accentClass = isPix || isWa ? 'border-emerald-500' : 'border-[#D05634]';
+                        const dotClass = isPix || isWa ? 'border-emerald-500 bg-emerald-500' : 'border-[#D05634] bg-[#D05634]';
+                        return (
+                          <button
+                            key={method.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedMethod(method.id);
+                              setSelectedInstallments(1);
+                              if (method.id === 'asaas' && method.billingTypes) {
+                                if (method.billingTypes.creditCard) setAsaasBillingType('CREDIT_CARD');
+                                else if (method.billingTypes.pix) setAsaasBillingType('PIX');
+                                else if (method.billingTypes.boleto) setAsaasBillingType('BOLETO');
+                              }
+                            }}
+                            className={`flex items-center justify-between gap-3 p-4 sm:p-5 bg-white border-2 rounded-2xl transition-all group cursor-pointer text-left ${
+                              isSelected ? `${accentClass} shadow-sm` : 'border-gray-100 hover:border-gray-200'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3.5 min-w-0">
+                              <div
+                                className={`p-2.5 sm:p-3 rounded-xl shrink-0 ${
+                                  isPix
+                                    ? 'bg-emerald-50 text-emerald-600 font-black text-[11px] uppercase'
+                                    : isWa
+                                    ? 'bg-emerald-50 text-emerald-600'
+                                    : method.id === 'stripe'
+                                    ? 'bg-indigo-50 text-indigo-600'
+                                    : 'bg-blue-50 text-blue-600'
+                                }`}
+                              >
+                                {isPix ? (
+                                  'PIX'
+                                ) : isWa ? (
+                                  <MessageCircle className="w-5 h-5" />
+                                ) : method.id === 'stripe' ? (
+                                  <Globe className="w-5 h-5" />
+                                ) : (
+                                  <CreditCard className="w-5 h-5" />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <p className="text-sm font-bold text-gray-900">{method.label}</p>
+                                  {method.preferred && (
+                                    <span className="text-[9px] font-black uppercase text-emerald-700">
+                                      Preferencial
+                                    </span>
+                                  )}
+                                </div>
+                                <p className={`text-[10.5px] font-semibold mt-0.5 ${isPix || isWa ? 'text-emerald-600' : 'text-gray-500'}`}>
+                                  {method.subtitle}
+                                </p>
+                              </div>
+                            </div>
+                            <div
+                              className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 transition-all ${
+                                isSelected ? dotClass : 'border-gray-200 group-hover:border-gray-300'
+                              }`}
+                            >
+                              {isSelected && <div className="w-2 h-2 bg-white rounded-full"></div>}
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
                   </div>
 
-                  {(!isPixActive && !isCardActive) && (
+                  {/* Asaas billing type selector */}
+                  {activeMethodObj?.id === 'asaas' && activeMethodObj.billingTypes && (
+                    <div className="w-full mb-4 text-left space-y-1.5">
+                      <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest block">
+                        Forma no Asaas
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {activeMethodObj.billingTypes.creditCard && (
+                          <button
+                            type="button"
+                            onClick={() => setAsaasBillingType('CREDIT_CARD')}
+                            className={`py-2 px-2 rounded-xl text-[11px] font-bold border cursor-pointer ${
+                              asaasBillingType === 'CREDIT_CARD'
+                                ? 'border-[#D05634] text-[#D05634] bg-[#FFF0EB]/50'
+                                : 'border-gray-200 text-gray-500 bg-white'
+                            }`}
+                          >
+                            Cartão
+                          </button>
+                        )}
+                        {activeMethodObj.billingTypes.pix && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAsaasBillingType('PIX');
+                              setSelectedInstallments(1);
+                            }}
+                            className={`py-2 px-2 rounded-xl text-[11px] font-bold border cursor-pointer ${
+                              asaasBillingType === 'PIX'
+                                ? 'border-emerald-500 text-emerald-700 bg-emerald-50/50'
+                                : 'border-gray-200 text-gray-500 bg-white'
+                            }`}
+                          >
+                            Pix
+                          </button>
+                        )}
+                        {activeMethodObj.billingTypes.boleto && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAsaasBillingType('BOLETO');
+                              setSelectedInstallments(1);
+                            }}
+                            className={`py-2 px-2 rounded-xl text-[11px] font-bold border cursor-pointer ${
+                              asaasBillingType === 'BOLETO'
+                                ? 'border-gray-800 text-gray-900 bg-gray-100'
+                                : 'border-gray-200 text-gray-500 bg-white'
+                            }`}
+                          >
+                            Boleto
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Installments selector for card gateways & WhatsApp credit */}
+                  {activeMethodObj?.supportsInstallments &&
+                    totalPrice > 0 &&
+                    (activeMethodObj.id !== 'asaas' || asaasBillingType === 'CREDIT_CARD') && (
+                      <div className="w-full mb-5 text-left space-y-1.5">
+                        <label className="text-[10px] font-black text-gray-400 uppercase tracking-widest block">
+                          {activeMethodObj.id === 'whatsapp_credit' ? 'Parcelas desejadas' : 'Parcelamento'}
+                        </label>
+                        <select
+                          value={selectedInstallments}
+                          onChange={(e) => setSelectedInstallments(Number(e.target.value))}
+                          className="w-full px-4 py-3 bg-white border border-gray-200 focus:border-[#D05634] rounded-xl text-xs font-bold text-gray-800 outline-none"
+                        >
+                          {Array.from({ length: activeMethodObj.maxInstallments || 1 }, (_, i) => i + 1)
+                            .filter((n) => {
+                              if (n === 1) return true;
+                              const minVal = activeMethodObj.minInstallmentValue || 0;
+                              return minVal <= 0 || totalPrice / n >= minVal;
+                            })
+                            .map((n) => {
+                              const perInst = (totalPrice / n).toFixed(2).replace('.', ',');
+                              const isFree = n <= (activeMethodObj.interestFreeInstallments || 0);
+                              return (
+                                <option key={n} value={n}>
+                                  {n}x de R$ {perInst}
+                                  {n === 1 ? ' (à vista)' : isFree ? ' sem juros' : ''}
+                                </option>
+                              );
+                            })}
+                        </select>
+                      </div>
+                    )}
+
+                  {availableMethods.length === 0 && !loadingPublicOptions && (
                     <p className="text-xs text-red-500 font-bold mb-6">Nenhum método de pagamento está configurado no momento pelo fotógrafo.</p>
                   )}
 
-                  <div className="flex gap-4 w-full">
-                    <button 
+                  <div className="flex gap-3 sm:gap-4 w-full">
+                    <button
                       type="button"
                       onClick={() => setCheckoutStep(1)}
                       className="flex-1 py-4 bg-white border border-gray-200 text-gray-500 rounded-2xl text-[10px] font-black uppercase tracking-widest hover:bg-gray-50 transition-all cursor-pointer"
                     >
                       Voltar
                     </button>
-                    <button 
+                    <button
                       type="button"
                       onClick={handleAction}
-                      disabled={!isPixActive && !isCardActive}
-                      className="flex-[2] py-4 bg-[#D05634] text-white rounded-2xl text-xs font-bold uppercase tracking-widest hover:brightness-110 transition-all shadow-xl shadow-[#D05634]/20 flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                      disabled={availableMethods.length === 0}
+                      className={`flex-[2] py-4 text-white rounded-2xl text-xs font-bold uppercase tracking-widest hover:brightness-110 transition-all shadow-xl flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${
+                        selectedMethod === 'whatsapp_credit'
+                          ? 'bg-emerald-600 shadow-emerald-600/20'
+                          : 'bg-[#D05634] shadow-[#D05634]/20'
+                      }`}
                     >
-                      <QrCode className="w-4 h-4" />
-                      {totalPrice === 0 && !isAlbum ? 'Baixar Fotos Gratuitas' : selectedMethod === 'pix' ? 'Gerar QR Code PIX' : 'Finalizar Pedido'}
+                      {selectedMethod === 'pix_manual' ? (
+                        <QrCode className="w-4 h-4" />
+                      ) : selectedMethod === 'whatsapp_credit' ? (
+                        <MessageCircle className="w-4 h-4" />
+                      ) : (
+                        <CreditCard className="w-4 h-4" />
+                      )}
+                      {totalPrice === 0 && !isAlbum
+                        ? 'Baixar Fotos Gratuitas'
+                        : selectedMethod === 'pix_manual'
+                        ? 'Gerar QR Code PIX'
+                        : selectedMethod === 'whatsapp_credit'
+                        ? 'Pedir Link no WhatsApp'
+                        : 'Ir para Pagamento'}
                     </button>
                   </div>
                </div>
@@ -18271,18 +19094,18 @@ function AdminView({
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-8 py-12">
-      <div className="mb-10 flex flex-col md:flex-row md:items-center justify-between gap-6 border-b border-gray-100 pb-6">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 lg:py-12">
+      <div className="mb-8 sm:mb-10 flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6 border-b border-gray-100 pb-6">
         <div className="text-left">
-          <div className="flex items-center gap-3">
-            <h1 className="text-3xl font-bold text-gray-900 font-sans">Administração do Sistema</h1>
-            <span className="bg-[#FFF0EB] text-[#D05634] text-xs font-bold px-3 py-1 rounded-full uppercase tracking-wider border border-[#D05634]/20">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 font-sans">Administração do Sistema</h1>
+            <span className="bg-[#FFF0EB] text-[#D05634] text-[10px] sm:text-xs font-bold px-2.5 sm:px-3 py-1 rounded-full uppercase tracking-wider border border-[#D05634]/20 whitespace-nowrap">
               Super Admin
             </span>
           </div>
-          <p className="text-gray-500 text-sm mt-1">Gerencie permissões, cotas de armazenamento e usuários da plataforma multitenant.</p>
+          <p className="text-gray-500 text-xs sm:text-sm mt-1">Gerencie permissões, cotas de armazenamento e usuários da plataforma multitenant.</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <button 
             onClick={loadAdminData}
             className="flex items-center gap-2 px-4 py-2.5 bg-white hover:bg-gray-50 border border-gray-200 text-gray-700 rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95"
@@ -18345,57 +19168,57 @@ function AdminView({
         </div>
       </div>
 
-      <div className="flex justify-center mb-10">
-        <div className="inline-flex items-center p-1 bg-white border border-gray-200 rounded-xl shadow-sm">
+      <div className="flex justify-start sm:justify-center mb-8 sm:mb-10 w-full overflow-x-auto no-scrollbar pb-1">
+        <div className="inline-flex items-center p-1 bg-white border border-gray-200 rounded-xl shadow-sm shrink-0">
           <button 
             onClick={() => setActiveTab('usuarios')}
-            className={`flex items-center gap-2 px-6 py-2.5 rounded-lg text-sm font-semibold transition-all ${
+            className={`flex items-center gap-2 px-3.5 sm:px-6 py-2 sm:py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all ${
               activeTab === 'usuarios' 
                 ? 'bg-[#D05634] text-white shadow-sm' 
                 : 'text-gray-500 hover:text-gray-900'
             }`}
           >
-            <Users className="w-4 h-4" /> Usuários ({usersList.length})
+            <Users className="w-4 h-4 shrink-0" /> Usuários ({usersList.length})
           </button>
           <button 
             onClick={() => setActiveTab('sites')}
-            className={`flex items-center gap-2 px-6 py-2.5 rounded-lg text-sm font-semibold transition-all ${
+            className={`flex items-center gap-2 px-3.5 sm:px-6 py-2 sm:py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all ${
               activeTab === 'sites' 
                 ? 'bg-[#D05634] text-white shadow-sm' 
                 : 'text-gray-500 hover:text-gray-900'
             }`}
           >
-            <Globe className="w-4 h-4" /> Sites Pro ({allSites.length})
+            <Globe className="w-4 h-4 shrink-0" /> Sites Pro ({allSites.length})
           </button>
           <button 
             onClick={() => setActiveTab('armazenamento')}
-            className={`flex items-center gap-2 px-6 py-2.5 rounded-lg text-sm font-semibold transition-all ${
+            className={`flex items-center gap-2 px-3.5 sm:px-6 py-2 sm:py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all ${
               activeTab === 'armazenamento' 
                 ? 'bg-[#D05634] text-white shadow-sm' 
                 : 'text-gray-500 hover:text-gray-900'
             }`}
           >
-            <HardDrive className="w-4 h-4" /> Armazenamento
+            <HardDrive className="w-4 h-4 shrink-0" /> Armazenamento
           </button>
           <button 
             onClick={() => setActiveTab('planos')}
-            className={`flex items-center gap-2 px-6 py-2.5 rounded-lg text-sm font-semibold transition-all ${
+            className={`flex items-center gap-2 px-3.5 sm:px-6 py-2 sm:py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all ${
               activeTab === 'planos' 
                 ? 'bg-[#D05634] text-white shadow-sm' 
                 : 'text-gray-500 hover:text-gray-900'
             }`}
           >
-            <Settings className="w-4 h-4" /> Planos
+            <Settings className="w-4 h-4 shrink-0" /> Planos
           </button>
           <button 
             onClick={() => setActiveTab('menus')}
-            className={`flex items-center gap-2 px-6 py-2.5 rounded-lg text-sm font-semibold transition-all ${
+            className={`flex items-center gap-2 px-3.5 sm:px-6 py-2 sm:py-2.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-all ${
               activeTab === 'menus' 
                 ? 'bg-[#D05634] text-white shadow-sm' 
                 : 'text-gray-500 hover:text-gray-900'
             }`}
           >
-            <Layout className="w-4 h-4" /> Menus ({hiddenNavMenus.length} {hiddenNavMenus.length === 1 ? 'oculto' : 'ocultos'})
+            <Layout className="w-4 h-4 shrink-0" /> Menus ({hiddenNavMenus.length} {hiddenNavMenus.length === 1 ? 'oculto' : 'ocultos'})
           </button>
         </div>
       </div>
@@ -18735,19 +19558,19 @@ function AdminView({
 
         {activeTab === 'armazenamento' && (
           <div className="space-y-6 max-w-3xl mx-auto">
-            <div className="bg-white rounded-3xl p-8 border border-gray-100 shadow-sm">
+            <div className="bg-white rounded-3xl p-4 sm:p-8 border border-gray-100 shadow-sm">
               <div className="flex items-center gap-3 mb-6 pb-4 border-b border-gray-100">
-                <div className="w-10 h-10 rounded-2xl bg-[#FFF0EB] text-[#D05634] flex items-center justify-center">
+                <div className="w-10 h-10 rounded-2xl bg-[#FFF0EB] text-[#D05634] flex items-center justify-center shrink-0">
                   <HardDrive className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-xl font-bold text-gray-900">Cloudflare R2 Storage</h3>
+                  <h3 className="text-lg sm:text-xl font-bold text-gray-900">Cloudflare R2 Storage</h3>
                   <p className="text-xs text-gray-500">Provedor oficial de armazenamento em nuvem e CDN.</p>
                 </div>
               </div>
               
               <div className="space-y-4">
-                <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 flex items-center justify-between">
+                <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <div className="text-xs font-bold text-gray-500 uppercase tracking-wider">Status do Provedor</div>
                     <div className="text-sm font-bold text-green-600 flex items-center gap-1.5 mt-1">
@@ -18755,18 +19578,18 @@ function AdminView({
                       Operacional e Pronto
                     </div>
                   </div>
-                  <div className="text-right">
+                  <div className="sm:text-right">
                     <div className="text-xs font-bold text-gray-500 uppercase tracking-wider">Bucket Primário</div>
-                    <div className="text-sm font-mono text-gray-800 mt-1">frameplus-uploads</div>
+                    <div className="text-sm font-mono text-gray-800 mt-1 break-all">frameplus-uploads</div>
                   </div>
                 </div>
 
-                <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 flex items-center justify-between">
-                  <div>
+                <div className="p-4 bg-gray-50 rounded-2xl border border-gray-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="min-w-0">
                     <div className="text-xs font-bold text-gray-500 uppercase tracking-wider">CDN / Domínio Público</div>
-                    <div className="text-sm font-mono text-[#D05634] mt-1">https://cdn.plus.framepro.click</div>
+                    <div className="text-sm font-mono text-[#D05634] mt-1 break-all">https://cdn.plus.framepro.click</div>
                   </div>
-                  <div className="text-right">
+                  <div className="sm:text-right shrink-0">
                     <div className="text-xs font-bold text-gray-500 uppercase tracking-wider">Consumo Total</div>
                     <div className="text-sm font-bold text-gray-900 mt-1">{formattedPlatformStorage}</div>
                   </div>
@@ -18779,13 +19602,13 @@ function AdminView({
         {activeTab === 'planos' && (
           <div className="max-w-4xl mx-auto space-y-8">
             {/* Form de Configuração de Novas Contas (Trial e Plano Inicial) */}
-            <div className="bg-white rounded-3xl p-8 border border-gray-100 shadow-sm text-left">
+            <div className="bg-white rounded-3xl p-4 sm:p-8 border border-gray-100 shadow-sm text-left">
               <div className="flex items-center gap-3 mb-6 pb-4 border-b border-gray-100">
-                <div className="w-10 h-10 rounded-2xl bg-[#FFF0EB] text-[#D05634] flex items-center justify-center">
+                <div className="w-10 h-10 rounded-2xl bg-[#FFF0EB] text-[#D05634] flex items-center justify-center shrink-0">
                   <Clock className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-xl font-bold text-gray-900">Configuração de Cadastro do Usuário</h3>
+                  <h3 className="text-lg sm:text-xl font-bold text-gray-900">Configuração de Cadastro do Usuário</h3>
                   <p className="text-xs text-gray-500">Defina o plano e período de testes padrão para novos fotógrafos.</p>
                 </div>
               </div>
@@ -18827,7 +19650,7 @@ function AdminView({
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-4 border-t border-gray-100">
+                <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-gray-100">
                   {saveSettingsSuccess ? (
                     <span className="text-emerald-600 text-xs font-bold flex items-center gap-1.5 animate-bounce">
                       ✓ Configurações salvas com sucesso!
@@ -18838,7 +19661,7 @@ function AdminView({
                   <button
                     type="submit"
                     disabled={isSavingSettings}
-                    className="bg-[#D05634] hover:bg-[#b84a2b] disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider px-8 py-4 rounded-2xl transition-all shadow-md hover:shadow-lg active:scale-95 flex items-center gap-2 cursor-pointer"
+                    className="w-full sm:w-auto justify-center bg-[#D05634] hover:bg-[#b84a2b] disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider px-6 sm:px-8 py-3.5 sm:py-4 rounded-2xl transition-all shadow-md hover:shadow-lg active:scale-95 flex items-center gap-2 cursor-pointer"
                   >
                     {isSavingSettings ? (
                       <>
@@ -18853,7 +19676,7 @@ function AdminView({
               </form>
             </div>
 
-            <div className="bg-white rounded-3xl p-8 border border-gray-100 shadow-sm overflow-x-auto text-left">
+            <div className="bg-white rounded-3xl p-4 sm:p-8 border border-gray-100 shadow-sm overflow-x-auto text-left">
               <div className="flex items-center justify-between mb-6 pb-4 border-b border-gray-100">
                 <h3 className="text-lg font-bold text-gray-900">Tabela de Planos e Cotas Disponíveis</h3>
               </div>
@@ -18878,10 +19701,10 @@ function AdminView({
                     { name: "Founder", storage: "4 TB", price: "R$356,40" },
                   ].map((plan, i) => (
                     <tr key={i} className="hover:bg-gray-50">
-                      <td className="py-4 font-medium text-gray-900 pr-4">{plan.name}</td>
-                      <td className="py-4 text-gray-500 pr-4">{plan.storage}</td>
-                      <td className="py-4 text-gray-500 pr-4">{plan.price}</td>
-                      <td className="py-4">
+                      <td className="py-4 font-medium text-gray-900 pr-4 whitespace-nowrap">{plan.name}</td>
+                      <td className="py-4 text-gray-500 pr-4 whitespace-nowrap">{plan.storage}</td>
+                      <td className="py-4 text-gray-500 pr-4 whitespace-nowrap">{plan.price}</td>
+                      <td className="py-4 whitespace-nowrap">
                         <span className="bg-[#D05634] text-white px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider">Ativo</span>
                       </td>
                     </tr>
@@ -18893,7 +19716,7 @@ function AdminView({
         )}
 
         {activeTab === 'menus' && (
-          <div className="bg-white rounded-3xl p-8 border border-gray-100 shadow-sm text-left max-w-4xl mx-auto">
+          <div className="bg-white rounded-3xl p-4 sm:p-8 border border-gray-100 shadow-sm text-left max-w-4xl mx-auto">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 mb-6 border-b border-gray-100">
               <div>
                 <h3 className="text-xl font-bold text-gray-900">Visibilidade dos Menus Superiores</h3>
@@ -19448,39 +20271,39 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-8 md:py-12 animate-in fade-in duration-300">
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 mb-8 border-b border-gray-100 pb-6">
+    <div className="max-w-5xl mx-auto px-3 sm:px-4 py-6 sm:py-8 md:py-12 animate-in fade-in duration-300">
+      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 sm:gap-6 mb-6 sm:mb-8 border-b border-gray-100 pb-5 sm:pb-6">
         <div>
-          <h1 className="text-3xl font-black text-gray-900 tracking-tight leading-none mb-2">Configurações Gerais</h1>
-          <p className="text-sm text-gray-500 font-medium font-sans">Defina sua foto de perfil, os dados do estúdio e os canais de recebimento dos gateways de pagamento.</p>
+          <h1 className="text-2xl sm:text-3xl font-black text-gray-900 tracking-tight leading-none mb-2">Configurações Gerais</h1>
+          <p className="text-xs sm:text-sm text-gray-500 font-medium font-sans">Defina sua foto de perfil, os dados do estúdio e os canais de recebimento dos gateways de pagamento.</p>
         </div>
         
-        <div className="flex bg-gray-100 p-1 rounded-2xl border border-gray-200/50 overflow-x-auto max-w-full">
+        <div className="flex bg-gray-100 p-1 rounded-2xl border border-gray-200/50 overflow-x-auto no-scrollbar max-w-full w-full md:w-auto">
           <button 
             type="button"
             onClick={() => setActiveSubTab('profile')}
-            className={`px-5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all whitespace-nowrap ${activeSubTab === 'profile' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
+            className={`px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-bold uppercase tracking-wider transition-all whitespace-nowrap shrink-0 ${activeSubTab === 'profile' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
           >
             Perfil & Estúdio
           </button>
           <button 
             type="button"
             onClick={() => setActiveSubTab('gateways')}
-            className={`px-5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all whitespace-nowrap ${activeSubTab === 'gateways' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
+            className={`px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-bold uppercase tracking-wider transition-all whitespace-nowrap shrink-0 ${activeSubTab === 'gateways' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
           >
             Gateways de Pagamento
           </button>
           <button 
             type="button"
             onClick={() => setActiveSubTab('lightroom')}
-            className={`px-5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all whitespace-nowrap ${activeSubTab === 'lightroom' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
+            className={`px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-bold uppercase tracking-wider transition-all whitespace-nowrap shrink-0 ${activeSubTab === 'lightroom' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
           >
             Adobe Lightroom
           </button>
           <button 
             type="button"
             onClick={() => setActiveSubTab('google_drive')}
-            className={`px-5 py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${activeSubTab === 'google_drive' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
+            className={`px-3.5 sm:px-5 py-2 sm:py-2.5 rounded-xl text-[11px] sm:text-xs font-bold uppercase tracking-wider transition-all whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${activeSubTab === 'google_drive' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-900'}`}
           >
             <GoogleDriveLogo className="w-3.5 h-3.5" />
             Google Drive
@@ -19488,10 +20311,10 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
         </div>
       </div>
 
-      <form onSubmit={handleSave} className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+      <form onSubmit={handleSave} className="grid grid-cols-1 lg:grid-cols-3 gap-6 sm:gap-8">
         <div className="lg:col-span-2 space-y-6">
           {activeSubTab === 'profile' ? (
-            <div className="bg-white p-6 md:p-8 rounded-[2.5rem] border border-gray-100 shadow-sm space-y-6 animate-in fade-in duration-200">
+            <div className="bg-white p-5 sm:p-6 md:p-8 rounded-[1.75rem] sm:rounded-[2.5rem] border border-gray-100 shadow-sm space-y-6 animate-in fade-in duration-200">
               {/* Foto de Perfil & Nome de Usuário */}
               <div className="border-b border-gray-100 pb-6">
                 <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2 mb-1">
@@ -21951,7 +22774,7 @@ function MainApp() {
       )}
       {!isPublicView && (
         <Navbar 
-          activeTab={activeTab === 'editor' ? 'colecoes' : activeTab} 
+          activeTab={activeTab === 'editor' || activeTab === 'lixeira' ? 'colecoes' : activeTab} 
           setActiveTab={setActiveTab} 
           user={user} 
           userProfile={userProfile}
@@ -22025,6 +22848,46 @@ function MainApp() {
             <AuthForm mode="login" onToggleMode={() => setActiveTab('cadastro')} onToggleRecovery={setAuthRecoveryMode} onAuthSuccess={handleAuthSuccess} />
           )
         )}
+        {activeTab === 'lixeira' && (
+          user ? (
+            hasAppAccess ? (
+              <TrashBinPage
+                onBack={() => setActiveTab('colecoes')}
+                userId={user?.uid}
+                userEmail={(userProfile?.email || user?.email || '').toLowerCase().trim()}
+                onRestoredCollection={(restoredItems) => {
+                  try {
+                    localStorage.removeItem(`frame_collections_user_cleared_${user.uid}`);
+                  } catch {}
+                  setCollectionsState((prev: any[] | null) => {
+                    const base = Array.isArray(prev) ? [...prev] : [];
+                    const existingIds = new Set(base.map((c: any) => String(c?.id || '')));
+                    const toPrepend = restoredItems.filter((it: any) => it && it.id && !existingIds.has(String(it.id)));
+                    return [...toPrepend, ...base];
+                  });
+                }}
+                onRestoredMedia={(updatedCollection) => {
+                  setCollectionsState((prev: any[] | null) => {
+                    if (!Array.isArray(prev)) return prev;
+                    return prev.map((c: any) =>
+                      String(c?.id || '') === String(updatedCollection?.id || '') ? updatedCollection : c
+                    );
+                  });
+                }}
+              />
+            ) : (
+              <AccessLockedView
+                userProfile={userProfile}
+                setActiveTab={setActiveTab}
+                onSyncFramePro={handleSyncFramePro}
+                isSyncingFramePro={isSyncingFramePro}
+                syncFeedback={frameProSyncFeedback}
+              />
+            )
+          ) : (
+            <AuthForm mode="login" onToggleMode={() => setActiveTab('cadastro')} onToggleRecovery={setAuthRecoveryMode} onAuthSuccess={handleAuthSuccess} />
+          )
+        )}
         {activeTab === 'editor' && (
           user ? (
             hasAppAccess ? (
@@ -22033,6 +22896,7 @@ function MainApp() {
                 setActiveTab={setActiveTab}
                 collection={(collectionsState || []).find((c: any) => String(c.id) === String(currentCollectionId))}
                 onUpdateCollection={updateCollection}
+                user={user}
                 userProfile={userProfile}
                 storageInfo={currentStorageInfo}
                 lowResJob={lowResJobs.find((j) => String(j.collectionId) === String(currentCollectionId)) || null}

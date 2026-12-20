@@ -1909,8 +1909,8 @@ export function SiteBuilderView({
           </button>
         </div>
 
-        {/* Mobile View Switcher (Preview vs Editor) */}
-        <div className={`flex md:hidden items-center p-0.5 rounded-xl border ${
+        {/* Mobile & Tablet Portrait View Switcher (Preview vs Editor) */}
+        <div className={`flex lg:hidden items-center p-0.5 rounded-xl border ${
           isDarkShell ? 'bg-zinc-950 border-zinc-800' : 'bg-gray-100 border-gray-200'
         }`}>
           <button
@@ -1935,8 +1935,8 @@ export function SiteBuilderView({
           </button>
         </div>
 
-        {/* Device Mode Switcher (Visible on Tablet & Desktop) */}
-        <div className={`hidden md:flex items-center gap-1 p-1 rounded-xl border ${
+        {/* Device Mode Switcher (Visible on Desktop / Tablet Landscape >=1024px) */}
+        <div className={`hidden lg:flex items-center gap-1 p-1 rounded-xl border ${
           isDarkShell ? 'bg-zinc-950 border-zinc-800' : 'bg-gray-100 border-gray-200'
         }`}>
           <button 
@@ -2036,9 +2036,9 @@ export function SiteBuilderView({
         
         {/* ARDENA VERTICAL SIDEBAR MENU (COLLAPSIBLE / RESPONSIVE) */}
         <aside className={`${
-          mobileViewMode === 'editor' && mobileEditorSubtab === 'menu' ? 'w-full flex' : 'hidden md:flex'
+          mobileViewMode === 'editor' && mobileEditorSubtab === 'menu' ? 'w-full flex' : 'hidden lg:flex'
         } ${
-          isSidebarCollapsed ? 'md:w-[68px]' : 'md:w-[285px]'
+          isSidebarCollapsed ? 'lg:w-[68px]' : 'lg:w-[260px] xl:w-[285px]'
         } border-r flex flex-col justify-between shrink-0 z-20 shadow-2xl transition-all duration-300 h-full overflow-hidden ${
           isDarkShell 
             ? 'bg-zinc-900/95 backdrop-blur-2xl border-zinc-800/80 text-white' 
@@ -2552,15 +2552,15 @@ export function SiteBuilderView({
           <div className={`${
             isFullScreenConfigMenu
               ? 'flex-1 w-full flex flex-col z-10 transition-all duration-300'
-              : 'w-full md:w-[320px] lg:w-[360px] border-r flex flex-col shrink-0 z-10 shadow-xl transition-all duration-300'
+              : 'w-full lg:w-[320px] xl:w-[360px] border-r flex flex-col shrink-0 z-10 shadow-xl transition-all duration-300'
           } ${
-            mobileViewMode === 'editor' && mobileEditorSubtab === 'drawer' ? 'flex' : 'hidden md:flex'
+            mobileViewMode === 'editor' && mobileEditorSubtab === 'drawer' ? 'flex' : 'hidden lg:flex'
           } ${
             isDarkShell ? 'bg-zinc-900 border-zinc-800 text-white' : 'bg-white border-gray-200 text-gray-900'
           }`}>
             
-            {/* Mobile Header Switcher inside Drawer */}
-            <div className="flex md:hidden items-center justify-between px-4 py-2.5 border-b border-gray-100 dark:border-zinc-800 bg-gray-50/80 dark:bg-zinc-950/60 shrink-0">
+            {/* Mobile & Tablet Portrait Header Switcher inside Drawer */}
+            <div className="flex lg:hidden items-center justify-between px-4 py-2.5 border-b border-gray-100 dark:border-zinc-800 bg-gray-50/80 dark:bg-zinc-950/60 shrink-0">
               <button
                 type="button"
                 onClick={() => setMobileEditorSubtab('menu')}
@@ -10416,8 +10416,8 @@ export function SiteBuilderView({
         {/* RIGHT AREA: REAL-TIME FULL-SCREEN CANVAS PREVIEW (HIDDEN WHEN IN SEO / DOMÍNIO / LEADS FULL-SCREEN CONFIG) */}
         {!isFullScreenConfigMenu && (
         <main className={`${
-          mobileViewMode === 'preview' ? 'flex flex-1' : 'hidden md:flex flex-1'
-        } p-0 md:p-3 flex flex-col items-center justify-center overflow-hidden relative transition-colors ${
+          mobileViewMode === 'preview' ? 'flex flex-1' : 'hidden lg:flex flex-1'
+        } p-0 lg:p-3 flex flex-col items-center justify-center overflow-hidden relative transition-colors ${
           isDarkShell ? 'bg-zinc-950' : 'bg-gray-100'
         }`}>
           {/* Expand Drawer Button if collapsed */}
@@ -10445,7 +10445,7 @@ export function SiteBuilderView({
                 setMobileViewMode('editor');
                 setMobileEditorSubtab('menu');
               }}
-              className="md:hidden fixed bottom-6 right-6 z-50 px-4 py-3 rounded-full bg-[#D05634] text-white font-black text-xs uppercase tracking-wider shadow-2xl shadow-[#D05634]/40 flex items-center gap-2 active:scale-95 border border-white/20"
+              className="lg:hidden fixed bottom-6 right-6 z-50 px-4 py-3 rounded-full bg-[#D05634] text-white font-black text-xs uppercase tracking-wider shadow-2xl shadow-[#D05634]/40 flex items-center gap-2 active:scale-95 border border-white/20"
             >
               <Sliders className="w-4 h-4" />
               <span>Editar Site</span>

@@ -76,6 +76,8 @@ async function startServer() {
   const storeOrdersFile = path.join(dataDir, 'store_orders.json');
   const faceIndicesFile = path.join(dataDir, 'face_indices.json');
   const notificationsFile = path.join(dataDir, 'notifications.json');
+  const trashFile = path.join(dataDir, 'trash.json');
+  const paymentConfigsFile = path.join(dataDir, 'payment_configs.json');
   const receiptsDir = path.join(dataDir, 'receipts');
 
   // Seeds (new accounts start with 0 galleries)
@@ -161,6 +163,8 @@ async function startServer() {
   ensureInitFile(storeOrdersFile, []);
   ensureInitFile(faceIndicesFile, {});
   ensureInitFile(notificationsFile, []);
+  ensureInitFile(trashFile, []);
+  ensureInitFile(paymentConfigsFile, {});
 
   // In-memory authoritative store caches + Cloudflare R2 DB mirror queue
   let collectionsCache: any[] | null = null;
@@ -179,6 +183,10 @@ async function startServer() {
   let storeOrdersCache: any[] | null = null;
   let faceIndicesCache: Record<string, any> | null = null;
   let notificationsCache: any[] | null = null;
+  let trashCache: any[] | null = null;
+  let paymentConfigsCache: Record<string, any> | null = null;
+  const TRASH_RETENTION_DAYS = 30;
+  const TRASH_RETENTION_MS = TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
   const RESERVED_GALLERY_PREFIXES = new Set([
     'folder',
@@ -195,6 +203,7 @@ async function startServer() {
     'login',
     'cadastro',
     'configuracoes',
+    'lixeira',
     'editor',
     'hub',
     'dashboard',
@@ -849,6 +858,20 @@ async function startServer() {
     scheduleR2DbSync('store_orders', () => storeOrdersCache);
   }
 
+  function readPaymentConfigs(): Record<string, any> {
+    if (!paymentConfigsCache) {
+      const parsed = safeReadJson<Record<string, any>>(paymentConfigsFile, {});
+      paymentConfigsCache = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    }
+    return paymentConfigsCache;
+  }
+
+  function writePaymentConfigs(data: Record<string, any>) {
+    paymentConfigsCache = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+    atomicWriteJson(paymentConfigsFile, paymentConfigsCache);
+    scheduleR2DbSync('payment_configs', () => paymentConfigsCache);
+  }
+
   function readFaceIndices(): Record<string, any> {
     if (!faceIndicesCache) {
       const parsed = safeReadJson<Record<string, any>>(faceIndicesFile, {});
@@ -875,6 +898,106 @@ async function startServer() {
     notificationsCache = Array.isArray(data) ? data.slice(0, 500) : [];
     atomicWriteJson(notificationsFile, notificationsCache);
     scheduleR2DbSync('notifications', () => notificationsCache);
+  }
+
+  function readTrash(): any[] {
+    if (!trashCache) {
+      const parsed = safeReadJson<any[]>(trashFile, []);
+      trashCache = Array.isArray(parsed) ? parsed : [];
+    }
+    return trashCache;
+  }
+
+  function writeTrash(data: any[]) {
+    trashCache = Array.isArray(data) ? data : [];
+    atomicWriteJson(trashFile, trashCache);
+    scheduleR2DbSync('trash', () => trashCache);
+  }
+
+  function isSafeTrashMediaUrl(rawUrl: unknown): boolean {
+    if (typeof rawUrl !== 'string') return false;
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return false;
+    if (trimmed.startsWith('/uploads/') || trimmed.startsWith('/api/')) return true;
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  }
+
+  function getTrashEntryUrls(entry: any): string[] {
+    if (!entry || typeof entry !== 'object') return [];
+    const urls = new Set<string>();
+    if (entry.type === 'media') {
+      if (typeof entry.url === 'string' && entry.url) urls.add(entry.url);
+      if (typeof entry.thumbnailUrl === 'string' && entry.thumbnailUrl) urls.add(entry.thumbnailUrl);
+      if (entry.mediaMeta?.posterUrl) urls.add(String(entry.mediaMeta.posterUrl));
+    } else {
+      for (const u of collectMediaUrlsDeep(entry.payload)) urls.add(u);
+      for (const u of collectMediaUrlsDeep(entry.descendants)) urls.add(u);
+    }
+    return Array.from(urls);
+  }
+
+  function getTrashItemExpiresMs(entry: any): number {
+    const exp = entry?.expiresAt ? Date.parse(entry.expiresAt) : NaN;
+    if (Number.isFinite(exp)) return exp;
+    const del = entry?.deletedAt ? Date.parse(entry.deletedAt) : NaN;
+    if (Number.isFinite(del)) return del + TRASH_RETENTION_MS;
+    return Date.now() + TRASH_RETENTION_MS;
+  }
+
+  let trashPurgeInFlight: Promise<number> | null = null;
+  let lastTrashPurgeAt = 0;
+
+  async function purgeExpiredTrash(force = false): Promise<number> {
+    const now = Date.now();
+    if (!force && now - lastTrashPurgeAt < 60_000) return 0;
+    if (trashPurgeInFlight) return trashPurgeInFlight;
+
+    trashPurgeInFlight = (async () => {
+      try {
+        lastTrashPurgeAt = Date.now();
+        const items = [...readTrash()];
+        if (items.length === 0) return 0;
+
+        const kept: any[] = [];
+        const expired: any[] = [];
+        for (const item of items) {
+          if (getTrashItemExpiresMs(item) <= Date.now()) {
+            expired.push(item);
+          } else {
+            kept.push(item);
+          }
+        }
+        if (expired.length === 0) return 0;
+
+        // Remove expired records from trash FIRST so R2 reference checks no longer retain them
+        writeTrash(kept);
+        const urlsToDelete = Array.from(new Set(expired.flatMap((e) => getTrashEntryUrls(e))));
+        if (urlsToDelete.length > 0) {
+          try {
+            await deleteUrlsFromR2AndLocal(urlsToDelete, {
+              checkReferences: true,
+              reason: `trash/auto-purge-30d:${expired.length}`,
+            });
+          } catch (r2Err: any) {
+            console.warn('[Trash Purge] Falha ao remover arquivos expirados do R2:', r2Err?.message || r2Err);
+          }
+        }
+        try {
+          await flushDbSyncNow('trash', () => trashCache, 6000);
+        } catch {}
+        console.log(`[Trash Purge] ${expired.length} item(ns) expirado(s) removido(s) permanentemente após ${TRASH_RETENTION_DAYS} dias.`);
+        return expired.length;
+      } finally {
+        trashPurgeInFlight = null;
+      }
+    })();
+
+    return trashPurgeInFlight;
   }
 
   let dbHydrationComplete = false;
@@ -927,7 +1050,9 @@ async function startServer() {
         rGalleryLinks,
         rStoreOrders,
         rFaceIndices,
-        rNotifications
+        rNotifications,
+        rTrash,
+        rPaymentConfigs
       ] = await Promise.all([
         pullDbSnapshotFromR2<any[]>('collections'),
         pullDbSnapshotFromR2<Record<string, any>>('users'),
@@ -943,7 +1068,9 @@ async function startServer() {
         pullDbSnapshotFromR2<Record<string, any>>('gallery_links'),
         pullDbSnapshotFromR2<any[]>('store_orders'),
         pullDbSnapshotFromR2<Record<string, any>>('face_indices'),
-        pullDbSnapshotFromR2<any[]>('notifications')
+        pullDbSnapshotFromR2<any[]>('notifications'),
+        pullDbSnapshotFromR2<any[]>('trash'),
+        pullDbSnapshotFromR2<Record<string, any>>('payment_configs')
       ]);
 
       // Merge users
@@ -1153,14 +1280,56 @@ async function startServer() {
         scheduleR2DbSync('notifications', () => notificationsCache);
       }
 
+      // Merge 30-day trash items
+      const localTrash = readTrash();
+      if (Array.isArray(rTrash)) {
+        const mergedTrashMap = new Map<string, any>();
+        for (const item of [...localTrash, ...rTrash]) {
+          if (item && item.id) mergedTrashMap.set(String(item.id), item);
+        }
+        trashCache = Array.from(mergedTrashMap.values())
+          .sort((a: any, b: any) => Date.parse(b.deletedAt || '') - Date.parse(a.deletedAt || ''));
+        atomicWriteJson(trashFile, trashCache);
+      } else if (localTrash.length > 0) {
+        scheduleR2DbSync('trash', () => trashCache);
+      }
+
+      // Merge private multi-gateway payment configs by newest updatedAt
+      const localPaymentConfigs = readPaymentConfigs();
+      if (rPaymentConfigs && typeof rPaymentConfigs === 'object' && !Array.isArray(rPaymentConfigs)) {
+        const mergedPay: Record<string, any> = { ...localPaymentConfigs };
+        for (const [ownerKey, remCfg] of Object.entries(rPaymentConfigs)) {
+          if (!remCfg || typeof remCfg !== 'object') continue;
+          const locCfg = mergedPay[ownerKey];
+          const remMs = remCfg.updatedAt ? Date.parse(remCfg.updatedAt) : 0;
+          const locMs = locCfg?.updatedAt ? Date.parse(locCfg.updatedAt) : 0;
+          if (!locCfg || remMs >= locMs) {
+            mergedPay[ownerKey] = remCfg;
+          }
+        }
+        paymentConfigsCache = mergedPay;
+        atomicWriteJson(paymentConfigsFile, mergedPay);
+      } else if (Object.keys(localPaymentConfigs).length > 0) {
+        scheduleR2DbSync('payment_configs', () => paymentConfigsCache);
+      }
+      void purgeExpiredTrash(true);
+
       console.log(
-        `[DB Hydrate R2] Hidratação concluída: ${collectionsCache?.length ?? 0} coleções, ${sitesCache?.length ?? 0} sites, ${biosCache?.length ?? 0} bios, ${Object.keys(readUsers()).length} usuários.`
+        `[DB Hydrate R2] Hidratação concluída: ${collectionsCache?.length ?? 0} coleções, ${sitesCache?.length ?? 0} sites, ${biosCache?.length ?? 0} bios, ${Object.keys(readUsers()).length} usuários, ${trashCache?.length ?? 0} itens na lixeira.`
       );
     } catch (err: any) {
       console.warn('[DB Hydrate R2] Erro durante hidratação inicial (continuando com dados locais):', err?.message || err);
     } finally {
       dbHydrationComplete = true;
     }
+  }
+
+  // Periodic cleanup of expired 30-day trash entries
+  const trashPurgeTimer = setInterval(() => {
+    void purgeExpiredTrash(true);
+  }, 60 * 60 * 1000);
+  if (typeof (trashPurgeTimer as any)?.unref === 'function') {
+    (trashPurgeTimer as any).unref();
   }
 
   const fullHydrationPromise = hydrateDbFromR2();
@@ -1412,6 +1581,9 @@ async function startServer() {
     } catch {}
     try {
       addUrlsFrom(readUsers());
+    } catch {}
+    try {
+      addUrlsFrom(readTrash());
     } catch {}
 
     return keys;
@@ -3496,6 +3668,20 @@ async function startServer() {
     }
   }
 
+  function hasExternalGatewayConfigured(ownerId?: string): boolean {
+    if (!ownerId) return false;
+    const all = readPaymentConfigs();
+    const cfg = all[String(ownerId)];
+    if (!cfg || typeof cfg !== 'object') return false;
+    if (cfg.whatsappCredit?.enabled && String(cfg.whatsappCredit?.phone || '').replace(/\D/g, '').length >= 8) return true;
+    if (cfg.asaas?.enabled && String(cfg.asaas?.apiKey || '').trim().length >= 8) return true;
+    if (cfg.mercadopago?.enabled && String(cfg.mercadopago?.accessToken || '').trim().length >= 8) return true;
+    if (cfg.pagarme?.enabled && String(cfg.pagarme?.secretKey || '').trim().length >= 8) return true;
+    if (cfg.stripe?.enabled && String(cfg.stripe?.secretKey || '').trim().length >= 8) return true;
+    if (cfg.infinitepay?.enabled && (String(cfg.infinitepay?.handle || '').trim() || String(cfg.infinitepay?.customLinkBase || '').trim())) return true;
+    return false;
+  }
+
   function hasStorePaymentConfigured(col: any, ownerRecord?: any): boolean {
     if (!col || !col.storeEnabled) return true;
     const pixEnabled =
@@ -3512,7 +3698,9 @@ async function startServer() {
     const hasCardKeys =
       Boolean(String(col.cardPublicKey || ownerRecord?.cardPublicKey || '').trim()) &&
       Boolean(String(col.cardSecretKey || ownerRecord?.cardSecretKey || '').trim());
-    return (pixEnabled && hasPixKey) || (cardEnabled && hasCardKeys);
+    const ownerKey = String(col.ownerId || ownerRecord?.uid || '').trim();
+    const hasGateway = hasExternalGatewayConfigured(ownerKey);
+    return (pixEnabled && hasPixKey) || (cardEnabled && hasCardKeys) || hasGateway;
   }
 
   function sanitizePublicCollectionMedia(col: any, usersMap?: Record<string, any>): any {
@@ -3522,9 +3710,12 @@ async function startServer() {
       : null;
     const paymentConfigured = hasStorePaymentConfigured(col, ownerRecord);
 
+    const sanitizedBase = { ...col };
+    delete (sanitizedBase as any).cardSecretKey;
+
     if (col.storeEnabled && !paymentConfigured) {
       return {
-        ...col,
+        ...sanitizedBase,
         paymentConfigured: false,
         media: [],
         mediaMetadata: [],
@@ -3533,7 +3724,7 @@ async function startServer() {
 
     if (!col.storeEnabled && !col.antiPrintEnabled) {
       return {
-        ...col,
+        ...sanitizedBase,
         paymentConfigured: true,
       };
     }
@@ -4842,16 +5033,60 @@ async function startServer() {
         });
       }
 
+      const isPermanent = req.body?.permanent === true;
       const itemsToDelete = [targetItem];
-      if (targetItem.type === 'folder') {
-        itemsToDelete.push(...getDescendants(idStr, collections));
+      const descendants = targetItem.type === 'folder' ? getDescendants(idStr, collections) : [];
+      if (descendants.length > 0) {
+        itemsToDelete.push(...descendants);
       }
 
       // Collect ALL media URLs deeply (image, media, mediaThumbnails, mediaMetadata[].posterUrl, associationSeals[].iconUrl)
       const urlsToDelete = Array.from(collectMediaUrlsDeep(itemsToDelete));
-
-      // Remove items from collections file FIRST so reference checks reflect deletion
       const idsToDelete = Array.from(new Set(itemsToDelete.map(item => String(item.id))));
+
+      let trashEntry: any = null;
+      if (!isPermanent) {
+        const nowIso = new Date().toISOString();
+        const expiresIso = new Date(Date.now() + TRASH_RETENTION_MS).toISOString();
+        const totalSizeBytes = itemsToDelete.reduce((sum, it) => {
+          const b = Number(it?.totalStorageBytes || 0);
+          return sum + (Number.isFinite(b) && b > 0 ? b : 0);
+        }, 0);
+        const mediaCount = itemsToDelete.reduce((sum, it) => {
+          return sum + (Array.isArray(it?.media) ? it.media.length : 0);
+        }, 0);
+        const coverCandidate =
+          targetItem.image ||
+          descendants.find((d: any) => d?.image)?.image ||
+          (Array.isArray(targetItem.media) ? targetItem.media[0] : null) ||
+          descendants.find((d: any) => Array.isArray(d?.media) && d.media[0])?.media?.[0] ||
+          null;
+
+        trashEntry = {
+          id: `trash_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+          type: targetItem.type === 'folder' ? 'folder' : 'collection',
+          originalId: String(targetItem.id),
+          parentId: targetItem.parentId !== undefined && targetItem.parentId !== null ? String(targetItem.parentId) : null,
+          title: String(targetItem.title || (targetItem.type === 'folder' ? 'Pasta sem nome' : 'Coleção sem nome')),
+          coverImage: coverCandidate || null,
+          ownerId: targetItem.ownerId ? String(targetItem.ownerId) : (callerUid || ''),
+          ownerEmail: targetItem.ownerEmail ? String(targetItem.ownerEmail).toLowerCase().trim() : (callerEmail || ''),
+          storageProvider: targetItem.storageProvider || null,
+          driveFolderName: targetItem.driveFolderName || null,
+          deletedAt: nowIso,
+          expiresAt: expiresIso,
+          itemCount: targetItem.type === 'folder' ? descendants.length : mediaCount,
+          mediaCount,
+          sizeBytes: totalSizeBytes,
+          payload: JSON.parse(JSON.stringify(targetItem)),
+          ...(descendants.length > 0 ? { descendants: JSON.parse(JSON.stringify(descendants)) } : {}),
+        };
+        const currentTrash = [...readTrash()];
+        currentTrash.unshift(trashEntry);
+        writeTrash(currentTrash);
+      }
+
+      // Remove items from active collections + tombstone so stale sync won't resurrect before explicit restore
       recordTombstones('collections', idsToDelete);
       const releasedLinks = releaseGalleryLinksForCollectionIds(idsToDelete);
       const updatedCollections = collections.filter((c: any) => !idsToDelete.includes(String(c.id)));
@@ -4862,17 +5097,18 @@ async function startServer() {
           flushDbSyncNow('collections', () => collectionsCache, 8000),
           flushDbSyncNow('tombstones', () => tombstonesCache, 8000),
           ...(releasedLinks ? [flushDbSyncNow('gallery_links', () => galleryLinksCache, 8000)] : []),
+          ...(trashEntry ? [flushDbSyncNow('trash', () => trashCache, 8000)] : []),
         ]);
       } catch (flushErr: any) {
         console.warn('[Collections Delete] Aviso ao sincronizar R2:', flushErr?.message || flushErr);
       }
 
       let deletedUrlsCount = 0;
-      if (urlsToDelete.length > 0) {
+      if (isPermanent && urlsToDelete.length > 0) {
         try {
           const r2Res = await deleteUrlsFromR2AndLocal(urlsToDelete, {
             checkReferences: true,
-            reason: `collections/delete:${idStr}`
+            reason: `collections/delete-permanent:${idStr}`
           });
           deletedUrlsCount = r2Res.deletedCount;
         } catch (r2Err: any) {
@@ -4880,10 +5116,486 @@ async function startServer() {
         }
       }
 
-      return res.json({ success: true, deletedCount: idsToDelete.length, deletedUrlsCount });
+      return res.json({
+        success: true,
+        trashed: !isPermanent,
+        trashId: trashEntry?.id || null,
+        expiresAt: trashEntry?.expiresAt || null,
+        retentionDays: TRASH_RETENTION_DAYS,
+        deletedCount: idsToDelete.length,
+        deletedUrlsCount,
+      });
     } catch (err: any) {
       console.error('Error during recursive collection/folder delete:', err);
       return res.status(500).json({ error: err?.message || 'Erro interno ao excluir galeria.' });
+    }
+  });
+
+  // 30-Day Trash Bin API (soft-deleted collections, folders & individual media)
+  const formatTrashItemSummary = (entry: any) => {
+    const expiresMs = getTrashItemExpiresMs(entry);
+    const daysRemaining = Math.max(0, Math.ceil((expiresMs - Date.now()) / (24 * 60 * 60 * 1000)));
+    return {
+      id: String(entry.id),
+      type: entry.type === 'folder' ? 'folder' : entry.type === 'media' ? 'media' : 'collection',
+      title: String(entry.title || 'Item sem nome'),
+      originalId: entry.originalId || null,
+      parentId: entry.parentId ?? null,
+      coverImage: entry.coverImage || entry.thumbnailUrl || entry.url || null,
+      collectionId: entry.collectionId || null,
+      collectionTitle: entry.collectionTitle || null,
+      url: entry.type === 'media' ? entry.url || null : null,
+      thumbnailUrl: entry.type === 'media' ? entry.thumbnailUrl || null : null,
+      isDrive: Boolean(entry.isDrive || entry.storageProvider === 'google_drive'),
+      isVideo: Boolean(entry.isVideo),
+      driveFolderName: entry.driveFolderName || null,
+      itemCount: Number(entry.itemCount || 0),
+      mediaCount: Number(entry.mediaCount || 0),
+      sizeBytes: Number(entry.sizeBytes || entry.mediaSize || 0),
+      deletedAt: entry.deletedAt,
+      expiresAt: new Date(expiresMs).toISOString(),
+      daysRemaining,
+    };
+  };
+
+  app.get('/api/trash', async (req, res) => {
+    try {
+      await purgeExpiredTrash(false);
+      const callerUid = String(req.headers['x-user-id'] || req.query.ownerId || '').trim();
+      const callerEmail = String(req.headers['x-user-email'] || req.query.email || '').trim().toLowerCase();
+      if (!callerUid && !callerEmail) {
+        return res.status(401).json({ error: 'Autenticação necessária para acessar a lixeira.' });
+      }
+      const usersMap = readUsers();
+      const callerIsAdmin = isRequestFromAdmin(req, usersMap);
+      const includeAll = callerIsAdmin && req.query.scope === 'all';
+      const { ids, normalizedEmails } = resolveLinkedOwnerIds(callerUid || callerEmail, callerEmail);
+
+      const items = readTrash()
+        .filter((entry: any) => {
+          if (!entry || getTrashItemExpiresMs(entry) <= Date.now()) return false;
+          if (includeAll) return true;
+          return recordMatchesOwner(entry, ids, normalizedEmails);
+        })
+        .sort((a: any, b: any) => Date.parse(b.deletedAt || '') - Date.parse(a.deletedAt || ''))
+        .map(formatTrashItemSummary);
+
+      return res.json({
+        items,
+        retentionDays: TRASH_RETENTION_DAYS,
+        count: items.length,
+      });
+    } catch (err: any) {
+      console.error('[Trash GET] Error:', err);
+      return res.status(500).json({ error: err?.message || 'Erro ao carregar a lixeira.' });
+    }
+  });
+
+  app.post('/api/trash', async (req, res) => {
+    try {
+      const callerUid = String(req.headers['x-user-id'] || '').trim();
+      const callerEmail = String(req.headers['x-user-email'] || '').trim().toLowerCase();
+      if (!callerUid && !callerEmail) {
+        return res.status(401).json({ error: 'Autenticação necessária para mover itens para a lixeira.' });
+      }
+      const usersMap = readUsers();
+      const callerIsAdmin = isRequestFromAdmin(req, usersMap);
+      const { ids, normalizedEmails } = resolveLinkedOwnerIds(callerUid || callerEmail, callerEmail);
+
+      const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+      if (rawItems.length === 0) {
+        return res.status(400).json({ error: 'Nenhum item informado.' });
+      }
+      if (rawItems.length > 500) {
+        return res.status(400).json({ error: 'Limite de 500 itens por vez.' });
+      }
+
+      const collections = readCollections();
+      const nowIso = new Date().toISOString();
+      const expiresIso = new Date(Date.now() + TRASH_RETENTION_MS).toISOString();
+      const added: any[] = [];
+
+      for (const raw of rawItems) {
+        if (!raw || typeof raw !== 'object') continue;
+        const url = typeof raw.url === 'string' ? raw.url.trim() : '';
+        if (!isSafeTrashMediaUrl(url)) continue;
+
+        const collectionId = raw.collectionId !== undefined && raw.collectionId !== null ? String(raw.collectionId).trim() : '';
+        const sourceCollection = collectionId
+          ? collections.find((c: any) => String(c?.id || '') === collectionId)
+          : null;
+
+        if (sourceCollection && !callerIsAdmin) {
+          const hasOwner = Boolean((sourceCollection.ownerId && sourceCollection.ownerId !== 'default') || sourceCollection.ownerEmail);
+          if (hasOwner && !recordMatchesOwner(sourceCollection, ids, normalizedEmails)) {
+            return res.status(403).json({ error: 'Sem permissão para mover arquivos desta coleção.' });
+          }
+        }
+
+        const thumbUrl = isSafeTrashMediaUrl(raw.thumbnailUrl) ? String(raw.thumbnailUrl).trim() : null;
+        const inferredTitle =
+          (typeof raw.title === 'string' && raw.title.trim()) ||
+          (typeof raw.mediaMeta?.name === 'string' && raw.mediaMeta.name.trim()) ||
+          (() => {
+            try {
+              const lastPart = decodeURIComponent(url.split('?')[0].split('/').pop() || '');
+              return lastPart || 'Arquivo sem nome';
+            } catch {
+              return 'Arquivo sem nome';
+            }
+          })();
+
+        const entry = {
+          id: `trash_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+          type: 'media',
+          title: inferredTitle.slice(0, 180),
+          collectionId: collectionId || null,
+          collectionTitle: String(raw.collectionTitle || sourceCollection?.title || 'Coleção').slice(0, 180),
+          url,
+          thumbnailUrl: thumbUrl,
+          coverImage: thumbUrl || url,
+          mediaSize: Number.isFinite(Number(raw.mediaSize)) && Number(raw.mediaSize) > 0 ? Number(raw.mediaSize) : 0,
+          sizeBytes: Number.isFinite(Number(raw.mediaSize)) && Number(raw.mediaSize) > 0 ? Number(raw.mediaSize) : 0,
+          mediaMeta: raw.mediaMeta && typeof raw.mediaMeta === 'object' ? raw.mediaMeta : null,
+          isDrive: Boolean(raw.isDrive),
+          isVideo: Boolean(raw.isVideo),
+          wasCover: Boolean(raw.wasCover),
+          ownerId: sourceCollection?.ownerId ? String(sourceCollection.ownerId) : callerUid,
+          ownerEmail: sourceCollection?.ownerEmail ? String(sourceCollection.ownerEmail).toLowerCase().trim() : callerEmail,
+          deletedAt: nowIso,
+          expiresAt: expiresIso,
+        };
+        added.push(entry);
+      }
+
+      if (added.length === 0) {
+        return res.status(400).json({ error: 'Nenhum arquivo válido para mover para a lixeira.' });
+      }
+
+      const currentTrash = [...readTrash()];
+      currentTrash.unshift(...added);
+      writeTrash(currentTrash);
+      try {
+        await flushDbSyncNow('trash', () => trashCache, 6000);
+      } catch {}
+
+      return res.json({
+        success: true,
+        addedCount: added.length,
+        retentionDays: TRASH_RETENTION_DAYS,
+        items: added.map(formatTrashItemSummary),
+      });
+    } catch (err: any) {
+      console.error('[Trash POST] Error:', err);
+      return res.status(500).json({ error: err?.message || 'Erro ao mover arquivo para a lixeira.' });
+    }
+  });
+
+  app.post('/api/trash/:id/restore', async (req, res) => {
+    try {
+      const trashId = String(req.params.id || '').trim();
+      if (!trashId) return res.status(400).json({ error: 'ID inválido.' });
+
+      const callerUid = String(req.headers['x-user-id'] || '').trim();
+      const callerEmail = String(req.headers['x-user-email'] || '').trim().toLowerCase();
+      if (!callerUid && !callerEmail) {
+        return res.status(401).json({ error: 'Autenticação necessária para restaurar itens.' });
+      }
+      const usersMap = readUsers();
+      const callerIsAdmin = isRequestFromAdmin(req, usersMap);
+      const { ids, normalizedEmails } = resolveLinkedOwnerIds(callerUid || callerEmail, callerEmail);
+
+      const trashItems = [...readTrash()];
+      const idx = trashItems.findIndex((t: any) => String(t?.id || '') === trashId);
+      if (idx === -1) {
+        return res.status(404).json({ error: 'Item não encontrado na lixeira ou já expirado.' });
+      }
+      const entry = trashItems[idx];
+      if (!callerIsAdmin && !recordMatchesOwner(entry, ids, normalizedEmails)) {
+        return res.status(403).json({ error: 'Sem permissão para restaurar este item.' });
+      }
+      if (getTrashItemExpiresMs(entry) <= Date.now()) {
+        void purgeExpiredTrash(true);
+        return res.status(410).json({ error: 'Este item já passou do prazo de 30 dias e expirou.' });
+      }
+
+      const collections = [...readCollections()];
+
+      if (entry.type === 'media') {
+        const targetColIdx = collections.findIndex((c: any) => String(c?.id || '') === String(entry.collectionId || ''));
+        if (targetColIdx === -1) {
+          return res.status(404).json({
+            error: 'A coleção de origem não está ativa. Restaure a coleção primeiro antes de restaurar este arquivo.',
+          });
+        }
+        const targetCol = { ...collections[targetColIdx] };
+        if (!callerIsAdmin) {
+          const hasOwner = Boolean((targetCol.ownerId && targetCol.ownerId !== 'default') || targetCol.ownerEmail);
+          if (hasOwner && !recordMatchesOwner(targetCol, ids, normalizedEmails)) {
+            return res.status(403).json({ error: 'Sem permissão para restaurar nesta coleção.' });
+          }
+        }
+
+        const mediaArr = Array.isArray(targetCol.media) ? [...targetCol.media] : [];
+        if (entry.url && !mediaArr.includes(entry.url)) {
+          mediaArr.push(entry.url);
+        }
+        const sizesMap = { ...(targetCol.mediaSizes || {}) };
+        if (entry.url && entry.mediaSize > 0) {
+          sizesMap[entry.url] = Number(entry.mediaSize);
+        }
+        const thumbsMap = { ...(targetCol.mediaThumbnails || {}) };
+        if (entry.url && entry.thumbnailUrl) {
+          thumbsMap[entry.url] = entry.thumbnailUrl;
+        }
+        const metaArr = Array.isArray(targetCol.mediaMetadata) ? [...targetCol.mediaMetadata] : [];
+        if (entry.mediaMeta && entry.url && !metaArr.some((m: any) => m?.url === entry.url)) {
+          metaArr.push(entry.mediaMeta);
+        }
+        const isDriveCol = targetCol.storageProvider === 'google_drive';
+        const totalStorageBytes = isDriveCol
+          ? 0
+          : mediaArr.reduce((sum: number, u: string) => sum + (Number(sizesMap[u]) || 3.5 * 1024 * 1024), 0);
+
+        targetCol.media = mediaArr;
+        targetCol.mediaSizes = sizesMap;
+        targetCol.mediaThumbnails = thumbsMap;
+        targetCol.mediaMetadata = metaArr;
+        targetCol.totalStorageBytes = totalStorageBytes;
+        targetCol.updatedAt = new Date().toISOString();
+        if ((!targetCol.image || entry.wasCover) && !entry.isVideo && entry.url) {
+          targetCol.image = targetCol.image || entry.url;
+        }
+
+        collections[targetColIdx] = targetCol;
+        writeCollections(collections);
+        trashItems.splice(idx, 1);
+        writeTrash(trashItems);
+
+        try {
+          await Promise.all([
+            flushDbSyncNow('collections', () => collectionsCache, 8000),
+            flushDbSyncNow('trash', () => trashCache, 8000),
+          ]);
+        } catch {}
+
+        return res.json({
+          success: true,
+          restoredType: 'media',
+          collection: targetCol,
+        });
+      }
+
+      // Restore collection or folder (+ nested descendants)
+      const rootPayload = entry.payload && typeof entry.payload === 'object' ? { ...entry.payload } : null;
+      if (!rootPayload || !rootPayload.id) {
+        return res.status(400).json({ error: 'Dados da coleção corrompidos na lixeira.' });
+      }
+      const existingIds = new Set(collections.map((c: any) => String(c?.id || '')));
+      const descendantsArr = Array.isArray(entry.descendants)
+        ? entry.descendants.filter((d: any) => d && typeof d === 'object' && d.id)
+        : [];
+
+      let parentResetToRoot = false;
+      const rootParentId = rootPayload.parentId !== undefined && rootPayload.parentId !== null ? String(rootPayload.parentId) : null;
+      if (rootParentId && !existingIds.has(rootParentId)) {
+        rootPayload.parentId = null;
+        parentResetToRoot = true;
+      }
+
+      const itemsToRestore = [rootPayload, ...descendantsArr.map((d: any) => ({ ...d }))];
+      const restoredIds: string[] = [];
+      const linksRegistry = { ...readGalleryLinks() };
+      let linksChanged = false;
+      const nowIso = new Date().toISOString();
+
+      for (const item of itemsToRestore) {
+        const itemId = String(item.id);
+        restoredIds.push(itemId);
+        if (existingIds.has(itemId)) continue;
+        item.updatedAt = nowIso;
+
+        // Safely re-reserve gallery link if it is still free; otherwise suffix to avoid collision
+        if (item.type !== 'folder') {
+          const parts = normalizeGalleryLinkParts({
+            prefix: item.linkPrefix,
+            name: item.linkName,
+            slug: item.slug,
+          });
+          if (parts.fullLink) {
+            let finalPrefix = parts.prefix;
+            let finalName = parts.name;
+            let finalFull = parts.fullLink;
+            const ownerEntry = linksRegistry[finalFull];
+            if (ownerEntry && String(ownerEntry.collectionId) !== itemId) {
+              const suffix = `-r${Date.now().toString(36).slice(-4)}`;
+              finalName = `${finalName.slice(0, 52)}${suffix}`;
+              finalFull = `${finalPrefix}/${finalName}`;
+              item.linkName = finalName;
+              item.slug = finalFull;
+            }
+            linksRegistry[finalFull] = {
+              collectionId: itemId,
+              ownerId: item.ownerId ? String(item.ownerId) : callerUid,
+              prefix: finalPrefix,
+              name: finalName,
+              fullLink: finalFull,
+              createdAt: item.createdAt || nowIso,
+              updatedAt: nowIso,
+            };
+            linksChanged = true;
+          }
+        }
+
+        collections.unshift(item);
+        existingIds.add(itemId);
+      }
+
+      // Clear tombstones for restored IDs so sync never re-deletes them
+      const tombstones = readTombstones();
+      let tombstonesChanged = false;
+      if (tombstones.collections) {
+        for (const rid of restoredIds) {
+          if (tombstones.collections[rid]) {
+            delete tombstones.collections[rid];
+            tombstonesChanged = true;
+          }
+        }
+      }
+      if (tombstonesChanged) {
+        tombstonesCache = tombstones;
+        atomicWriteJson(tombstonesFile, tombstones);
+        scheduleR2DbSync('tombstones', () => tombstonesCache);
+      }
+      if (linksChanged) {
+        writeGalleryLinks(linksRegistry);
+      }
+      writeCollections(collections);
+      trashItems.splice(idx, 1);
+      writeTrash(trashItems);
+
+      try {
+        await Promise.all([
+          flushDbSyncNow('collections', () => collectionsCache, 8000),
+          flushDbSyncNow('trash', () => trashCache, 8000),
+          ...(tombstonesChanged ? [flushDbSyncNow('tombstones', () => tombstonesCache, 8000)] : []),
+          ...(linksChanged ? [flushDbSyncNow('gallery_links', () => galleryLinksCache, 8000)] : []),
+        ]);
+      } catch {}
+
+      return res.json({
+        success: true,
+        restoredType: entry.type === 'folder' ? 'folder' : 'collection',
+        restoredItems: itemsToRestore,
+        parentResetToRoot,
+      });
+    } catch (err: any) {
+      console.error('[Trash Restore] Error:', err);
+      return res.status(500).json({ error: err?.message || 'Erro ao restaurar item.' });
+    }
+  });
+
+  app.delete('/api/trash/:id', async (req, res) => {
+    try {
+      const trashId = String(req.params.id || '').trim();
+      if (!trashId) return res.status(400).json({ error: 'ID inválido.' });
+
+      const callerUid = String(req.headers['x-user-id'] || '').trim();
+      const callerEmail = String(req.headers['x-user-email'] || '').trim().toLowerCase();
+      if (!callerUid && !callerEmail) {
+        return res.status(401).json({ error: 'Autenticação necessária.' });
+      }
+      const usersMap = readUsers();
+      const callerIsAdmin = isRequestFromAdmin(req, usersMap);
+      const { ids, normalizedEmails } = resolveLinkedOwnerIds(callerUid || callerEmail, callerEmail);
+
+      const trashItems = [...readTrash()];
+      const idx = trashItems.findIndex((t: any) => String(t?.id || '') === trashId);
+      if (idx === -1) {
+        return res.status(404).json({ error: 'Item não encontrado na lixeira.' });
+      }
+      const entry = trashItems[idx];
+      if (!callerIsAdmin && !recordMatchesOwner(entry, ids, normalizedEmails)) {
+        return res.status(403).json({ error: 'Sem permissão para excluir permanentemente este item.' });
+      }
+
+      const urlsToDelete = getTrashEntryUrls(entry);
+      trashItems.splice(idx, 1);
+      writeTrash(trashItems);
+
+      let deletedUrlsCount = 0;
+      if (urlsToDelete.length > 0) {
+        try {
+          const r2Res = await deleteUrlsFromR2AndLocal(urlsToDelete, {
+            checkReferences: true,
+            reason: `trash/permanent:${trashId}`,
+          });
+          deletedUrlsCount = r2Res.deletedCount;
+        } catch (r2Err: any) {
+          console.warn('[Trash Permanent Delete] Falha ao remover do R2:', r2Err?.message || r2Err);
+        }
+      }
+      try {
+        await flushDbSyncNow('trash', () => trashCache, 6000);
+      } catch {}
+
+      return res.json({ success: true, deletedUrlsCount });
+    } catch (err: any) {
+      console.error('[Trash DELETE] Error:', err);
+      return res.status(500).json({ error: err?.message || 'Erro ao excluir permanentemente.' });
+    }
+  });
+
+  app.delete('/api/trash', async (req, res) => {
+    try {
+      const callerUid = String(req.headers['x-user-id'] || '').trim();
+      const callerEmail = String(req.headers['x-user-email'] || '').trim().toLowerCase();
+      if (!callerUid && !callerEmail) {
+        return res.status(401).json({ error: 'Autenticação necessária.' });
+      }
+      const usersMap = readUsers();
+      const callerIsAdmin = isRequestFromAdmin(req, usersMap);
+      const { ids, normalizedEmails } = resolveLinkedOwnerIds(callerUid || callerEmail, callerEmail);
+      const clearAll = callerIsAdmin && req.query.scope === 'all';
+
+      const trashItems = [...readTrash()];
+      const toRemove: any[] = [];
+      const toKeep: any[] = [];
+      for (const item of trashItems) {
+        if (clearAll || recordMatchesOwner(item, ids, normalizedEmails)) {
+          toRemove.push(item);
+        } else {
+          toKeep.push(item);
+        }
+      }
+
+      if (toRemove.length === 0) {
+        return res.json({ success: true, deletedCount: 0, deletedUrlsCount: 0 });
+      }
+
+      const urlsToDelete = Array.from(new Set(toRemove.flatMap((entry) => getTrashEntryUrls(entry))));
+      writeTrash(toKeep);
+
+      let deletedUrlsCount = 0;
+      if (urlsToDelete.length > 0) {
+        try {
+          const r2Res = await deleteUrlsFromR2AndLocal(urlsToDelete, {
+            checkReferences: true,
+            reason: `trash/empty:${toRemove.length}`,
+          });
+          deletedUrlsCount = r2Res.deletedCount;
+        } catch (r2Err: any) {
+          console.warn('[Trash Empty] Falha ao remover do R2:', r2Err?.message || r2Err);
+        }
+      }
+      try {
+        await flushDbSyncNow('trash', () => trashCache, 6000);
+      } catch {}
+
+      return res.json({ success: true, deletedCount: toRemove.length, deletedUrlsCount });
+    } catch (err: any) {
+      console.error('[Trash Empty] Error:', err);
+      return res.status(500).json({ error: err?.message || 'Erro ao esvaziar a lixeira.' });
     }
   });
 
@@ -10037,6 +10749,13 @@ Retorne EXCLUSIVAMENTE um JSON estrito no formato:
           fraudFlag: o.fraudFlag || 'clean',
           fraudScore: typeof o.fraudScore === 'number' ? o.fraudScore : 0,
           fraudSignals: Array.isArray(o.fraudSignals) ? o.fraudSignals : [],
+          paymentProvider: o.paymentProvider || 'pix_manual',
+          installmentCount: Number(o.installmentCount || 1),
+          installmentValue: Number(o.installmentValue || o.expectedAmount || 0),
+          checkoutUrl: isSafeHttpsUrl(o.checkoutUrl) ? o.checkoutUrl : null,
+          whatsappUrl: isSafeWhatsappUrl(o.whatsappUrl) ? o.whatsappUrl : null,
+          externalPaymentId: o.externalPaymentId || null,
+          environment: o.environment || null,
           createdAt: o.createdAt,
           paidAt: o.paidAt,
         }))
@@ -10943,6 +11662,1278 @@ Defina nos campos forenses:
       return res.json({ success: true, order: orders[idx] });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Erro ao recusar pedido.' });
+    }
+  });
+
+  // ============================================================================
+  // MULTI-GATEWAY PAYMENTS (PIX Preferencial + WhatsApp Crédito + Asaas +
+  // Mercado Pago + Pagar.me + Stripe + InfinitePay)
+  // ============================================================================
+
+  const DEFAULT_WA_CREDIT_TEMPLATE =
+    'Olá! Gostaria de solicitar um link de pagamento no cartão de crédito para o pedido {pedido} da galeria "{galeria}" ({qtd_fotos} fotos) no valor de {valor}, em até {parcelas}x.';
+
+  function isSafeHttpsUrl(raw: any): boolean {
+    if (typeof raw !== 'string' || !raw.trim()) return false;
+    try {
+      const parsed = new URL(raw.trim());
+      return parsed.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }
+
+  function isSafeWhatsappUrl(raw: any): boolean {
+    if (typeof raw !== 'string' || !raw.trim()) return false;
+    try {
+      const parsed = new URL(raw.trim());
+      return parsed.protocol === 'https:' && parsed.hostname === 'wa.me';
+    } catch {
+      return false;
+    }
+  }
+
+  function maskSecret(secret?: string | null): { configured: boolean; hint: string } {
+    const clean = String(secret || '').trim();
+    if (!clean) return { configured: false, hint: '' };
+    const tail = clean.length >= 4 ? clean.slice(-4) : clean;
+    return { configured: true, hint: `••••${tail}` };
+  }
+
+  function clampInt(val: any, min: number, max: number, fallback: number): number {
+    const num = Math.floor(Number(val));
+    if (!Number.isFinite(num)) return fallback;
+    return Math.min(max, Math.max(min, num));
+  }
+
+  function clampMoney(val: any, min: number, max: number, fallback: number): number {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return fallback;
+    return Number(Math.min(max, Math.max(min, num)).toFixed(2));
+  }
+
+  function normalizeEnv(val: any): 'sandbox' | 'production' {
+    return val === 'production' ? 'production' : 'sandbox';
+  }
+
+  function normalizePhoneDigits(raw: any): string {
+    const d = String(raw || '').replace(/\D/g, '').slice(0, 15);
+    if (!d) return '';
+    return d.startsWith('55') ? d : d.length >= 10 && d.length <= 11 ? `55${d}` : d;
+  }
+
+  function resolveOwnerCanonicalId(req: express.Request, candidateOwnerId?: string): string | null {
+    const users = readUsers();
+    const headerUid = String(req.headers['x-user-id'] || '').trim();
+    const headerEmail = String(req.headers['x-user-email'] || '').trim().toLowerCase();
+    const isAdmin = isRequestFromAdmin(req, users);
+
+    if (candidateOwnerId) {
+      if (!isCallerOwnerOrAdmin(req, String(candidateOwnerId))) return null;
+      return String(candidateOwnerId);
+    }
+    if (!headerUid && !headerEmail) return null;
+    if (headerUid) {
+      const found = findExistingUser(users, headerUid, headerEmail || undefined);
+      return String(found?.key || headerUid);
+    }
+    if (headerEmail) {
+      const found = findExistingUser(users, undefined, headerEmail);
+      if (found?.key) return String(found.key);
+    }
+    return isAdmin ? headerUid || 'admin' : null;
+  }
+
+  function getNormalizedOwnerPaymentConfig(ownerId: string, fallbackPhone = '') {
+    const all = readPaymentConfigs();
+    const raw = (all[ownerId] && typeof all[ownerId] === 'object') ? all[ownerId] : {};
+    const waRaw = raw.whatsappCredit || {};
+    const asaasRaw = raw.asaas || {};
+    const mpRaw = raw.mercadopago || {};
+    const pgRaw = raw.pagarme || {};
+    const stRaw = raw.stripe || {};
+    const ipRaw = raw.infinitepay || {};
+
+    const validMethods = new Set([
+      'pix_manual',
+      'whatsapp_credit',
+      'asaas',
+      'mercadopago',
+      'pagarme',
+      'stripe',
+      'infinitepay',
+    ]);
+    const preferredMethod = validMethods.has(String(raw.preferredMethod))
+      ? String(raw.preferredMethod)
+      : 'pix_manual';
+
+    return {
+      preferredMethod,
+      whatsappCredit: {
+        enabled: Boolean(waRaw.enabled),
+        phone: String(waRaw.phone || fallbackPhone || '').trim(),
+        messageTemplate: String(waRaw.messageTemplate || DEFAULT_WA_CREDIT_TEMPLATE).trim().slice(0, 600),
+        maxInstallments: clampInt(waRaw.maxInstallments, 1, 12, 12),
+      },
+      asaas: {
+        enabled: Boolean(asaasRaw.enabled),
+        environment: normalizeEnv(asaasRaw.environment),
+        apiKey: String(asaasRaw.apiKey || '').trim(),
+        webhookToken: String(asaasRaw.webhookToken || '').trim(),
+        walletId: String(asaasRaw.walletId || '').trim().slice(0, 80),
+        maxInstallments: clampInt(asaasRaw.maxInstallments, 1, 12, 12),
+        interestFreeInstallments: clampInt(asaasRaw.interestFreeInstallments, 0, 12, 3),
+        minInstallmentValue: clampMoney(asaasRaw.minInstallmentValue, 0, 5000, 5),
+        allowCreditCard: asaasRaw.allowCreditCard !== false,
+        allowPix: asaasRaw.allowPix !== false,
+        allowBoleto: Boolean(asaasRaw.allowBoleto),
+      },
+      mercadopago: {
+        enabled: Boolean(mpRaw.enabled),
+        environment: normalizeEnv(mpRaw.environment),
+        accessToken: String(mpRaw.accessToken || '').trim(),
+        publicKey: String(mpRaw.publicKey || '').trim().slice(0, 160),
+        maxInstallments: clampInt(mpRaw.maxInstallments, 1, 12, 12),
+        allowCreditCard: mpRaw.allowCreditCard !== false,
+        allowPix: mpRaw.allowPix !== false,
+      },
+      pagarme: {
+        enabled: Boolean(pgRaw.enabled),
+        environment: normalizeEnv(pgRaw.environment),
+        secretKey: String(pgRaw.secretKey || '').trim(),
+        maxInstallments: clampInt(pgRaw.maxInstallments, 1, 12, 12),
+        allowCreditCard: pgRaw.allowCreditCard !== false,
+        allowPix: pgRaw.allowPix !== false,
+      },
+      stripe: {
+        enabled: Boolean(stRaw.enabled),
+        environment: normalizeEnv(stRaw.environment),
+        secretKey: String(stRaw.secretKey || '').trim(),
+        webhookSecret: String(stRaw.webhookSecret || '').trim(),
+        currency: (['brl', 'usd', 'eur'].includes(String(stRaw.currency)) ? String(stRaw.currency) : 'brl') as 'brl' | 'usd' | 'eur',
+      },
+      infinitepay: {
+        enabled: Boolean(ipRaw.enabled),
+        handle: String(ipRaw.handle || '').trim().replace(/^@/, '').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 80),
+        customLinkBase: String(ipRaw.customLinkBase || '').trim().slice(0, 300),
+        note: String(ipRaw.note || '').trim().slice(0, 220),
+      },
+      updatedAt: raw.updatedAt || null,
+    };
+  }
+
+  function findPaymentConfigKeysForOwner(ownerId: string): string[] {
+    const users = readUsers();
+    const found = findExistingUser(users, ownerId, undefined);
+    const keys = new Set<string>([String(ownerId)]);
+    if (found?.key) keys.add(String(found.key));
+    if (Array.isArray(found?.record?.linkedUids)) {
+      for (const u of found.record.linkedUids) keys.add(String(u));
+    }
+    return Array.from(keys);
+  }
+
+  function loadEffectiveOwnerPaymentConfig(ownerId: string, fallbackPhone = '') {
+    const all = readPaymentConfigs();
+    const keys = findPaymentConfigKeysForOwner(ownerId);
+    for (const k of keys) {
+      if (all[k]) return getNormalizedOwnerPaymentConfig(k, fallbackPhone);
+    }
+    return getNormalizedOwnerPaymentConfig(ownerId, fallbackPhone);
+  }
+
+  function buildWebhookUrls(req: express.Request) {
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000').split(',')[0].trim();
+    const base = (process.env.APP_URL || `${proto}://${host}`).replace(/\/$/, '');
+    return {
+      asaas: `${base}/api/payments/webhook/asaas`,
+      mercadopago: `${base}/api/payments/webhook/mercadopago`,
+      pagarme: `${base}/api/payments/webhook/pagarme`,
+      stripe: `${base}/api/payments/webhook/stripe`,
+    };
+  }
+
+  function toOwnerConfigView(cfg: ReturnType<typeof getNormalizedOwnerPaymentConfig>, req: express.Request) {
+    return {
+      preferredMethod: cfg.preferredMethod,
+      whatsappCredit: cfg.whatsappCredit,
+      asaas: {
+        enabled: cfg.asaas.enabled,
+        environment: cfg.asaas.environment,
+        apiKey: maskSecret(cfg.asaas.apiKey),
+        webhookToken: maskSecret(cfg.asaas.webhookToken),
+        walletId: cfg.asaas.walletId,
+        maxInstallments: cfg.asaas.maxInstallments,
+        interestFreeInstallments: cfg.asaas.interestFreeInstallments,
+        minInstallmentValue: cfg.asaas.minInstallmentValue,
+        allowCreditCard: cfg.asaas.allowCreditCard,
+        allowPix: cfg.asaas.allowPix,
+        allowBoleto: cfg.asaas.allowBoleto,
+      },
+      mercadopago: {
+        enabled: cfg.mercadopago.enabled,
+        environment: cfg.mercadopago.environment,
+        accessToken: maskSecret(cfg.mercadopago.accessToken),
+        publicKey: cfg.mercadopago.publicKey,
+        maxInstallments: cfg.mercadopago.maxInstallments,
+        allowCreditCard: cfg.mercadopago.allowCreditCard,
+        allowPix: cfg.mercadopago.allowPix,
+      },
+      pagarme: {
+        enabled: cfg.pagarme.enabled,
+        environment: cfg.pagarme.environment,
+        secretKey: maskSecret(cfg.pagarme.secretKey),
+        maxInstallments: cfg.pagarme.maxInstallments,
+        allowCreditCard: cfg.pagarme.allowCreditCard,
+        allowPix: cfg.pagarme.allowPix,
+      },
+      stripe: {
+        enabled: cfg.stripe.enabled,
+        environment: cfg.stripe.environment,
+        secretKey: maskSecret(cfg.stripe.secretKey),
+        webhookSecret: maskSecret(cfg.stripe.webhookSecret),
+        currency: cfg.stripe.currency,
+      },
+      infinitepay: cfg.infinitepay,
+      webhookUrls: buildWebhookUrls(req),
+      updatedAt: cfg.updatedAt,
+    };
+  }
+
+  function applySecretUpdate(existing: string, incoming: any, clearFlag?: boolean): string {
+    if (clearFlag) return '';
+    if (typeof incoming !== 'string') return existing;
+    const trimmed = incoming.trim();
+    if (!trimmed) return existing;
+    // Ignore masked placeholders sent back by UI
+    if (trimmed.startsWith('••••')) return existing;
+    return trimmed.slice(0, 400);
+  }
+
+  function asaasBaseUrl(env: 'sandbox' | 'production'): string {
+    return env === 'production' ? 'https://api.asaas.com/v3' : 'https://sandbox.asaas.com/api/v3';
+  }
+
+  function markOrderPaidByGateway(order: any, provider: string, externalId?: string | null) {
+    const orders = readStoreOrders();
+    const idx = orders.findIndex((o: any) => o.orderCode === order.orderCode);
+    if (idx === -1) return null;
+    if (orders[idx].status === 'paid') return orders[idx];
+    const now = new Date().toISOString();
+    orders[idx] = {
+      ...orders[idx],
+      status: 'paid',
+      approvalMode: 'automatic',
+      paymentProvider: provider || orders[idx].paymentProvider,
+      externalPaymentId: externalId || orders[idx].externalPaymentId || null,
+      validationNotes: `Confirmado automaticamente via ${provider}.`,
+      updatedAt: now,
+      paidAt: now,
+    };
+    writeStoreOrders(orders);
+    unlockPhotosForOrder(orders[idx]);
+    recordAndDispatchNotification({
+      type: 'purchase',
+      collectionId: orders[idx].collectionId,
+      collectionTitle: orders[idx].collectionTitle,
+      ownerId: orders[idx].ownerId,
+      clientName: orders[idx].clientName || orders[idx].clientEmail,
+      clientEmail: orders[idx].clientEmail,
+      photoCount: orders[idx].photoCount || orders[idx].photoIndices?.length || 0,
+      amount: orders[idx].expectedAmount,
+      isAlbum: Boolean(orders[idx].isAlbum),
+    });
+    return orders[idx];
+  }
+
+  // 1. Owner Payment Config (authenticated owner/admin only — never exposes secret keys)
+  app.get('/api/payments/config', (req, res) => {
+    try {
+      const requestedOwnerId = req.query.ownerId ? String(req.query.ownerId).trim() : undefined;
+      const ownerId = resolveOwnerCanonicalId(req, requestedOwnerId);
+      if (!ownerId) {
+        return res.status(401).json({ error: 'Não autorizado para consultar configurações de pagamento.' });
+      }
+      const users = readUsers();
+      const foundOwner = findExistingUser(users, ownerId, undefined);
+      const cfg = loadEffectiveOwnerPaymentConfig(ownerId, String(foundOwner?.record?.studioPhone || ''));
+      return res.json(toOwnerConfigView(cfg, req));
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao carregar configurações de pagamento.' });
+    }
+  });
+
+  app.post('/api/payments/config', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const requestedOwnerId = body.ownerId ? String(body.ownerId).trim() : undefined;
+      const ownerId = resolveOwnerCanonicalId(req, requestedOwnerId);
+      if (!ownerId) {
+        return res.status(401).json({ error: 'Não autorizado para salvar configurações de pagamento.' });
+      }
+
+      const existing = loadEffectiveOwnerPaymentConfig(ownerId);
+      const all = readPaymentConfigs();
+
+      const validMethods = new Set([
+        'pix_manual',
+        'whatsapp_credit',
+        'asaas',
+        'mercadopago',
+        'pagarme',
+        'stripe',
+        'infinitepay',
+      ]);
+      const preferredMethod = validMethods.has(String(body.preferredMethod))
+        ? String(body.preferredMethod)
+        : existing.preferredMethod;
+
+      const wa = body.whatsappCredit || {};
+      const as = body.asaas || {};
+      const mp = body.mercadopago || {};
+      const pg = body.pagarme || {};
+      const st = body.stripe || {};
+      const ip = body.infinitepay || {};
+
+      const customLinkBaseRaw = String(ip.customLinkBase ?? existing.infinitepay.customLinkBase).trim();
+      if (customLinkBaseRaw && !isSafeHttpsUrl(customLinkBaseRaw)) {
+        return res.status(400).json({ error: 'O link personalizado do InfinitePay deve começar com https://' });
+      }
+
+      const nextCfg = {
+        preferredMethod,
+        whatsappCredit: {
+          enabled: wa.enabled !== undefined ? Boolean(wa.enabled) : existing.whatsappCredit.enabled,
+          phone: String(wa.phone ?? existing.whatsappCredit.phone).trim().slice(0, 30),
+          messageTemplate: String(wa.messageTemplate ?? existing.whatsappCredit.messageTemplate).trim().slice(0, 600) || DEFAULT_WA_CREDIT_TEMPLATE,
+          maxInstallments: clampInt(wa.maxInstallments ?? existing.whatsappCredit.maxInstallments, 1, 12, 12),
+        },
+        asaas: {
+          enabled: as.enabled !== undefined ? Boolean(as.enabled) : existing.asaas.enabled,
+          environment: normalizeEnv(as.environment ?? existing.asaas.environment),
+          apiKey: applySecretUpdate(existing.asaas.apiKey, as.apiKey, Boolean(as.clearApiKey)),
+          webhookToken: applySecretUpdate(existing.asaas.webhookToken, as.webhookToken, Boolean(as.clearWebhookToken)),
+          walletId: String(as.walletId ?? existing.asaas.walletId).trim().slice(0, 80),
+          maxInstallments: clampInt(as.maxInstallments ?? existing.asaas.maxInstallments, 1, 12, 12),
+          interestFreeInstallments: clampInt(as.interestFreeInstallments ?? existing.asaas.interestFreeInstallments, 0, 12, 3),
+          minInstallmentValue: clampMoney(as.minInstallmentValue ?? existing.asaas.minInstallmentValue, 0, 5000, 5),
+          allowCreditCard: as.allowCreditCard !== undefined ? Boolean(as.allowCreditCard) : existing.asaas.allowCreditCard,
+          allowPix: as.allowPix !== undefined ? Boolean(as.allowPix) : existing.asaas.allowPix,
+          allowBoleto: as.allowBoleto !== undefined ? Boolean(as.allowBoleto) : existing.asaas.allowBoleto,
+        },
+        mercadopago: {
+          enabled: mp.enabled !== undefined ? Boolean(mp.enabled) : existing.mercadopago.enabled,
+          environment: normalizeEnv(mp.environment ?? existing.mercadopago.environment),
+          accessToken: applySecretUpdate(existing.mercadopago.accessToken, mp.accessToken, Boolean(mp.clearAccessToken)),
+          publicKey: String(mp.publicKey ?? existing.mercadopago.publicKey).trim().slice(0, 160),
+          maxInstallments: clampInt(mp.maxInstallments ?? existing.mercadopago.maxInstallments, 1, 12, 12),
+          allowCreditCard: mp.allowCreditCard !== undefined ? Boolean(mp.allowCreditCard) : existing.mercadopago.allowCreditCard,
+          allowPix: mp.allowPix !== undefined ? Boolean(mp.allowPix) : existing.mercadopago.allowPix,
+        },
+        pagarme: {
+          enabled: pg.enabled !== undefined ? Boolean(pg.enabled) : existing.pagarme.enabled,
+          environment: normalizeEnv(pg.environment ?? existing.pagarme.environment),
+          secretKey: applySecretUpdate(existing.pagarme.secretKey, pg.secretKey, Boolean(pg.clearSecretKey)),
+          maxInstallments: clampInt(pg.maxInstallments ?? existing.pagarme.maxInstallments, 1, 12, 12),
+          allowCreditCard: pg.allowCreditCard !== undefined ? Boolean(pg.allowCreditCard) : existing.pagarme.allowCreditCard,
+          allowPix: pg.allowPix !== undefined ? Boolean(pg.allowPix) : existing.pagarme.allowPix,
+        },
+        stripe: {
+          enabled: st.enabled !== undefined ? Boolean(st.enabled) : existing.stripe.enabled,
+          environment: normalizeEnv(st.environment ?? existing.stripe.environment),
+          secretKey: applySecretUpdate(existing.stripe.secretKey, st.secretKey, Boolean(st.clearSecretKey)),
+          webhookSecret: applySecretUpdate(existing.stripe.webhookSecret, st.webhookSecret, Boolean(st.clearWebhookSecret)),
+          currency: (['brl', 'usd', 'eur'].includes(String(st.currency ?? existing.stripe.currency))
+            ? String(st.currency ?? existing.stripe.currency)
+            : 'brl') as 'brl' | 'usd' | 'eur',
+        },
+        infinitepay: {
+          enabled: ip.enabled !== undefined ? Boolean(ip.enabled) : existing.infinitepay.enabled,
+          handle: String(ip.handle ?? existing.infinitepay.handle).trim().replace(/^@/, '').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 80),
+          customLinkBase: customLinkBaseRaw,
+          note: String(ip.note ?? existing.infinitepay.note).trim().slice(0, 220),
+        },
+        updatedAt: new Date().toISOString(),
+      };
+
+      // Persist under ownerId (and canonical key if linked)
+      const saveKeys = findPaymentConfigKeysForOwner(ownerId);
+      for (const k of saveKeys) {
+        all[k] = nextCfg;
+      }
+      writePaymentConfigs(all);
+      await flushDbSyncNow('payment_configs', () => paymentConfigsCache);
+
+      return res.json(toOwnerConfigView(nextCfg, req));
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao salvar configurações de pagamento.' });
+    }
+  });
+
+  // 2. Test gateway credentials server-side (read-only ping, never returns secrets)
+  app.post('/api/payments/test', async (req, res) => {
+    try {
+      const { ownerId: requestedOwnerId, provider } = req.body || {};
+      const ownerId = resolveOwnerCanonicalId(req, requestedOwnerId ? String(requestedOwnerId).trim() : undefined);
+      if (!ownerId) {
+        return res.status(401).json({ error: 'Não autorizado para testar gateways.' });
+      }
+      const cfg = loadEffectiveOwnerPaymentConfig(ownerId);
+      const prov = String(provider || '').trim();
+
+      if (prov === 'asaas') {
+        if (!cfg.asaas.apiKey) return res.status(400).json({ ok: false, message: 'Salve uma Chave de API do Asaas antes de testar.' });
+        const r = await fetch(`${asaasBaseUrl(cfg.asaas.environment)}/myAccount`, {
+          headers: { access_token: cfg.asaas.apiKey, 'User-Agent': 'FramePlus-Gallery/1.0' },
+        });
+        if (!r.ok) {
+          return res.json({ ok: false, message: `Asaas recusou a chave (${r.status}). Confira se o ambiente (${cfg.asaas.environment === 'production' ? 'Produção' : 'Sandbox'}) corresponde à chave.` });
+        }
+        const data: any = await r.json().catch(() => ({}));
+        return res.json({ ok: true, message: `Conectado ao Asaas (${cfg.asaas.environment === 'production' ? 'Produção' : 'Sandbox'})${data?.name ? ` — ${data.name}` : ''}.` });
+      }
+
+      if (prov === 'mercadopago') {
+        if (!cfg.mercadopago.accessToken) return res.status(400).json({ ok: false, message: 'Salve um Access Token do Mercado Pago antes de testar.' });
+        const r = await fetch('https://api.mercadopago.com/users/me', {
+          headers: { Authorization: `Bearer ${cfg.mercadopago.accessToken}` },
+        });
+        if (!r.ok) {
+          return res.json({ ok: false, message: `Mercado Pago recusou o token (${r.status}).` });
+        }
+        const data: any = await r.json().catch(() => ({}));
+        return res.json({ ok: true, message: `Conectado ao Mercado Pago${data?.nickname ? ` — ${data.nickname}` : ''}.` });
+      }
+
+      if (prov === 'pagarme') {
+        if (!cfg.pagarme.secretKey) return res.status(400).json({ ok: false, message: 'Salve a Secret Key do Pagar.me antes de testar.' });
+        const auth = Buffer.from(`${cfg.pagarme.secretKey}:`).toString('base64');
+        const r = await fetch('https://api.pagar.me/core/v5/customers?page=1&size=1', {
+          headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
+        });
+        if (!r.ok) {
+          return res.json({ ok: false, message: `Pagar.me recusou a chave (${r.status}).` });
+        }
+        return res.json({ ok: true, message: `Conectado ao Pagar.me (${cfg.pagarme.environment === 'production' ? 'Produção' : 'Sandbox'}).` });
+      }
+
+      if (prov === 'stripe') {
+        if (!cfg.stripe.secretKey) return res.status(400).json({ ok: false, message: 'Salve a Secret Key do Stripe antes de testar.' });
+        const r = await fetch('https://api.stripe.com/v1/balance', {
+          headers: { Authorization: `Bearer ${cfg.stripe.secretKey}` },
+        });
+        if (!r.ok) {
+          return res.json({ ok: false, message: `Stripe recusou a chave (${r.status}).` });
+        }
+        const isLive = cfg.stripe.secretKey.startsWith('sk_live_') || cfg.stripe.secretKey.startsWith('rk_live_');
+        return res.json({ ok: true, message: `Conectado ao Stripe (${isLive ? 'Produção' : 'Teste'}).` });
+      }
+
+      if (prov === 'infinitepay') {
+        if (cfg.infinitepay.customLinkBase && isSafeHttpsUrl(cfg.infinitepay.customLinkBase)) {
+          return res.json({ ok: true, message: 'Link personalizado do InfinitePay válido (HTTPS).' });
+        }
+        if (cfg.infinitepay.handle && cfg.infinitepay.handle.length >= 2) {
+          return res.json({ ok: true, message: `InfiniteTag @${cfg.infinitepay.handle} pronta para gerar links.` });
+        }
+        return res.status(400).json({ ok: false, message: 'Informe sua InfiniteTag ou um link HTTPS válido.' });
+      }
+
+      if (prov === 'whatsapp_credit') {
+        const digits = normalizePhoneDigits(cfg.whatsappCredit.phone);
+        if (digits.length < 10) return res.status(400).json({ ok: false, message: 'Informe um número de WhatsApp válido com DDD.' });
+        return res.json({ ok: true, message: `WhatsApp configurado (+${digits}).` });
+      }
+
+      return res.status(400).json({ ok: false, message: 'Provedor inválido.' });
+    } catch (err: any) {
+      return res.status(500).json({ ok: false, message: 'Erro de rede ao validar credenciais do gateway.' });
+    }
+  });
+
+  // 3. Public Payment Options for a Gallery (ZERO secret keys exposed!)
+  app.get('/api/payments/public-options', (req, res) => {
+    try {
+      const collectionId = String(req.query.collectionId || '').trim();
+      if (!collectionId) {
+        return res.status(400).json({ error: 'collectionId é obrigatório.' });
+      }
+      const collections = readCollections();
+      const collection = collections.find((c: any) => String(c.id) === collectionId);
+      if (!collection) {
+        return res.status(404).json({ error: 'Galeria não encontrada.' });
+      }
+
+      const pixCfg = resolveCollectionPixConfig(collection);
+      const gwCfg = loadEffectiveOwnerPaymentConfig(String(collection.ownerId || ''), pixCfg.photographerWhatsapp);
+      const methods: any[] = [];
+
+      if (pixCfg.pixEnabled && pixCfg.pixKey) {
+        methods.push({
+          id: 'pix_manual',
+          label: 'PIX Direto (Chave própria)',
+          subtitle: 'Envio de comprovante · Validação automática · Zero taxa',
+          preferred: true,
+          supportsInstallments: false,
+          maxInstallments: 1,
+          interestFreeInstallments: 0,
+          minInstallmentValue: 0,
+        });
+      }
+
+      if (gwCfg.asaas.enabled && gwCfg.asaas.apiKey) {
+        methods.push({
+          id: 'asaas',
+          label: 'Cartão de Crédito / Pix (Asaas)',
+          subtitle: gwCfg.asaas.maxInstallments > 1 ? `Até ${gwCfg.asaas.maxInstallments}x no cartão · Checkout seguro` : 'Pagamento online seguro',
+          preferred: gwCfg.preferredMethod === 'asaas',
+          supportsInstallments: gwCfg.asaas.allowCreditCard && gwCfg.asaas.maxInstallments > 1,
+          maxInstallments: gwCfg.asaas.maxInstallments,
+          interestFreeInstallments: Math.min(gwCfg.asaas.interestFreeInstallments, gwCfg.asaas.maxInstallments),
+          minInstallmentValue: gwCfg.asaas.minInstallmentValue,
+          environment: gwCfg.asaas.environment,
+          billingTypes: {
+            creditCard: gwCfg.asaas.allowCreditCard,
+            pix: gwCfg.asaas.allowPix,
+            boleto: gwCfg.asaas.allowBoleto,
+          },
+        });
+      }
+
+      if (gwCfg.mercadopago.enabled && gwCfg.mercadopago.accessToken) {
+        methods.push({
+          id: 'mercadopago',
+          label: 'Mercado Pago',
+          subtitle: gwCfg.mercadopago.maxInstallments > 1 ? `Até ${gwCfg.mercadopago.maxInstallments}x · Cartão ou Pix` : 'Cartão ou Pix seguro',
+          preferred: gwCfg.preferredMethod === 'mercadopago',
+          supportsInstallments: gwCfg.mercadopago.allowCreditCard && gwCfg.mercadopago.maxInstallments > 1,
+          maxInstallments: gwCfg.mercadopago.maxInstallments,
+          interestFreeInstallments: 0,
+          minInstallmentValue: 5,
+          environment: gwCfg.mercadopago.environment,
+          billingTypes: { creditCard: gwCfg.mercadopago.allowCreditCard, pix: gwCfg.mercadopago.allowPix },
+        });
+      }
+
+      if (gwCfg.pagarme.enabled && gwCfg.pagarme.secretKey) {
+        methods.push({
+          id: 'pagarme',
+          label: 'Pagar.me (Cartão / Pix)',
+          subtitle: gwCfg.pagarme.maxInstallments > 1 ? `Até ${gwCfg.pagarme.maxInstallments}x no crédito` : 'Checkout seguro',
+          preferred: gwCfg.preferredMethod === 'pagarme',
+          supportsInstallments: gwCfg.pagarme.allowCreditCard && gwCfg.pagarme.maxInstallments > 1,
+          maxInstallments: gwCfg.pagarme.maxInstallments,
+          interestFreeInstallments: 0,
+          minInstallmentValue: 5,
+          environment: gwCfg.pagarme.environment,
+          billingTypes: { creditCard: gwCfg.pagarme.allowCreditCard, pix: gwCfg.pagarme.allowPix },
+        });
+      }
+
+      if (gwCfg.stripe.enabled && gwCfg.stripe.secretKey) {
+        methods.push({
+          id: 'stripe',
+          label: 'Stripe (Cartão Internacional)',
+          subtitle: `Pagamento seguro em ${gwCfg.stripe.currency.toUpperCase()}`,
+          preferred: gwCfg.preferredMethod === 'stripe',
+          supportsInstallments: false,
+          maxInstallments: 1,
+          interestFreeInstallments: 0,
+          minInstallmentValue: 0,
+          environment: gwCfg.stripe.environment,
+          currency: gwCfg.stripe.currency,
+        });
+      }
+
+      if (gwCfg.infinitepay.enabled && (gwCfg.infinitepay.handle || isSafeHttpsUrl(gwCfg.infinitepay.customLinkBase))) {
+        methods.push({
+          id: 'infinitepay',
+          label: 'InfinitePay (Link / Pix)',
+          subtitle: gwCfg.infinitepay.note || 'Checkout rápido via link InfinitePay',
+          preferred: gwCfg.preferredMethod === 'infinitepay',
+          supportsInstallments: false,
+          maxInstallments: 1,
+          interestFreeInstallments: 0,
+          minInstallmentValue: 0,
+          handle: gwCfg.infinitepay.handle || undefined,
+          note: gwCfg.infinitepay.note || undefined,
+        });
+      }
+
+      if (gwCfg.whatsappCredit.enabled && normalizePhoneDigits(gwCfg.whatsappCredit.phone).length >= 10) {
+        methods.push({
+          id: 'whatsapp_credit',
+          label: 'Pedir Link no Crédito (WhatsApp)',
+          subtitle: 'Abre conversa no WhatsApp com o valor exato da compra',
+          preferred: gwCfg.preferredMethod === 'whatsapp_credit',
+          supportsInstallments: gwCfg.whatsappCredit.maxInstallments > 1,
+          maxInstallments: gwCfg.whatsappCredit.maxInstallments,
+          interestFreeInstallments: 0,
+          minInstallmentValue: 0,
+          whatsappPhoneConfigured: true,
+        });
+      }
+
+      // Sort preferred method first; default prefers pix_manual
+      const effectivePreferred = methods.some((m) => m.id === gwCfg.preferredMethod)
+        ? gwCfg.preferredMethod
+        : methods.some((m) => m.id === 'pix_manual')
+        ? 'pix_manual'
+        : methods[0]?.id || 'pix_manual';
+
+      methods.sort((a, b) => {
+        if (a.id === effectivePreferred) return -1;
+        if (b.id === effectivePreferred) return 1;
+        if (a.id === 'pix_manual') return -1;
+        if (b.id === 'pix_manual') return 1;
+        return 0;
+      });
+
+      const normalizedMethods = methods.map((m) => ({
+        ...m,
+        preferred: m.id === effectivePreferred,
+      }));
+
+      return res.json({
+        collectionId,
+        preferredMethod: effectivePreferred,
+        hasAnyMethod: normalizedMethods.length > 0,
+        methods: normalizedMethods,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao carregar métodos de pagamento.' });
+    }
+  });
+
+  // 4. Create Multi-Gateway Checkout (authoritative server-side pricing!)
+  app.post('/api/payments/create-checkout', async (req, res) => {
+    try {
+      const {
+        collectionId,
+        photoIndices,
+        clientEmail,
+        clientName,
+        clientWhatsapp,
+        isAlbum = false,
+        albumDetails = null,
+        provider,
+        installments = 1,
+        billingType = 'CREDIT_CARD',
+        clientCpfCnpj = '',
+      } = req.body || {};
+
+      const prov = String(provider || '').trim();
+      const allowedProviders = new Set(['whatsapp_credit', 'asaas', 'mercadopago', 'pagarme', 'stripe', 'infinitepay']);
+      if (!allowedProviders.has(prov)) {
+        return res.status(400).json({ error: 'Gateway de pagamento inválido.' });
+      }
+      if (!collectionId) {
+        return res.status(400).json({ error: 'collectionId é obrigatório.' });
+      }
+      const cleanEmail = String(clientEmail || '').trim();
+      if (!cleanEmail || cleanEmail.length > 250) {
+        return res.status(400).json({ error: 'Informe um e-mail válido.' });
+      }
+
+      const collections = readCollections();
+      const collection = collections.find((c: any) => String(c.id) === String(collectionId));
+      if (!collection) {
+        return res.status(404).json({ error: 'Galeria não encontrada.' });
+      }
+
+      const mediaList: string[] = Array.isArray(collection.media) ? collection.media : [];
+      const validIndices: number[] = Array.from(
+        new Set(
+          (Array.isArray(photoIndices) ? photoIndices : [])
+            .map((n: any) => Number(n))
+            .filter((n: number) => Number.isInteger(n) && n >= 0 && n < mediaList.length)
+        )
+      );
+      if (validIndices.length === 0) {
+        return res.status(400).json({ error: 'Selecione pelo menos uma foto para o pedido.' });
+      }
+
+      // Compute authoritative server-side price
+      const sanitizedKey = cleanEmail.replace(/\./g, '_');
+      const clientSel = collection.clientSelections?.[sanitizedKey] || {};
+      const alreadyDownloaded: number[] = Array.isArray(clientSel.downloadedIndices) ? clientSel.downloadedIndices : [];
+      const newIndices = isAlbum ? validIndices : validIndices.filter((idx) => !alreadyDownloaded.includes(idx));
+      const freePhotos = isAlbum ? 0 : Math.max(0, Number(collection.freePhotos || 0));
+      const remainingFree = Math.max(0, freePhotos - alreadyDownloaded.length);
+      const billableCount = isAlbum ? validIndices.length : Math.max(0, newIndices.length - remainingFree);
+      const unitPrice = isAlbum
+        ? Math.max(0, Number(collection.albumPhotoPrice ?? 20))
+        : Math.max(0, Number(collection.photoPrice || 0));
+      const baseAmount = Number((billableCount * unitPrice).toFixed(2));
+      if (baseAmount <= 0) {
+        return res.status(400).json({ error: 'Este pedido não possui valor a pagar (R$ 0,00).' });
+      }
+
+      const pixCfg = resolveCollectionPixConfig(collection);
+      const gwCfg = loadEffectiveOwnerPaymentConfig(String(collection.ownerId || ''), pixCfg.photographerWhatsapp);
+      const orders = readStoreOrders();
+
+      let orderCode = generatePixOrderCode('FP');
+      let attempts = 0;
+      while (orders.some((o: any) => o.orderCode === orderCode) && attempts < 20) {
+        orderCode = generatePixOrderCode('FP');
+        attempts++;
+      }
+
+      const reqInstallments = clampInt(installments, 1, 12, 1);
+      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+      const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000').split(',')[0].trim();
+      const appBaseUrl = (process.env.APP_URL || `${proto}://${host}`).replace(/\/$/, '');
+      const returnUrl = collection.slug ? `${appBaseUrl}/${encodeURIComponent(collection.slug)}` : appBaseUrl;
+      const formattedBRL = baseAmount.toFixed(2).replace('.', ',');
+      const description = `${isAlbum ? 'Álbum' : 'Fotos'} - ${String(collection.title || 'Galeria').slice(0, 60)} (Pedido ${orderCode})`;
+
+      let checkoutUrl: string | null = null;
+      let whatsappUrl: string | null = null;
+      let externalPaymentId: string | null = null;
+      let pixQrPayload: string | null = null;
+      let pixQrImage: string | null = null;
+      let usedInstallments = 1;
+      let environment: 'sandbox' | 'production' | null = null;
+
+      if (prov === 'whatsapp_credit') {
+        const digits = normalizePhoneDigits(gwCfg.whatsappCredit.phone);
+        if (!gwCfg.whatsappCredit.enabled || digits.length < 10) {
+          return res.status(400).json({ error: 'WhatsApp para link de crédito não está configurado.' });
+        }
+        usedInstallments = clampInt(reqInstallments, 1, gwCfg.whatsappCredit.maxInstallments, 1);
+        const rawMsg = (gwCfg.whatsappCredit.messageTemplate || DEFAULT_WA_CREDIT_TEMPLATE)
+          .replace(/\{pedido\}/gi, orderCode)
+          .replace(/\{galeria\}/gi, String(collection.title || 'Galeria'))
+          .replace(/\{qtd_fotos\}/gi, String(validIndices.length))
+          .replace(/\{valor\}/gi, `R$ ${formattedBRL}`)
+          .replace(/\{parcelas\}/gi, String(usedInstallments))
+          .replace(/\{cliente\}/gi, String(clientName || cleanEmail));
+        whatsappUrl = `https://wa.me/${digits}?text=${encodeURIComponent(rawMsg)}`;
+      } else if (prov === 'asaas') {
+        if (!gwCfg.asaas.enabled || !gwCfg.asaas.apiKey) {
+          return res.status(400).json({ error: 'Gateway Asaas não está configurado pelo fotógrafo.' });
+        }
+        environment = gwCfg.asaas.environment;
+        const base = asaasBaseUrl(environment);
+        const asaasHeaders = {
+          'Content-Type': 'application/json',
+          access_token: gwCfg.asaas.apiKey,
+          'User-Agent': 'FramePlus-Gallery/1.0',
+        };
+        const minInst = gwCfg.asaas.minInstallmentValue || 5;
+        const maxAllowed = minInst > 0 ? Math.max(1, Math.min(gwCfg.asaas.maxInstallments, Math.floor(baseAmount / minInst))) : gwCfg.asaas.maxInstallments;
+        const cleanBilling = billingType === 'PIX' && gwCfg.asaas.allowPix
+          ? 'PIX'
+          : billingType === 'BOLETO' && gwCfg.asaas.allowBoleto
+          ? 'BOLETO'
+          : gwCfg.asaas.allowCreditCard
+          ? 'CREDIT_CARD'
+          : gwCfg.asaas.allowPix
+          ? 'PIX'
+          : 'UNDEFINED';
+        usedInstallments = cleanBilling === 'CREDIT_CARD' ? clampInt(reqInstallments, 1, maxAllowed, 1) : 1;
+
+        // 1) Find or create customer in Asaas
+        let customerId = '';
+        const findCustResp = await fetch(`${base}/customers?email=${encodeURIComponent(cleanEmail)}`, { headers: asaasHeaders });
+        if (findCustResp.ok) {
+          const custList: any = await findCustResp.json().catch(() => ({}));
+          if (Array.isArray(custList?.data) && custList.data[0]?.id) {
+            customerId = String(custList.data[0].id);
+          }
+        }
+        if (!customerId) {
+          const cleanDoc = String(clientCpfCnpj || '').replace(/\D/g, '');
+          const createCustResp = await fetch(`${base}/customers`, {
+            method: 'POST',
+            headers: asaasHeaders,
+            body: JSON.stringify({
+              name: String(clientName || cleanEmail.split('@')[0] || 'Cliente').slice(0, 100),
+              email: cleanEmail,
+              mobilePhone: String(clientWhatsapp || '').replace(/\D/g, '').slice(0, 15) || undefined,
+              cpfCnpj: cleanDoc.length === 11 || cleanDoc.length === 14 ? cleanDoc : undefined,
+              externalReference: orderCode,
+            }),
+          });
+          const createdCust: any = await createCustResp.json().catch(() => ({}));
+          if (!createCustResp.ok || !createdCust?.id) {
+            const firstErr = createdCust?.errors?.[0]?.description || 'Não foi possível cadastrar o cliente no Asaas.';
+            return res.status(400).json({ error: firstErr });
+          }
+          customerId = String(createdCust.id);
+        }
+
+        // 2) Create Asaas payment (with installmentCount when > 1)
+        const dueDate = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        const paymentPayload: any = {
+          customer: customerId,
+          billingType: cleanBilling,
+          dueDate,
+          description: description.slice(0, 490),
+          externalReference: orderCode,
+          ...(gwCfg.asaas.walletId
+            ? { split: [{ walletId: gwCfg.asaas.walletId, percentualValue: 100 }] }
+            : {}),
+        };
+        if (usedInstallments > 1 && cleanBilling === 'CREDIT_CARD') {
+          paymentPayload.installmentCount = usedInstallments;
+          paymentPayload.totalValue = baseAmount;
+        } else {
+          paymentPayload.value = baseAmount;
+        }
+
+        const payResp = await fetch(`${base}/payments`, {
+          method: 'POST',
+          headers: asaasHeaders,
+          body: JSON.stringify(paymentPayload),
+        });
+        const payData: any = await payResp.json().catch(() => ({}));
+        if (!payResp.ok || !payData?.id) {
+          const firstErr = payData?.errors?.[0]?.description || 'Falha ao gerar cobrança no Asaas.';
+          return res.status(400).json({ error: firstErr });
+        }
+
+        externalPaymentId = String(payData.id);
+        checkoutUrl = isSafeHttpsUrl(payData.invoiceUrl) ? String(payData.invoiceUrl) : null;
+
+        if (cleanBilling === 'PIX') {
+          const qrResp = await fetch(`${base}/payments/${encodeURIComponent(externalPaymentId)}/pixQrCode`, { headers: asaasHeaders });
+          if (qrResp.ok) {
+            const qrData: any = await qrResp.json().catch(() => ({}));
+            if (qrData?.payload) pixQrPayload = String(qrData.payload);
+            if (qrData?.encodedImage) pixQrImage = `data:image/png;base64,${String(qrData.encodedImage)}`;
+          }
+        }
+      } else if (prov === 'mercadopago') {
+        if (!gwCfg.mercadopago.enabled || !gwCfg.mercadopago.accessToken) {
+          return res.status(400).json({ error: 'Mercado Pago não está configurado pelo fotógrafo.' });
+        }
+        environment = gwCfg.mercadopago.environment;
+        usedInstallments = clampInt(reqInstallments, 1, gwCfg.mercadopago.maxInstallments, 1);
+        const mpResp = await fetch('https://api.mercadopago.com/checkout/preferences', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${gwCfg.mercadopago.accessToken}`,
+          },
+          body: JSON.stringify({
+            items: [{ title: description.slice(0, 120), quantity: 1, currency_id: 'BRL', unit_price: baseAmount }],
+            payer: { email: cleanEmail, name: String(clientName || '').slice(0, 80) || undefined },
+            external_reference: orderCode,
+            payment_methods: {
+              installments: gwCfg.mercadopago.maxInstallments,
+              excluded_payment_types: [
+                ...(!gwCfg.mercadopago.allowCreditCard ? [{ id: 'credit_card' }] : []),
+                ...(!gwCfg.mercadopago.allowPix ? [{ id: 'bank_transfer' }] : []),
+              ],
+            },
+            back_urls: { success: returnUrl, pending: returnUrl, failure: returnUrl },
+            auto_return: 'approved',
+          }),
+        });
+        const mpData: any = await mpResp.json().catch(() => ({}));
+        if (!mpResp.ok || !mpData?.id) {
+          return res.status(400).json({ error: mpData?.message || 'Falha ao criar checkout no Mercado Pago.' });
+        }
+        externalPaymentId = String(mpData.id);
+        const chosenPoint = environment === 'sandbox' ? mpData.sandbox_init_point || mpData.init_point : mpData.init_point;
+        checkoutUrl = isSafeHttpsUrl(chosenPoint) ? String(chosenPoint) : null;
+      } else if (prov === 'pagarme') {
+        if (!gwCfg.pagarme.enabled || !gwCfg.pagarme.secretKey) {
+          return res.status(400).json({ error: 'Pagar.me não está configurado pelo fotógrafo.' });
+        }
+        environment = gwCfg.pagarme.environment;
+        usedInstallments = clampInt(reqInstallments, 1, gwCfg.pagarme.maxInstallments, 1);
+        const amountCents = Math.round(baseAmount * 100);
+        const auth = Buffer.from(`${gwCfg.pagarme.secretKey}:`).toString('base64');
+        const acceptedMethods: string[] = [];
+        if (gwCfg.pagarme.allowCreditCard) acceptedMethods.push('credit_card');
+        if (gwCfg.pagarme.allowPix) acceptedMethods.push('pix');
+        if (acceptedMethods.length === 0) acceptedMethods.push('credit_card');
+
+        const pgResp = await fetch('https://api.pagar.me/core/v5/orders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Basic ${auth}` },
+          body: JSON.stringify({
+            code: orderCode,
+            customer: {
+              name: String(clientName || cleanEmail.split('@')[0] || 'Cliente').slice(0, 64),
+              email: cleanEmail,
+              type: 'individual',
+            },
+            items: [{ amount: amountCents, description: description.slice(0, 120), quantity: 1, code: orderCode }],
+            payments: [
+              {
+                payment_method: 'checkout',
+                checkout: {
+                  expires_in: 3600,
+                  customer_editable: true,
+                  skip_checkout_success_page: false,
+                  accepted_payment_methods: acceptedMethods,
+                  success_url: returnUrl,
+                  credit_card: {
+                    installments: Array.from({ length: gwCfg.pagarme.maxInstallments }, (_, i) => ({
+                      number: i + 1,
+                      total: amountCents,
+                    })),
+                  },
+                },
+              },
+            ],
+          }),
+        });
+        const pgData: any = await pgResp.json().catch(() => ({}));
+        if (!pgResp.ok || !pgData?.id) {
+          return res.status(400).json({ error: pgData?.message || 'Falha ao criar checkout no Pagar.me.' });
+        }
+        externalPaymentId = String(pgData.id);
+        const pgUrl = pgData?.checkouts?.[0]?.payment_url || pgData?.charges?.[0]?.last_transaction?.url;
+        checkoutUrl = isSafeHttpsUrl(pgUrl) ? String(pgUrl) : null;
+      } else if (prov === 'stripe') {
+        if (!gwCfg.stripe.enabled || !gwCfg.stripe.secretKey) {
+          return res.status(400).json({ error: 'Stripe não está configurado pelo fotógrafo.' });
+        }
+        environment = gwCfg.stripe.secretKey.startsWith('sk_live_') || gwCfg.stripe.secretKey.startsWith('rk_live_') ? 'production' : 'sandbox';
+        const form = new URLSearchParams();
+        form.append('mode', 'payment');
+        form.append('success_url', `${returnUrl}${returnUrl.includes('?') ? '&' : '?'}pedido=${encodeURIComponent(orderCode)}&pago=1`);
+        form.append('cancel_url', returnUrl);
+        form.append('customer_email', cleanEmail);
+        form.append('client_reference_id', orderCode);
+        form.append('line_items[0][quantity]', '1');
+        form.append('line_items[0][price_data][currency]', gwCfg.stripe.currency);
+        form.append('line_items[0][price_data][unit_amount]', String(Math.round(baseAmount * 100)));
+        form.append('line_items[0][price_data][product_data][name]', description.slice(0, 120));
+
+        const stResp = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            Authorization: `Bearer ${gwCfg.stripe.secretKey}`,
+          },
+          body: form.toString(),
+        });
+        const stData: any = await stResp.json().catch(() => ({}));
+        if (!stResp.ok || !stData?.id || !isSafeHttpsUrl(stData?.url)) {
+          return res.status(400).json({ error: stData?.error?.message || 'Falha ao criar sessão no Stripe.' });
+        }
+        externalPaymentId = String(stData.id);
+        checkoutUrl = String(stData.url);
+      } else if (prov === 'infinitepay') {
+        if (!gwCfg.infinitepay.enabled || (!gwCfg.infinitepay.handle && !isSafeHttpsUrl(gwCfg.infinitepay.customLinkBase))) {
+          return res.status(400).json({ error: 'InfinitePay não está configurado pelo fotógrafo.' });
+        }
+        if (isSafeHttpsUrl(gwCfg.infinitepay.customLinkBase)) {
+          const u = new URL(gwCfg.infinitepay.customLinkBase);
+          u.searchParams.set('order_nsu', orderCode);
+          checkoutUrl = u.toString();
+        } else {
+          // Try InfinitePay public checkout link endpoint when handle is configured
+          try {
+            const ipResp = await fetch('https://api.infinitepay.io/invoices/public/checkout/links', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                handle: gwCfg.infinitepay.handle,
+                order_nsu: orderCode,
+                redirect_url: returnUrl,
+                items: [{ quantity: 1, price: Math.round(baseAmount * 100), description: description.slice(0, 80) }],
+              }),
+            });
+            const ipData: any = await ipResp.json().catch(() => ({}));
+            if (ipResp.ok && isSafeHttpsUrl(ipData?.url || ipData?.link)) {
+              checkoutUrl = String(ipData.url || ipData.link);
+            }
+          } catch {}
+          if (!checkoutUrl) {
+            checkoutUrl = `https://checkout.infinitepay.io/${encodeURIComponent(gwCfg.infinitepay.handle)}?lenc=&order_nsu=${encodeURIComponent(orderCode)}`;
+          }
+        }
+      }
+
+      const installmentValue = Number((baseAmount / Math.max(1, usedInstallments)).toFixed(2));
+      const now = new Date().toISOString();
+      const newOrder = {
+        id: `ord_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+        orderCode,
+        collectionId: String(collection.id),
+        collectionTitle: String(collection.title || 'Galeria'),
+        ownerId: String(collection.ownerId || ''),
+        clientEmail: cleanEmail,
+        clientName: String(clientName || '').trim().slice(0, 120),
+        clientWhatsapp: String(clientWhatsapp || '').trim().slice(0, 40),
+        isAlbum: Boolean(isAlbum),
+        albumDetails: isAlbum && albumDetails ? albumDetails : null,
+        photoIndices: validIndices,
+        photoCount: validIndices.length,
+        billableCount,
+        unitPrice,
+        baseAmount,
+        uniqueCentsAdded: 0,
+        expectedAmount: baseAmount,
+        useUniqueCents: false,
+        paymentProvider: prov,
+        installmentCount: usedInstallments,
+        installmentValue,
+        checkoutUrl,
+        whatsappUrl,
+        externalPaymentId,
+        environment,
+        photographerWhatsapp: gwCfg.whatsappCredit.phone || pixCfg.photographerWhatsapp,
+        status: 'pending',
+        approvalMode: null,
+        endToEndId: null,
+        receiptHash: null,
+        receiptFile: null,
+        receiptMimeType: null,
+        extractedData: null,
+        validationNotes:
+          prov === 'whatsapp_credit'
+            ? `Aguardando envio de link no crédito via WhatsApp (${usedInstallments}x).`
+            : `Checkout iniciado via ${prov}${usedInstallments > 1 ? ` (${usedInstallments}x)` : ''}.`,
+        createdAt: now,
+        updatedAt: now,
+        paidAt: null,
+      };
+
+      orders.unshift(newOrder);
+      writeStoreOrders(orders);
+      await flushDbSyncNow('store_orders', () => storeOrdersCache);
+
+      return res.json({
+        order: {
+          id: newOrder.id,
+          orderCode: newOrder.orderCode,
+          collectionId: newOrder.collectionId,
+          expectedAmount: newOrder.expectedAmount,
+          paymentProvider: newOrder.paymentProvider,
+          installmentCount: newOrder.installmentCount,
+          installmentValue: newOrder.installmentValue,
+          checkoutUrl: newOrder.checkoutUrl,
+          whatsappUrl: newOrder.whatsappUrl,
+          pixQrPayload,
+          pixQrImage,
+          environment: newOrder.environment,
+          photoIndices: newOrder.photoIndices,
+          photoCount: newOrder.photoCount,
+          status: newOrder.status,
+          createdAt: newOrder.createdAt,
+        },
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao iniciar pagamento.' });
+    }
+  });
+
+  // 5. Live payment status check (re-queries provider API safely!)
+  app.get('/api/payments/status/:orderCode', async (req, res) => {
+    try {
+      const orderCode = String(req.params.orderCode || '').trim().toUpperCase();
+      if (!/^FP[A-Z0-9]{4,16}$/.test(orderCode)) {
+        return res.status(400).json({ error: 'Código de pedido inválido.' });
+      }
+      const order = readStoreOrders().find((o: any) => o.orderCode === orderCode);
+      if (!order) {
+        return res.status(404).json({ error: 'Pedido não encontrado.' });
+      }
+
+      if (order.status === 'paid') {
+        return res.json({
+          orderCode: order.orderCode,
+          status: 'paid',
+          paymentProvider: order.paymentProvider,
+          expectedAmount: order.expectedAmount,
+          paidAt: order.paidAt,
+          unlockedIndices: order.photoIndices || [],
+        });
+      }
+
+      const gwCfg = loadEffectiveOwnerPaymentConfig(String(order.ownerId || ''));
+      let confirmedPaid = false;
+
+      if (order.paymentProvider === 'asaas' && order.externalPaymentId && gwCfg.asaas.apiKey) {
+        const base = asaasBaseUrl(order.environment === 'production' ? 'production' : gwCfg.asaas.environment);
+        const r = await fetch(`${base}/payments/${encodeURIComponent(order.externalPaymentId)}`, {
+          headers: { access_token: gwCfg.asaas.apiKey, 'User-Agent': 'FramePlus-Gallery/1.0' },
+        });
+        if (r.ok) {
+          const data: any = await r.json().catch(() => ({}));
+          if (['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH'].includes(String(data?.status || '').toUpperCase())) {
+            confirmedPaid = true;
+          }
+        }
+      } else if (order.paymentProvider === 'mercadopago' && gwCfg.mercadopago.accessToken) {
+        const r = await fetch(
+          `https://api.mercadopago.com/v1/payments/search?external_reference=${encodeURIComponent(order.orderCode)}`,
+          { headers: { Authorization: `Bearer ${gwCfg.mercadopago.accessToken}` } }
+        );
+        if (r.ok) {
+          const data: any = await r.json().catch(() => ({}));
+          if (Array.isArray(data?.results) && data.results.some((p: any) => String(p?.status) === 'approved')) {
+            confirmedPaid = true;
+          }
+        }
+      } else if (order.paymentProvider === 'pagarme' && order.externalPaymentId && gwCfg.pagarme.secretKey) {
+        const auth = Buffer.from(`${gwCfg.pagarme.secretKey}:`).toString('base64');
+        const r = await fetch(`https://api.pagar.me/core/v5/orders/${encodeURIComponent(order.externalPaymentId)}`, {
+          headers: { Authorization: `Basic ${auth}` },
+        });
+        if (r.ok) {
+          const data: any = await r.json().catch(() => ({}));
+          if (String(data?.status || '').toLowerCase() === 'paid') {
+            confirmedPaid = true;
+          }
+        }
+      } else if (order.paymentProvider === 'stripe' && order.externalPaymentId && gwCfg.stripe.secretKey) {
+        const r = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(order.externalPaymentId)}`, {
+          headers: { Authorization: `Bearer ${gwCfg.stripe.secretKey}` },
+        });
+        if (r.ok) {
+          const data: any = await r.json().catch(() => ({}));
+          if (String(data?.payment_status || '').toLowerCase() === 'paid') {
+            confirmedPaid = true;
+          }
+        }
+      }
+
+      if (confirmedPaid) {
+        const updated = markOrderPaidByGateway(order, order.paymentProvider, order.externalPaymentId);
+        await flushDbSyncNow('store_orders', () => storeOrdersCache);
+        return res.json({
+          orderCode: order.orderCode,
+          status: 'paid',
+          paymentProvider: order.paymentProvider,
+          expectedAmount: order.expectedAmount,
+          paidAt: updated?.paidAt || new Date().toISOString(),
+          unlockedIndices: order.photoIndices || [],
+        });
+      }
+
+      return res.json({
+        orderCode: order.orderCode,
+        status: order.status,
+        paymentProvider: order.paymentProvider,
+        expectedAmount: order.expectedAmount,
+        unlockedIndices: [],
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao consultar status do pagamento.' });
+    }
+  });
+
+  // 6. Webhooks (verified with token / re-queried server-side before marking paid)
+  app.post('/api/payments/webhook/:provider', async (req, res) => {
+    try {
+      const provider = String(req.params.provider || '').trim().toLowerCase();
+      const body = req.body || {};
+
+      if (provider === 'asaas') {
+        const payment = body?.payment || {};
+        const orderCode = String(payment.externalReference || '').trim().toUpperCase();
+        const paymentId = String(payment.id || '').trim();
+        if (!orderCode && !paymentId) return res.status(200).json({ received: true });
+        const order = readStoreOrders().find(
+          (o: any) => (orderCode && o.orderCode === orderCode) || (paymentId && o.externalPaymentId === paymentId)
+        );
+        if (!order) return res.status(200).json({ received: true });
+        const gwCfg = loadEffectiveOwnerPaymentConfig(String(order.ownerId || ''));
+        const headerToken = String(req.headers['asaas-access-token'] || '').trim();
+        if (gwCfg.asaas.webhookToken && headerToken !== gwCfg.asaas.webhookToken) {
+          return res.status(401).json({ error: 'Token de webhook Asaas inválido.' });
+        }
+        // Re-verify directly with Asaas API when API key is configured
+        if (gwCfg.asaas.apiKey && (paymentId || order.externalPaymentId)) {
+          const checkId = paymentId || order.externalPaymentId;
+          const r = await fetch(`${asaasBaseUrl(order.environment === 'production' ? 'production' : gwCfg.asaas.environment)}/payments/${encodeURIComponent(checkId)}`, {
+            headers: { access_token: gwCfg.asaas.apiKey, 'User-Agent': 'FramePlus-Gallery/1.0' },
+          });
+          if (r.ok) {
+            const data: any = await r.json().catch(() => ({}));
+            if (['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH'].includes(String(data?.status || '').toUpperCase())) {
+              markOrderPaidByGateway(order, 'asaas', checkId);
+              await flushDbSyncNow('store_orders', () => storeOrdersCache);
+            }
+          }
+        }
+        return res.status(200).json({ received: true });
+      }
+
+      if (provider === 'mercadopago') {
+        const paymentId = String(body?.data?.id || req.query['data.id'] || '').trim();
+        if (!paymentId) return res.status(200).json({ received: true });
+        const orders = readStoreOrders();
+        for (const order of orders) {
+          if (order.paymentProvider !== 'mercadopago' || order.status === 'paid') continue;
+          const gwCfg = loadEffectiveOwnerPaymentConfig(String(order.ownerId || ''));
+          if (!gwCfg.mercadopago.accessToken) continue;
+          const r = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(paymentId)}`, {
+            headers: { Authorization: `Bearer ${gwCfg.mercadopago.accessToken}` },
+          });
+          if (!r.ok) continue;
+          const data: any = await r.json().catch(() => ({}));
+          if (String(data?.external_reference || '').toUpperCase() === order.orderCode && String(data?.status) === 'approved') {
+            markOrderPaidByGateway(order, 'mercadopago', paymentId);
+            await flushDbSyncNow('store_orders', () => storeOrdersCache);
+            break;
+          }
+        }
+        return res.status(200).json({ received: true });
+      }
+
+      if (provider === 'pagarme') {
+        const extId = String(body?.data?.id || body?.id || '').trim();
+        const orderCode = String(body?.data?.code || '').trim().toUpperCase();
+        const order = readStoreOrders().find(
+          (o: any) => (orderCode && o.orderCode === orderCode) || (extId && o.externalPaymentId === extId)
+        );
+        if (!order || order.status === 'paid') return res.status(200).json({ received: true });
+        const gwCfg = loadEffectiveOwnerPaymentConfig(String(order.ownerId || ''));
+        if (gwCfg.pagarme.secretKey && order.externalPaymentId) {
+          const auth = Buffer.from(`${gwCfg.pagarme.secretKey}:`).toString('base64');
+          const r = await fetch(`https://api.pagar.me/core/v5/orders/${encodeURIComponent(order.externalPaymentId)}`, {
+            headers: { Authorization: `Basic ${auth}` },
+          });
+          if (r.ok) {
+            const data: any = await r.json().catch(() => ({}));
+            if (String(data?.status || '').toLowerCase() === 'paid') {
+              markOrderPaidByGateway(order, 'pagarme', order.externalPaymentId);
+              await flushDbSyncNow('store_orders', () => storeOrdersCache);
+            }
+          }
+        }
+        return res.status(200).json({ received: true });
+      }
+
+      if (provider === 'stripe') {
+        const sessionObj = body?.data?.object || {};
+        const orderCode = String(sessionObj?.client_reference_id || '').trim().toUpperCase();
+        const sessionId = String(sessionObj?.id || '').trim();
+        const order = readStoreOrders().find(
+          (o: any) => (orderCode && o.orderCode === orderCode) || (sessionId && o.externalPaymentId === sessionId)
+        );
+        if (!order || order.status === 'paid') return res.status(200).json({ received: true });
+        const gwCfg = loadEffectiveOwnerPaymentConfig(String(order.ownerId || ''));
+        if (gwCfg.stripe.secretKey && (sessionId || order.externalPaymentId)) {
+          const checkId = sessionId || order.externalPaymentId;
+          const r = await fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(checkId)}`, {
+            headers: { Authorization: `Bearer ${gwCfg.stripe.secretKey}` },
+          });
+          if (r.ok) {
+            const data: any = await r.json().catch(() => ({}));
+            if (String(data?.payment_status || '').toLowerCase() === 'paid') {
+              markOrderPaidByGateway(order, 'stripe', checkId);
+              await flushDbSyncNow('store_orders', () => storeOrdersCache);
+            }
+          }
+        }
+        return res.status(200).json({ received: true });
+      }
+
+      return res.status(200).json({ received: true });
+    } catch (err: any) {
+      return res.status(500).json({ error: 'Erro no webhook de pagamento.' });
     }
   });
 
