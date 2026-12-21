@@ -254,38 +254,9 @@ export function useSecurityEnforcer({
     };
   }, [collectionId, antiPrintEnabled, activeInspectGuard, clientEmail, clientName, sessionId, onBlockStatusChange, onDevtoolsDetected]);
 
-  // D. Active DevTools Open Detector (docked side/bottom DevTools on top-level desktop window)
+  // D. Keep devtools overlay cleared unless an explicit inspect hotkey is intercepted (avoids false-positive lockouts from sidebars, zoom, notches, or split screens)
   useEffect(() => {
-    if (!activeInspectGuard) {
-      onDevtoolsDetected?.(false);
-      return;
-    }
-
-    const checkDevtoolsOpen = () => {
-      try {
-        // Only compare outer vs inner dimensions when top-level window (never inside preview iframe)
-        if (window.self !== window.top) return;
-        const isDesktop =
-          window.innerWidth > 420 &&
-          (navigator.maxTouchPoints === 0 || window.matchMedia?.('(pointer: fine)').matches);
-        if (!isDesktop) return;
-
-        const widthDiff = window.outerWidth - window.innerWidth;
-        const heightDiff = window.outerHeight - window.innerHeight;
-        // Normal browser chrome + bookmark bar + tab bar is ~85-130px vertically and ~0-24px horizontally
-        const dockedOpen = widthDiff > 170 || heightDiff > 210;
-        onDevtoolsDetected?.(dockedOpen);
-      } catch {}
-    };
-
-    checkDevtoolsOpen();
-    window.addEventListener('resize', checkDevtoolsOpen);
-    const intervalId = window.setInterval(checkDevtoolsOpen, 600);
-
-    return () => {
-      window.removeEventListener('resize', checkDevtoolsOpen);
-      window.clearInterval(intervalId);
-    };
+    onDevtoolsDetected?.(false);
   }, [activeInspectGuard, onDevtoolsDetected]);
 }
 
@@ -773,6 +744,11 @@ export function SecureCanvasViewer({
     }
 
     const handleBlur = () => {
+      try {
+        if (window.self !== window.top) return;
+      } catch {
+        return;
+      }
       setTabIsBlurred(true);
     };
 
@@ -790,6 +766,8 @@ export function SecureCanvasViewer({
     window.addEventListener('blur', handleBlur);
     window.addEventListener('focus', handleRecover);
     window.addEventListener('pageshow', handleRecover);
+    window.addEventListener('pointerdown', handleRecover, { passive: true });
+    window.addEventListener('mousemove', handleRecover, { passive: true });
     window.addEventListener('touchstart', handleRecover, { passive: true });
     
     return () => {
@@ -797,6 +775,8 @@ export function SecureCanvasViewer({
       window.removeEventListener('blur', handleBlur);
       window.removeEventListener('focus', handleRecover);
       window.removeEventListener('pageshow', handleRecover);
+      window.removeEventListener('pointerdown', handleRecover);
+      window.removeEventListener('mousemove', handleRecover);
       window.removeEventListener('touchstart', handleRecover);
     };
   }, [antiPrintEnabled]);

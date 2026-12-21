@@ -2345,46 +2345,641 @@ async function startServer() {
     }
   });
 
-  // Atomic client likes/favorites sync (merges per visitor/client key without overwriting others)
+  // ===== Selection Users & Client Favorites (Vault-safe, R2-flushed, mandatory user option) =====
+  const hashSelectionPassword = (password: string, existingSalt?: string): { hash: string; salt: string } => {
+    const salt = existingSalt || crypto.randomBytes(16).toString('hex');
+    const hash = crypto.scryptSync(String(password), salt, 32).toString('hex');
+    return { hash, salt };
+  };
+
+  const verifySelectionPassword = (password: string, expectedHash: string, salt: string): boolean => {
+    try {
+      const derived = crypto.scryptSync(String(password), String(salt), 32);
+      const target = Buffer.from(String(expectedHash), 'hex');
+      if (derived.length !== target.length) return false;
+      return crypto.timingSafeEqual(derived, target);
+    } catch {
+      return false;
+    }
+  };
+
+  const signSelectionToken = (collectionId: string, userId: string): string => {
+    const payload = Buffer.from(
+      JSON.stringify({ c: String(collectionId), u: String(userId), iat: Date.now() })
+    ).toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', getMediaVaultKey())
+      .update(`sel:${payload}`)
+      .digest('base64url');
+    return `${payload}.${sig}`;
+  };
+
+  const verifySelectionToken = (rawToken: string, expectedCollectionId: string): { userId: string } | null => {
+    try {
+      const clean = String(rawToken || '').trim();
+      const parts = clean.split('.');
+      if (parts.length !== 2) return null;
+      const [payload, sig] = parts;
+      const expectedSig = crypto
+        .createHmac('sha256', getMediaVaultKey())
+        .update(`sel:${payload}`)
+        .digest('base64url');
+      const sigBuf = Buffer.from(sig);
+      const expBuf = Buffer.from(expectedSig);
+      if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+      const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+      if (!parsed || String(parsed.c) !== String(expectedCollectionId) || !parsed.u) return null;
+      return { userId: String(parsed.u) };
+    } catch {
+      return null;
+    }
+  };
+
+  const unwrapVaultUrlWithIndex = (rawUrl: string, mediaArr: string[]): { url: string; index: number } => {
+    const clean = String(rawUrl || '').trim();
+    if (!clean) return { url: '', index: -1 };
+    if (clean.startsWith('/api/media-vault/')) {
+      const tok = clean.slice('/api/media-vault/'.length).split('?')[0];
+      const dec = decryptMediaVaultToken(tok);
+      if (dec?.u) {
+        let idx = mediaArr.indexOf(dec.u);
+        if (idx === -1 && Number.isInteger(dec.i) && dec.i >= 0 && dec.i < mediaArr.length) {
+          idx = dec.i;
+        }
+        return { url: idx >= 0 ? mediaArr[idx] : dec.u, index: idx };
+      }
+    }
+    const directIdx = mediaArr.indexOf(clean);
+    return { url: clean, index: directIdx };
+  };
+
+  const normalizeClientFavoritesMap = (col: any): Record<string, any> => {
+    const mediaArr: string[] = Array.isArray(col?.media) ? col.media : [];
+    const rawFavs =
+      col?.clientFavorites && typeof col.clientFavorites === 'object' && !Array.isArray(col.clientFavorites)
+        ? col.clientFavorites
+        : {};
+    const out: Record<string, any> = {};
+    for (const [key, entry] of Object.entries(rawFavs) as [string, any][]) {
+      if (!entry || typeof entry !== 'object') continue;
+      const rawUrls = Array.isArray(entry.urls) ? entry.urls : [];
+      const rawIndices = Array.isArray(entry.indices) ? entry.indices : [];
+      const resolvedUrlSet = new Set<string>();
+      const resolvedIdxSet = new Set<number>();
+
+      rawUrls.forEach((u: any) => {
+        if (typeof u !== 'string' || !u.trim()) return;
+        const { url, index } = unwrapVaultUrlWithIndex(u, mediaArr);
+        if (url) resolvedUrlSet.add(url);
+        if (index >= 0) resolvedIdxSet.add(index);
+      });
+
+      rawIndices.forEach((idxVal: any) => {
+        const idx = Number(idxVal);
+        if (Number.isInteger(idx) && idx >= 0 && idx < mediaArr.length) {
+          resolvedIdxSet.add(idx);
+          resolvedUrlSet.add(mediaArr[idx]);
+        }
+      });
+
+      if (resolvedUrlSet.size > 0) {
+        out[key] = {
+          ...entry,
+          urls: Array.from(resolvedUrlSet),
+          indices: Array.from(resolvedIdxSet).sort((a, b) => a - b),
+        };
+      }
+    }
+    return out;
+  };
+
+  const sanitizeSelectionUsersPublic = (col: any): Array<{ id: string; name: string; login: string; createdAt?: string; updatedAt?: string }> => {
+    if (!Array.isArray(col?.selectionUsers)) return [];
+    return col.selectionUsers
+      .filter((u: any) => u && u.id && u.login)
+      .map((u: any) => ({
+        id: String(u.id),
+        name: String(u.name || u.login),
+        login: String(u.login),
+        ...(u.createdAt ? { createdAt: String(u.createdAt) } : {}),
+        ...(u.updatedAt ? { updatedAt: String(u.updatedAt) } : {}),
+      }));
+  };
+
+  const isSelectionUserRequiredForCol = (col: any): boolean => {
+    if (col?.requireSelectionUser === true) return true;
+    if (Array.isArray(col?.selectionUsers) && col.selectionUsers.length > 0 && col?.requireSelectionUser !== false) {
+      return true;
+    }
+    return false;
+  };
+
+  const checkCollectionEditorAccess = (req: any, col: any): boolean => {
+    const actorUid = String(req.headers['x-user-id'] || req.query.ownerId || '').trim();
+    const actorEmail = String(req.headers['x-user-email'] || req.query.email || '').trim().toLowerCase();
+    if (!actorUid && !actorEmail) return false;
+    if (isMasterAdminEmail(actorEmail)) return true;
+    const { ids, normalizedEmails } = resolveLinkedOwnerIds(actorUid, actorEmail, []);
+    return recordMatchesOwner(col, ids, normalizedEmails);
+  };
+
+  // List selection users & unwrapped favorites for photographer editor
+  app.get('/api/collections/:id/selection-users', (req, res) => {
+    try {
+      const colId = String(req.params.id || '').trim();
+      const collections = readCollections();
+      const col = collections.find((c: any) => String(c.id) === colId);
+      if (!col) return res.status(404).json({ error: 'Coleção não encontrada.' });
+      if (!checkCollectionEditorAccess(req, col)) {
+        return res.status(403).json({ error: 'Acesso não autorizado.' });
+      }
+      return res.json({
+        users: sanitizeSelectionUsersPublic(col),
+        requireSelectionUser: isSelectionUserRequiredForCol(col),
+        clientFavorites: normalizeClientFavoritesMap(col),
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao carregar usuários.' });
+    }
+  });
+
+  // Create a mandatory selection user (photographer creates name, login, password)
+  app.post('/api/collections/:id/selection-users', async (req, res) => {
+    try {
+      const colId = String(req.params.id || '').trim();
+      const name = String(req.body?.name || '').trim().slice(0, 120);
+      const login = String(req.body?.login || '').trim().slice(0, 180);
+      const password = String(req.body?.password || '');
+
+      if (!login || password.length < 3) {
+        return res.status(400).json({ error: 'Informe um login (e-mail ou usuário) e uma senha com pelo menos 3 caracteres.' });
+      }
+
+      const collections = [...readCollections()];
+      const idx = collections.findIndex((c: any) => String(c.id) === colId);
+      if (idx === -1) return res.status(404).json({ error: 'Coleção não encontrada.' });
+      const col = collections[idx];
+      if (!checkCollectionEditorAccess(req, col)) {
+        return res.status(403).json({ error: 'Acesso não autorizado.' });
+      }
+
+      const existingUsers: any[] = Array.isArray(col.selectionUsers) ? [...col.selectionUsers] : [];
+      if (existingUsers.some((u) => String(u.login || '').toLowerCase() === login.toLowerCase())) {
+        return res.status(409).json({ error: 'Já existe um usuário com esse login nesta galeria.' });
+      }
+
+      const { hash, salt } = hashSelectionPassword(password);
+      const now = new Date().toISOString();
+      const newUser = {
+        id: `selu_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`,
+        name: name || login,
+        login,
+        passwordHash: hash,
+        passwordSalt: salt,
+        createdAt: now,
+        updatedAt: now,
+      };
+      existingUsers.push(newUser);
+
+      collections[idx] = {
+        ...col,
+        selectionUsers: existingUsers,
+        requireSelectionUser: col.requireSelectionUser === undefined ? true : Boolean(col.requireSelectionUser),
+        updatedAt: now,
+      };
+      writeCollections(collections);
+      await flushDbSyncNow('collections', () => collectionsCache);
+
+      return res.json({
+        success: true,
+        user: { id: newUser.id, name: newUser.name, login: newUser.login, createdAt: now, updatedAt: now },
+        users: sanitizeSelectionUsersPublic(collections[idx]),
+        requireSelectionUser: isSelectionUserRequiredForCol(collections[idx]),
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao criar usuário de seleção.' });
+    }
+  });
+
+  // Update selection user (name, login, or reset password)
+  app.put('/api/collections/:id/selection-users/:userId', async (req, res) => {
+    try {
+      const colId = String(req.params.id || '').trim();
+      const userId = String(req.params.userId || '').trim();
+      const collections = [...readCollections()];
+      const idx = collections.findIndex((c: any) => String(c.id) === colId);
+      if (idx === -1) return res.status(404).json({ error: 'Coleção não encontrada.' });
+      const col = collections[idx];
+      if (!checkCollectionEditorAccess(req, col)) {
+        return res.status(403).json({ error: 'Acesso não autorizado.' });
+      }
+
+      const existingUsers: any[] = Array.isArray(col.selectionUsers) ? [...col.selectionUsers] : [];
+      const uIdx = existingUsers.findIndex((u) => String(u.id) === userId);
+      if (uIdx === -1) return res.status(404).json({ error: 'Usuário não encontrado.' });
+
+      const nextName = typeof req.body?.name === 'string' && req.body.name.trim() ? req.body.name.trim().slice(0, 120) : existingUsers[uIdx].name;
+      const nextLogin = typeof req.body?.login === 'string' && req.body.login.trim() ? req.body.login.trim().slice(0, 180) : existingUsers[uIdx].login;
+      if (
+        nextLogin.toLowerCase() !== String(existingUsers[uIdx].login || '').toLowerCase() &&
+        existingUsers.some((u, i) => i !== uIdx && String(u.login || '').toLowerCase() === nextLogin.toLowerCase())
+      ) {
+        return res.status(409).json({ error: 'Outro usuário já usa este login nesta galeria.' });
+      }
+
+      const now = new Date().toISOString();
+      const updatedUser: any = {
+        ...existingUsers[uIdx],
+        name: nextName,
+        login: nextLogin,
+        updatedAt: now,
+      };
+      if (typeof req.body?.password === 'string' && req.body.password.length >= 3) {
+        const { hash, salt } = hashSelectionPassword(req.body.password);
+        updatedUser.passwordHash = hash;
+        updatedUser.passwordSalt = salt;
+      }
+      existingUsers[uIdx] = updatedUser;
+
+      // Sync display name/login on their existing favorites entry if present
+      const currentFavs = normalizeClientFavoritesMap(col);
+      if (currentFavs[userId]) {
+        currentFavs[userId] = {
+          ...currentFavs[userId],
+          name: nextName,
+          email: nextLogin,
+          userId,
+        };
+      }
+
+      collections[idx] = {
+        ...col,
+        selectionUsers: existingUsers,
+        clientFavorites: currentFavs,
+        updatedAt: now,
+      };
+      writeCollections(collections);
+      await flushDbSyncNow('collections', () => collectionsCache);
+
+      return res.json({
+        success: true,
+        users: sanitizeSelectionUsersPublic(collections[idx]),
+        clientFavorites: currentFavs,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao atualizar usuário.' });
+    }
+  });
+
+  // Delete selection user
+  app.delete('/api/collections/:id/selection-users/:userId', async (req, res) => {
+    try {
+      const colId = String(req.params.id || '').trim();
+      const userId = String(req.params.userId || '').trim();
+      const deleteFavorites = req.query.deleteFavorites === '1';
+
+      const collections = [...readCollections()];
+      const idx = collections.findIndex((c: any) => String(c.id) === colId);
+      if (idx === -1) return res.status(404).json({ error: 'Coleção não encontrada.' });
+      const col = collections[idx];
+      if (!checkCollectionEditorAccess(req, col)) {
+        return res.status(403).json({ error: 'Acesso não autorizado.' });
+      }
+
+      const nextUsers = (Array.isArray(col.selectionUsers) ? col.selectionUsers : []).filter(
+        (u: any) => String(u.id) !== userId
+      );
+      const currentFavs = normalizeClientFavoritesMap(col);
+      if (deleteFavorites) {
+        delete currentFavs[userId];
+      }
+
+      collections[idx] = {
+        ...col,
+        selectionUsers: nextUsers,
+        ...(nextUsers.length === 0 ? { requireSelectionUser: false } : {}),
+        clientFavorites: currentFavs,
+        updatedAt: new Date().toISOString(),
+      };
+      writeCollections(collections);
+      await flushDbSyncNow('collections', () => collectionsCache);
+
+      return res.json({
+        success: true,
+        users: sanitizeSelectionUsersPublic(collections[idx]),
+        requireSelectionUser: isSelectionUserRequiredForCol(collections[idx]),
+        clientFavorites: currentFavs,
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao remover usuário.' });
+    }
+  });
+
+  // Update mandatory selection user setting
+  app.patch('/api/collections/:id/selection-settings', async (req, res) => {
+    try {
+      const colId = String(req.params.id || '').trim();
+      const collections = [...readCollections()];
+      const idx = collections.findIndex((c: any) => String(c.id) === colId);
+      if (idx === -1) return res.status(404).json({ error: 'Coleção não encontrada.' });
+      const col = collections[idx];
+      if (!checkCollectionEditorAccess(req, col)) {
+        return res.status(403).json({ error: 'Acesso não autorizado.' });
+      }
+      const nextRequired = Boolean(req.body?.requireSelectionUser);
+      collections[idx] = {
+        ...col,
+        requireSelectionUser: nextRequired,
+        updatedAt: new Date().toISOString(),
+      };
+      writeCollections(collections);
+      await flushDbSyncNow('collections', () => collectionsCache);
+      return res.json({ success: true, requireSelectionUser: nextRequired });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao salvar configuração.' });
+    }
+  });
+
+  // Public client login for saving favorites
+  app.post('/api/collections/:id/selection-auth', (req, res) => {
+    try {
+      const colId = String(req.params.id || '').trim();
+      const login = String(req.body?.login || '').trim().toLowerCase();
+      const password = String(req.body?.password || '');
+      if (!login || !password) {
+        return res.status(400).json({ error: 'Informe seu login e senha.' });
+      }
+
+      const collections = readCollections();
+      const col = collections.find((c: any) => String(c.id) === colId);
+      if (!col) return res.status(404).json({ error: 'Galeria não encontrada.' });
+
+      const users: any[] = Array.isArray(col.selectionUsers) ? col.selectionUsers : [];
+      const found = users.find((u) => String(u.login || '').trim().toLowerCase() === login);
+      if (!found || !verifySelectionPassword(password, found.passwordHash, found.passwordSalt)) {
+        return res.status(401).json({ error: 'Login ou senha incorretos.' });
+      }
+
+      const token = signSelectionToken(colId, found.id);
+      const favsMap = normalizeClientFavoritesMap(col);
+      const entry = favsMap[found.id] || { urls: [], indices: [] };
+
+      return res.json({
+        success: true,
+        token,
+        user: {
+          id: String(found.id),
+          name: String(found.name || found.login),
+          login: String(found.login),
+        },
+        favoriteUrls: Array.isArray(entry.urls) ? entry.urls : [],
+        favoriteIndices: Array.isArray(entry.indices) ? entry.indices : [],
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao autenticar.' });
+    }
+  });
+
+  // Fresh read of favorites (either single authenticated client OR photographer editor)
+  app.get('/api/collections/:id/favorites', (req, res) => {
+    try {
+      const colId = String(req.params.id || '').trim();
+      const collections = readCollections();
+      const col = collections.find((c: any) => String(c.id) === colId);
+      if (!col) return res.status(404).json({ error: 'Coleção não encontrada.' });
+
+      const selToken = String(req.headers['x-selection-token'] || '').trim();
+      if (selToken) {
+        const verified = verifySelectionToken(selToken, colId);
+        if (!verified) {
+          return res.status(401).json({ error: 'Sessão de seleção expirada ou inválida.', code: 'SELECTION_AUTH_REQUIRED' });
+        }
+        const userObj = (Array.isArray(col.selectionUsers) ? col.selectionUsers : []).find(
+          (u: any) => String(u.id) === verified.userId
+        );
+        if (!userObj) {
+          return res.status(401).json({ error: 'Usuário de seleção não encontrado.', code: 'SELECTION_AUTH_REQUIRED' });
+        }
+        const favsMap = normalizeClientFavoritesMap(col);
+        const entry = favsMap[verified.userId] || { urls: [], indices: [] };
+        return res.json({
+          user: { id: String(userObj.id), name: String(userObj.name || userObj.login), login: String(userObj.login) },
+          favoriteUrls: Array.isArray(entry.urls) ? entry.urls : [],
+          favoriteIndices: Array.isArray(entry.indices) ? entry.indices : [],
+          requireSelectionUser: isSelectionUserRequiredForCol(col),
+        });
+      }
+
+      if (!checkCollectionEditorAccess(req, col)) {
+        return res.status(403).json({ error: 'Acesso não autorizado.' });
+      }
+
+      return res.json({
+        clientFavorites: normalizeClientFavoritesMap(col),
+        users: sanitizeSelectionUsersPublic(col),
+        requireSelectionUser: isSelectionUserRequiredForCol(col),
+      });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao carregar favoritos.' });
+    }
+  });
+
+  // Assign/merge a legacy anonymous favorite entry to a created selection user
+  app.post('/api/collections/:id/favorites/assign', async (req, res) => {
+    try {
+      const colId = String(req.params.id || '').trim();
+      const sourceKey = String(req.body?.sourceKey || '').trim();
+      const targetUserId = String(req.body?.targetUserId || '').trim();
+      if (!sourceKey || !targetUserId) {
+        return res.status(400).json({ error: 'Origem e usuário destino são obrigatórios.' });
+      }
+
+      const collections = [...readCollections()];
+      const idx = collections.findIndex((c: any) => String(c.id) === colId);
+      if (idx === -1) return res.status(404).json({ error: 'Coleção não encontrada.' });
+      const col = collections[idx];
+      if (!checkCollectionEditorAccess(req, col)) {
+        return res.status(403).json({ error: 'Acesso não autorizado.' });
+      }
+
+      const targetUser = (Array.isArray(col.selectionUsers) ? col.selectionUsers : []).find(
+        (u: any) => String(u.id) === targetUserId
+      );
+      if (!targetUser) return res.status(404).json({ error: 'Usuário destino não encontrado.' });
+
+      const favsMap = normalizeClientFavoritesMap(col);
+      const src = favsMap[sourceKey];
+      if (!src) return res.status(404).json({ error: 'Seleção de origem não encontrada.' });
+
+      const existingTarget = favsMap[targetUserId] || { urls: [], indices: [] };
+      const mergedUrls = Array.from(new Set([...(existingTarget.urls || []), ...(src.urls || [])]));
+      const mergedIndices = Array.from(new Set([...(existingTarget.indices || []), ...(src.indices || [])])).sort((a, b) => a - b);
+
+      favsMap[targetUserId] = {
+        userId: targetUserId,
+        name: String(targetUser.name || targetUser.login),
+        email: String(targetUser.login),
+        urls: mergedUrls,
+        indices: mergedIndices,
+        updatedAt: new Date().toISOString(),
+      };
+      if (sourceKey !== targetUserId) {
+        delete favsMap[sourceKey];
+      }
+
+      collections[idx] = {
+        ...col,
+        clientFavorites: favsMap,
+        updatedAt: new Date().toISOString(),
+      };
+      writeCollections(collections);
+      await flushDbSyncNow('collections', () => collectionsCache);
+
+      return res.json({ success: true, clientFavorites: favsMap });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao vincular seleção.' });
+    }
+  });
+
+  // Remove a single photo from favorites atomically (editor action)
+  app.post('/api/collections/:id/favorites/remove', async (req, res) => {
+    try {
+      const colId = String(req.params.id || '').trim();
+      const rawUrl = String(req.body?.url || '').trim();
+      const mediaIndex = typeof req.body?.mediaIndex === 'number' ? req.body.mediaIndex : -1;
+      if (!rawUrl && mediaIndex < 0) {
+        return res.status(400).json({ error: 'Foto obrigatória.' });
+      }
+
+      const collections = [...readCollections()];
+      const idx = collections.findIndex((c: any) => String(c.id) === colId);
+      if (idx === -1) return res.status(404).json({ error: 'Coleção não encontrada.' });
+      const col = collections[idx];
+      if (!checkCollectionEditorAccess(req, col)) {
+        return res.status(403).json({ error: 'Acesso não autorizado.' });
+      }
+
+      const mediaArr: string[] = Array.isArray(col.media) ? col.media : [];
+      const unwrapped = unwrapVaultUrlWithIndex(rawUrl, mediaArr);
+      const targetUrl = unwrapped.url || (mediaIndex >= 0 ? mediaArr[mediaIndex] : '');
+      const targetIdx = unwrapped.index >= 0 ? unwrapped.index : mediaIndex;
+
+      const favsMap = normalizeClientFavoritesMap(col);
+      for (const [k, entry] of Object.entries(favsMap)) {
+        const nextUrls = (entry.urls || []).filter((u: string) => u !== targetUrl && u !== rawUrl);
+        const nextIndices = (entry.indices || []).filter((i: number) => i !== targetIdx);
+        if (nextUrls.length === 0) {
+          delete favsMap[k];
+        } else {
+          favsMap[k] = {
+            ...entry,
+            urls: nextUrls,
+            indices: nextIndices,
+            updatedAt: new Date().toISOString(),
+          };
+        }
+      }
+
+      collections[idx] = {
+        ...col,
+        clientFavorites: favsMap,
+        updatedAt: new Date().toISOString(),
+      };
+      writeCollections(collections);
+      await flushDbSyncNow('collections', () => collectionsCache);
+
+      return res.json({ success: true, clientFavorites: favsMap });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao remover favorito.' });
+    }
+  });
+
+  // Atomic client likes/favorites sync (unwraps vault URLs, saves indices, enforces selection user when required, awaits R2 flush)
   app.post('/api/collections/:id/favorites', async (req, res) => {
     try {
       const colId = String(req.params.id || '').trim();
       if (!colId) return res.status(400).json({ error: 'ID da coleção obrigatório.' });
-
-      const rawKey = String(req.body?.visitorKey || 'visitante').trim();
-      const safeKey = rawKey.replace(/[^a-zA-Z0-9_@-]/g, '_').slice(0, 120) || 'visitante';
-      const urls = Array.isArray(req.body?.urls)
-        ? Array.from(
-            new Set(
-              req.body.urls
-                .filter((u: any) => typeof u === 'string' && u.trim().length > 0)
-                .map((u: string) => u.trim())
-            )
-          ).slice(0, 5000)
-        : [];
-      const email = typeof req.body?.email === 'string' ? req.body.email.trim().slice(0, 180) : '';
-      const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 120) : '';
 
       const collections = [...readCollections()];
       const idx = collections.findIndex((c: any) => String(c.id) === colId);
       if (idx === -1) {
         return res.status(404).json({ error: 'Coleção não encontrada.' });
       }
-
       const existing = collections[idx];
-      const currentFavorites =
-        existing.clientFavorites && typeof existing.clientFavorites === 'object' && !Array.isArray(existing.clientFavorites)
-          ? { ...existing.clientFavorites }
-          : {};
+      const mediaArr: string[] = Array.isArray(existing.media) ? existing.media : [];
+      const requireUser = isSelectionUserRequiredForCol(existing);
+
+      let safeKey = '';
+      let userDisplayName = '';
+      let userDisplayLogin = '';
+      let boundUserId = '';
+
+      const selToken = String(req.headers['x-selection-token'] || req.body?.selectionToken || '').trim();
+      if (selToken) {
+        const verified = verifySelectionToken(selToken, colId);
+        if (verified) {
+          const userObj = (Array.isArray(existing.selectionUsers) ? existing.selectionUsers : []).find(
+            (u: any) => String(u.id) === verified.userId
+          );
+          if (userObj) {
+            safeKey = String(userObj.id);
+            boundUserId = String(userObj.id);
+            userDisplayName = String(userObj.name || userObj.login);
+            userDisplayLogin = String(userObj.login);
+          }
+        }
+      }
+
+      if (requireUser && !boundUserId) {
+        return res.status(401).json({
+          error: 'Entre com seu usuário criado pelo fotógrafo para salvar suas fotos favoritas.',
+          code: 'SELECTION_AUTH_REQUIRED',
+        });
+      }
+
+      if (!safeKey) {
+        const rawKey = String(req.body?.visitorKey || 'visitante').trim();
+        safeKey = rawKey.replace(/[^a-zA-Z0-9_@-]/g, '_').slice(0, 120) || 'visitante';
+        userDisplayLogin = typeof req.body?.email === 'string' ? req.body.email.trim().slice(0, 180) : '';
+        userDisplayName = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 120) : '';
+      }
+
+      const rawUrls: any[] = Array.isArray(req.body?.urls) ? req.body.urls.slice(0, 5000) : [];
+      const rawIndices: any[] = Array.isArray(req.body?.indices) ? req.body.indices.slice(0, 5000) : [];
+
+      const resolvedUrlSet = new Set<string>();
+      const resolvedIdxSet = new Set<number>();
+
+      rawUrls.forEach((u) => {
+        if (typeof u !== 'string' || !u.trim()) return;
+        const { url, index } = unwrapVaultUrlWithIndex(u, mediaArr);
+        if (url) resolvedUrlSet.add(url);
+        if (index >= 0) resolvedIdxSet.add(index);
+      });
+
+      rawIndices.forEach((idxVal) => {
+        const n = Number(idxVal);
+        if (Number.isInteger(n) && n >= 0 && n < mediaArr.length) {
+          resolvedIdxSet.add(n);
+          resolvedUrlSet.add(mediaArr[n]);
+        }
+      });
+
+      const urls = Array.from(resolvedUrlSet);
+      const indices = Array.from(resolvedIdxSet).sort((a, b) => a - b);
+
+      const currentFavorites = normalizeClientFavoritesMap(existing);
 
       if (urls.length === 0) {
         delete currentFavorites[safeKey];
       } else {
         currentFavorites[safeKey] = {
           ...(currentFavorites[safeKey] || {}),
+          ...(boundUserId ? { userId: boundUserId } : {}),
           urls,
-          ...(email ? { email } : {}),
-          ...(name ? { name } : {}),
+          indices,
+          ...(userDisplayLogin ? { email: userDisplayLogin } : {}),
+          ...(userDisplayName ? { name: userDisplayName } : {}),
           updatedAt: new Date().toISOString(),
         };
       }
@@ -2396,9 +2991,12 @@ async function startServer() {
       };
 
       writeCollections(collections);
-      flushDbSyncNow('collections', () => collectionsCache).catch(() => {});
+      await flushDbSyncNow('collections', () => collectionsCache);
 
-      return res.json({ success: true, clientFavorites: currentFavorites });
+      return res.json({
+        success: true,
+        ...(boundUserId ? { userId: boundUserId, favoriteUrls: urls, favoriteIndices: indices } : {}),
+      });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Erro ao salvar favoritos.' });
     }
@@ -3934,8 +4532,12 @@ async function startServer() {
       : null;
     const paymentConfigured = hasStorePaymentConfigured(col, ownerRecord);
 
-    const sanitizedBase = { ...col };
-    delete (sanitizedBase as any).cardSecretKey;
+    const sanitizedBase: any = { ...col };
+    delete sanitizedBase.cardSecretKey;
+    delete sanitizedBase.selectionUsers;
+    delete sanitizedBase.clientFavorites;
+    sanitizedBase.requireSelectionUser = isSelectionUserRequiredForCol(col);
+    sanitizedBase.selectionUsersCount = Array.isArray(col?.selectionUsers) ? col.selectionUsers.length : 0;
 
     if (col.storeEnabled && !paymentConfigured) {
       return {
@@ -4044,7 +4646,7 @@ async function startServer() {
       : col.galleryCategories;
 
     return {
-      ...col,
+      ...sanitizedBase,
       ...(col.image ? { image: resolveLowResPreview(col.image) } : {}),
       paymentConfigured,
       media: encryptedMedia,
@@ -4994,10 +5596,10 @@ async function startServer() {
                 : (existingCol.image || incomingMedia[0] || '');
 
           if (isPublicClientSelectionOnly) {
-            // Public visitor selection saves MUST NEVER overwrite gallery settings, pricing, cover, or media
+            // Public visitor selection saves MUST NEVER overwrite gallery settings, pricing, cover, media, or users
             collections[index] = {
               ...existingCol,
-              clientSelections: collectionData.clientSelections,
+              ...(collectionData.clientSelections ? { clientSelections: collectionData.clientSelections } : {}),
               updatedAt: new Date().toISOString(),
             };
           } else {
@@ -5011,10 +5613,23 @@ async function startServer() {
               if (existingCol.priceUpdatedAt !== undefined) preservedPricing.priceUpdatedAt = existingCol.priceUpdatedAt;
             }
 
+            // NEVER let a stale editor save overwrite server-side clientFavorites or selectionUsers
+            const preservedSelectionState: Record<string, any> = {};
+            if (existingCol.clientFavorites !== undefined) {
+              preservedSelectionState.clientFavorites = existingCol.clientFavorites;
+            }
+            if (existingCol.selectionUsers !== undefined) {
+              preservedSelectionState.selectionUsers = existingCol.selectionUsers;
+            }
+            if (existingCol.requireSelectionUser !== undefined) {
+              preservedSelectionState.requireSelectionUser = existingCol.requireSelectionUser;
+            }
+
             collections[index] = {
               ...existingCol,
               ...collectionData,
               ...preservedPricing,
+              ...preservedSelectionState,
               ownerId: collectionData.ownerId || existingCol.ownerId,
               ownerEmail: collectionData.ownerEmail || existingCol.ownerEmail || '',
               media: incomingMedia,

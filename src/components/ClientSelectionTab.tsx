@@ -19,13 +19,32 @@ import {
   Layers,
   ExternalLink,
   AlertCircle,
+  UserPlus,
+  KeyRound,
+  RefreshCw,
+  Pencil,
+  Link2,
+  ShieldCheck,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { fetchMediaResponseFast } from '../lib/clientDownloadEngine';
+import { EditorMediaThumb } from './EditorThumbTile';
 
 export interface ClientFavoriteEntry {
+  userId?: string;
   urls?: string[];
+  indices?: number[];
   email?: string;
   name?: string;
+  updatedAt?: string;
+}
+
+export interface SelectionUserPublic {
+  id: string;
+  name: string;
+  login: string;
+  createdAt?: string;
   updatedAt?: string;
 }
 
@@ -35,6 +54,8 @@ export interface ClientSelectionTabProps {
   getThumbnailUrl: (url: string, col: any) => string;
   isVideoUrl: (url: string, meta?: any[]) => boolean;
   onOpenLightbox: (mediaIndex: number) => void;
+  ownerId?: string;
+  ownerEmail?: string;
 }
 
 interface ResolvedFavoritePhoto {
@@ -137,11 +158,13 @@ function makeUniqueName(desired: string, used: Set<string>): string {
   return candidate;
 }
 
-function formatClientLabel(key: string, entry?: ClientFavoriteEntry): string {
+function formatClientLabel(key: string, entry?: ClientFavoriteEntry, users?: SelectionUserPublic[]): string {
+  const matchedUser = users?.find((u) => u.id === key || u.id === entry?.userId);
+  if (matchedUser) return matchedUser.name || matchedUser.login;
   if (entry?.name && entry.name.trim()) return entry.name.trim();
   if (entry?.email && entry.email.trim()) return entry.email.trim();
   if (key === '__local__') return 'Prévia neste navegador';
-  if (key.startsWith('visitante')) return 'Visitante da galeria';
+  if (key.startsWith('visitante')) return 'Visitante (sem usuário)';
   return key.replace(/_/g, '.');
 }
 
@@ -158,26 +181,31 @@ function readLocalFavoriteUrls(collectionId?: string | number): string[] {
 
 export function countUniqueClientFavorites(collection: any): number {
   if (!collection?.id) return 0;
+  const media: string[] = Array.isArray(collection.media) ? collection.media : [];
+  const mediaSet = new Set(media);
   const seen = new Set<string>();
   const serverFavs = collection.clientFavorites;
   if (serverFavs && typeof serverFavs === 'object' && !Array.isArray(serverFavs)) {
     for (const entry of Object.values(serverFavs) as ClientFavoriteEntry[]) {
       if (Array.isArray(entry?.urls)) {
         entry.urls.forEach((u) => {
-          if (typeof u === 'string' && u.trim()) seen.add(u);
+          if (typeof u === 'string' && u.trim() && (mediaSet.size === 0 || mediaSet.has(u))) {
+            seen.add(u);
+          }
+        });
+      }
+      if (Array.isArray(entry?.indices) && media.length > 0) {
+        entry.indices.forEach((idx) => {
+          if (Number.isInteger(idx) && idx >= 0 && idx < media.length) {
+            seen.add(media[idx]);
+          }
         });
       }
     }
   }
-  readLocalFavoriteUrls(collection.id).forEach((u) => seen.add(u));
-  if (Array.isArray(collection.media) && collection.media.length > 0) {
-    const mediaSet = new Set(collection.media);
-    let count = 0;
-    seen.forEach((u) => {
-      if (mediaSet.has(u)) count++;
-    });
-    return count;
-  }
+  readLocalFavoriteUrls(collection.id).forEach((u) => {
+    if (mediaSet.size === 0 || mediaSet.has(u)) seen.add(u);
+  });
   return seen.size;
 }
 
@@ -187,16 +215,55 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
   getThumbnailUrl,
   isVideoUrl,
   onOpenLightbox,
+  ownerId,
+  ownerEmail,
 }) => {
   const media: string[] = Array.isArray(collection?.media) ? collection.media : [];
   const metaList: any[] = Array.isArray(collection?.mediaMetadata) ? collection.mediaMetadata : [];
   const favoritesEnabled = collection?.showFavoriteIcon !== false;
 
+  const [serverFavsState, setServerFavsState] = useState<Record<string, ClientFavoriteEntry>>(() =>
+    collection?.clientFavorites && typeof collection.clientFavorites === 'object' && !Array.isArray(collection.clientFavorites)
+      ? collection.clientFavorites
+      : {}
+  );
+  const [selectionUsers, setSelectionUsers] = useState<SelectionUserPublic[]>(() =>
+    Array.isArray(collection?.selectionUsers)
+      ? collection.selectionUsers.map((u: any) => ({
+          id: String(u.id),
+          name: String(u.name || u.login),
+          login: String(u.login),
+          createdAt: u.createdAt,
+          updatedAt: u.updatedAt,
+        }))
+      : []
+  );
+  const [requireSelectionUser, setRequireSelectionUser] = useState<boolean>(() => {
+    if (collection?.requireSelectionUser === true) return true;
+    if (Array.isArray(collection?.selectionUsers) && collection.selectionUsers.length > 0 && collection.requireSelectionUser !== false) {
+      return true;
+    }
+    return false;
+  });
+
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [localRefreshTick, setLocalRefreshTick] = useState(0);
   const [clientFilter, setClientFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedUrls, setSelectedUrls] = useState<Set<string>>(new Set());
   const [copiedFileUrl, setCopiedFileUrl] = useState<string | null>(null);
+
+  // User Manager State
+  const [showUserForm, setShowUserForm] = useState(false);
+  const [editingUser, setEditingUser] = useState<SelectionUserPublic | null>(null);
+  const [userNameInput, setUserNameInput] = useState('');
+  const [userLoginInput, setUserLoginInput] = useState('');
+  const [userPassInput, setUserPassInput] = useState('');
+  const [showUserPass, setShowUserPass] = useState(false);
+  const [userFormError, setUserFormError] = useState<string | null>(null);
+  const [savingUser, setSavingUser] = useState(false);
+
+  // Export Modal State
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportDestination, setExportDestination] = useState<'computer' | 'lightroom'>('computer');
   const [includeXmpInZip, setIncludeXmpInZip] = useState(true);
@@ -214,31 +281,84 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 2800);
+    }, 3000);
   }, []);
 
-  // Aggregate server clientFavorites + local preview favorites
-  const { allPhotos, clientGroups } = useMemo(() => {
-    const serverFavs: Record<string, ClientFavoriteEntry> =
-      collection?.clientFavorites && typeof collection.clientFavorites === 'object' && !Array.isArray(collection.clientFavorites)
-        ? collection.clientFavorites
-        : {};
+  const authHeaders = useMemo(() => {
+    const h: Record<string, string> = { 'Content-Type': 'application/json' };
+    const uid = String(ownerId || collection?.ownerId || '').trim();
+    const em = String(ownerEmail || collection?.ownerEmail || '').trim();
+    if (uid) h['x-user-id'] = uid;
+    if (em) h['x-user-email'] = em;
+    return h;
+  }, [ownerId, ownerEmail, collection?.ownerId, collection?.ownerEmail]);
 
+  const fetchFreshSelectionData = useCallback(async (silent = false) => {
+    if (!collection?.id) return;
+    if (!silent) setIsRefreshing(true);
+    try {
+      const resp = await fetch(`/api/collections/${encodeURIComponent(String(collection.id))}/favorites`, {
+        headers: authHeaders,
+      });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (data?.clientFavorites && typeof data.clientFavorites === 'object') {
+        setServerFavsState(data.clientFavorites);
+      }
+      if (Array.isArray(data?.users)) {
+        setSelectionUsers(data.users);
+      }
+      if (typeof data?.requireSelectionUser === 'boolean') {
+        setRequireSelectionUser(data.requireSelectionUser);
+      }
+    } catch {
+      // ignore transient network failure
+    } finally {
+      if (!silent) setIsRefreshing(false);
+    }
+  }, [collection?.id, authHeaders]);
+
+  // Always fetch fresh selections from server when opening tab & on window focus
+  useEffect(() => {
+    fetchFreshSelectionData(false);
+    const onFocus = () => fetchFreshSelectionData(true);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [fetchFreshSelectionData]);
+
+  // Aggregate server clientFavorites (unwrapped URLs + indices) + local preview favorites
+  const { allPhotos, clientGroups, legacyGroups } = useMemo(() => {
     const mediaIndexMap = new Map<string, number>();
     media.forEach((u, idx) => mediaIndexMap.set(u, idx));
 
     const urlToClients = new Map<string, { key: string; label: string; updatedAt?: string }[]>();
-    const groupCounts = new Map<string, { key: string; label: string; count: number; updatedAt?: string }>();
+    const groupCounts = new Map<string, { key: string; label: string; count: number; updatedAt?: string; isUser: boolean }>();
 
     const serverUrlsSet = new Set<string>();
-    for (const [key, entry] of Object.entries(serverFavs)) {
-      const urls = Array.isArray(entry?.urls)
-        ? Array.from(new Set(entry.urls.filter((u) => typeof u === 'string' && mediaIndexMap.has(u))))
-        : [];
-      if (urls.length === 0) continue;
-      const label = formatClientLabel(key, entry);
-      groupCounts.set(key, { key, label, count: urls.length, updatedAt: entry?.updatedAt });
-      urls.forEach((u) => {
+    const userIdSet = new Set(selectionUsers.map((u) => u.id));
+
+    for (const [key, entry] of Object.entries(serverFavsState || {}) as [string, ClientFavoriteEntry][]) {
+      const resolvedUrls = new Set<string>();
+      if (Array.isArray(entry?.urls)) {
+        entry.urls.forEach((u) => {
+          if (typeof u === 'string' && mediaIndexMap.has(u)) {
+            resolvedUrls.add(u);
+          }
+        });
+      }
+      if (Array.isArray(entry?.indices)) {
+        entry.indices.forEach((idx) => {
+          if (Number.isInteger(idx) && idx >= 0 && idx < media.length) {
+            resolvedUrls.add(media[idx]);
+          }
+        });
+      }
+      if (resolvedUrls.size === 0) continue;
+
+      const isUser = userIdSet.has(key) || (entry?.userId ? userIdSet.has(entry.userId) : false);
+      const label = formatClientLabel(key, entry, selectionUsers);
+      groupCounts.set(key, { key, label, count: resolvedUrls.size, updatedAt: entry?.updatedAt, isUser });
+      resolvedUrls.forEach((u) => {
         serverUrlsSet.add(u);
         const list = urlToClients.get(u) || [];
         list.push({ key, label, updatedAt: entry?.updatedAt });
@@ -246,14 +366,14 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
       });
     }
 
-    // Merge local favorites (if any aren't already represented on server)
+    // Merge local favorites (only ones not already on server)
     const localOnly = readLocalFavoriteUrls(collection?.id).filter(
       (u) => mediaIndexMap.has(u) && !serverUrlsSet.has(u)
     );
     if (localOnly.length > 0) {
       const key = '__local__';
       const label = formatClientLabel(key);
-      groupCounts.set(key, { key, label, count: localOnly.length });
+      groupCounts.set(key, { key, label, count: localOnly.length, isUser: false });
       localOnly.forEach((u) => {
         const list = urlToClients.get(u) || [];
         list.push({ key, label });
@@ -283,11 +403,13 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
       })
       .sort((a, b) => a.mediaIndex - b.mediaIndex);
 
+    const groups = Array.from(groupCounts.values());
     return {
       allPhotos: photos,
-      clientGroups: Array.from(groupCounts.values()),
+      clientGroups: groups,
+      legacyGroups: groups.filter((g) => !g.isUser && g.key !== '__local__'),
     };
-  }, [collection?.id, collection?.clientFavorites, media, metaList, isVideoUrl, localRefreshTick]);
+  }, [collection?.id, serverFavsState, selectionUsers, media, metaList, isVideoUrl, localRefreshTick]);
 
   // Reset invalid client filter
   useEffect(() => {
@@ -359,41 +481,206 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
     showToast(!favoritesEnabled ? 'Coração de seleção ativado na galeria.' : 'Coração de seleção desativado na galeria.');
   };
 
-  const handleRemoveFavorite = (url: string) => {
-    const serverFavs: Record<string, ClientFavoriteEntry> =
-      collection?.clientFavorites && typeof collection.clientFavorites === 'object' && !Array.isArray(collection.clientFavorites)
-        ? { ...collection.clientFavorites }
-        : {};
+  const handleToggleRequireUser = async () => {
+    const nextVal = !requireSelectionUser;
+    if (nextVal && selectionUsers.length === 0) {
+      setShowUserForm(true);
+      setEditingUser(null);
+      setUserFormError('Crie pelo menos um usuário abaixo para ativar a exigência de login.');
+      return;
+    }
+    setRequireSelectionUser(nextVal);
+    try {
+      const resp = await fetch(`/api/collections/${encodeURIComponent(String(collection.id))}/selection-settings`, {
+        method: 'PATCH',
+        headers: authHeaders,
+        body: JSON.stringify({ requireSelectionUser: nextVal }),
+      });
+      if (resp.ok) {
+        showToast(nextVal ? 'Login obrigatório ativado para salvar seleção.' : 'Login obrigatório desativado.');
+      } else {
+        setRequireSelectionUser(!nextVal);
+        showToast('Erro ao atualizar configuração.');
+      }
+    } catch {
+      setRequireSelectionUser(!nextVal);
+      showToast('Erro de conexão ao salvar.');
+    }
+  };
 
-    let serverChanged = false;
-    for (const [k, entry] of Object.entries(serverFavs)) {
-      if (Array.isArray(entry?.urls) && entry.urls.includes(url)) {
-        const filtered = entry.urls.filter((u) => u !== url);
-        serverChanged = true;
-        if (filtered.length === 0) {
-          delete serverFavs[k];
-        } else {
-          serverFavs[k] = { ...entry, urls: filtered, updatedAt: new Date().toISOString() };
+  const openCreateUserForm = () => {
+    setEditingUser(null);
+    setUserNameInput('');
+    setUserLoginInput('');
+    setUserPassInput('');
+    setShowUserPass(false);
+    setUserFormError(null);
+    setShowUserForm(true);
+  };
+
+  const openEditUserForm = (user: SelectionUserPublic) => {
+    setEditingUser(user);
+    setUserNameInput(user.name);
+    setUserLoginInput(user.login);
+    setUserPassInput('');
+    setShowUserPass(false);
+    setUserFormError(null);
+    setShowUserForm(true);
+  };
+
+  const handleSaveUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUserFormError(null);
+    const name = userNameInput.trim();
+    const login = userLoginInput.trim();
+    const password = userPassInput;
+
+    if (!login) {
+      setUserFormError('Informe o e-mail ou login do cliente.');
+      return;
+    }
+    if (!editingUser && password.length < 3) {
+      setUserFormError('A senha deve ter pelo menos 3 caracteres.');
+      return;
+    }
+    if (editingUser && password.length > 0 && password.length < 3) {
+      setUserFormError('A nova senha deve ter pelo menos 3 caracteres.');
+      return;
+    }
+
+    setSavingUser(true);
+    try {
+      const url = editingUser
+        ? `/api/collections/${encodeURIComponent(String(collection.id))}/selection-users/${encodeURIComponent(editingUser.id)}`
+        : `/api/collections/${encodeURIComponent(String(collection.id))}/selection-users`;
+      const method = editingUser ? 'PUT' : 'POST';
+      const payload: any = { name: name || login, login };
+      if (password.length >= 3) payload.password = password;
+
+      const resp = await fetch(url, {
+        method,
+        headers: authHeaders,
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setUserFormError(data?.error || 'Não foi possível salvar o usuário.');
+        return;
+      }
+      if (Array.isArray(data?.users)) setSelectionUsers(data.users);
+      if (typeof data?.requireSelectionUser === 'boolean') setRequireSelectionUser(data.requireSelectionUser);
+      if (data?.clientFavorites) setServerFavsState(data.clientFavorites);
+      setShowUserForm(false);
+      setEditingUser(null);
+      setUserNameInput('');
+      setUserLoginInput('');
+      setUserPassInput('');
+      showToast(editingUser ? 'Usuário atualizado!' : 'Usuário criado! Compartilhe o login e a senha com seu cliente.');
+    } catch {
+      setUserFormError('Erro de conexão ao salvar usuário.');
+    } finally {
+      setSavingUser(false);
+    }
+  };
+
+  const handleDeleteUser = async (user: SelectionUserPublic) => {
+    try {
+      const resp = await fetch(
+        `/api/collections/${encodeURIComponent(String(collection.id))}/selection-users/${encodeURIComponent(user.id)}`,
+        {
+          method: 'DELETE',
+          headers: authHeaders,
+        }
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok) {
+        if (Array.isArray(data?.users)) setSelectionUsers(data.users);
+        if (typeof data?.requireSelectionUser === 'boolean') setRequireSelectionUser(data.requireSelectionUser);
+        if (data?.clientFavorites) setServerFavsState(data.clientFavorites);
+        showToast('Usuário removido (as fotos já escolhidas foram mantidas).');
+      }
+    } catch {
+      showToast('Erro ao remover usuário.');
+    }
+  };
+
+  const handleCopyUserAccess = (user: SelectionUserPublic) => {
+    const galleryUrl = collection?.slug
+      ? `${window.location.origin}/?gallery=${encodeURIComponent(String(collection.slug))}`
+      : window.location.origin;
+    const text =
+      `Olá ${user.name}! Para escolher suas fotos favoritas em "${collection?.title || 'sua galeria'}", acesse:\n` +
+      `${galleryUrl}\n` +
+      `Login: ${user.login}\n` +
+      `(Use a senha enviada pelo fotógrafo)`;
+    try {
+      navigator.clipboard.writeText(text);
+      showToast('Dados de acesso copiados!');
+    } catch {}
+  };
+
+  const handleAssignLegacyToUser = async (sourceKey: string, targetUserId: string) => {
+    if (!targetUserId) return;
+    try {
+      const resp = await fetch(`/api/collections/${encodeURIComponent(String(collection.id))}/favorites/assign`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ sourceKey, targetUserId }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data?.clientFavorites) {
+        setServerFavsState(data.clientFavorites);
+        setClientFilter(targetUserId);
+        showToast('Seleção vinculada ao usuário!');
+      } else {
+        showToast(data?.error || 'Não foi possível vincular a seleção.');
+      }
+    } catch {
+      showToast('Erro de conexão ao vincular.');
+    }
+  };
+
+  const handleRemoveFavorite = async (photo: ResolvedFavoritePhoto) => {
+    // Optimistically update UI
+    setServerFavsState((prev) => {
+      const next: Record<string, ClientFavoriteEntry> = {};
+      for (const [k, entry] of Object.entries(prev) as [string, ClientFavoriteEntry][]) {
+        const nextUrls = (entry.urls || []).filter((u) => u !== photo.url);
+        const nextIndices = (entry.indices || []).filter((i) => i !== photo.mediaIndex);
+        if (nextUrls.length > 0) {
+          next[k] = { ...entry, urls: nextUrls, indices: nextIndices };
         }
       }
-    }
-    if (serverChanged) {
-      onUpdateCollection(collection.id, { clientFavorites: serverFavs });
-    }
+      return next;
+    });
+
+    try {
+      const resp = await fetch(`/api/collections/${encodeURIComponent(String(collection.id))}/favorites/remove`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ url: photo.url, mediaIndex: photo.mediaIndex }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (resp.ok && data?.clientFavorites) {
+        setServerFavsState(data.clientFavorites);
+      }
+    } catch {}
 
     try {
       const localList = readLocalFavoriteUrls(collection?.id);
-      if (localList.includes(url)) {
-        const nextLocal = localList.filter((u) => u !== url);
-        localStorage.setItem(`favorites_${collection.id}`, JSON.stringify(nextLocal));
+      if (localList.includes(photo.url)) {
+        localStorage.setItem(
+          `favorites_${collection.id}`,
+          JSON.stringify(localList.filter((u) => u !== photo.url))
+        );
         setLocalRefreshTick((t) => t + 1);
       }
     } catch {}
 
     setSelectedUrls((prev) => {
-      if (!prev.has(url)) return prev;
+      if (!prev.has(photo.url)) return prev;
       const next = new Set(prev);
-      next.delete(url);
+      next.delete(photo.url);
       return next;
     });
     showToast('Foto removida da seleção.');
@@ -517,10 +804,7 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
         setExportProgress(Math.min(90, Math.round((done / total) * 86) + 4));
       }
 
-      zip.file(
-        'lista_selecao.txt',
-        activeExportList.map((p) => p.fileName).join('\n')
-      );
+      zip.file('lista_selecao.txt', activeExportList.map((p) => p.fileName).join('\n'));
 
       setExportStatusText('Compactando arquivo ZIP...');
       const blob = await zip.generateAsync(
@@ -564,10 +848,7 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
 
       const filterText = activeExportList.map((p) => p.baseName).join(' ');
       zip.file('filtro_lightroom.txt', filterText);
-      zip.file(
-        'lista_arquivos.txt',
-        activeExportList.map((p) => p.fileName).join('\n')
-      );
+      zip.file('lista_arquivos.txt', activeExportList.map((p) => p.fileName).join('\n'));
       zip.file(
         'LEIA-ME_LIGHTROOM.txt',
         `SELEÇÃO DO CLIENTE — ${collection?.title || 'Galeria'}\n` +
@@ -655,11 +936,22 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
               </span>
             </h2>
             <p className="text-xs text-gray-500 dark:text-zinc-400 mt-1">
-              Todas as fotos que o cliente marcou com gostei na galeria.
+              Todas as fotos favoritadas pelo cliente vinculadas ao usuário criado por você.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => fetchFreshSelectionData(false)}
+              disabled={isRefreshing}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-gray-50 dark:hover:bg-zinc-800 text-gray-700 dark:text-zinc-200 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+              title="Atualizar seleção do cliente"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span>Atualizar</span>
+            </button>
+
             <button
               type="button"
               disabled={activeExportList.length === 0}
@@ -674,32 +966,240 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
           </div>
         </div>
 
-        {/* Moved Heart Toggle */}
-        <div className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800">
-          <div className="min-w-0 flex items-start gap-3">
-            <div className="w-8 h-8 rounded-lg bg-[#FFF0EB] dark:bg-[#D05634]/20 flex items-center justify-center shrink-0 mt-0.5">
-              <Heart className={`w-4 h-4 text-[#D05634] ${favoritesEnabled ? 'fill-[#D05634]' : ''}`} />
-            </div>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold text-gray-900 dark:text-white">
-                Coração de seleção nas fotos
+        {/* Settings Row: Heart Toggle + Mandatory Selection User Toggle */}
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+          <div className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800">
+            <div className="min-w-0 flex items-start gap-3">
+              <div className="w-8 h-8 rounded-lg bg-[#FFF0EB] dark:bg-[#D05634]/20 flex items-center justify-center shrink-0 mt-0.5">
+                <Heart className={`w-4 h-4 text-[#D05634] ${favoritesEnabled ? 'fill-[#D05634]' : ''}`} />
               </div>
-              <p className="text-xs text-gray-500 dark:text-zinc-400 leading-snug mt-0.5">
-                Exibe o botão de gostei (coração) nas fotos e o filtro Favoritos no topo da galeria.
-              </p>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-gray-900 dark:text-white">
+                  Coração de seleção nas fotos
+                </div>
+                <p className="text-xs text-gray-500 dark:text-zinc-400 leading-snug mt-0.5">
+                  Exibe o coração nas fotos e o filtro Favoritos no topo da galeria.
+                </p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={handleToggleHeartFeature}
+              aria-pressed={favoritesEnabled}
+              aria-label="Ativar ou desativar coração de seleção"
+              className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer flex items-center shrink-0 ${
+                favoritesEnabled ? 'bg-[#D05634] justify-end' : 'bg-gray-200 dark:bg-zinc-700 justify-start'
+              }`}
+            >
+              <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleToggleHeartFeature}
-            aria-pressed={favoritesEnabled}
-            aria-label="Ativar ou desativar coração de seleção"
-            className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer flex items-center shrink-0 ${
-              favoritesEnabled ? 'bg-[#D05634] justify-end' : 'bg-gray-200 dark:bg-zinc-700 justify-start'
-            }`}
-          >
-            <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
-          </button>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800">
+            <div className="min-w-0 flex items-start gap-3">
+              <div className="w-8 h-8 rounded-lg bg-gray-100 dark:bg-zinc-800 flex items-center justify-center shrink-0 mt-0.5">
+                <ShieldCheck className="w-4 h-4 text-[#D05634]" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-gray-900 dark:text-white">
+                  Exigir usuário para salvar seleção
+                </div>
+                <p className="text-xs text-gray-500 dark:text-zinc-400 leading-snug mt-0.5">
+                  Cliente entra com login e senha criados por você antes de favoritar.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleRequireUser}
+              aria-pressed={requireSelectionUser}
+              aria-label="Exigir usuário para salvar seleção"
+              className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer flex items-center shrink-0 ${
+                requireSelectionUser ? 'bg-[#D05634] justify-end' : 'bg-gray-200 dark:bg-zinc-700 justify-start'
+              }`}
+            >
+              <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
+            </button>
+          </div>
+        </div>
+
+        {/* Selection Users Panel */}
+        <div className="rounded-xl bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[#D05634]" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-gray-800 dark:text-zinc-100">
+                Usuários de Seleção ({selectionUsers.length})
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={openCreateUserForm}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FFF0EB] hover:bg-[#ffe1d7] dark:bg-[#D05634]/20 text-[#D05634] text-xs font-bold transition-colors cursor-pointer"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Criar usuário</span>
+            </button>
+          </div>
+
+          {selectionUsers.length === 0 && !showUserForm && (
+            <p className="text-xs text-gray-500 dark:text-zinc-400">
+              Crie um usuário (nome, login e senha) para enviar ao cliente. Assim, toda foto favoritada fica salva com segurança nessa conta em qualquer celular ou computador.
+            </p>
+          )}
+
+          {selectionUsers.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+              {selectionUsers.map((user) => {
+                const count = clientGroups.find((g) => g.key === user.id)?.count || 0;
+                const active = clientFilter === user.id;
+                return (
+                  <div
+                    key={user.id}
+                    className={`flex items-center justify-between gap-2 p-3 rounded-lg border transition-colors ${
+                      active
+                        ? 'border-[#D05634] bg-[#FFF0EB]/50 dark:bg-[#D05634]/15'
+                        : 'border-gray-200 dark:border-zinc-700 bg-gray-50/60 dark:bg-zinc-800/40'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setClientFilter(active ? 'all' : user.id)}
+                      className="min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <div className="text-xs font-bold text-gray-900 dark:text-white truncate">
+                        {user.name}
+                      </div>
+                      <div className="text-[11px] text-gray-500 dark:text-zinc-400 truncate">
+                        {user.login} · <span className="font-semibold text-[#D05634]">{count} {count === 1 ? 'foto' : 'fotos'}</span>
+                      </div>
+                    </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleCopyUserAccess(user)}
+                        title="Copiar link e login"
+                        className="p-1.5 rounded-md text-gray-500 hover:text-gray-900 hover:bg-white dark:hover:bg-zinc-700 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditUserForm(user)}
+                        title="Editar usuário / senha"
+                        className="p-1.5 rounded-md text-gray-500 hover:text-gray-900 hover:bg-white dark:hover:bg-zinc-700 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteUser(user)}
+                        title="Remover usuário"
+                        className="p-1.5 rounded-md text-gray-500 hover:text-red-600 hover:bg-white dark:hover:bg-zinc-700 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Create / Edit User Inline Form */}
+          {showUserForm && (
+            <form onSubmit={handleSaveUser} className="pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <input
+                  type="text"
+                  value={userNameInput}
+                  onChange={(e) => setUserNameInput(e.target.value)}
+                  placeholder="Nome (ex: Rafaela)"
+                  className="px-3 py-2 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-gray-900 dark:text-white focus:outline-none focus:border-[#D05634]"
+                />
+                <input
+                  type="text"
+                  value={userLoginInput}
+                  onChange={(e) => setUserLoginInput(e.target.value)}
+                  placeholder="Login ou e-mail"
+                  autoComplete="off"
+                  className="px-3 py-2 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-gray-900 dark:text-white focus:outline-none focus:border-[#D05634]"
+                />
+                <div className="relative">
+                  <input
+                    type={showUserPass ? 'text' : 'password'}
+                    value={userPassInput}
+                    onChange={(e) => setUserPassInput(e.target.value)}
+                    placeholder={editingUser ? 'Nova senha (opcional)' : 'Senha (mín. 3 caract.)'}
+                    autoComplete="new-password"
+                    className="w-full pl-3 pr-9 py-2 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-gray-900 dark:text-white focus:outline-none focus:border-[#D05634]"
+                  />
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={() => setShowUserPass((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                  >
+                    {showUserPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
+
+              {userFormError && (
+                <div className="text-[11px] text-red-600 dark:text-red-400 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{userFormError}</span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUserForm(false);
+                    setEditingUser(null);
+                    setUserFormError(null);
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-zinc-700 text-xs font-semibold text-gray-600 dark:text-zinc-300 hover:bg-gray-50 dark:hover:bg-zinc-800 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingUser}
+                  className="px-4 py-1.5 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {savingUser && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>{editingUser ? 'Salvar alterações' : 'Salvar usuário'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Legacy anonymous selections link helper */}
+          {legacyGroups.length > 0 && selectionUsers.length > 0 && (
+            <div className="pt-2.5 border-t border-gray-100 dark:border-zinc-800 flex flex-wrap items-center gap-2 text-[11px] text-amber-800 dark:text-amber-300">
+              <Link2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Há seleção salva anteriormente sem usuário vinculado:</span>
+              {legacyGroups.map((lg) => (
+                <div key={lg.key} className="inline-flex items-center gap-1.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/50 rounded-md px-2 py-1">
+                  <span className="font-semibold">{lg.label} ({lg.count})</span>
+                  <select
+                    defaultValue=""
+                    onChange={(e) => {
+                      if (e.target.value) handleAssignLegacyToUser(lg.key, e.target.value);
+                    }}
+                    className="bg-white dark:bg-zinc-900 border border-amber-300 dark:border-amber-700 rounded px-1.5 py-0.5 text-[11px] text-gray-800 dark:text-zinc-100 cursor-pointer"
+                  >
+                    <option value="">Vincular a...</option>
+                    {selectionUsers.map((u) => (
+                      <option key={u.id} value={u.id}>{u.name}</option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Selection Toolbar */}
@@ -784,7 +1284,9 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
           </h3>
           <p className="text-xs text-gray-500 dark:text-zinc-400 max-w-sm leading-relaxed">
             {favoritesEnabled
-              ? 'Assim que seu cliente clicar no coração nas fotos da galeria, elas aparecerão automaticamente aqui prontas para exportar.'
+              ? selectionUsers.length === 0
+                ? 'Crie um usuário de seleção acima e envie para o cliente. Cada foto curtida ficará salva diretamente nessa conta e aparecerá aqui.'
+                : 'Assim que o cliente entrar com o usuário criado por você e clicar no coração nas fotos, elas aparecerão automaticamente aqui.'
               : 'O coração de seleção está desativado. Ative o botão acima para que seus clientes possam escolher as fotos favoritas.'}
           </p>
         </div>
@@ -798,7 +1300,6 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-3.5 pb-12">
           {filteredPhotos.map((photo) => {
             const isSelected = selectedUrls.has(photo.url);
-            const thumb = getThumbnailUrl(photo.url, collection);
             return (
               <div
                 key={photo.url}
@@ -808,19 +1309,23 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
                     : 'border-gray-200 dark:border-zinc-800 hover:border-gray-300 dark:hover:border-zinc-700 hover:shadow-sm'
                 }`}
               >
-                <div className="relative aspect-[4/5] bg-gray-100 dark:bg-zinc-800 overflow-hidden">
-                  <img
-                    src={thumb}
-                    alt={photo.fileName}
-                    loading="lazy"
-                    onClick={() => toggleSelectUrl(photo.url)}
-                    className="w-full h-full object-cover cursor-pointer transition-transform duration-300 group-hover:scale-[1.02]"
+                <div
+                  className="relative aspect-[4/5] bg-gray-100 dark:bg-zinc-800 overflow-hidden cursor-pointer"
+                  onClick={() => toggleSelectUrl(photo.url)}
+                >
+                  <EditorMediaThumb
+                    originalUrl={photo.url}
+                    driveFileId={photo.driveFileId}
+                    className="w-full h-full object-cover pointer-events-none transition-transform duration-300 group-hover:scale-[1.02]"
                   />
 
                   {/* Select checkbox */}
                   <button
                     type="button"
-                    onClick={() => toggleSelectUrl(photo.url)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleSelectUrl(photo.url);
+                    }}
                     aria-label={isSelected ? 'Desmarcar foto' : 'Selecionar foto'}
                     className={`absolute top-2 left-2 w-6 h-6 rounded-full flex items-center justify-center border transition-all cursor-pointer shadow-xs ${
                       isSelected
@@ -873,7 +1378,7 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleRemoveFavorite(photo.url)}
+                      onClick={() => handleRemoveFavorite(photo)}
                       title="Remover da seleção"
                       className="p-1.5 rounded-md bg-white/90 hover:bg-red-600 hover:text-white text-gray-800 transition-colors cursor-pointer"
                     >

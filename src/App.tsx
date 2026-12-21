@@ -8233,6 +8233,8 @@ function EditorView({
             getThumbnailUrl={getMediaThumbnailUrl}
             isVideoUrl={isVideoUrl}
             onOpenLightbox={(idx) => setEditorLightboxIndex(idx)}
+            ownerId={userProfile?.uid || user?.uid || collection?.ownerId}
+            ownerEmail={userProfile?.email || user?.email || collection?.ownerEmail}
           />
         ) : editorTab === 'videos' || editorTab === 'design' || editorTab === 'layout' || editorTab === 'privacidade' || editorTab === 'download' || editorTab === 'aparencia' || editorTab === 'loja' || editorTab === 'album' || editorTab === 'slideshow' || editorTab === 'rostos' ? (
           <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#fafafa] dark:bg-zinc-950">
@@ -14932,6 +14934,25 @@ function PublicGalleryView({
       return [];
     }
   });
+  const [selectionAuthSession, setSelectionAuthSession] = useState<{
+    token: string;
+    user: { id: string; name: string; login: string };
+  } | null>(() => {
+    try {
+      const raw = sessionStorage.getItem(`sel_auth_${collection?.id}`) || localStorage.getItem(`sel_auth_${collection?.id}`);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed?.token && parsed?.user?.id ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+  const [showSelectionLoginModal, setShowSelectionLoginModal] = useState(false);
+  const [selectionLoginInput, setSelectionLoginInput] = useState('');
+  const [selectionPassInput, setSelectionPassInput] = useState('');
+  const [showSelectionPassInput, setShowSelectionPassInput] = useState(false);
+  const [selectionLoginError, setSelectionLoginError] = useState<string | null>(null);
+  const [selectionLoginBusy, setSelectionLoginBusy] = useState(false);
+  const pendingFavoriteUrlRef = useRef<string | null>(null);
   const [photoShareToast, setPhotoShareToast] = useState<string | null>(null);
   const deepLinkedPhotoAppliedRef = useRef<string | null>(null);
   const [isDownloadingSingle, setIsDownloadingSingle] = useState(false);
@@ -15068,12 +15089,19 @@ function PublicGalleryView({
     };
 
     const handleBlur = () => {
-      triggerBlackout();
+      try {
+        if (window.self !== window.top) return;
+      } catch {
+        return;
+      }
+      if (isDesktopDevice && document.hidden) {
+        triggerBlackout();
+      }
     };
 
     const handleFocus = () => {
       clearRecoverTimer();
-      recoverTimer = window.setTimeout(removeBlackout, isDesktopDevice ? 900 : 120);
+      recoverTimer = window.setTimeout(removeBlackout, 80);
     };
 
     const handleTouchRecover = () => {
@@ -15088,7 +15116,7 @@ function PublicGalleryView({
         triggerBlackout();
       } else {
         clearRecoverTimer();
-        recoverTimer = window.setTimeout(removeBlackout, isDesktopDevice ? 900 : 120);
+        recoverTimer = window.setTimeout(removeBlackout, 80);
       }
     };
 
@@ -15102,12 +15130,13 @@ function PublicGalleryView({
     const handleMouseEnter = () => {
       if (!isDesktopDevice) return;
       clearRecoverTimer();
-      recoverTimer = window.setTimeout(removeBlackout, 250);
+      recoverTimer = window.setTimeout(removeBlackout, 80);
     };
 
     window.addEventListener('keydown', handleScreenshotKeyDown, { capture: true });
     window.addEventListener('keyup', handleScreenshotKeyUp, { capture: true });
     window.addEventListener('mousemove', handleMouseMove, { passive: true });
+    window.addEventListener('pointerdown', handleTouchRecover, { passive: true });
     window.addEventListener('blur', handleBlur);
     window.addEventListener('focus', handleFocus);
     window.addEventListener('pageshow', handlePageShow);
@@ -15122,6 +15151,7 @@ function PublicGalleryView({
       window.removeEventListener('keydown', handleScreenshotKeyDown, { capture: true });
       window.removeEventListener('keyup', handleScreenshotKeyUp, { capture: true });
       window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('pointerdown', handleTouchRecover);
       window.removeEventListener('blur', handleBlur);
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener('pageshow', handlePageShow);
@@ -16271,9 +16301,68 @@ function PublicGalleryView({
   const [activeGalleryTab, setActiveGalleryTab] = useState<'all' | 'favorites' | 'purchased' | 'album'>('all');
   const [copied, setCopied] = useState(false);
 
-  // Persist & hydrate favorites cleanly per collection
+  const requiresSelectionLogin =
+    !isEditorPreview &&
+    Boolean(
+      collection?.requireSelectionUser === true ||
+        (Number(collection?.selectionUsersCount || 0) > 0 && collection?.requireSelectionUser !== false) ||
+        (Array.isArray(collection?.selectionUsers) && collection.selectionUsers.length > 0 && collection?.requireSelectionUser !== false)
+    );
+
+  // Hydrate favorites from server for signed-in selection user (maps indices -> active vault/raw media URLs)
   useEffect(() => {
     if (!collection?.id) return;
+    let cancelled = false;
+
+    const mapServerFavoritesToActiveMedia = (serverUrls: string[] = [], serverIndices: number[] = []): string[] => {
+      const mediaArr: string[] = Array.isArray(collection?.media) ? collection.media : [];
+      if (mediaArr.length === 0) return serverUrls;
+      const out = new Set<string>();
+      serverIndices.forEach((idx) => {
+        if (Number.isInteger(idx) && idx >= 0 && idx < mediaArr.length) {
+          out.add(mediaArr[idx]);
+        }
+      });
+      serverUrls.forEach((u) => {
+        if (mediaArr.includes(u)) out.add(u);
+      });
+      return Array.from(out);
+    };
+
+    if (selectionAuthSession?.token) {
+      fetch(`/api/collections/${encodeURIComponent(String(collection.id))}/favorites`, {
+        headers: { 'x-selection-token': selectionAuthSession.token },
+      })
+        .then(async (r) => {
+          if (r.status === 401) {
+            if (!cancelled) {
+              setSelectionAuthSession(null);
+              try {
+                sessionStorage.removeItem(`sel_auth_${collection.id}`);
+                localStorage.removeItem(`sel_auth_${collection.id}`);
+              } catch {}
+            }
+            return null;
+          }
+          return r.ok ? r.json() : null;
+        })
+        .then((data) => {
+          if (cancelled || !data) return;
+          const mapped = mapServerFavoritesToActiveMedia(
+            Array.isArray(data.favoriteUrls) ? data.favoriteUrls : [],
+            Array.isArray(data.favoriteIndices) ? data.favoriteIndices : []
+          );
+          setFavoriteUrls(mapped);
+          try {
+            localStorage.setItem(`favorites_${collection.id}`, JSON.stringify(mapped));
+          } catch {}
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
+
     try {
       const raw = localStorage.getItem(`favorites_${collection.id}`);
       const parsed = raw ? JSON.parse(raw) : [];
@@ -16285,7 +16374,11 @@ function PublicGalleryView({
     } catch {
       setFavoriteUrls([]);
     }
-  }, [collection?.id]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [collection?.id, collection?.media?.length, selectionAuthSession?.token]);
 
   // Open specific photo from ?photo=<index> shared link
   useEffect(() => {
@@ -16305,47 +16398,157 @@ function PublicGalleryView({
     } catch {}
   }, [collection?.id, collection?.media?.length]);
 
+  const persistFavoritesToServer = useCallback(
+    (nextUrls: string[], overrideToken?: string) => {
+      if (!collection?.id) return;
+      const mediaArr: string[] = Array.isArray(collection?.media) ? collection.media : [];
+      const indices = nextUrls
+        .map((u) => mediaArr.indexOf(u))
+        .filter((i) => i >= 0);
+
+      const activeToken = overrideToken ?? selectionAuthSession?.token ?? '';
+      let visitorKey = '';
+      const cleanEmail = (clientEmail || '').trim();
+      const cachedName = localStorage.getItem(`client_name_${collection.id}`) || '';
+      if (!activeToken) {
+        if (cleanEmail) {
+          visitorKey = cleanEmail.replace(/\./g, '_');
+        } else {
+          const storedVid = localStorage.getItem(`fav_visitor_${collection.id}`);
+          if (storedVid) {
+            visitorKey = storedVid;
+          } else {
+            visitorKey = `visitante_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+            try {
+              localStorage.setItem(`fav_visitor_${collection.id}`, visitorKey);
+            } catch {}
+          }
+        }
+      }
+
+      fetch(`/api/collections/${encodeURIComponent(String(collection.id))}/favorites`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(activeToken ? { 'x-selection-token': activeToken } : {}),
+        },
+        body: JSON.stringify({
+          ...(activeToken ? { selectionToken: activeToken } : { visitorKey }),
+          urls: nextUrls,
+          indices,
+          ...(cleanEmail ? { email: cleanEmail } : {}),
+          ...(cachedName ? { name: cachedName } : {}),
+        }),
+      })
+        .then(async (r) => {
+          if (r.status === 401) {
+            setSelectionAuthSession(null);
+            try {
+              sessionStorage.removeItem(`sel_auth_${collection.id}`);
+              localStorage.removeItem(`sel_auth_${collection.id}`);
+            } catch {}
+            setSelectionLoginError('Entre com seu usuário criado pelo fotógrafo para salvar suas favoritas.');
+            setShowSelectionLoginModal(true);
+          }
+        })
+        .catch(() => {});
+    },
+    [collection?.id, collection?.media, clientEmail, selectionAuthSession?.token]
+  );
+
   const toggleFavoriteUrl = useCallback(
     (url: string) => {
       if (!url || !collection?.id) return;
+      if (requiresSelectionLogin && !selectionAuthSession?.token) {
+        pendingFavoriteUrlRef.current = url;
+        setSelectionLoginError(null);
+        setShowSelectionLoginModal(true);
+        return;
+      }
+
       setFavoriteUrls((prev) => {
         const next = prev.includes(url) ? prev.filter((u) => u !== url) : [...prev, url];
         try {
           localStorage.setItem(`favorites_${collection.id}`, JSON.stringify(next));
         } catch {}
-
-        // Persist to server atomically so photographer sees client likes in "Seleção do Cliente"
-        try {
-          let visitorKey = '';
-          const cleanEmail = (clientEmail || '').trim();
-          const cachedName = localStorage.getItem(`client_name_${collection.id}`) || '';
-          if (cleanEmail) {
-            visitorKey = cleanEmail.replace(/\./g, '_');
-          } else {
-            const storedVid = localStorage.getItem(`fav_visitor_${collection.id}`);
-            if (storedVid) {
-              visitorKey = storedVid;
-            } else {
-              visitorKey = `visitante_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-              localStorage.setItem(`fav_visitor_${collection.id}`, visitorKey);
-            }
-          }
-          fetch(`/api/collections/${encodeURIComponent(String(collection.id))}/favorites`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              visitorKey,
-              urls: next,
-              ...(cleanEmail ? { email: cleanEmail } : {}),
-              ...(cachedName ? { name: cachedName } : {}),
-            }),
-          }).catch(() => {});
-        } catch {}
-
+        persistFavoritesToServer(next);
         return next;
       });
     },
-    [collection?.id, clientEmail]
+    [collection?.id, requiresSelectionLogin, selectionAuthSession?.token, persistFavoritesToServer]
+  );
+
+  const handleSelectionLoginSubmit = useCallback(
+    async (e?: React.FormEvent) => {
+      e?.preventDefault();
+      if (!collection?.id) return;
+      const login = selectionLoginInput.trim();
+      const password = selectionPassInput;
+      if (!login || !password) {
+        setSelectionLoginError('Informe seu login e senha.');
+        return;
+      }
+      setSelectionLoginBusy(true);
+      setSelectionLoginError(null);
+      try {
+        const resp = await fetch(`/api/collections/${encodeURIComponent(String(collection.id))}/selection-auth`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ login, password }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data?.token || !data?.user) {
+          setSelectionLoginError(data?.error || 'Login ou senha incorretos.');
+          return;
+        }
+        const sessionObj = { token: data.token, user: data.user };
+        setSelectionAuthSession(sessionObj);
+        try {
+          sessionStorage.setItem(`sel_auth_${collection.id}`, JSON.stringify(sessionObj));
+          localStorage.setItem(`sel_auth_${collection.id}`, JSON.stringify(sessionObj));
+        } catch {}
+
+        // Hydrate this user's saved favorites + apply pending heart toggle if user clicked a photo
+        const mediaArr: string[] = Array.isArray(collection?.media) ? collection.media : [];
+        const hydratedSet = new Set<string>();
+        if (Array.isArray(data.favoriteIndices)) {
+          data.favoriteIndices.forEach((idx: number) => {
+            if (Number.isInteger(idx) && idx >= 0 && idx < mediaArr.length) hydratedSet.add(mediaArr[idx]);
+          });
+        }
+        if (Array.isArray(data.favoriteUrls)) {
+          data.favoriteUrls.forEach((u: string) => {
+            if (mediaArr.includes(u)) hydratedSet.add(u);
+          });
+        }
+
+        const pendingUrl = pendingFavoriteUrlRef.current;
+        pendingFavoriteUrlRef.current = null;
+        if (pendingUrl) {
+          if (hydratedSet.has(pendingUrl)) hydratedSet.delete(pendingUrl);
+          else hydratedSet.add(pendingUrl);
+        }
+
+        const mergedNext = Array.from(hydratedSet);
+        setFavoriteUrls(mergedNext);
+        try {
+          localStorage.setItem(`favorites_${collection.id}`, JSON.stringify(mergedNext));
+        } catch {}
+        if (pendingUrl) {
+          persistFavoritesToServer(mergedNext, data.token);
+        }
+
+        setShowSelectionLoginModal(false);
+        setSelectionPassInput('');
+        setPhotoShareToast(`Conectado como ${data.user.name}!`);
+        window.setTimeout(() => setPhotoShareToast(null), 2600);
+      } catch {
+        setSelectionLoginError('Erro de conexão ao entrar. Tente novamente.');
+      } finally {
+        setSelectionLoginBusy(false);
+      }
+    },
+    [collection?.id, collection?.media, selectionLoginInput, selectionPassInput, persistFavoritesToServer]
   );
 
   const handleSharePhotoLink = useCallback(
@@ -16811,25 +17014,119 @@ function PublicGalleryView({
       {devtoolsBlockActive && (
         <div className="fixed inset-0 bg-black z-[999999] flex flex-col items-center justify-center text-white p-6">
           <div className="bg-neutral-900 border border-neutral-800 p-8 rounded-3xl max-w-md w-full text-center shadow-2xl flex flex-col items-center">
-            <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mb-6 animate-pulse">
+            <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mb-6">
               <ShieldAlert className="w-8 h-8" />
             </div>
             <h2 className="text-xl font-black uppercase tracking-wider text-amber-500 mb-3">
-              Inspeção Detectada
+              Inspeção Bloqueada
             </h2>
             <p className="text-neutral-300 text-xs mb-6 leading-relaxed">
-              Por motivos de direitos autorais e segurança industrial, esta galeria desfecha proteção total contra o uso de ferramentas de desenvolvedor.
+              Esta galeria protege os direitos autorais contra o uso de atalhos de inspeção e ferramentas de desenvolvedor.
             </p>
-            <div className="w-full flex flex-col gap-1 text-[10px] text-zinc-500 bg-neutral-950 px-4 py-3 rounded-xl border border-white/5 font-mono text-left">
+            <div className="w-full flex flex-col gap-1 text-[10px] text-zinc-500 bg-neutral-950 px-4 py-3 rounded-xl border border-white/5 font-mono text-left mb-6">
               <div>SESSÃO: {sessionId}</div>
               <div>CLIENTE: {localStorage.getItem(`client_name_${collection?.id}`) || clientEmail || 'Identificação Pendente'}</div>
               <div>EMAIL: {clientEmail || 'anon@anon.com'}</div>
               <div>DATA: {new Date().toLocaleString()}</div>
             </div>
-            <p className="text-zinc-500 text-[10px] mt-6 animate-pulse font-semibold">Feche as Ferramentas de Desenvolvedor (F12) de seu navegador para continuar.</p>
+            <button
+              type="button"
+              onClick={() => setDevtoolsBlockActive(false)}
+              className="px-5 py-2.5 rounded-xl bg-white text-black text-xs font-bold hover:bg-neutral-200 transition-colors cursor-pointer"
+            >
+              Continuar na galeria
+            </button>
           </div>
         </div>
       )}
+
+      {/* Mandatory Selection User Login Modal */}
+      {showSelectionLoginModal && (
+        <div
+          className="fixed inset-0 z-[99990] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !selectionLoginBusy && setShowSelectionLoginModal(false)}
+        >
+          <div
+            className="bg-white rounded-3xl w-full max-w-sm p-7 shadow-2xl border border-gray-100 text-gray-900 relative"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setShowSelectionLoginModal(false)}
+              className="absolute top-4 right-4 p-2 rounded-full text-gray-400 hover:text-gray-700 hover:bg-gray-100 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="w-14 h-14 rounded-2xl bg-[#FFF0EB] text-[#D05634] flex items-center justify-center mx-auto mb-4">
+              <Heart className="w-7 h-7 fill-[#D05634]/20" />
+            </div>
+            <h3 className="text-lg font-bold text-center tracking-tight mb-1">
+              Entre para salvar sua seleção
+            </h3>
+            <p className="text-xs text-gray-500 text-center leading-relaxed mb-5">
+              Use o login e a senha criados pelo fotógrafo para que suas fotos favoritas fiquem salvas com segurança.
+            </p>
+
+            <form onSubmit={handleSelectionLoginSubmit} className="space-y-3.5">
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">
+                  Login ou E-mail
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  autoComplete="username"
+                  value={selectionLoginInput}
+                  onChange={(e) => setSelectionLoginInput(e.target.value)}
+                  placeholder="Seu login enviado pelo fotógrafo"
+                  className="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#D05634]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">
+                  Senha
+                </label>
+                <div className="relative">
+                  <input
+                    type={showSelectionPassInput ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={selectionPassInput}
+                    onChange={(e) => setSelectionPassInput(e.target.value)}
+                    placeholder="Sua senha"
+                    className="w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#D05634]"
+                  />
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={() => setShowSelectionPassInput((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+                  >
+                    {showSelectionPassInput ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {selectionLoginError && (
+                <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                  {selectionLoginError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={selectionLoginBusy}
+                className="w-full py-3 rounded-xl bg-[#D05634] hover:bg-[#b84a2b] text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {selectionLoginBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>Entrar e salvar favoritos</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {QuotaWarning}
       {isDownloadingAll && isDownloadMinimized && (
         <div className="fixed top-0 left-0 right-0 z-[155] h-[45px] bg-[#18181b]/95 backdrop-blur-md text-white border-b border-white/10 shadow-md flex flex-col justify-between">
