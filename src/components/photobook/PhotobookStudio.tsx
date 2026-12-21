@@ -464,6 +464,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     titlePageLogoDecoupled: collection?.albumAppearance?.titlePageLogoDecoupled ?? false,
     titlePageLogoX: collection?.albumAppearance?.titlePageLogoX ?? 50,
     titlePageLogoY: collection?.albumAppearance?.titlePageLogoY ?? 36,
+    titlePageHideIdentity: collection?.albumAppearance?.titlePageHideIdentity ?? false,
+    titlePageIdentityScale: collection?.albumAppearance?.titlePageIdentityScale ?? 1,
+    titlePageIdentityDecoupled: collection?.albumAppearance?.titlePageIdentityDecoupled ?? false,
+    titlePageHiddenParts: collection?.albumAppearance?.titlePageHiddenParts ?? [],
+    titlePagePartPos: collection?.albumAppearance?.titlePagePartPos ?? {},
   }));
   const [templateFilter, setTemplateFilter] = useState<'all' | 'selected' | 'editorial' | 'clean' | 'grid'>('all');
   const [presetCategoryFilter, setPresetCategoryFilter] = useState<'all' | 'editorial' | 'clean' | 'grid'>('all');
@@ -530,6 +535,10 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
   const [exportProgress, setExportProgress] = useState('');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [titleEditorOpen, setTitleEditorOpen] = useState(false);
+  const [titleIdentitySelected, setTitleIdentitySelected] = useState(false);
+  const [selectedTitlePart, setSelectedTitlePart] = useState<
+    null | 'ornament' | 'logo' | 'title' | 'subtitle' | 'date'
+  >(null);
   const [titleLogoDragging, setTitleLogoDragging] = useState(false);
   const [titleLogoSnap, setTitleLogoSnap] = useState<{ v: boolean; h: boolean }>({ v: false, h: false });
   const titleLogoDragRef = useRef<{
@@ -538,6 +547,22 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     startX: number;
     startY: number;
     pageRect: DOMRect;
+  } | null>(null);
+  const titlePartDragRef = useRef<{
+    role: 'ornament' | 'logo' | 'title' | 'subtitle' | 'date';
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+    pageRect: DOMRect;
+    moved: boolean;
+  } | null>(null);
+  const titleResizeRef = useRef<{
+    role: 'group' | 'ornament' | 'logo' | 'title' | 'subtitle' | 'date';
+    handle: string;
+    startClientX: number;
+    startClientY: number;
+    startScale: number;
   } | null>(null);
   const [editorTheme, setEditorTheme] = useState<'dark' | 'light'>(() => {
     try {
@@ -2066,6 +2091,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                     logoDecoupled: appearance.titlePageLogoDecoupled ?? false,
                     logoX: appearance.titlePageLogoX ?? 50,
                     logoY: appearance.titlePageLogoY ?? 36,
+                    hideIdentity: appearance.titlePageHideIdentity ?? false,
+                    identityScale: appearance.titlePageIdentityScale ?? 1,
+                    identityDecoupled: appearance.titlePageIdentityDecoupled ?? false,
+                    hiddenParts: appearance.titlePageHiddenParts ?? [],
+                    partPos: appearance.titlePagePartPos ?? {},
                   }
                 : undefined,
             includeCreaseShadow: false,
@@ -2589,6 +2619,8 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
         onClick={() => {
           setSelectedPageIndex(pageIndex);
           setSelectedSlot(null);
+          setTitleIdentitySelected(false);
+          setSelectedTitlePart(null);
         }}
         onDragOver={(e) => {
           e.preventDefault();
@@ -2618,7 +2650,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                 );
                 const hasCoverLogo = Boolean(coverConfig.logoUrl);
                 const hideLogo = Boolean(appearance.titlePageHideLogo);
-                const isDecoupled = Boolean(appearance.titlePageLogoDecoupled);
+                const hideIdentity = Boolean(appearance.titlePageHideIdentity);
+                const isLogoDecoupled = Boolean(appearance.titlePageLogoDecoupled);
+                const isIdDecoupled = Boolean(appearance.titlePageIdentityDecoupled);
+                const idScale = Math.max(0.45, Math.min(2.4, appearance.titlePageIdentityScale ?? 1));
+                const hiddenParts = appearance.titlePageHiddenParts || [];
                 const logoScale = Math.max(0.14, Math.min(0.92, appearance.titlePageLogoScale ?? 0.42));
                 const logoDisplayUrl = hasCoverLogo
                   ? resolvePhotobookDisplayUrl(coverConfig.logoUrl!, collection)
@@ -2643,13 +2679,108 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                   persist({ albumAppearance: next });
                 };
 
+                const startIdentityResize = (
+                  e: React.PointerEvent<HTMLDivElement>,
+                  handle: string
+                ) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const startScale = idScale;
+                  const startClientX = e.clientX;
+                  const startClientY = e.clientY;
+                  const onMove = (mv: PointerEvent) => {
+                    const dx = mv.clientX - startClientX;
+                    const dy = mv.clientY - startClientY;
+                    const signX = handle.includes('w') ? -1 : handle.includes('e') ? 1 : 0;
+                    const signY = handle.includes('n') ? -1 : handle.includes('s') ? 1 : 0;
+                    const delta =
+                      signX !== 0 && signY !== 0
+                        ? (dx * signX + dy * signY) * 0.5
+                        : signX !== 0
+                        ? dx * signX
+                        : dy * signY;
+                    const nextScale = Math.max(
+                      0.45,
+                      Math.min(2.4, Number((startScale + delta / 110).toFixed(2)))
+                    );
+                    setAppearance((prev) => ({ ...prev, titlePageIdentityScale: nextScale }));
+                  };
+                  const onUp = () => {
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                    window.removeEventListener('pointercancel', onUp);
+                    setAppearance((prev) => {
+                      persist({ albumAppearance: prev });
+                      return prev;
+                    });
+                  };
+                  window.addEventListener('pointermove', onMove);
+                  window.addEventListener('pointerup', onUp);
+                  window.addEventListener('pointercancel', onUp);
+                };
+
+                const decoupleIdentityElements = () => {
+                  const defaultParts: NonNullable<PhotobookAppearance['titlePagePartPos']> = {
+                    ornament: { x: 50, y: Math.max(14, 52 - 10.5 * idScale), scale: idScale },
+                    logo: {
+                      x: appearance.titlePageLogoX ?? 50,
+                      y: appearance.titlePageLogoY ?? 34,
+                      scale: logoScale,
+                    },
+                    title: { x: 50, y: 52, scale: idScale },
+                    subtitle: { x: 50, y: Math.min(86, 52 + (isScriptTitle ? 7.8 : 6.8) * idScale), scale: idScale },
+                    date: { x: 50, y: Math.min(90, 52 + (isScriptTitle ? 11.6 : 10.5) * idScale), scale: idScale },
+                  };
+                  updateTitleLogo({
+                    titlePageIdentityDecoupled: true,
+                    titlePagePartPos: { ...defaultParts, ...(appearance.titlePagePartPos || {}) },
+                  });
+                  setTitleIdentitySelected(false);
+                };
+
+                if (hideIdentity) {
+                  return (
+                    <div className="w-full h-full flex items-center justify-center">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          updateTitleLogo({
+                            titlePageHideIdentity: false,
+                            titlePageHiddenParts: [],
+                          });
+                        }}
+                        className="opacity-35 hover:opacity-100 px-3 py-1.5 rounded-md border border-dashed border-[#B5944E]/60 text-[10px] font-medium uppercase tracking-[0.16em] text-[#8C6D2F] bg-white/70 hover:bg-white transition-all cursor-pointer"
+                      >
+                        + Restaurar identidade
+                      </button>
+                    </div>
+                  );
+                }
+
+                if (isIdDecoupled) {
+                  // When decoupled, individual draggable/resizable/deletable blocks render over the full page container below!
+                  return <div className="w-full h-full pointer-events-none" />;
+                }
+
+                const showOrnament =
+                  !hasCoverLogo &&
+                  !hideLogo &&
+                  !hiddenParts.includes('ornament') &&
+                  resolvedIdentity.ornamentId &&
+                  resolvedIdentity.ornamentId !== 'none';
+                const showTitle = !hiddenParts.includes('title');
+                const showSubtitle = Boolean(coverConfig.subtitle && !hiddenParts.includes('subtitle'));
+                const showDate = Boolean(coverConfig.dateText && !hiddenParts.includes('date'));
+                const isBoxActive = titleIdentitySelected || titleEditorOpen;
+
                 const renderToolbar = (placeBelow = false) => (
                   <div
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => e.stopPropagation()}
                     className={`absolute left-1/2 -translate-x-1/2 ${
                       placeBelow ? 'top-full mt-2' : 'bottom-full mb-2'
-                    } flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-white/92 border border-black/12 shadow-[0_6px_20px_rgba(0,0,0,0.16)] text-[#2B2C2E] z-40 whitespace-nowrap transition-opacity duration-150 ${
+                    } flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-white/94 border border-black/12 shadow-[0_6px_20px_rgba(0,0,0,0.16)] text-[#2B2C2E] z-40 whitespace-nowrap transition-opacity duration-150 ${
                       titleLogoDragging ? 'opacity-100' : 'opacity-0 group-hover/tlogo:opacity-100'
                     }`}
                   >
@@ -2685,24 +2816,24 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                       type="button"
                       onClick={() =>
                         updateTitleLogo(
-                          isDecoupled
+                          isLogoDecoupled
                             ? { titlePageLogoDecoupled: false, titlePageLogoX: 50, titlePageLogoY: 36 }
                             : { titlePageLogoDecoupled: true }
                         )
                       }
                       className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
-                        isDecoupled
+                        isLogoDecoupled
                           ? 'bg-[#B5944E]/20 text-[#7A5F24] ring-1 ring-[#B5944E]/50'
                           : 'hover:bg-black/8'
                       }`}
                       title={
-                        isDecoupled
+                        isLogoDecoupled
                           ? 'Reacoplar logo acima do título'
                           : 'Desacoplar logo para mover livremente'
                       }
                     >
                       <Layers className="w-3 h-3" />
-                      {isDecoupled ? 'Solto' : 'Desacoplar'}
+                      {isLogoDecoupled ? 'Solto' : 'Desacoplar'}
                     </button>
                     <span className="w-px h-3.5 bg-black/12 mx-0.5" />
                     <button
@@ -2721,7 +2852,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                     className="w-full h-full flex flex-col items-center justify-center text-center px-4 select-none"
                     style={{ color: resolvedIdentity.inkColor }}
                   >
-                    {hasCoverLogo && !hideLogo && !isDecoupled && (
+                    {hasCoverLogo && !hideLogo && !isLogoDecoupled && !hiddenParts.includes('logo') && (
                       <div
                         className="group/tlogo relative mb-4 flex items-center justify-center rounded transition-all hover:ring-1 hover:ring-[#B5944E]/60 hover:bg-black/[0.02] p-1"
                         style={{ width: `${Math.min(100, logoScale * 125)}%`, maxWidth: '94%' }}
@@ -2745,64 +2876,160 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                         e.stopPropagation();
                         setSelectedPageIndex(pageIndex);
                         setSelectedSlot(null);
-                        setTitleEditorOpen((v) => !v);
+                        setTitleIdentitySelected(true);
+                        setSelectedTitlePart(null);
                       }}
-                      className={`group/tidentity relative flex flex-col items-center justify-center rounded-md px-4 py-3 cursor-pointer transition-all ${
-                        titleEditorOpen
-                          ? 'ring-1 ring-[#B5944E]/80 bg-[#B5944E]/[0.05]'
-                          : 'hover:ring-1 hover:ring-[#B5944E]/50 hover:bg-black/[0.02]'
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        setTitleIdentitySelected(true);
+                        setTitleEditorOpen(true);
+                      }}
+                      className={`group/tidentity relative flex flex-col items-center justify-center rounded-[2px] px-4 py-3 cursor-pointer transition-all ${
+                        isBoxActive
+                          ? 'ring-[1.5px] ring-[#B5944E] bg-[#B5944E]/[0.03]'
+                          : 'hover:ring-1 hover:ring-[#B5944E]/55 hover:bg-black/[0.015]'
                       }`}
-                      style={{ mixBlendMode: resolvedIdentity.identityBlendMode }}
-                      title="Clique para editar a identidade visual desta página"
+                      style={{
+                        mixBlendMode: resolvedIdentity.identityBlendMode,
+                        transform: `scale(${idScale})`,
+                        transformOrigin: 'center center',
+                      }}
+                      title="Clique para selecionar e redimensionar · Duplo clique para editar"
                     >
-                      {!hasCoverLogo &&
-                        !hideLogo &&
-                        resolvedIdentity.ornamentId &&
-                        resolvedIdentity.ornamentId !== 'none' && (
-                          <EditorialOrnamentSvg
-                            ornamentId={resolvedIdentity.ornamentId}
-                            color={resolvedIdentity.accentColor}
-                            className="w-24 h-10 mb-3 opacity-90"
-                          />
-                        )}
-                      <p
-                        className={`${
-                          isScriptTitle
-                            ? 'text-3xl md:text-4xl leading-[1.08]'
-                            : 'text-xl md:text-2xl tracking-wide leading-tight'
-                        } font-normal`}
-                        style={{
-                          fontFamily: resolvedIdentity.titleFont,
-                          fontStyle: resolvedIdentity.displayStyle as React.CSSProperties['fontStyle'],
-                        }}
-                      >
-                        {displayTitle}
-                      </p>
-                      {coverConfig.subtitle && (
+                      {showOrnament && (
+                        <EditorialOrnamentSvg
+                          ornamentId={resolvedIdentity.ornamentId}
+                          color={resolvedIdentity.accentColor}
+                          className="w-24 h-10 mb-3 opacity-90 pointer-events-none"
+                        />
+                      )}
+                      {showTitle && (
                         <p
-                          className="mt-2 text-[9px] uppercase tracking-[0.34em] opacity-70"
+                          className={`${
+                            isScriptTitle
+                              ? 'text-3xl md:text-4xl leading-[1.08]'
+                              : 'text-xl md:text-2xl tracking-wide leading-tight'
+                          } font-normal pointer-events-none`}
+                          style={{
+                            fontFamily: resolvedIdentity.titleFont,
+                            fontStyle: resolvedIdentity.displayStyle as React.CSSProperties['fontStyle'],
+                          }}
+                        >
+                          {displayTitle}
+                        </p>
+                      )}
+                      {showSubtitle && (
+                        <p
+                          className="mt-2 text-[9px] uppercase tracking-[0.34em] opacity-70 pointer-events-none"
                           style={{ fontFamily: resolvedIdentity.bodyFont }}
                         >
                           {coverConfig.subtitle}
                         </p>
                       )}
-                      {coverConfig.dateText && (
+                      {showDate && (
                         <p
-                          className="mt-1 text-[8px] uppercase tracking-[0.26em] opacity-48"
+                          className="mt-1 text-[8px] uppercase tracking-[0.26em] opacity-48 pointer-events-none"
                           style={{ fontFamily: resolvedIdentity.bodyFont }}
                         >
                           {coverConfig.dateText}
                         </p>
                       )}
-                      <span
-                        className={`pointer-events-none absolute -top-2.5 right-2 px-1.5 py-0.5 rounded text-[8px] font-semibold uppercase tracking-wider bg-white/92 text-[#2B2C2E] border border-black/10 shadow-sm transition-opacity ${
-                          titleEditorOpen
-                            ? 'opacity-100'
-                            : 'opacity-0 group-hover/tidentity:opacity-100'
+
+                      {/* Golden resize handles matching selected photos */}
+                      {isBoxActive &&
+                        [
+                          { h: 'nw', cls: '-top-1.5 -left-1.5 w-2.5 h-2.5 rounded-full cursor-nwse-resize' },
+                          { h: 'ne', cls: '-top-1.5 -right-1.5 w-2.5 h-2.5 rounded-full cursor-nesw-resize' },
+                          { h: 'sw', cls: '-bottom-1.5 -left-1.5 w-2.5 h-2.5 rounded-full cursor-nesw-resize' },
+                          { h: 'se', cls: '-bottom-1.5 -right-1.5 w-2.5 h-2.5 rounded-full cursor-nwse-resize' },
+                          { h: 'n', cls: '-top-1 left-1/2 -translate-x-1/2 w-5 h-1.5 rounded-full cursor-ns-resize' },
+                          { h: 's', cls: '-bottom-1 left-1/2 -translate-x-1/2 w-5 h-1.5 rounded-full cursor-ns-resize' },
+                          { h: 'w', cls: 'top-1/2 -left-1 -translate-y-1/2 w-1.5 h-5 rounded-full cursor-ew-resize' },
+                          { h: 'e', cls: 'top-1/2 -right-1 -translate-y-1/2 w-1.5 h-5 rounded-full cursor-ew-resize' },
+                        ].map(({ h, cls }) => (
+                          <div
+                            key={h}
+                            onPointerDown={(e) => startIdentityResize(e, h)}
+                            className={`absolute ${cls} bg-[#B5944E] ring-1 ring-white z-40 shadow-sm touch-none`}
+                            title="Arraste para aumentar ou diminuir"
+                          />
+                        ))}
+
+                      {/* Floating editorial toolbar (counter-scaled so buttons stay crisp at any size) */}
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        style={{
+                          transform: `translateX(-50%) scale(${Math.min(1.35, Math.max(0.65, 1 / idScale))})`,
+                          transformOrigin: 'bottom center',
+                        }}
+                        className={`absolute bottom-full left-1/2 mb-2.5 flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-white/94 border border-black/12 shadow-[0_6px_20px_rgba(0,0,0,0.16)] text-[#2B2C2E] z-50 whitespace-nowrap transition-opacity duration-150 ${
+                          isBoxActive
+                            ? 'opacity-100 pointer-events-auto'
+                            : 'opacity-0 pointer-events-none group-hover/tidentity:opacity-100 group-hover/tidentity:pointer-events-auto'
                         }`}
                       >
-                        Editar
-                      </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateTitleLogo({
+                              titlePageIdentityScale: Math.max(0.45, Number((idScale - 0.1).toFixed(2))),
+                            })
+                          }
+                          className="p-1 rounded hover:bg-black/8 cursor-pointer"
+                          title="Diminuir"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <span className="px-1 text-[10px] font-semibold tabular-nums min-w-[34px] text-center">
+                          {Math.round(idScale * 100)}%
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateTitleLogo({
+                              titlePageIdentityScale: Math.min(2.4, Number((idScale + 0.1).toFixed(2))),
+                            })
+                          }
+                          className="p-1 rounded hover:bg-black/8 cursor-pointer"
+                          title="Aumentar"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                        <span className="w-px h-3.5 bg-black/12 mx-0.5" />
+                        <button
+                          type="button"
+                          onClick={decoupleIdentityElements}
+                          className="px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 hover:bg-black/8 cursor-pointer"
+                          title="Desacoplar ornamento, título, subtítulo e data para mover ou deletar separadamente"
+                        >
+                          <Layers className="w-3 h-3" />
+                          Desacoplar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTitleEditorOpen((v) => !v)}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-semibold cursor-pointer transition-colors ${
+                            titleEditorOpen ? 'bg-[#B5944E]/20 text-[#7A5F24]' : 'hover:bg-black/8'
+                          }`}
+                          title="Editar texto, tipografia, ornamento e mesclagem"
+                        >
+                          Editar
+                        </button>
+                        <span className="w-px h-3.5 bg-black/12 mx-0.5" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTitleIdentitySelected(false);
+                            setTitleEditorOpen(false);
+                            updateTitleLogo({ titlePageHideIdentity: true });
+                          }}
+                          className="p-1 rounded text-rose-700 hover:bg-rose-500/12 cursor-pointer"
+                          title="Deletar identidade desta página (mantém na capa)"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -2826,12 +3053,395 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           )}
         </div>
 
+        {/* Decoupled opening identity elements rendered over full page coords (independent move, resize & delete!) */}
+        {pageImages.length === 0 &&
+          (appearance.includeTitleSpread ?? true) &&
+          pageIndex === 1 &&
+          !appearance.titlePageHideIdentity &&
+          appearance.titlePageIdentityDecoupled &&
+          (() => {
+            const resolvedIdentity = resolveTitleSpreadIdentity(coverConfig, appearance.bgColor);
+            const isScriptTitle = isScriptFontFamily(resolvedIdentity.titleFont);
+            const displayTitle = formatCoverTitleForFont(
+              coverConfig.title || 'Nossa História',
+              resolvedIdentity.titleFont
+            );
+            const hasCoverLogo = Boolean(coverConfig.logoUrl);
+            const hideLogo = Boolean(appearance.titlePageHideLogo);
+            const hiddenSet = new Set(appearance.titlePageHiddenParts || []);
+            const partsPos = appearance.titlePagePartPos || {};
+            const baseIdScale = Math.max(0.45, Math.min(2.4, appearance.titlePageIdentityScale ?? 1));
+            const baseLogoScale = Math.max(0.14, Math.min(0.92, appearance.titlePageLogoScale ?? 0.42));
+
+            const updateTitleApp = (patch: Partial<PhotobookAppearance>) => {
+              const next = { ...appearance, ...patch };
+              setAppearance(next);
+              persist({ albumAppearance: next });
+            };
+
+            const hideSinglePart = (role: 'ornament' | 'logo' | 'title' | 'subtitle' | 'date') => {
+              const nextHidden = Array.from(new Set([...(appearance.titlePageHiddenParts || []), role]));
+              updateTitleApp({ titlePageHiddenParts: nextHidden });
+              if (selectedTitlePart === role) setSelectedTitlePart(null);
+            };
+
+            const makePartDragHandlers = (role: 'ornament' | 'logo' | 'title' | 'subtitle' | 'date', x: number, y: number) => ({
+              onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const pageEl = e.currentTarget.parentElement;
+                if (!pageEl) return;
+                setSelectedTitlePart(role);
+                e.currentTarget.setPointerCapture(e.pointerId);
+                titlePartDragRef.current = {
+                  role,
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  startX: x,
+                  startY: y,
+                  pageRect: pageEl.getBoundingClientRect(),
+                  moved: false,
+                };
+                setTitleLogoDragging(true);
+              },
+              onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => {
+                const drag = titlePartDragRef.current;
+                if (!drag || drag.role !== role || drag.pageRect.width <= 0 || drag.pageRect.height <= 0) return;
+                const dxPx = e.clientX - drag.startClientX;
+                const dyPx = e.clientY - drag.startClientY;
+                if (Math.hypot(dxPx, dyPx) > 2) drag.moved = true;
+                let nextX = Math.max(6, Math.min(94, Number((drag.startX + (dxPx / drag.pageRect.width) * 100).toFixed(1))));
+                let nextY = Math.max(6, Math.min(94, Number((drag.startY + (dyPx / drag.pageRect.height) * 100).toFixed(1))));
+                const snappedV = Math.abs(nextX - 50) <= 2.4;
+                const snappedH = Math.abs(nextY - 50) <= 2.4;
+                if (snappedV) nextX = 50;
+                if (snappedH) nextY = 50;
+                setTitleLogoSnap({ v: snappedV, h: snappedH });
+                setAppearance((prev) => ({
+                  ...prev,
+                  titlePagePartPos: {
+                    ...(prev.titlePagePartPos || {}),
+                    [role]: {
+                      ...(prev.titlePagePartPos?.[role] || {}),
+                      x: nextX,
+                      y: nextY,
+                    },
+                  },
+                }));
+              },
+              onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => {
+                const drag = titlePartDragRef.current;
+                if (!drag || drag.role !== role) return;
+                titlePartDragRef.current = null;
+                setTitleLogoDragging(false);
+                setTitleLogoSnap({ v: false, h: false });
+                try {
+                  e.currentTarget.releasePointerCapture(e.pointerId);
+                } catch {
+                  // ignore
+                }
+                setAppearance((prev) => {
+                  persist({ albumAppearance: prev });
+                  return prev;
+                });
+              },
+            });
+
+            const startPartResize = (
+              e: React.PointerEvent<HTMLDivElement>,
+              role: 'ornament' | 'logo' | 'title' | 'subtitle' | 'date',
+              curScale: number,
+              x: number,
+              y: number
+            ) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const isLogoRole = role === 'logo';
+              const minS = isLogoRole ? 0.14 : 0.45;
+              const maxS = isLogoRole ? 0.92 : 2.4;
+              const div = isLogoRole ? 220 : 100;
+              const startX = e.clientX;
+              const startY = e.clientY;
+              const onMove = (mv: PointerEvent) => {
+                const delta = (mv.clientX - startX + (mv.clientY - startY)) * 0.5;
+                const nextS = Math.max(minS, Math.min(maxS, Number((curScale + delta / div).toFixed(2))));
+                setAppearance((prev) => ({
+                  ...prev,
+                  titlePagePartPos: {
+                    ...(prev.titlePagePartPos || {}),
+                    [role]: {
+                      x: prev.titlePagePartPos?.[role]?.x ?? x,
+                      y: prev.titlePagePartPos?.[role]?.y ?? y,
+                      scale: nextS,
+                    },
+                  },
+                }));
+              };
+              const onUp = () => {
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onUp);
+                window.removeEventListener('pointercancel', onUp);
+                setAppearance((prev) => {
+                  persist({ albumAppearance: prev });
+                  return prev;
+                });
+              };
+              window.addEventListener('pointermove', onMove);
+              window.addEventListener('pointerup', onUp);
+              window.addEventListener('pointercancel', onUp);
+            };
+
+            const parts: {
+              role: 'ornament' | 'logo' | 'title' | 'subtitle' | 'date';
+              label: string;
+              x: number;
+              y: number;
+              scale: number;
+              node: React.ReactNode;
+            }[] = [];
+
+            if (hasCoverLogo && !hideLogo && !hiddenSet.has('logo')) {
+              const p = partsPos.logo || { x: appearance.titlePageLogoX ?? 50, y: appearance.titlePageLogoY ?? 34, scale: baseLogoScale };
+              const tint = coverConfig.logoTint || 'original';
+              const logoFilter =
+                tint === 'light'
+                  ? resolvedIdentity.isDarkBg ? 'brightness(0) invert(1)' : 'brightness(0)'
+                  : tint === 'dark'
+                  ? resolvedIdentity.isDarkBg ? 'brightness(0) invert(1)' : 'brightness(0)'
+                  : tint === 'foil'
+                  ? 'brightness(0) saturate(100%) invert(61%) sepia(26%) saturate(650%) hue-rotate(8deg) brightness(94%) contrast(88%)'
+                  : undefined;
+              parts.push({
+                role: 'logo',
+                label: 'Logo',
+                x: p.x,
+                y: p.y,
+                scale: p.scale ?? baseLogoScale,
+                node: (
+                  <img
+                    src={resolvePhotobookDisplayUrl(coverConfig.logoUrl!, collection)}
+                    alt="Logo"
+                    draggable={false}
+                    className="w-full h-auto object-contain pointer-events-none select-none"
+                    style={{
+                      ...(logoFilter ? { filter: logoFilter } : {}),
+                      mixBlendMode: resolvedIdentity.logoBlendMode,
+                    }}
+                  />
+                ),
+              });
+            }
+
+            if (!hasCoverLogo && !hideLogo && !hiddenSet.has('ornament') && resolvedIdentity.ornamentId !== 'none') {
+              const p = partsPos.ornament || { x: 50, y: 40, scale: baseIdScale };
+              parts.push({
+                role: 'ornament',
+                label: 'Ornamento',
+                x: p.x,
+                y: p.y,
+                scale: p.scale ?? baseIdScale,
+                node: (
+                  <EditorialOrnamentSvg
+                    ornamentId={resolvedIdentity.ornamentId}
+                    color={resolvedIdentity.accentColor}
+                    className="w-24 h-10 opacity-90 pointer-events-none"
+                  />
+                ),
+              });
+            }
+
+            if (!hiddenSet.has('title')) {
+              const p = partsPos.title || { x: 50, y: 52, scale: baseIdScale };
+              parts.push({
+                role: 'title',
+                label: 'Título',
+                x: p.x,
+                y: p.y,
+                scale: p.scale ?? baseIdScale,
+                node: (
+                  <p
+                    className={`${
+                      isScriptTitle
+                        ? 'text-3xl md:text-4xl leading-[1.08]'
+                        : 'text-xl md:text-2xl tracking-wide leading-tight'
+                    } font-normal whitespace-nowrap pointer-events-none`}
+                    style={{
+                      fontFamily: resolvedIdentity.titleFont,
+                      fontStyle: resolvedIdentity.displayStyle as React.CSSProperties['fontStyle'],
+                      color: resolvedIdentity.inkColor,
+                    }}
+                  >
+                    {displayTitle}
+                  </p>
+                ),
+              });
+            }
+
+            if (coverConfig.subtitle && !hiddenSet.has('subtitle')) {
+              const p = partsPos.subtitle || { x: 50, y: 60, scale: baseIdScale };
+              parts.push({
+                role: 'subtitle',
+                label: 'Subtítulo',
+                x: p.x,
+                y: p.y,
+                scale: p.scale ?? baseIdScale,
+                node: (
+                  <p
+                    className="text-[9px] uppercase tracking-[0.34em] opacity-70 whitespace-nowrap pointer-events-none"
+                    style={{
+                      fontFamily: resolvedIdentity.bodyFont,
+                      color: resolvedIdentity.inkColor,
+                    }}
+                  >
+                    {coverConfig.subtitle}
+                  </p>
+                ),
+              });
+            }
+
+            if (coverConfig.dateText && !hiddenSet.has('date')) {
+              const p = partsPos.date || { x: 50, y: 65, scale: baseIdScale };
+              parts.push({
+                role: 'date',
+                label: 'Data',
+                x: p.x,
+                y: p.y,
+                scale: p.scale ?? baseIdScale,
+                node: (
+                  <p
+                    className="text-[8px] uppercase tracking-[0.26em] opacity-48 whitespace-nowrap pointer-events-none"
+                    style={{
+                      fontFamily: resolvedIdentity.bodyFont,
+                      color: resolvedIdentity.inkColor,
+                    }}
+                  >
+                    {coverConfig.dateText}
+                  </p>
+                ),
+              });
+            }
+
+            return (
+              <>
+                {titleLogoDragging && titleLogoSnap.v && (
+                  <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-px bg-[#B5944E] shadow-[0_0_6px_rgba(181,148,78,0.8)] z-30" />
+                )}
+                {titleLogoDragging && titleLogoSnap.h && (
+                  <div className="pointer-events-none absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-[#B5944E] shadow-[0_0_6px_rgba(181,148,78,0.8)] z-30" />
+                )}
+                {parts.map((item) => {
+                  const isActive = selectedTitlePart === item.role;
+                  const isLogoRole = item.role === 'logo';
+                  const dragHandlers = makePartDragHandlers(item.role, item.x, item.y);
+                  const placeBelow = item.y < 18;
+                  return (
+                    <div
+                      key={item.role}
+                      {...dragHandlers}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedPageIndex(pageIndex);
+                        setSelectedSlot(null);
+                        setSelectedTitlePart(item.role);
+                      }}
+                      style={{
+                        left: `${item.x}%`,
+                        top: `${item.y}%`,
+                        width: isLogoRole ? `${item.scale * 100}%` : undefined,
+                        transform: isLogoRole
+                          ? 'translate(-50%, -50%)'
+                          : `translate(-50%, -50%) scale(${item.scale})`,
+                        mixBlendMode: isLogoRole ? undefined : resolvedIdentity.identityBlendMode,
+                      }}
+                      className={`group/tpart absolute z-30 px-2 py-1 rounded-[2px] select-none cursor-grab active:cursor-grabbing transition-shadow ${
+                        isActive
+                          ? 'ring-[1.5px] ring-[#B5944E] bg-[#B5944E]/[0.05]'
+                          : 'hover:ring-1 hover:ring-[#B5944E]/60 hover:bg-black/[0.02]'
+                      }`}
+                      title={`Arraste para mover ${item.label.toLowerCase()}`}
+                    >
+                      {item.node}
+                      {isActive &&
+                        ['nw', 'ne', 'sw', 'se'].map((h) => {
+                          const cls =
+                            h === 'nw'
+                              ? '-top-1.5 -left-1.5 cursor-nwse-resize'
+                              : h === 'ne'
+                              ? '-top-1.5 -right-1.5 cursor-nesw-resize'
+                              : h === 'sw'
+                              ? '-bottom-1.5 -left-1.5 cursor-nesw-resize'
+                              : '-bottom-1.5 -right-1.5 cursor-nwse-resize';
+                          return (
+                            <div
+                              key={h}
+                              onPointerDown={(e) => startPartResize(e, item.role, item.scale, item.x, item.y)}
+                              className={`absolute ${cls} w-2.5 h-2.5 rounded-full bg-[#B5944E] ring-1 ring-white z-40 shadow-sm touch-none`}
+                              title="Arraste para redimensionar"
+                            />
+                          );
+                        })}
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        style={{
+                          transform: isLogoRole
+                            ? 'translateX(-50%)'
+                            : `translateX(-50%) scale(${Math.min(1.35, Math.max(0.65, 1 / item.scale))})`,
+                          transformOrigin: placeBelow ? 'top center' : 'bottom center',
+                        }}
+                        className={`absolute left-1/2 ${
+                          placeBelow ? 'top-full mt-2' : 'bottom-full mb-2'
+                        } flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-white/94 border border-black/12 shadow-[0_6px_20px_rgba(0,0,0,0.16)] text-[#2B2C2E] z-50 whitespace-nowrap transition-opacity ${
+                          isActive
+                            ? 'opacity-100 pointer-events-auto'
+                            : 'opacity-0 pointer-events-none group-hover/tpart:opacity-100 group-hover/tpart:pointer-events-auto'
+                        }`}
+                      >
+                        <span className="px-1 text-[9px] font-semibold uppercase tracking-wider opacity-65">
+                          {item.label}
+                        </span>
+                        <span className="w-px h-3 bg-black/12 mx-0.5" />
+                        <button
+                          type="button"
+                          onClick={() => updateTitleApp({ titlePageIdentityDecoupled: false })}
+                          className="px-1.5 py-0.5 rounded text-[9px] font-semibold hover:bg-black/8 cursor-pointer"
+                          title="Reacoplar todos os elementos"
+                        >
+                          Acoplar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTitleEditorOpen(true)}
+                          className="px-1.5 py-0.5 rounded text-[9px] font-semibold hover:bg-black/8 cursor-pointer"
+                          title="Editar propriedades"
+                        >
+                          Editar
+                        </button>
+                        <span className="w-px h-3 bg-black/12 mx-0.5" />
+                        <button
+                          type="button"
+                          onClick={() => hideSinglePart(item.role)}
+                          className="p-1 rounded text-rose-700 hover:bg-rose-500/12 cursor-pointer"
+                          title={`Deletar apenas ${item.label.toLowerCase()} desta página`}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            );
+          })()}
+
         {/* Decoupled replicated cover logo rendered over full page coords (1:1 with PDF/2D/3D) */}
         {pageImages.length === 0 &&
           (appearance.includeTitleSpread ?? true) &&
           pageIndex === 1 &&
           coverConfig.logoUrl &&
           !appearance.titlePageHideLogo &&
+          !appearance.titlePageHideIdentity &&
+          !appearance.titlePageIdentityDecoupled &&
           appearance.titlePageLogoDecoupled &&
           (() => {
             const logoScale = Math.max(0.14, Math.min(0.92, appearance.titlePageLogoScale ?? 0.42));
@@ -4819,7 +5429,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                               className="absolute"
                               style={{ inset: `${marginPct}%` }}
                             >
-                              {rImgs.length === 0 && (appearance.includeTitleSpread ?? true) && rIdx === 1 ? (
+                              {rImgs.length === 0 && (appearance.includeTitleSpread ?? true) && rIdx === 1 && !appearance.titlePageHideIdentity ? (
                                 (() => {
                                   const thumbId = resolveTitleSpreadIdentity(coverConfig, appearance.bgColor);
                                   return (
@@ -5620,14 +6230,123 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
               )}
             </div>
 
-            <div className="pt-2 border-t border-current/10 flex items-center gap-2">
+            <div className="pt-2 border-t border-current/10 space-y-2.5">
+              <div>
+                <div className="flex items-center justify-between text-[9px] font-semibold uppercase tracking-[0.14em] opacity-60 mb-1">
+                  <span>Tamanho</span>
+                  <span className="tabular-nums">{Math.round((appearance.titlePageIdentityScale ?? 1) * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={45}
+                  max={240}
+                  step={5}
+                  value={Math.round((appearance.titlePageIdentityScale ?? 1) * 100)}
+                  onChange={(e) => {
+                    const next = {
+                      ...appearance,
+                      titlePageIdentityScale: Number((Number(e.target.value) / 100).toFixed(2)),
+                    };
+                    setAppearance(next);
+                    persist({ albumAppearance: next });
+                  }}
+                  className="w-full accent-[#B5944E] cursor-pointer"
+                />
+              </div>
+
+              {(appearance.titlePageHiddenParts || []).length > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[9px] opacity-60 mr-1">Restaurar:</span>
+                  {(appearance.titlePageHiddenParts || []).map((part) => (
+                    <button
+                      key={part}
+                      type="button"
+                      onClick={() => {
+                        const next = {
+                          ...appearance,
+                          titlePageHiddenParts: (appearance.titlePageHiddenParts || []).filter(
+                            (p) => p !== part
+                          ),
+                        };
+                        setAppearance(next);
+                        persist({ albumAppearance: next });
+                      }}
+                      className="px-1.5 py-0.5 rounded bg-[#B5944E]/18 text-[#8C6D2F] text-[9px] font-semibold cursor-pointer hover:bg-[#B5944E]/28"
+                    >
+                      + {part === 'ornament' ? 'Ornamento' : part === 'logo' ? 'Logo' : part === 'title' ? 'Título' : part === 'subtitle' ? 'Subtítulo' : 'Data'}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (appearance.titlePageIdentityDecoupled) {
+                      const next = {
+                        ...appearance,
+                        titlePageIdentityDecoupled: false,
+                        titlePageHiddenParts: [],
+                      };
+                      setAppearance(next);
+                      persist({ albumAppearance: next });
+                    } else {
+                      const s = Math.max(0.45, Math.min(2.4, appearance.titlePageIdentityScale ?? 1));
+                      const next = {
+                        ...appearance,
+                        titlePageIdentityDecoupled: true,
+                        titlePagePartPos: {
+                          ornament: { x: 50, y: Math.max(14, 52 - 10.5 * s), scale: s },
+                          logo: {
+                            x: appearance.titlePageLogoX ?? 50,
+                            y: appearance.titlePageLogoY ?? 34,
+                            scale: appearance.titlePageLogoScale ?? 0.42,
+                          },
+                          title: { x: 50, y: 52, scale: s },
+                          subtitle: { x: 50, y: Math.min(86, 52 + 7.2 * s), scale: s },
+                          date: { x: 50, y: Math.min(90, 52 + 11 * s), scale: s },
+                          ...(appearance.titlePagePartPos || {}),
+                        },
+                      };
+                      setAppearance(next);
+                      persist({ albumAppearance: next });
+                    }
+                  }}
+                  className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-md border text-[10px] font-semibold transition-colors cursor-pointer ${
+                    appearance.titlePageIdentityDecoupled
+                      ? 'border-[#B5944E] bg-[#B5944E]/18 text-[#8C6D2F]'
+                      : isLight
+                      ? 'border-black/12 bg-white hover:bg-black/5'
+                      : 'border-white/14 bg-white/5 hover:bg-white/10'
+                  }`}
+                >
+                  <Layers className="w-3 h-3" />
+                  {appearance.titlePageIdentityDecoupled ? 'Acoplar Tudo' : 'Desacoplar'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = { ...appearance, titlePageHideIdentity: true };
+                    setAppearance(next);
+                    persist({ albumAppearance: next });
+                    setTitleEditorOpen(false);
+                    setTitleIdentitySelected(false);
+                  }}
+                  className="flex items-center justify-center gap-1 px-2 py-1.5 rounded-md border border-rose-500/25 bg-rose-500/10 hover:bg-rose-500/18 text-rose-700 dark:text-rose-300 text-[10px] font-semibold transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  Deletar da pág.
+                </button>
+              </div>
+
               <button
                 type="button"
                 onClick={() => {
                   setTitleEditorOpen(false);
                   setShowCoverGenerator(true);
                 }}
-                className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-[11px] font-semibold bg-[#B5944E] hover:bg-[#c5a35c] text-black transition-colors cursor-pointer"
+                className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-[11px] font-semibold bg-[#B5944E] hover:bg-[#c5a35c] text-black transition-colors cursor-pointer"
               >
                 <Wand2 className="w-3.5 h-3.5" /> Abrir Estúdio de Capa
               </button>
@@ -5676,6 +6395,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           titlePageLogoDecoupled={appearance.titlePageLogoDecoupled ?? false}
           titlePageLogoX={appearance.titlePageLogoX ?? 50}
           titlePageLogoY={appearance.titlePageLogoY ?? 36}
+          titlePageHideIdentity={appearance.titlePageHideIdentity ?? false}
+          titlePageIdentityScale={appearance.titlePageIdentityScale ?? 1}
+          titlePageIdentityDecoupled={appearance.titlePageIdentityDecoupled ?? false}
+          titlePageHiddenParts={appearance.titlePageHiddenParts ?? []}
+          titlePagePartPos={appearance.titlePagePartPos ?? {}}
           slotTransforms={slotTransforms}
           collection={collection}
           preflightErrorCount={preflightErrorCount}
@@ -5715,6 +6439,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           titlePageLogoDecoupled={appearance.titlePageLogoDecoupled ?? false}
           titlePageLogoX={appearance.titlePageLogoX ?? 50}
           titlePageLogoY={appearance.titlePageLogoY ?? 36}
+          titlePageHideIdentity={appearance.titlePageHideIdentity ?? false}
+          titlePageIdentityScale={appearance.titlePageIdentityScale ?? 1}
+          titlePageIdentityDecoupled={appearance.titlePageIdentityDecoupled ?? false}
+          titlePageHiddenParts={appearance.titlePageHiddenParts ?? []}
+          titlePagePartPos={appearance.titlePagePartPos ?? {}}
           slotTransforms={slotTransforms}
           collection={collection}
           initialSpread={currentPage}

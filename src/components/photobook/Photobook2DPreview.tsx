@@ -45,6 +45,16 @@ interface Photobook2DPreviewProps {
   titlePageLogoDecoupled?: boolean;
   titlePageLogoX?: number;
   titlePageLogoY?: number;
+  titlePageHideIdentity?: boolean;
+  titlePageIdentityScale?: number;
+  titlePageIdentityDecoupled?: boolean;
+  titlePageHiddenParts?: ('ornament' | 'logo' | 'title' | 'subtitle' | 'date')[];
+  titlePagePartPos?: Partial<
+    Record<
+      'ornament' | 'logo' | 'title' | 'subtitle' | 'date',
+      { x: number; y: number; scale?: number }
+    >
+  >;
   slotTransforms: Record<string, PhotobookSlotTransform>;
   collection?: any;
   preflightErrorCount: number;
@@ -90,6 +100,11 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
   titlePageLogoDecoupled = false,
   titlePageLogoX = 50,
   titlePageLogoY = 36,
+  titlePageHideIdentity = false,
+  titlePageIdentityScale = 1,
+  titlePageIdentityDecoupled = false,
+  titlePageHiddenParts,
+  titlePagePartPos,
   slotTransforms,
   collection,
   preflightErrorCount,
@@ -197,6 +212,11 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
                         logoDecoupled: titlePageLogoDecoupled,
                         logoX: titlePageLogoX,
                         logoY: titlePageLogoY,
+                        identityScale: titlePageIdentityScale,
+                        hideIdentity: titlePageHideIdentity,
+                        identityDecoupled: titlePageIdentityDecoupled,
+                        hiddenParts: titlePageHiddenParts,
+                        partPos: titlePagePartPos,
                       }
                     : undefined,
               },

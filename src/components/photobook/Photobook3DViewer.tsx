@@ -52,6 +52,16 @@ interface Photobook3DViewerProps {
   titlePageLogoDecoupled?: boolean;
   titlePageLogoX?: number;
   titlePageLogoY?: number;
+  titlePageHideIdentity?: boolean;
+  titlePageIdentityScale?: number;
+  titlePageIdentityDecoupled?: boolean;
+  titlePageHiddenParts?: ('ornament' | 'logo' | 'title' | 'subtitle' | 'date')[];
+  titlePagePartPos?: Partial<
+    Record<
+      'ornament' | 'logo' | 'title' | 'subtitle' | 'date',
+      { x: number; y: number; scale?: number }
+    >
+  >;
   slotTransforms?: Record<string, PhotobookSlotTransform>;
   collection?: any;
   initialSpread?: number;
@@ -297,6 +307,11 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
   titlePageLogoDecoupled = false,
   titlePageLogoX = 50,
   titlePageLogoY = 36,
+  titlePageHideIdentity = false,
+  titlePageIdentityScale = 1,
+  titlePageIdentityDecoupled = false,
+  titlePageHiddenParts,
+  titlePagePartPos,
   slotTransforms,
   collection,
   initialSpread = 0,
@@ -359,6 +374,16 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
   const pageTextureCacheRef = useRef<Map<string, THREE.CanvasTexture>>(new Map());
   const initialCoverMountedRef = useRef(false);
 
+  const pageClickRef = useRef<{
+    onClickOpen: () => void;
+    onClickRightPage: () => void;
+    onClickLeftPage: () => void;
+  }>({
+    onClickOpen: () => {},
+    onClickRightPage: () => {},
+    onClickLeftPage: () => {},
+  });
+
   const getPageCacheKey = (pageIdx: number, isLeft: boolean): string => {
     const spreadIdx = Math.floor(pageIdx / 2);
     const isPano = panoSpreads.includes(spreadIdx);
@@ -366,7 +391,7 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     const layoutIdx = pageLayouts[pageIdx] || 0;
     const titleSig =
       includeTitleSpread && pageIdx === 1 && safeImgs.length === 0
-        ? `|T:${coverConfig.styleId}|${coverConfig.title}|${coverConfig.subtitle}|${coverConfig.dateText}|${coverConfig.foilColor || ''}|${coverConfig.textColor || ''}|${coverConfig.ornamentId ?? ''}|${coverConfig.fontPairing || ''}|${coverConfig.logoBlendMode || ''}|${coverConfig.identityBlendMode || ''}|${coverConfig.logoUrl || ''}|${coverConfig.logoTint || ''}|${titlePageHideLogo ? 1 : 0}|${titlePageLogoScale}|${titlePageLogoDecoupled ? 1 : 0}|${titlePageLogoX}|${titlePageLogoY}`
+        ? `|T:${coverConfig.styleId}|${coverConfig.title}|${coverConfig.subtitle}|${coverConfig.dateText}|${coverConfig.foilColor || ''}|${coverConfig.textColor || ''}|${coverConfig.ornamentId ?? ''}|${coverConfig.fontPairing || ''}|${coverConfig.logoBlendMode || ''}|${coverConfig.identityBlendMode || ''}|${coverConfig.logoUrl || ''}|${coverConfig.logoTint || ''}|${titlePageHideLogo ? 1 : 0}|${titlePageLogoScale}|${titlePageLogoDecoupled ? 1 : 0}|${titlePageLogoX}|${titlePageLogoY}|${titlePageHideIdentity ? 1 : 0}|${titlePageIdentityScale}|${titlePageIdentityDecoupled ? 1 : 0}|${(titlePageHiddenParts || []).join(',')}|${JSON.stringify(titlePagePartPos || {})}`
         : '';
     return `${pageIdx}:${isLeft ? 'L' : 'R'}:${isPano ? 'P' : 'N'}:${layoutIdx}:${bgColor}:${borderType}:${borderColor}:${gapSize}:${showPageNumbers ? 1 : 0}:${pageMarginPct}:${includeTitleSpread ? 1 : 0}${titleSig}:${JSON.stringify(customCells?.[pageIdx] || '')}:${JSON.stringify(captions?.[pageIdx] || '')}:${JSON.stringify(slotTransforms?.[`${pageIdx}:0`] || '')}:${safeImgs.join('|')}`;
   };
@@ -460,6 +485,11 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
                   logoDecoupled: titlePageLogoDecoupled,
                   logoX: titlePageLogoX,
                   logoY: titlePageLogoY,
+                  hideIdentity: titlePageHideIdentity,
+                  identityScale: titlePageIdentityScale,
+                  identityDecoupled: titlePageIdentityDecoupled,
+                  hiddenParts: titlePageHiddenParts,
+                  partPos: titlePagePartPos,
                 }
               : undefined,
         },
@@ -530,7 +560,7 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftGl;
-    controls.dampingFactor = 0.06;
+    controls.dampingFactor = 0.085;
     controls.minDistance = 2.6;
     controls.maxDistance = 13.5;
     controls.maxPolarAngle = Math.PI * 0.485;
@@ -726,8 +756,8 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     bookGroup.add(spineMesh);
 
     // Subdivided dual-surface turning sheet (front & back offset with un-mirrored back UVs)
-    const turnFrontGeo = new THREE.PlaneGeometry(pageW, pageH, 28, 2);
-    const turnBackGeo = new THREE.PlaneGeometry(pageW, pageH, 28, 2);
+    const turnFrontGeo = new THREE.PlaneGeometry(pageW, pageH, 24, 1);
+    const turnBackGeo = new THREE.PlaneGeometry(pageW, pageH, 24, 1);
     const backUv = turnBackGeo.attributes.uv as THREE.BufferAttribute;
     for (let i = 0; i < backUv.count; i++) {
       backUv.setX(i, 1 - backUv.getX(i));
@@ -801,6 +831,8 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     syncBookPose();
 
     let poseDirty = true;
+    let shadowDirty = true;
+    let lastShadowUpdateMs = 0;
     let rafId = 0;
     let needsRender = true;
     let lastTime = performance.now();
@@ -808,12 +840,13 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     const applyCameraTransition = (dt: number) => {
       const s = sceneStateRef.current;
       if (!s.cameraTargetPos || !s.cameraTargetLook) return;
-      const lerp = isSoftGl ? 1 : Math.min(1, dt * 6.0);
-      camera.position.lerp(s.cameraTargetPos, lerp);
-      controls.target.lerp(s.cameraTargetLook, lerp);
+      // Frame-rate independent exponential damping (silky identical feel at 60/90/120/144Hz)
+      const alpha = isSoftGl ? 1 : 1 - Math.exp(-8.5 * dt);
+      camera.position.lerp(s.cameraTargetPos, alpha);
+      controls.target.lerp(s.cameraTargetLook, alpha);
       if (
-        camera.position.distanceTo(s.cameraTargetPos) < 0.02 &&
-        controls.target.distanceTo(s.cameraTargetLook) < 0.02
+        camera.position.distanceTo(s.cameraTargetPos) < 0.015 &&
+        controls.target.distanceTo(s.cameraTargetLook) < 0.015
       ) {
         camera.position.copy(s.cameraTargetPos);
         controls.target.copy(s.cameraTargetLook);
@@ -839,37 +872,46 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
 
       const s = sceneStateRef.current;
       let animating = false;
+      let settledThisFrame = false;
 
-      // Animate open/close cover
+      // Animate open/close cover with true frame-rate independent exponential damping
       const openDiff = s.targetOpen - s.currentOpen;
-      if (Math.abs(openDiff) > 0.002) {
-        const speed = isSoftGl ? 1 : dt * 3.1;
-        s.currentOpen += openDiff * Math.min(1, speed * 2.1);
-        if (Math.abs(s.targetOpen - s.currentOpen) <= 0.003) {
+      if (Math.abs(openDiff) > 0.0015) {
+        const openAlpha = isSoftGl ? 1 : 1 - Math.exp(-8.2 * dt);
+        s.currentOpen += openDiff * openAlpha;
+        if (Math.abs(s.targetOpen - s.currentOpen) <= 0.0025) {
           s.currentOpen = s.targetOpen;
+          settledThisFrame = true;
         }
         poseDirty = true;
+        shadowDirty = true;
         animating = true;
         needsRender = true;
       }
 
       // Animate curved turning sheet with synchronous texture commit on completion (zero flash!)
       if (s.turningActive) {
-        s.turningProgress = Math.min(1, s.turningProgress + (isSoftGl ? 1 : dt * 1.75));
+        s.turningProgress = Math.min(1, s.turningProgress + (isSoftGl ? 1 : dt * 1.9));
         if (s.turningProgress >= 1) {
           finishActiveFlipSync();
+          settledThisFrame = true;
         }
         poseDirty = true;
+        shadowDirty = true;
         animating = true;
         needsRender = true;
       }
 
       applyCameraTransition(dt);
 
-      // Only rebuild page-turn geometry & shadow map when the book actually moved — zero work during pure orbit/zoom!
+      // Rebuild page-turn geometry only when book pose changed; throttle 2048px shadow pass (~24Hz during motion + crisp final settle) so motion stays locked at 120fps!
       if (poseDirty) {
         poseDirty = false;
         syncBookPose();
+      }
+      if (shadowDirty && (settledThisFrame || now - lastShadowUpdateMs >= 42)) {
+        shadowDirty = false;
+        lastShadowUpdateMs = now;
         renderer.shadowMap.needsUpdate = true;
       }
 
@@ -884,7 +926,7 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
         renderer.render(scene, camera);
       }
 
-      if (animating || s.cameraTargetPos) {
+      if (animating || s.cameraTargetPos || shadowDirty) {
         rafId = requestAnimationFrame(tick);
       }
     };
@@ -895,6 +937,70 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     };
     controls.addEventListener('start', cancelCameraGlide);
     controls.addEventListener('change', requestRender);
+
+    // Click-on-page raycasting (click cover to open; click right page to advance; click left page to go back / close)
+    const raycaster = new THREE.Raycaster();
+    const pointerNdc = new THREE.Vector2();
+    let pointerDownX = 0;
+    let pointerDownY = 0;
+    let pointerDownMs = 0;
+    let lastHoverCheckMs = 0;
+    let isPointerDown = false;
+
+    const getHitPageRole = (clientX: number, clientY: number): 'open' | 'left' | 'right' | null => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const s = sceneStateRef.current;
+      if (s.targetOpen < 0.5) {
+        const hits = raycaster.intersectObjects([frontBoard, backBoard, spineMesh, rightBlock], false);
+        return hits.length > 0 ? 'open' : null;
+      }
+      const hits = raycaster.intersectObjects([rightBlock, leftBlock, frontBoard, backBoard], false);
+      if (hits.length === 0) return null;
+      const hitObj = hits[0].object;
+      if (hitObj === rightBlock || hitObj === backBoard) return 'right';
+      return 'left';
+    };
+
+    const onDomPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      isPointerDown = true;
+      pointerDownX = e.clientX;
+      pointerDownY = e.clientY;
+      pointerDownMs = performance.now();
+    };
+
+    const onDomPointerMove = (e: PointerEvent) => {
+      if (isPointerDown) return;
+      const now = performance.now();
+      if (now - lastHoverCheckMs < 70) return;
+      lastHoverCheckMs = now;
+      const role = getHitPageRole(e.clientX, e.clientY);
+      renderer.domElement.style.cursor = role ? 'pointer' : 'grab';
+    };
+
+    const onDomPointerUp = (e: PointerEvent) => {
+      isPointerDown = false;
+      if (e.button !== 0) return;
+      const dist = Math.hypot(e.clientX - pointerDownX, e.clientY - pointerDownY);
+      const elapsed = performance.now() - pointerDownMs;
+      if (dist > 6 || elapsed > 380) return;
+      const role = getHitPageRole(e.clientX, e.clientY);
+      if (role === 'open') {
+        pageClickRef.current.onClickOpen();
+      } else if (role === 'right') {
+        pageClickRef.current.onClickRightPage();
+      } else if (role === 'left') {
+        pageClickRef.current.onClickLeftPage();
+      }
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onDomPointerDown);
+    renderer.domElement.addEventListener('pointermove', onDomPointerMove);
+    renderer.domElement.addEventListener('pointerup', onDomPointerUp);
 
     const getCachedPageTexture = (key: string, canvas: HTMLCanvasElement): THREE.CanvasTexture => {
       let tex = pageTextureCacheRef.current.get(key);
@@ -915,6 +1021,7 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     ) => {
       const prev = mat.map;
       if (prev === nextTex) return;
+      const hadNullChange = (prev === null) !== (nextTex === null);
       if (!isCached) {
         nextTex.colorSpace = THREE.SRGBColorSpace;
         nextTex.anisotropy = maxAniso;
@@ -922,7 +1029,8 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
       }
       mat.map = nextTex;
       mat.color.setHex(0xffffff);
-      mat.needsUpdate = true;
+      // Avoid unnecessary shader recompile checks when swapping one CanvasTexture for another
+      if (hadNullChange) mat.needsUpdate = true;
       if (prev && !isCached) {
         // Only dispose untracked cover textures; page textures remain pooled in pageTextureCacheRef
         let inPool = false;
@@ -1047,18 +1155,27 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
 
       const ver = ++s.spreadTexVersion;
       const dir: 1 | -1 = clamped > s.spreadIndex ? 1 : -1;
-      const [oldL, oldR, newL, newR] = await Promise.all([
-        renderPageCanvasCached(s.spreadIndex * 2, true),
-        renderPageCanvasCached(s.spreadIndex * 2 + 1, false),
-        renderPageCanvasCached(clamped * 2, true),
-        renderPageCanvasCached(clamped * 2 + 1, false),
-      ]);
-      if (disposed || ver !== s.spreadTexVersion) return;
-
       const oldLKey = getPageCacheKey(s.spreadIndex * 2, true);
       const oldRKey = getPageCacheKey(s.spreadIndex * 2 + 1, false);
       const newLKey = getPageCacheKey(clamped * 2, true);
       const newRKey = getPageCacheKey(clamped * 2 + 1, false);
+
+      // Zero-latency synchronous fast path when neighbor canvases are already prefetched!
+      let oldL = pageCanvasCacheRef.current.get(oldLKey) || null;
+      let oldR = pageCanvasCacheRef.current.get(oldRKey) || null;
+      let newL = pageCanvasCacheRef.current.get(newLKey) || null;
+      let newR = pageCanvasCacheRef.current.get(newRKey) || null;
+
+      if (!oldL || !oldR || !newL || !newR) {
+        const fetched = await Promise.all([
+          oldL ? Promise.resolve(oldL) : renderPageCanvasCached(s.spreadIndex * 2, true),
+          oldR ? Promise.resolve(oldR) : renderPageCanvasCached(s.spreadIndex * 2 + 1, false),
+          newL ? Promise.resolve(newL) : renderPageCanvasCached(clamped * 2, true),
+          newR ? Promise.resolve(newR) : renderPageCanvasCached(clamped * 2 + 1, false),
+        ]);
+        if (disposed || ver !== s.spreadTexVersion) return;
+        [oldL, oldR, newL, newR] = fetched;
+      }
 
       if (dir === 1) {
         setTextureSafe(leftTopPageMat, getCachedPageTexture(oldLKey, oldL), true);
@@ -1081,8 +1198,8 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
       pendingLeftKey = newLKey;
       pendingRightKey = newRKey;
       poseDirty = true;
+      shadowDirty = true;
       syncBookPose();
-      renderer.shadowMap.needsUpdate = true;
       requestRender();
     };
 
@@ -1164,6 +1281,9 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
       ro.disconnect();
       controls.removeEventListener('start', cancelCameraGlide);
       controls.removeEventListener('change', requestRender);
+      renderer.domElement.removeEventListener('pointerdown', onDomPointerDown);
+      renderer.domElement.removeEventListener('pointermove', onDomPointerMove);
+      renderer.domElement.removeEventListener('pointerup', onDomPointerUp);
       controls.dispose();
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
@@ -1228,12 +1348,23 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     engineApiRef.current?.requestRender();
   };
 
+  const handleCloseBook = () => {
+    if (!isOpen) return;
+    setIsOpen(false);
+    sceneStateRef.current.targetOpen = 0;
+    engineApiRef.current?.setPreset('hero');
+    engineApiRef.current?.requestRender();
+  };
+
   const handlePrevSpread = () => {
     if (!isOpen) {
       handleToggleOpen();
       return;
     }
-    if (spreadIndex <= 0) return;
+    if (spreadIndex <= 0) {
+      handleCloseBook();
+      return;
+    }
     const next = spreadIndex - 1;
     setSpreadIndex(next);
     engineApiRef.current?.triggerFlip(next);
@@ -1257,6 +1388,26 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     }
     setSpreadIndex(val);
     engineApiRef.current?.triggerFlip(val);
+  };
+
+  pageClickRef.current = {
+    onClickOpen: () => {
+      if (!isOpen) handleToggleOpen();
+    },
+    onClickRightPage: () => {
+      if (!isOpen) {
+        handleToggleOpen();
+      } else {
+        handleNextSpread();
+      }
+    },
+    onClickLeftPage: () => {
+      if (!isOpen) {
+        handleToggleOpen();
+      } else {
+        handlePrevSpread();
+      }
+    },
   };
 
   return (

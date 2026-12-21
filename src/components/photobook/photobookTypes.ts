@@ -264,6 +264,17 @@ export interface PhotobookAppearance {
   titlePageLogoDecoupled?: boolean;
   titlePageLogoX?: number;
   titlePageLogoY?: number;
+  /** Opening title page visual identity block controls (spread 0, right side) */
+  titlePageHideIdentity?: boolean;
+  titlePageIdentityScale?: number;
+  titlePageIdentityDecoupled?: boolean;
+  titlePageHiddenParts?: ('ornament' | 'logo' | 'title' | 'subtitle' | 'date')[];
+  titlePagePartPos?: Partial<
+    Record<
+      'ornament' | 'logo' | 'title' | 'subtitle' | 'date',
+      { x: number; y: number; scale?: number }
+    >
+  >;
 }
 
 export interface PhotobookPreflightIssue {

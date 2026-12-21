@@ -2928,7 +2928,131 @@ export interface SpreadRenderParams {
     logoDecoupled?: boolean;
     logoX?: number;
     logoY?: number;
+    hideIdentity?: boolean;
+    identityScale?: number;
+    identityDecoupled?: boolean;
+    hiddenParts?: ('ornament' | 'logo' | 'title' | 'subtitle' | 'date')[];
+    partPos?: Partial<
+      Record<
+        'ornament' | 'logo' | 'title' | 'subtitle' | 'date',
+        { x: number; y: number; scale?: number }
+      >
+    >;
   };
+}
+
+function drawOpeningTitlePageContent(
+  ctx: CanvasRenderingContext2D,
+  tCfg: NonNullable<SpreadRenderParams['titleSpreadText']>,
+  logoImg: HTMLImageElement | null,
+  bgColor: string,
+  offsetX: number,
+  pageW: number,
+  pageH: number
+) {
+  if (tCfg.hideIdentity) return;
+
+  const baseUnit = Math.min(pageW, pageH);
+  const resolved = resolveTitleSpreadIdentity(tCfg, bgColor);
+  const isDark = resolved.isDarkBg;
+  const ink = resolved.inkColor;
+  const accent = resolved.accentColor;
+  const isScript = isScriptFontFamily(resolved.titleFont);
+  const fontStyle = resolved.displayStyle === 'italic' ? 'italic ' : '';
+  const idScale = Math.max(0.45, Math.min(2.4, tCfg.identityScale ?? 1));
+  const hidden = new Set(tCfg.hiddenParts || []);
+  const decoupled = Boolean(tCfg.identityDecoupled);
+  const cx = offsetX + pageW / 2;
+  const cy = pageH * 0.52;
+
+  const partPos = tCfg.partPos || {};
+  const showLogo = Boolean(logoImg && !tCfg.hideLogo && !hidden.has('logo'));
+  const showOrnament = Boolean(
+    !logoImg && !tCfg.hideLogo && !hidden.has('ornament') && resolved.ornamentId && resolved.ornamentId !== 'none'
+  );
+  const showTitle = !hidden.has('title');
+  const showSubtitle = Boolean(tCfg.subtitle && !hidden.has('subtitle'));
+  const showDate = Boolean(tCfg.dateText && !hidden.has('date'));
+
+  if (showLogo && logoImg) {
+    const baseLogoScale = Math.max(0.12, Math.min(0.92, tCfg.logoScale ?? 0.42));
+    if (decoupled && partPos.logo) {
+      const lp = partPos.logo;
+      const lcx = offsetX + (lp.x / 100) * pageW;
+      const lcy = (lp.y / 100) * pageH;
+      const lScale = Math.max(0.12, Math.min(0.92, lp.scale ?? baseLogoScale));
+      drawTintedTitleLogo(ctx, logoImg, lcx, lcy, pageW, lScale, tCfg.logoTint, isDark, accent, resolved.logoBlendMode);
+    } else if (tCfg.logoDecoupled) {
+      const lcx = offsetX + ((tCfg.logoX ?? 50) / 100) * pageW;
+      const lcy = ((tCfg.logoY ?? 36) / 100) * pageH;
+      drawTintedTitleLogo(ctx, logoImg, lcx, lcy, pageW, baseLogoScale, tCfg.logoTint, isDark, accent, resolved.logoBlendMode);
+    } else {
+      const estH =
+        (pageW * baseLogoScale) /
+        Math.max(0.25, (logoImg.naturalWidth || 300) / Math.max(1, logoImg.naturalHeight || 300));
+      const logoCy = Math.max(pageH * 0.14, cy - estH * 0.5 - baseUnit * 0.075 * idScale);
+      drawTintedTitleLogo(ctx, logoImg, cx, logoCy, pageW, baseLogoScale, tCfg.logoTint, isDark, accent, resolved.logoBlendMode);
+    }
+  }
+
+  ctx.save();
+  ctx.globalCompositeOperation = toCanvasBlendMode(resolved.identityBlendMode);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+
+  const drawOrnamentPart = () => {
+    if (!showOrnament) return;
+    const p = decoupled ? partPos.ornament : undefined;
+    const px = p ? offsetX + (p.x / 100) * pageW : cx;
+    const py = p ? (p.y / 100) * pageH : cy - baseUnit * 0.105 * idScale;
+    const sc = p?.scale ?? idScale;
+    drawEditorialOrnamentOnCanvas(ctx, resolved.ornamentId, px, py, baseUnit * 0.22 * sc, accent);
+  };
+
+  const drawTitlePart = () => {
+    if (!showTitle) return;
+    const p = decoupled ? partPos.title : undefined;
+    const px = p ? offsetX + (p.x / 100) * pageW : cx;
+    const py = p ? (p.y / 100) * pageH : cy;
+    const sc = p?.scale ?? idScale;
+    ctx.fillStyle = ink;
+    let titleSize = Math.round(baseUnit * (isScript ? 0.095 : 0.064) * sc);
+    ctx.font = `${fontStyle}400 ${titleSize}px ${resolved.titleFont}`;
+    const rawTitle = formatCoverTitleForFont(String(tCfg.title || 'Nossa História'), resolved.titleFont);
+    while (titleSize > 14 && ctx.measureText(rawTitle).width > pageW * 0.88) {
+      titleSize -= 2;
+      ctx.font = `${fontStyle}400 ${titleSize}px ${resolved.titleFont}`;
+    }
+    ctx.fillText(rawTitle, px, py);
+  };
+
+  const drawSubtitlePart = () => {
+    if (!showSubtitle || !tCfg.subtitle) return;
+    const p = decoupled ? partPos.subtitle : undefined;
+    const px = p ? offsetX + (p.x / 100) * pageW : cx;
+    const py = p ? (p.y / 100) * pageH : cy + baseUnit * (isScript ? 0.078 : 0.068) * idScale;
+    const sc = p?.scale ?? idScale;
+    ctx.fillStyle = rgba(ink, 0.72);
+    ctx.font = `500 ${Math.max(8, Math.round(baseUnit * 0.015 * sc))}px ${resolved.bodyFont}`;
+    drawSpacedText(ctx, tCfg.subtitle.toUpperCase(), px, py, baseUnit * 0.01 * sc);
+  };
+
+  const drawDatePart = () => {
+    if (!showDate || !tCfg.dateText) return;
+    const p = decoupled ? partPos.date : undefined;
+    const px = p ? offsetX + (p.x / 100) * pageW : cx;
+    const py = p ? (p.y / 100) * pageH : cy + baseUnit * (isScript ? 0.116 : 0.105) * idScale;
+    const sc = p?.scale ?? idScale;
+    ctx.fillStyle = rgba(ink, 0.48);
+    ctx.font = `400 ${Math.max(7, Math.round(baseUnit * 0.013 * sc))}px ${resolved.bodyFont}`;
+    drawSpacedText(ctx, tCfg.dateText.toUpperCase(), px, py, baseUnit * 0.008 * sc);
+  };
+
+  drawOrnamentPart();
+  drawTitlePart();
+  drawSubtitlePart();
+  drawDatePart();
+  ctx.restore();
 }
 
 function drawTintedTitleLogo(
@@ -3003,25 +3127,7 @@ export async function renderSinglePageToCanvas(
     includeCreaseShadow?: boolean;
     isLeftPage: boolean;
     pageMarginPct?: number;
-    titleSpreadText?: {
-      styleId?: CoverStyleId;
-      title: string;
-      subtitle?: string;
-      dateText?: string;
-      foilColor?: string;
-      textColor?: string;
-      ornamentId?: EditorialOrnamentId;
-      fontPairing?: CoverFontPairingId;
-      logoBlendMode?: CoverBlendMode;
-      identityBlendMode?: CoverBlendMode;
-      logoUrl?: string;
-      logoTint?: 'original' | 'foil' | 'light' | 'dark';
-      hideLogo?: boolean;
-      logoScale?: number;
-      logoDecoupled?: boolean;
-      logoX?: number;
-      logoY?: number;
-    };
+    titleSpreadText?: SpreadRenderParams['titleSpreadText'];
   },
   opts?: { width?: number; height?: number }
 ): Promise<HTMLCanvasElement> {
@@ -3045,74 +3151,11 @@ export async function renderSinglePageToCanvas(
   // Ritual title page (blank right page on opening spread)
   if (params.images.length === 0 && params.titleSpreadText) {
     const tCfg = params.titleSpreadText;
-    const baseUnit = Math.min(width, height);
-    const resolved = resolveTitleSpreadIdentity(tCfg, params.bgColor);
-    const isDark = resolved.isDarkBg;
-    const ink = resolved.inkColor;
-    const accent = resolved.accentColor;
-    const isScript = isScriptFontFamily(resolved.titleFont);
-    const fontStyle = resolved.displayStyle === 'italic' ? 'italic ' : '';
-    const cy = height * 0.52;
-
     const logoImg =
-      tCfg.logoUrl && !tCfg.hideLogo
+      !tCfg.hideIdentity && tCfg.logoUrl && !tCfg.hideLogo && !(tCfg.hiddenParts || []).includes('logo')
         ? await loadCorsSafeImage(tCfg.logoUrl, params.collection)
         : null;
-
-    if (logoImg) {
-      const scaleFrac = Math.max(0.12, Math.min(0.92, tCfg.logoScale ?? 0.42));
-      if (tCfg.logoDecoupled) {
-        const lcx = ((tCfg.logoX ?? 50) / 100) * width;
-        const lcy = ((tCfg.logoY ?? 36) / 100) * height;
-        drawTintedTitleLogo(ctx, logoImg, lcx, lcy, width, scaleFrac, tCfg.logoTint, isDark, accent, resolved.logoBlendMode);
-      } else {
-        const estH = (width * scaleFrac) / Math.max(0.25, (logoImg.naturalWidth || 300) / Math.max(1, logoImg.naturalHeight || 300));
-        const logoCy = Math.max(height * 0.16, cy - estH * 0.5 - baseUnit * 0.075);
-        drawTintedTitleLogo(ctx, logoImg, width / 2, logoCy, width, scaleFrac, tCfg.logoTint, isDark, accent, resolved.logoBlendMode);
-      }
-    }
-
-    ctx.save();
-    ctx.globalCompositeOperation = toCanvasBlendMode(resolved.identityBlendMode);
-    if (!logoImg && !tCfg.hideLogo && resolved.ornamentId && resolved.ornamentId !== 'none') {
-      drawEditorialOrnamentOnCanvas(ctx, resolved.ornamentId, width / 2, cy - baseUnit * 0.105, baseUnit * 0.22, accent);
-    }
-
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = ink;
-    let titleSize = Math.round(baseUnit * (isScript ? 0.095 : 0.064));
-    ctx.font = `${fontStyle}400 ${titleSize}px ${resolved.titleFont}`;
-    const rawTitle = formatCoverTitleForFont(String(tCfg.title || 'Nossa História'), resolved.titleFont);
-    while (titleSize > 18 && ctx.measureText(rawTitle).width > width * 0.8) {
-      titleSize -= 2;
-      ctx.font = `${fontStyle}400 ${titleSize}px ${resolved.titleFont}`;
-    }
-    ctx.textAlign = 'center';
-    ctx.fillText(rawTitle, width / 2, cy);
-
-    if (tCfg.subtitle) {
-      ctx.fillStyle = rgba(ink, 0.72);
-      ctx.font = `500 ${Math.round(baseUnit * 0.015)}px ${resolved.bodyFont}`;
-      drawSpacedText(
-        ctx,
-        tCfg.subtitle.toUpperCase(),
-        width / 2,
-        cy + baseUnit * (isScript ? 0.078 : 0.068),
-        baseUnit * 0.01
-      );
-    }
-    if (tCfg.dateText) {
-      ctx.fillStyle = rgba(ink, 0.48);
-      ctx.font = `400 ${Math.round(baseUnit * 0.013)}px ${resolved.bodyFont}`;
-      drawSpacedText(
-        ctx,
-        tCfg.dateText.toUpperCase(),
-        width / 2,
-        cy + baseUnit * (isScript ? 0.116 : 0.105),
-        baseUnit * 0.008
-      );
-    }
-    ctx.restore();
+    drawOpeningTitlePageContent(ctx, tCfg, logoImg, params.bgColor, 0, width, height);
     return canvas;
   }
 
@@ -3285,75 +3328,15 @@ export async function renderSpreadToCanvas(
     ) => {
       // Opening ritual title page on blank right page
       if (side === 'right' && images.length === 0 && params.titleSpreadText) {
-        const tCfg = params.titleSpreadText;
-        const baseUnit = Math.min(halfW, innerH);
-        const resolved = resolveTitleSpreadIdentity(tCfg, params.bgColor);
-        const ink = resolved.inkColor;
-        const accent = resolved.accentColor;
-        const isScript = isScriptFontFamily(resolved.titleFont);
-        const fontStyle = resolved.displayStyle === 'italic' ? 'italic ' : '';
-        const cx = offsetX + halfW / 2;
-        const cy = innerH * 0.52;
-
-        if (spreadTitleLogoImg) {
-          const scaleFrac = Math.max(0.12, Math.min(0.92, tCfg.logoScale ?? 0.42));
-          if (tCfg.logoDecoupled) {
-            const lcx = offsetX + ((tCfg.logoX ?? 50) / 100) * halfW;
-            const lcy = ((tCfg.logoY ?? 36) / 100) * innerH;
-            drawTintedTitleLogo(ctx, spreadTitleLogoImg, lcx, lcy, halfW, scaleFrac, tCfg.logoTint, resolved.isDarkBg, accent, resolved.logoBlendMode);
-          } else {
-            const estH =
-              (halfW * scaleFrac) /
-              Math.max(
-                0.25,
-                (spreadTitleLogoImg.naturalWidth || 300) / Math.max(1, spreadTitleLogoImg.naturalHeight || 300)
-              );
-            const logoCy = Math.max(innerH * 0.16, cy - estH * 0.5 - baseUnit * 0.075);
-            drawTintedTitleLogo(ctx, spreadTitleLogoImg, cx, logoCy, halfW, scaleFrac, tCfg.logoTint, resolved.isDarkBg, accent, resolved.logoBlendMode);
-          }
-        }
-
-        ctx.save();
-        ctx.globalCompositeOperation = toCanvasBlendMode(resolved.identityBlendMode);
-        if (!spreadTitleLogoImg && !tCfg.hideLogo && resolved.ornamentId && resolved.ornamentId !== 'none') {
-          drawEditorialOrnamentOnCanvas(ctx, resolved.ornamentId, cx, cy - baseUnit * 0.105, baseUnit * 0.22, accent);
-        }
-
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = ink;
-        let titleSize = Math.round(baseUnit * (isScript ? 0.095 : 0.064));
-        ctx.font = `${fontStyle}400 ${titleSize}px ${resolved.titleFont}`;
-        const rawTitle = formatCoverTitleForFont(String(tCfg.title || 'Nossa História'), resolved.titleFont);
-        while (titleSize > 18 && ctx.measureText(rawTitle).width > halfW * 0.8) {
-          titleSize -= 2;
-          ctx.font = `${fontStyle}400 ${titleSize}px ${resolved.titleFont}`;
-        }
-        ctx.textAlign = 'center';
-        ctx.fillText(rawTitle, cx, cy);
-
-        if (tCfg.subtitle) {
-          ctx.fillStyle = rgba(ink, 0.72);
-          ctx.font = `500 ${Math.round(baseUnit * 0.015)}px ${resolved.bodyFont}`;
-          drawSpacedText(
-            ctx,
-            tCfg.subtitle.toUpperCase(),
-            cx,
-            cy + baseUnit * (isScript ? 0.078 : 0.068),
-            baseUnit * 0.01
-          );
-        }
-        if (tCfg.dateText) {
-          ctx.fillStyle = rgba(ink, 0.48);
-          ctx.font = `400 ${Math.round(baseUnit * 0.013)}px ${resolved.bodyFont}`;
-          drawSpacedText(
-            ctx,
-            tCfg.dateText.toUpperCase(),
-            cx,
-            cy + baseUnit * (isScript ? 0.116 : 0.105),
-            baseUnit * 0.008
-          );
-        }
-        ctx.restore();
+        drawOpeningTitlePageContent(
+          ctx,
+          params.titleSpreadText,
+          spreadTitleLogoImg,
+          params.bgColor,
+          offsetX,
+          halfW,
+          innerH
+        );
       }
 
       if (caption && (caption.text?.trim() || caption.subtitle?.trim())) {
