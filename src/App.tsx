@@ -11395,15 +11395,15 @@ const ImageWrap = React.memo(function ImageWrap({
             });
           }}
           title="Baixar foto em alta resolução"
-          className="absolute bottom-3 left-3 px-2.5 py-1.5 bg-emerald-600/90 hover:bg-emerald-700 text-white rounded-full text-[10px] font-bold flex items-center gap-1 shadow-md backdrop-blur-sm z-10 opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+          className="absolute bottom-1.5 left-1.5 sm:bottom-3 sm:left-3 px-2 py-1 sm:px-2.5 sm:py-1.5 bg-emerald-600/50 sm:bg-emerald-600/90 hover:bg-emerald-700 active:bg-emerald-700 text-white rounded-full text-[9px] sm:text-[10px] font-bold flex items-center gap-1 shadow-sm sm:shadow-md backdrop-blur-[2px] sm:backdrop-blur-sm z-10 opacity-50 sm:opacity-0 sm:group-hover:opacity-100 active:opacity-100 active:scale-95 transition-all cursor-pointer"
         >
-          <Download className="w-3.5 h-3.5" />
+          <Download className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
           <span>Baixar</span>
         </button>
       )}
 
       {(showFavoriteBtn || (!collection?.storeEnabled && collection?.allowDownload !== false && showDownloadPhotoBtn) || showSharePhotoBtn || showIcon) && (
-        <div className="absolute bottom-2.5 right-2.5 z-10 flex items-center gap-1.5">
+        <div className="absolute bottom-1.5 right-1.5 sm:bottom-2.5 sm:right-2.5 z-10 flex items-center gap-1 sm:gap-1.5">
           {showFavoriteBtn && (
             <button
               type="button"
@@ -11414,11 +11414,13 @@ const ImageWrap = React.memo(function ImageWrap({
               }}
               title={isFavorite ? 'Remover dos favoritos' : 'Favoritar foto'}
               aria-label={isFavorite ? 'Remover dos favoritos' : 'Favoritar foto'}
-              className={`p-2 rounded-full bg-black/45 hover:bg-black/65 text-white backdrop-blur-sm shadow-sm transition-all cursor-pointer ${
-                isFavorite ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+              className={`w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-full backdrop-blur-[2px] sm:backdrop-blur-sm text-white shadow-sm transition-all active:scale-90 active:opacity-100 cursor-pointer ${
+                isFavorite
+                  ? 'opacity-100 bg-black/50 hover:bg-black/70'
+                  : 'opacity-40 sm:opacity-0 sm:group-hover:opacity-100 bg-black/25 sm:bg-black/45 hover:bg-black/65 active:bg-black/65'
               }`}
             >
-              <Heart className={`w-4 h-4 ${isFavorite ? 'fill-white text-white' : 'text-white/95'}`} />
+              <Heart className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${isFavorite ? 'fill-white text-white' : 'text-white/95'}`} />
             </button>
           )}
 
@@ -11457,9 +11459,9 @@ const ImageWrap = React.memo(function ImageWrap({
               }}
               title="Baixar foto"
               aria-label="Baixar foto"
-              className="p-2 rounded-full bg-black/45 hover:bg-black/65 text-white backdrop-blur-sm shadow-sm opacity-0 group-hover:opacity-100 transition-all cursor-pointer"
+              className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-full bg-black/25 sm:bg-black/45 hover:bg-black/65 active:bg-black/65 text-white backdrop-blur-[2px] sm:backdrop-blur-sm shadow-sm opacity-40 sm:opacity-0 sm:group-hover:opacity-100 active:opacity-100 active:scale-90 transition-all cursor-pointer"
             >
-              <Download className="w-4 h-4 text-white/95" />
+              <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white/95" />
             </button>
           )}
 
@@ -11473,9 +11475,9 @@ const ImageWrap = React.memo(function ImageWrap({
               }}
               title="Enviar link desta foto"
               aria-label="Enviar link desta foto"
-              className="p-2 rounded-full bg-black/45 hover:bg-black/65 text-white backdrop-blur-sm shadow-sm opacity-0 group-hover:opacity-100 transition-all cursor-pointer"
+              className="w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-full bg-black/25 sm:bg-black/45 hover:bg-black/65 active:bg-black/65 text-white backdrop-blur-[2px] sm:backdrop-blur-sm shadow-sm opacity-40 sm:opacity-0 sm:group-hover:opacity-100 active:opacity-100 active:scale-90 transition-all cursor-pointer"
             >
-              <Send className="w-4 h-4 text-white/95" />
+              <Send className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white/95" />
             </button>
           )}
 
@@ -11487,10 +11489,14 @@ const ImageWrap = React.memo(function ImageWrap({
                 e.stopPropagation(); 
                 togglePhotobookSelection && togglePhotobookSelection(url); 
               }}
-              className={`p-2 bg-black/45 rounded-full hover:bg-black/65 transition-all shadow-sm backdrop-blur-sm cursor-pointer ${isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+              className={`w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center rounded-full backdrop-blur-[2px] sm:backdrop-blur-sm shadow-sm transition-all active:scale-90 active:opacity-100 cursor-pointer ${
+                isSelected
+                  ? 'opacity-100 bg-black/50 hover:bg-black/70'
+                  : 'opacity-40 sm:opacity-0 sm:group-hover:opacity-100 bg-black/25 sm:bg-black/45 hover:bg-black/65 active:bg-black/65'
+              }`}
             >
               <IconComponent
-                className="w-4 h-4 transition-colors"
+                className="w-3.5 h-3.5 sm:w-4 sm:h-4 transition-colors"
                 style={isSelected ? { color: accentColor, fill: accentColor } : { color: 'rgba(255,255,255,0.95)' }}
               />
             </button>
