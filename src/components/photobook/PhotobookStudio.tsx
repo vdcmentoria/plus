@@ -20,6 +20,7 @@ import {
   LayoutGrid,
   Maximize,
   Minimize2,
+  Minus,
   Moon,
   Move,
   Palette,
@@ -442,6 +443,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     pageMarginPct: collection?.albumAppearance?.pageMarginPct ?? 11,
     eventType: (collection?.albumAppearance?.eventType as EventNarrativeType) || 'casamento',
     includeTitleSpread: collection?.albumAppearance?.includeTitleSpread ?? true,
+    titlePageHideLogo: collection?.albumAppearance?.titlePageHideLogo ?? false,
+    titlePageLogoScale: collection?.albumAppearance?.titlePageLogoScale ?? 0.42,
+    titlePageLogoDecoupled: collection?.albumAppearance?.titlePageLogoDecoupled ?? false,
+    titlePageLogoX: collection?.albumAppearance?.titlePageLogoX ?? 50,
+    titlePageLogoY: collection?.albumAppearance?.titlePageLogoY ?? 36,
   }));
   const [templateFilter, setTemplateFilter] = useState<'all' | 'selected' | 'editorial' | 'clean' | 'grid'>('all');
   const [presetCategoryFilter, setPresetCategoryFilter] = useState<'all' | 'editorial' | 'clean' | 'grid'>('all');
@@ -507,6 +513,15 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState('');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [titleLogoDragging, setTitleLogoDragging] = useState(false);
+  const [titleLogoSnap, setTitleLogoSnap] = useState<{ v: boolean; h: boolean }>({ v: false, h: false });
+  const titleLogoDragRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+    pageRect: DOMRect;
+  } | null>(null);
   const [editorTheme, setEditorTheme] = useState<'dark' | 'light'>(() => {
     try {
       return (localStorage.getItem('frameplus_photobook_theme') as 'dark' | 'light') || 'light';
@@ -2003,6 +2018,13 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                     subtitle: coverConfig.subtitle,
                     dateText: coverConfig.dateText,
                     foilColor: coverConfig.foilColor,
+                    logoUrl: coverConfig.logoUrl,
+                    logoTint: coverConfig.logoTint,
+                    hideLogo: appearance.titlePageHideLogo ?? false,
+                    logoScale: appearance.titlePageLogoScale ?? 0.42,
+                    logoDecoupled: appearance.titlePageLogoDecoupled ?? false,
+                    logoX: appearance.titlePageLogoX ?? 50,
+                    logoY: appearance.titlePageLogoY ?? 36,
                   }
                 : undefined,
             includeCreaseShadow: false,
@@ -2550,11 +2572,136 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                 className="w-full h-full flex flex-col items-center justify-center text-center px-4 select-none"
                 style={{ color: isDarkBg ? '#F5EFE6' : '#2B2C2E' }}
               >
-                <EditorialOrnamentSvg
-                  ornamentId="botanical_sprig"
-                  color={coverConfig.foilColor || '#B5944E'}
-                  className="w-24 h-10 mb-3 opacity-90"
-                />
+                {(() => {
+                  const hasCoverLogo = Boolean(coverConfig.logoUrl);
+                  const hideLogo = Boolean(appearance.titlePageHideLogo);
+                  const isDecoupled = Boolean(appearance.titlePageLogoDecoupled);
+                  const logoScale = Math.max(0.14, Math.min(0.92, appearance.titlePageLogoScale ?? 0.42));
+                  const logoDisplayUrl = hasCoverLogo
+                    ? resolvePhotobookDisplayUrl(coverConfig.logoUrl!, collection)
+                    : '';
+                  const tint = coverConfig.logoTint || 'original';
+                  const logoFilter =
+                    tint === 'light'
+                      ? isDarkBg
+                        ? 'brightness(0) invert(1)'
+                        : 'brightness(0)'
+                      : tint === 'dark'
+                      ? isDarkBg
+                        ? 'brightness(0) invert(1)'
+                        : 'brightness(0)'
+                      : tint === 'foil'
+                      ? 'brightness(0) saturate(100%) invert(61%) sepia(26%) saturate(650%) hue-rotate(8deg) brightness(94%) contrast(88%)'
+                      : undefined;
+
+                  const updateTitleLogo = (patch: Partial<PhotobookAppearance>) => {
+                    const next = { ...appearance, ...patch };
+                    setAppearance(next);
+                    persist({ albumAppearance: next });
+                  };
+
+                  const renderToolbar = (placeBelow = false) => (
+                    <div
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                      className={`absolute left-1/2 -translate-x-1/2 ${
+                        placeBelow ? 'top-full mt-2' : 'bottom-full mb-2'
+                      } flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-white/92 border border-black/12 shadow-[0_6px_20px_rgba(0,0,0,0.16)] text-[#2B2C2E] z-40 whitespace-nowrap transition-opacity duration-150 ${
+                        titleLogoDragging ? 'opacity-100' : 'opacity-0 group-hover/tlogo:opacity-100'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateTitleLogo({
+                            titlePageLogoScale: Math.max(0.14, Number((logoScale - 0.06).toFixed(2))),
+                          })
+                        }
+                        className="p-1 rounded hover:bg-black/8 transition-colors cursor-pointer"
+                        title="Diminuir logo"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <span className="px-1 text-[10px] font-semibold tabular-nums min-w-[34px] text-center">
+                        {Math.round(logoScale * 100)}%
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateTitleLogo({
+                            titlePageLogoScale: Math.min(0.92, Number((logoScale + 0.06).toFixed(2))),
+                          })
+                        }
+                        className="p-1 rounded hover:bg-black/8 transition-colors cursor-pointer"
+                        title="Aumentar logo"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                      <span className="w-px h-3.5 bg-black/12 mx-0.5" />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateTitleLogo(
+                            isDecoupled
+                              ? { titlePageLogoDecoupled: false, titlePageLogoX: 50, titlePageLogoY: 36 }
+                              : { titlePageLogoDecoupled: true }
+                          )
+                        }
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                          isDecoupled
+                            ? 'bg-[#B5944E]/20 text-[#7A5F24] ring-1 ring-[#B5944E]/50'
+                            : 'hover:bg-black/8'
+                        }`}
+                        title={
+                          isDecoupled
+                            ? 'Reacoplar logo acima do título'
+                            : 'Desacoplar logo para mover livremente'
+                        }
+                      >
+                        <Layers className="w-3 h-3" />
+                        {isDecoupled ? 'Solto' : 'Desacoplar'}
+                      </button>
+                      <span className="w-px h-3.5 bg-black/12 mx-0.5" />
+                      <button
+                        type="button"
+                        onClick={() => updateTitleLogo({ titlePageHideLogo: true })}
+                        className="p-1 rounded text-rose-700 hover:bg-rose-500/12 transition-colors cursor-pointer"
+                        title="Remover logo desta página (mantém na capa)"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+
+                  if (hasCoverLogo && !hideLogo && !isDecoupled) {
+                    return (
+                      <div
+                        className="group/tlogo relative mb-4 flex items-center justify-center rounded transition-all hover:ring-1 hover:ring-[#B5944E]/60 hover:bg-black/[0.02] p-1"
+                        style={{ width: `${Math.min(100, logoScale * 125)}%`, maxWidth: '94%' }}
+                      >
+                        <img
+                          src={logoDisplayUrl}
+                          alt="Logo do casamento"
+                          draggable={false}
+                          className="w-full h-auto object-contain pointer-events-none select-none"
+                          style={logoFilter ? { filter: logoFilter } : undefined}
+                        />
+                        {renderToolbar(false)}
+                      </div>
+                    );
+                  }
+
+                  if (!hasCoverLogo && !hideLogo) {
+                    return (
+                      <EditorialOrnamentSvg
+                        ornamentId="botanical_sprig"
+                        color={coverConfig.foilColor || '#B5944E'}
+                        className="w-24 h-10 mb-3 opacity-90"
+                      />
+                    );
+                  }
+                  return null;
+                })()}
                 <p
                   className="text-xl md:text-2xl font-normal tracking-wide leading-tight"
                   style={{ fontFamily: '"Cormorant Garamond", serif' }}
@@ -2590,6 +2737,191 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
             })
           )}
         </div>
+
+        {/* Decoupled replicated cover logo rendered over full page coords (1:1 with PDF/2D/3D) */}
+        {pageImages.length === 0 &&
+          (appearance.includeTitleSpread ?? true) &&
+          pageIndex === 1 &&
+          coverConfig.logoUrl &&
+          !appearance.titlePageHideLogo &&
+          appearance.titlePageLogoDecoupled &&
+          (() => {
+            const logoScale = Math.max(0.14, Math.min(0.92, appearance.titlePageLogoScale ?? 0.42));
+            const logoX = appearance.titlePageLogoX ?? 50;
+            const logoY = appearance.titlePageLogoY ?? 36;
+            const logoDisplayUrl = resolvePhotobookDisplayUrl(coverConfig.logoUrl!, collection);
+            const tint = coverConfig.logoTint || 'original';
+            const logoFilter =
+              tint === 'light'
+                ? isDarkBg
+                  ? 'brightness(0) invert(1)'
+                  : 'brightness(0)'
+                : tint === 'dark'
+                ? isDarkBg
+                  ? 'brightness(0) invert(1)'
+                  : 'brightness(0)'
+                : tint === 'foil'
+                ? 'brightness(0) saturate(100%) invert(61%) sepia(26%) saturate(650%) hue-rotate(8deg) brightness(94%) contrast(88%)'
+                : undefined;
+
+            const updateTitleLogo = (patch: Partial<PhotobookAppearance>) => {
+              const next = { ...appearance, ...patch };
+              setAppearance(next);
+              persist({ albumAppearance: next });
+            };
+
+            const onLogoPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const pageEl = e.currentTarget.parentElement;
+              if (!pageEl) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              titleLogoDragRef.current = {
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                startX: logoX,
+                startY: logoY,
+                pageRect: pageEl.getBoundingClientRect(),
+              };
+              setTitleLogoDragging(true);
+            };
+
+            const onLogoPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+              const drag = titleLogoDragRef.current;
+              if (!drag || drag.pageRect.width <= 0 || drag.pageRect.height <= 0) return;
+              const dxPct = ((e.clientX - drag.startClientX) / drag.pageRect.width) * 100;
+              const dyPct = ((e.clientY - drag.startClientY) / drag.pageRect.height) * 100;
+              let nextX = Math.max(8, Math.min(92, Number((drag.startX + dxPct).toFixed(1))));
+              let nextY = Math.max(8, Math.min(92, Number((drag.startY + dyPct).toFixed(1))));
+              const snappedV = Math.abs(nextX - 50) <= 2.4;
+              const snappedH = Math.abs(nextY - 50) <= 2.4;
+              if (snappedV) nextX = 50;
+              if (snappedH) nextY = 50;
+              setTitleLogoSnap({ v: snappedV, h: snappedH });
+              setAppearance((prev) => ({
+                ...prev,
+                titlePageLogoX: nextX,
+                titlePageLogoY: nextY,
+              }));
+            };
+
+            const onLogoPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+              const drag = titleLogoDragRef.current;
+              if (!drag) return;
+              titleLogoDragRef.current = null;
+              setTitleLogoDragging(false);
+              setTitleLogoSnap({ v: false, h: false });
+              try {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              } catch {
+                // ignore
+              }
+              setAppearance((prev) => {
+                persist({ albumAppearance: prev });
+                return prev;
+              });
+            };
+
+            const placeBelow = logoY < 18;
+
+            return (
+              <>
+                {titleLogoDragging && titleLogoSnap.v && (
+                  <div className="pointer-events-none absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-px bg-[#B5944E] shadow-[0_0_6px_rgba(181,148,78,0.8)] z-30" />
+                )}
+                {titleLogoDragging && titleLogoSnap.h && (
+                  <div className="pointer-events-none absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-[#B5944E] shadow-[0_0_6px_rgba(181,148,78,0.8)] z-30" />
+                )}
+                <div
+                  onPointerDown={onLogoPointerDown}
+                  onPointerMove={onLogoPointerMove}
+                  onPointerUp={onLogoPointerUp}
+                  onPointerCancel={onLogoPointerUp}
+                  style={{
+                    left: `${logoX}%`,
+                    top: `${logoY}%`,
+                    width: `${logoScale * 100}%`,
+                    transform: 'translate(-50%, -50%)',
+                  }}
+                  className={`group/tlogo absolute z-30 p-1 rounded select-none cursor-grab active:cursor-grabbing transition-shadow ${
+                    titleLogoDragging
+                      ? 'ring-1 ring-[#B5944E] bg-[#B5944E]/10'
+                      : 'hover:ring-1 hover:ring-[#B5944E]/70 hover:bg-black/[0.02]'
+                  }`}
+                  title="Arraste para mover o logo livremente"
+                >
+                  <img
+                    src={logoDisplayUrl}
+                    alt="Logo do casamento"
+                    draggable={false}
+                    className="w-full h-auto object-contain pointer-events-none select-none"
+                    style={logoFilter ? { filter: logoFilter } : undefined}
+                  />
+                  <div
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                    className={`absolute left-1/2 -translate-x-1/2 ${
+                      placeBelow ? 'top-full mt-2' : 'bottom-full mb-2'
+                    } flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-white/92 border border-black/12 shadow-[0_6px_20px_rgba(0,0,0,0.16)] text-[#2B2C2E] z-40 whitespace-nowrap transition-opacity duration-150 ${
+                      titleLogoDragging ? 'opacity-100' : 'opacity-0 group-hover/tlogo:opacity-100'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateTitleLogo({
+                          titlePageLogoScale: Math.max(0.14, Number((logoScale - 0.06).toFixed(2))),
+                        })
+                      }
+                      className="p-1 rounded hover:bg-black/8 transition-colors cursor-pointer"
+                      title="Diminuir logo"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                    <span className="px-1 text-[10px] font-semibold tabular-nums min-w-[34px] text-center">
+                      {Math.round(logoScale * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateTitleLogo({
+                          titlePageLogoScale: Math.min(0.92, Number((logoScale + 0.06).toFixed(2))),
+                        })
+                      }
+                      className="p-1 rounded hover:bg-black/8 transition-colors cursor-pointer"
+                      title="Aumentar logo"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                    <span className="w-px h-3.5 bg-black/12 mx-0.5" />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateTitleLogo({
+                          titlePageLogoDecoupled: false,
+                          titlePageLogoX: 50,
+                          titlePageLogoY: 36,
+                        })
+                      }
+                      className="px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 bg-[#B5944E]/20 text-[#7A5F24] ring-1 ring-[#B5944E]/50 cursor-pointer"
+                      title="Reacoplar logo acima do título"
+                    >
+                      <Layers className="w-3 h-3" /> Solto
+                    </button>
+                    <span className="w-px h-3.5 bg-black/12 mx-0.5" />
+                    <button
+                      type="button"
+                      onClick={() => updateTitleLogo({ titlePageHideLogo: true })}
+                      className="p-1 rounded text-rose-700 hover:bg-rose-500/12 transition-colors cursor-pointer"
+                      title="Remover logo desta página (mantém na capa)"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              </>
+            );
+          })()}
 
         {renderPageCaptionOverlay(pageIndex)}
 
@@ -4387,11 +4719,27 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                               style={{ inset: `${marginPct}%` }}
                             >
                               {rImgs.length === 0 && (appearance.includeTitleSpread ?? true) && rIdx === 1 ? (
-                                <div className="w-full h-full flex flex-col items-center justify-center gap-0.5 opacity-45">
-                                  <span
-                                    className="w-4 h-px"
-                                    style={{ backgroundColor: coverConfig.foilColor || '#B5944E' }}
-                                  />
+                                <div className="w-full h-full flex flex-col items-center justify-center gap-0.5 opacity-60">
+                                  {coverConfig.logoUrl && !appearance.titlePageHideLogo ? (
+                                    <img
+                                      src={resolvePhotobookDisplayUrl(coverConfig.logoUrl, collection)}
+                                      alt=""
+                                      draggable={false}
+                                      className="max-w-[60%] max-h-[42%] object-contain"
+                                      style={
+                                        coverConfig.logoTint === 'light' && !isDarkBg
+                                          ? { filter: 'brightness(0)' }
+                                          : coverConfig.logoTint === 'dark' && isDarkBg
+                                          ? { filter: 'brightness(0) invert(1)' }
+                                          : undefined
+                                      }
+                                    />
+                                  ) : !appearance.titlePageHideLogo ? (
+                                    <span
+                                      className="w-4 h-px"
+                                      style={{ backgroundColor: coverConfig.foilColor || '#B5944E' }}
+                                    />
+                                  ) : null}
                                   <span
                                     className="w-8 h-[2px] rounded-full"
                                     style={{ backgroundColor: isDarkBg ? '#F5EFE6' : '#2B2C2E' }}
@@ -4870,6 +5218,19 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                     />
                     <span>Abertura Ritual (foto à esquerda + página de título limpa à direita)</span>
                   </label>
+                  {coverConfig.logoUrl && appearance.titlePageHideLogo && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = { ...appearance, titlePageHideLogo: false };
+                        setAppearance(next);
+                        persist({ albumAppearance: next });
+                      }}
+                      className="ml-6 text-[11px] font-medium text-[#9A7A32] hover:underline cursor-pointer"
+                    >
+                      Restaurar logo da capa na folha de abertura
+                    </button>
+                  )}
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -4946,6 +5307,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           showPageNumbers={appearance.showPageNumbers !== false}
           pageMarginPct={appearance.pageMarginPct ?? 11}
           includeTitleSpread={appearance.includeTitleSpread ?? true}
+          titlePageHideLogo={appearance.titlePageHideLogo ?? false}
+          titlePageLogoScale={appearance.titlePageLogoScale ?? 0.42}
+          titlePageLogoDecoupled={appearance.titlePageLogoDecoupled ?? false}
+          titlePageLogoX={appearance.titlePageLogoX ?? 50}
+          titlePageLogoY={appearance.titlePageLogoY ?? 36}
           slotTransforms={slotTransforms}
           collection={collection}
           preflightErrorCount={preflightErrorCount}
@@ -4980,6 +5346,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           showPageNumbers={appearance.showPageNumbers !== false}
           pageMarginPct={appearance.pageMarginPct ?? 11}
           includeTitleSpread={appearance.includeTitleSpread ?? true}
+          titlePageHideLogo={appearance.titlePageHideLogo ?? false}
+          titlePageLogoScale={appearance.titlePageLogoScale ?? 0.42}
+          titlePageLogoDecoupled={appearance.titlePageLogoDecoupled ?? false}
+          titlePageLogoX={appearance.titlePageLogoX ?? 50}
+          titlePageLogoY={appearance.titlePageLogoY ?? 36}
           slotTransforms={slotTransforms}
           collection={collection}
           initialSpread={currentPage}

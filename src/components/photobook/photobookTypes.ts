@@ -141,6 +141,28 @@ export interface PhotobookCoverConfig {
   /** Optional free horizontal/vertical offset (%) for ornament drag-and-drop */
   ornamentX?: number;
   ornamentY?: number;
+  /** Optional free horizontal/vertical offset (%) for monogram drag-and-drop */
+  monogramX?: number;
+  monogramY?: number;
+  /** Optional free horizontal/vertical offset (%) for decorative lines/rings/dividers drag-and-drop */
+  decorX?: number;
+  decorY?: number;
+}
+
+export type CoverElementRole = 'title' | 'subtitle' | 'date' | 'ornament' | 'monogram' | 'decor';
+
+export interface CoverElementBound {
+  role: CoverElementRole;
+  label: string;
+  /** Center X in % of cover width (0..100) */
+  xPct: number;
+  /** Center Y in % of cover height (0..100) */
+  yPct: number;
+  /** Box width in % of cover width (0..100) */
+  wPct: number;
+  /** Box height in % of cover height (0..100) */
+  hPct: number;
+  shape?: 'rect' | 'circle';
 }
 
 export interface PhotobookSlotTransform {
@@ -190,6 +212,12 @@ export interface PhotobookAppearance {
   eventType?: EventNarrativeType;
   /** Optional ritual opening title spread (photo bleed left + identity solid right) */
   includeTitleSpread?: boolean;
+  /** Replicated cover logo controls on the opening title page (spread 0, right side) */
+  titlePageHideLogo?: boolean;
+  titlePageLogoScale?: number;
+  titlePageLogoDecoupled?: boolean;
+  titlePageLogoX?: number;
+  titlePageLogoY?: number;
 }
 
 export interface PhotobookPreflightIssue {

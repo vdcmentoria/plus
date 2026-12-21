@@ -20,6 +20,8 @@ import {
   COVER_FONT_PAIRINGS,
   COVER_MATERIALS,
   COVER_STYLE_DEFS,
+  CoverElementBound,
+  CoverElementRole,
   CoverFontPairingId,
   CoverMaterial,
   CoverStyleId,
@@ -200,14 +202,15 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
   const [logoInfo, setLogoInfo] = useState<string | null>(null);
-  const [dragTarget, setDragTarget] = useState<'logo' | 'text' | 'title' | 'subtitle' | 'date' | 'ornament' | null>(null);
+  const [dragTarget, setDragTarget] = useState<'logo' | 'text' | CoverElementRole | null>(null);
   const [dragModeEnabled, setDragModeEnabled] = useState(true);
   const [snapGuides, setSnapGuides] = useState<{ v: boolean; h: boolean }>({ v: false, h: false });
+  const [elementBounds, setElementBounds] = useState<CoverElementBound[]>([]);
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const dragOriginRef = useRef<{
-    target: 'logo' | 'text' | 'title' | 'subtitle' | 'date' | 'ornament';
+    target: 'logo' | 'text' | CoverElementRole;
     startClientX: number;
     startClientY: number;
     startX: number;
@@ -271,7 +274,7 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
   // with invisible magnetic center snap guides (x = 50%, y = 50%).
   const handleStagePointerDown = (
     e: React.PointerEvent,
-    target: 'logo' | 'text' | 'title' | 'subtitle' | 'date' | 'ornament'
+    target: 'logo' | 'text' | CoverElementRole
   ) => {
     if (previewMode !== 'front' || !dragModeEnabled) return;
     e.preventDefault();
@@ -298,6 +301,12 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
     } else if (target === 'ornament') {
       startX = config.ornamentX ?? 50;
       startY = config.ornamentY ?? 50;
+    } else if (target === 'monogram') {
+      startX = config.monogramX ?? 50;
+      startY = config.monogramY ?? 50;
+    } else if (target === 'decor') {
+      startX = config.decorX ?? 50;
+      startY = config.decorY ?? 50;
     }
     dragOriginRef.current = {
       target,
@@ -339,6 +348,10 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
       setConfig((prev) => ({ ...prev, decoupleElements: true, dateX: nextX, dateY: nextY }));
     } else if (origin.target === 'ornament') {
       setConfig((prev) => ({ ...prev, decoupleElements: true, ornamentX: nextX, ornamentY: nextY }));
+    } else if (origin.target === 'monogram') {
+      setConfig((prev) => ({ ...prev, decoupleElements: true, monogramX: nextX, monogramY: nextY }));
+    } else if (origin.target === 'decor') {
+      setConfig((prev) => ({ ...prev, decoupleElements: true, decorX: nextX, decorY: nextY }));
     }
   };
 
@@ -359,6 +372,10 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
       dateY: 50,
       ornamentX: 50,
       ornamentY: 50,
+      monogramX: 50,
+      monogramY: 50,
+      decorX: 50,
+      decorY: 50,
       logoX: 50,
       logoY: 34,
       identityPositionY: 50,
@@ -374,6 +391,10 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
     (config.dateY ?? 50) !== 50 ||
     (config.ornamentX ?? 50) !== 50 ||
     (config.ornamentY ?? 50) !== 50 ||
+    (config.monogramX ?? 50) !== 50 ||
+    (config.monogramY ?? 50) !== 50 ||
+    (config.decorX ?? 50) !== 50 ||
+    (config.decorY ?? 50) !== 50 ||
     (config.identityPositionY ?? 50) !== 50;
 
   const handleHarvestPhotoColors = async () => {
@@ -420,6 +441,7 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
         }
         if (cancelled) return;
         if (previewMode === 'wrap') {
+          setElementBounds([]);
           const panelH = 720;
           const panelW = Math.round(panelH * pageAspect);
           await renderFullWrapCoverToCanvas(canvas, config, collection, {
@@ -430,7 +452,13 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
         } else {
           const h = 880;
           const w = Math.round(h * pageAspect);
-          await renderCoverFrontToCanvas(canvas, config, collection, { width: w, height: h });
+          await renderCoverFrontToCanvas(canvas, config, collection, {
+            width: w,
+            height: h,
+            onElementBounds: (bounds) => {
+              if (!cancelled) setElementBounds(bounds);
+            },
+          });
         }
       } finally {
         if (!cancelled) setIsRendering(false);
@@ -441,6 +469,38 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
       cancelled = true;
     };
   }, [config, previewMode, pageAspect, collection]);
+
+  const groupedBounds = useMemo(() => {
+    if (elementBounds.length === 0) {
+      return {
+        xPct: config.titleX ?? 50,
+        yPct: config.identityPositionY ?? 50,
+        wPct: 68,
+        hPct: 20,
+      };
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const b of elementBounds) {
+      minX = Math.min(minX, b.xPct - b.wPct / 2);
+      minY = Math.min(minY, b.yPct - b.hPct / 2);
+      maxX = Math.max(maxX, b.xPct + b.wPct / 2);
+      maxY = Math.max(maxY, b.yPct + b.hPct / 2);
+    }
+    const pad = 2;
+    const x1 = Math.max(2, minX - pad);
+    const y1 = Math.max(2, minY - pad);
+    const x2 = Math.min(98, maxX + pad);
+    const y2 = Math.min(98, maxY + pad);
+    return {
+      xPct: (x1 + x2) / 2,
+      yPct: (y1 + y2) / 2,
+      wPct: Math.max(16, x2 - x1),
+      hPct: Math.max(10, y2 - y1),
+    };
+  }, [elementBounds, config.titleX, config.identityPositionY]);
 
   const handleSelectStyle = (styleId: CoverStyleId) => {
     const def = COVER_STYLE_DEFS.find((s) => s.id === styleId);
@@ -625,10 +685,10 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
               <div className="absolute inset-0 pointer-events-none">
                 {/* Invisible magnetic center snap guides — appear ONLY while snapped during drag */}
                 {snapGuides.v && (
-                  <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-px bg-[#0ab0c4] shadow-[0_0_8px_rgba(10,176,196,0.9)] z-30 pointer-events-none" />
+                  <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-px bg-[#0ab0c4] shadow-[0_0_8px_rgba(10,176,196,0.9)] z-40 pointer-events-none" />
                 )}
                 {snapGuides.h && (
-                  <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-[#0ab0c4] shadow-[0_0_8px_rgba(10,176,196,0.9)] z-30 pointer-events-none" />
+                  <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-[#0ab0c4] shadow-[0_0_8px_rgba(10,176,196,0.9)] z-40 pointer-events-none" />
                 )}
 
                 {config.logoUrl && (
@@ -641,14 +701,18 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                       height: '18%',
                       transform: 'translate(-50%, -50%)',
                     }}
-                    className={`pointer-events-auto absolute rounded cursor-grab active:cursor-grabbing flex items-start justify-center transition-colors ${
+                    className={`group z-[35] pointer-events-auto absolute rounded cursor-grab active:cursor-grabbing flex items-start justify-center transition-colors ${
                       dragTarget === 'logo'
                         ? 'bg-[#B5944E]/20 ring-1 ring-[#B5944E]'
-                        : 'hover:bg-white/10'
+                        : 'hover:bg-white/10 hover:ring-1 hover:ring-[#B5944E]/75'
                     }`}
                     title="Arraste para mover o logo na capa"
                   >
-                    <span className="mt-1 px-1.5 py-0.5 rounded bg-black/65 text-[8px] font-semibold uppercase tracking-wider text-white/90 flex items-center gap-1 opacity-0 hover:opacity-100">
+                    <span
+                      className={`mt-1 px-1.5 py-0.5 rounded bg-black/75 text-[8px] font-semibold uppercase tracking-wider text-white/95 flex items-center gap-1 whitespace-nowrap pointer-events-none transition-opacity ${
+                        dragTarget === 'logo' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                      }`}
+                    >
                       <Move className="w-2.5 h-2.5" /> Logo
                     </span>
                   </div>
@@ -656,116 +720,94 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
 
                 {config.decoupleElements ? (
                   <>
-                    {/* Individual draggable hitbox: Ornamento */}
-                    {(config.ornamentId && config.ornamentId !== 'none') && (
-                      <div
-                        onPointerDown={(e) => handleStagePointerDown(e, 'ornament')}
-                        style={{
-                          left: `${config.ornamentX ?? 50}%`,
-                          top: `${Math.max(12, Math.min(88, 36 + ((config.ornamentY ?? 50) - 50)))}%`,
-                          width: '32%',
-                          height: '12%',
-                          transform: 'translate(-50%, -50%)',
-                        }}
-                        className={`pointer-events-auto absolute rounded cursor-grab active:cursor-grabbing flex items-center justify-center transition-colors ${
-                          dragTarget === 'ornament'
-                            ? 'bg-[#D4AF37]/20 ring-1 ring-[#D4AF37]'
-                            : 'hover:bg-white/10 hover:ring-1 hover:ring-white/40'
-                        }`}
-                        title="Arraste para mover o ornamento"
-                      >
-                        <span className="px-1.5 py-0.5 rounded bg-black/70 text-[8px] font-semibold uppercase tracking-wider text-white/95 opacity-0 hover:opacity-100">
-                          Ornamento
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Individual draggable hitbox: Subtítulo */}
-                    <div
-                      onPointerDown={(e) => handleStagePointerDown(e, 'subtitle')}
-                      style={{
-                        left: `${config.subtitleX ?? 50}%`,
-                        top: `${Math.max(8, Math.min(92, (config.styleId === 'revista_empilhada' ? 14 : 62) + ((config.subtitleY ?? 50) - 50)))}%`,
-                        width: '48%',
-                        height: '9%',
-                        transform: 'translate(-50%, -50%)',
-                      }}
-                      className={`pointer-events-auto absolute rounded cursor-grab active:cursor-grabbing flex items-center justify-center transition-colors ${
-                        dragTarget === 'subtitle'
-                          ? 'bg-emerald-400/20 ring-1 ring-emerald-400'
-                          : 'hover:bg-white/10 hover:ring-1 hover:ring-white/40'
-                      }`}
-                      title="Arraste para mover o subtítulo"
-                    >
-                      <span className="px-1.5 py-0.5 rounded bg-black/70 text-[8px] font-semibold uppercase tracking-wider text-white/95 opacity-0 hover:opacity-100">
-                        Subtítulo
-                      </span>
-                    </div>
-
-                    {/* Individual draggable hitbox: Título */}
-                    <div
-                      onPointerDown={(e) => handleStagePointerDown(e, 'title')}
-                      style={{
-                        left: `${config.titleX ?? 50}%`,
-                        top: `${Math.max(12, Math.min(88, (config.styleId === 'revista_empilhada' ? 36 : 50) + ((config.titleY ?? 50) - 50)))}%`,
-                        width: '66%',
-                        height: '16%',
-                        transform: 'translate(-50%, -50%)',
-                      }}
-                      className={`pointer-events-auto absolute rounded cursor-grab active:cursor-grabbing flex items-center justify-center transition-colors ${
-                        dragTarget === 'title'
+                    {elementBounds.map((b, idx) => {
+                      const zCls =
+                        b.role === 'decor'
+                          ? 'z-10'
+                          : b.role === 'ornament'
+                          ? 'z-20'
+                          : b.role === 'title'
+                          ? 'z-30'
+                          : 'z-[25]';
+                      const activeCls =
+                        b.role === 'title'
                           ? 'bg-[#0ab0c4]/20 ring-1 ring-[#0ab0c4]'
-                          : 'hover:bg-white/10 hover:ring-1 hover:ring-white/40'
-                      }`}
-                      title="Arraste para mover o título"
-                    >
-                      <span className="px-1.5 py-0.5 rounded bg-black/70 text-[8px] font-semibold uppercase tracking-wider text-white/95 opacity-0 hover:opacity-100">
-                        Título
-                      </span>
-                    </div>
-
-                    {/* Individual draggable hitbox: Data */}
-                    {config.dateText && (
-                      <div
-                        onPointerDown={(e) => handleStagePointerDown(e, 'date')}
-                        style={{
-                          left: `${config.dateX ?? 50}%`,
-                          top: `${Math.max(10, Math.min(94, 90 + ((config.dateY ?? 50) - 50)))}%`,
-                          width: '36%',
-                          height: '8%',
-                          transform: 'translate(-50%, -50%)',
-                        }}
-                        className={`pointer-events-auto absolute rounded cursor-grab active:cursor-grabbing flex items-center justify-center transition-colors ${
-                          dragTarget === 'date'
-                            ? 'bg-amber-400/20 ring-1 ring-amber-400'
-                            : 'hover:bg-white/10 hover:ring-1 hover:ring-white/40'
-                        }`}
-                        title="Arraste para mover a data"
-                      >
-                        <span className="px-1.5 py-0.5 rounded bg-black/70 text-[8px] font-semibold uppercase tracking-wider text-white/95 opacity-0 hover:opacity-100">
-                          Data
-                        </span>
-                      </div>
-                    )}
+                          : b.role === 'subtitle'
+                          ? 'bg-emerald-400/20 ring-1 ring-emerald-400'
+                          : b.role === 'date'
+                          ? 'bg-amber-400/20 ring-1 ring-amber-400'
+                          : b.role === 'ornament'
+                          ? 'bg-[#D4AF37]/22 ring-1 ring-[#D4AF37]'
+                          : b.role === 'monogram'
+                          ? 'bg-violet-400/20 ring-1 ring-violet-300'
+                          : 'bg-rose-400/18 ring-1 ring-rose-300';
+                      const hoverCls =
+                        b.role === 'title'
+                          ? 'hover:bg-white/10 hover:ring-1 hover:ring-[#0ab0c4]/80'
+                          : b.role === 'subtitle'
+                          ? 'hover:bg-white/10 hover:ring-1 hover:ring-emerald-300/80'
+                          : b.role === 'date'
+                          ? 'hover:bg-white/10 hover:ring-1 hover:ring-amber-300/80'
+                          : b.role === 'ornament'
+                          ? 'hover:bg-white/10 hover:ring-1 hover:ring-[#D4AF37]/80'
+                          : b.role === 'monogram'
+                          ? 'hover:bg-white/10 hover:ring-1 hover:ring-violet-200/80'
+                          : 'hover:bg-white/10 hover:ring-1 hover:ring-rose-200/80';
+                      const isActive = dragTarget === b.role;
+                      const labelInside = b.yPct - b.hPct / 2 < 6;
+                      return (
+                        <div
+                          key={`${b.role}-${idx}`}
+                          onPointerDown={(e) => handleStagePointerDown(e, b.role)}
+                          style={{
+                            left: `${b.xPct}%`,
+                            top: `${b.yPct}%`,
+                            width: `${b.wPct}%`,
+                            height: `${b.hPct}%`,
+                            transform: 'translate(-50%, -50%)',
+                          }}
+                          className={`group ${zCls} pointer-events-auto absolute ${
+                            b.shape === 'circle' ? 'rounded-full' : 'rounded'
+                          } cursor-grab active:cursor-grabbing transition-colors ${
+                            isActive ? activeCls : hoverCls
+                          }`}
+                          title={`Arraste para mover ${b.label}`}
+                        >
+                          <span
+                            className={`absolute left-1/2 -translate-x-1/2 ${
+                              labelInside ? 'top-1' : '-top-5'
+                            } px-1.5 py-0.5 rounded bg-black/80 text-[8px] font-semibold uppercase tracking-wider text-white/95 whitespace-nowrap pointer-events-none transition-opacity ${
+                              isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                            }`}
+                          >
+                            {b.label}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </>
                 ) : (
                   <div
                     onPointerDown={(e) => handleStagePointerDown(e, 'text')}
                     style={{
-                      left: `${config.titleX ?? 50}%`,
-                      top: `${config.identityPositionY ?? 50}%`,
-                      width: '68%',
-                      height: '20%',
+                      left: `${groupedBounds.xPct}%`,
+                      top: `${groupedBounds.yPct}%`,
+                      width: `${groupedBounds.wPct}%`,
+                      height: `${groupedBounds.hPct}%`,
                       transform: 'translate(-50%, -50%)',
                     }}
-                    className={`pointer-events-auto absolute rounded cursor-grab active:cursor-grabbing flex items-end justify-center transition-colors ${
+                    className={`group z-20 pointer-events-auto absolute rounded cursor-grab active:cursor-grabbing flex items-end justify-center transition-colors ${
                       dragTarget === 'text'
                         ? 'bg-[#0ab0c4]/15 ring-1 ring-[#0ab0c4]'
-                        : 'hover:bg-white/5'
+                        : 'hover:bg-white/5 hover:ring-1 hover:ring-white/30'
                     }`}
                     title="Arraste para mover o texto na capa"
                   >
-                    <span className="mb-1 px-1.5 py-0.5 rounded bg-black/65 text-[8px] font-semibold uppercase tracking-wider text-white/90 flex items-center gap-1 opacity-0 hover:opacity-100">
+                    <span
+                      className={`mb-1 px-1.5 py-0.5 rounded bg-black/75 text-[8px] font-semibold uppercase tracking-wider text-white/95 flex items-center gap-1 whitespace-nowrap pointer-events-none transition-opacity ${
+                        dragTarget === 'text' ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                      }`}
+                    >
                       <Move className="w-2.5 h-2.5" /> Texto
                     </span>
                   </div>
@@ -804,7 +846,7 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                       ? 'bg-[#0ab0c4]/25 text-[#A5F3FC] ring-1 ring-[#0ab0c4]/50'
                       : 'bg-white/8 text-neutral-300 hover:text-white'
                   }`}
-                  title="Mover Título, Subtítulo, Data e Ornamento separadamente"
+                  title="Mover Título, Subtítulo, Data, Ornamento, Monograma e Linhas separadamente"
                 >
                   <Layers className="w-3 h-3" />
                   {config.decoupleElements ? 'Elementos desacoplados' : 'Desacoplar elementos'}

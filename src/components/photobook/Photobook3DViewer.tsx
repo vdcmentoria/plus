@@ -47,6 +47,11 @@ interface Photobook3DViewerProps {
   showPageNumbers?: boolean;
   pageMarginPct?: number;
   includeTitleSpread?: boolean;
+  titlePageHideLogo?: boolean;
+  titlePageLogoScale?: number;
+  titlePageLogoDecoupled?: boolean;
+  titlePageLogoX?: number;
+  titlePageLogoY?: number;
   slotTransforms?: Record<string, PhotobookSlotTransform>;
   collection?: any;
   initialSpread?: number;
@@ -287,6 +292,11 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
   showPageNumbers = true,
   pageMarginPct = 11,
   includeTitleSpread = false,
+  titlePageHideLogo = false,
+  titlePageLogoScale = 0.42,
+  titlePageLogoDecoupled = false,
+  titlePageLogoX = 50,
+  titlePageLogoY = 36,
   slotTransforms,
   collection,
   initialSpread = 0,
@@ -344,14 +354,29 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     return { pageW, pageH, coverW, coverH, boardThick, blockThick, boardOverhang };
   }, [pageDims, totalSpreads]);
 
-  // Cache rendered canvas textures for every page index
+  // Cache rendered canvas & GPU CanvasTexture objects per page so flipping never re-uploads textures
   const pageCanvasCacheRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const pageTextureCacheRef = useRef<Map<string, THREE.CanvasTexture>>(new Map());
+  const initialCoverMountedRef = useRef(false);
+
+  const getPageCacheKey = (pageIdx: number, isLeft: boolean): string => {
+    const spreadIdx = Math.floor(pageIdx / 2);
+    const isPano = panoSpreads.includes(spreadIdx);
+    const safeImgs = pages[pageIdx] || [];
+    const layoutIdx = pageLayouts[pageIdx] || 0;
+    const titleSig =
+      includeTitleSpread && pageIdx === 1 && safeImgs.length === 0
+        ? `|T:${coverConfig.title}|${coverConfig.subtitle}|${coverConfig.dateText}|${coverConfig.logoUrl || ''}|${coverConfig.logoTint || ''}|${titlePageHideLogo ? 1 : 0}|${titlePageLogoScale}|${titlePageLogoDecoupled ? 1 : 0}|${titlePageLogoX}|${titlePageLogoY}`
+        : '';
+    return `${pageIdx}:${isLeft ? 'L' : 'R'}:${isPano ? 'P' : 'N'}:${layoutIdx}:${bgColor}:${borderType}:${borderColor}:${gapSize}:${showPageNumbers ? 1 : 0}:${pageMarginPct}:${includeTitleSpread ? 1 : 0}${titleSig}:${JSON.stringify(customCells?.[pageIdx] || '')}:${JSON.stringify(captions?.[pageIdx] || '')}:${JSON.stringify(slotTransforms?.[`${pageIdx}:0`] || '')}:${safeImgs.join('|')}`;
+  };
+
   const renderPageCanvasCached = async (pageIdx: number, isLeft: boolean): Promise<HTMLCanvasElement> => {
     const spreadIdx = Math.floor(pageIdx / 2);
     const isPano = panoSpreads.includes(spreadIdx);
     const safeImgs = pages[pageIdx] || [];
     const layoutIdx = pageLayouts[pageIdx] || 0;
-    const key = `${pageIdx}:${isLeft ? 'L' : 'R'}:${isPano ? 'P' : 'N'}:${layoutIdx}:${bgColor}:${borderType}:${borderColor}:${gapSize}:${showPageNumbers ? 1 : 0}:${pageMarginPct}:${includeTitleSpread ? 1 : 0}:${JSON.stringify(customCells?.[pageIdx] || '')}:${JSON.stringify(captions?.[pageIdx] || '')}:${JSON.stringify(slotTransforms?.[`${pageIdx}:0`] || '')}:${safeImgs.join('|')}`;
+    const key = getPageCacheKey(pageIdx, isLeft);
     const existing = pageCanvasCacheRef.current.get(key);
     if (existing) return existing;
 
@@ -422,6 +447,13 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
                   subtitle: coverConfig.subtitle,
                   dateText: coverConfig.dateText,
                   foilColor: coverConfig.foilColor,
+                  logoUrl: coverConfig.logoUrl,
+                  logoTint: coverConfig.logoTint,
+                  hideLogo: titlePageHideLogo,
+                  logoScale: titlePageLogoScale,
+                  logoDecoupled: titlePageLogoDecoupled,
+                  logoX: titlePageLogoX,
+                  logoY: titlePageLogoY,
                 }
               : undefined,
         },
@@ -450,10 +482,15 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     renderer.setPixelRatio(isSoftGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    // Calibrated NoToneMapping preserves exact photographer sRGB exposure, skin tones & deep blacks
+    // when lit at ~0.90 linear irradiance with zero specular glare.
+    renderer.toneMapping = THREE.NoToneMapping;
     renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Only re-render shadows when book geometry actually moves — massive orbit/zoom FPS boost at identical 2048px quality
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
@@ -495,11 +532,12 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     controls.target.set(0, 0.25, 0);
     controls.update();
 
-    // Balanced studio lighting rig (calibrated against RoomEnvironment so photos keep natural sRGB exposure)
-    const hemiLight = new THREE.HemisphereLight(0xf6f8ff, 0x3b352d, darkStudio ? 0.56 : 0.72);
+    // Balanced studio lighting calibrated so pure white paper (#FFFFFF) reads ~0.90-0.92 linear
+    // (crisp gallery white sRGB ~242-245) without blowing out photo highlights.
+    const hemiLight = new THREE.HemisphereLight(0xfafbff, 0x4a453e, darkStudio ? 1.25 : 1.48);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff8ee, darkStudio ? 1.62 : 1.44);
+    const keyLight = new THREE.DirectionalLight(0xfffaf4, darkStudio ? 1.65 : 1.50);
     keyLight.position.set(4.2, 8.8, 3.8);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(isSoftGl ? 1024 : 2048, isSoftGl ? 1024 : 2048);
@@ -515,7 +553,7 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     keyLight.shadow.radius = 4;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xd9e6ff, darkStudio ? 0.42 : 0.28);
+    const rimLight = new THREE.DirectionalLight(0xe8efff, darkStudio ? 0.38 : 0.32);
     rimLight.position.set(-5.2, 3.8, -4.5);
     scene.add(rimLight);
 
@@ -548,55 +586,38 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
         map: map || null,
         bumpMap: bumpTex,
         bumpScale: baseMaterialCfg.bumpScale,
-        roughness: Math.max(0.76, baseMaterialCfg.roughness),
-        metalness: 0.02,
-        envMapIntensity: 0.05,
+        roughness: Math.max(0.94, baseMaterialCfg.roughness),
+        metalness: 0.0,
+        envMapIntensity: 0.0,
       });
 
     const frontOutsideMat = makeBoardMat(coverConfig.coverColor);
     const backOutsideMat = makeBoardMat(coverConfig.coverColor);
     const spineOutsideMat = makeBoardMat(coverConfig.coverColor);
     const boardEdgeMat = makeBoardMat(coverConfig.coverColor);
-    const endpaperMat = new THREE.MeshStandardMaterial({
+    const endpaperMat = new THREE.MeshLambertMaterial({
       map: endpaperTex,
-      roughness: 0.94,
-      metalness: 0,
-      envMapIntensity: 0.03,
     });
 
-    const paperEdgeMat = new THREE.MeshStandardMaterial({
+    const paperEdgeMat = new THREE.MeshLambertMaterial({
       map: edgeTex,
-      roughness: 0.92,
-      metalness: 0,
-      envMapIntensity: 0.04,
     });
-    const leftTopPageMat = new THREE.MeshStandardMaterial({
+    // Pure matte Lambertian fine-art photographic paper: ZERO specular glare, exact sRGB reproduction & faster GPU shader
+    const leftTopPageMat = new THREE.MeshLambertMaterial({
       color: bgColor || '#ffffff',
-      roughness: 0.94,
-      metalness: 0,
-      envMapIntensity: 0.02,
     });
-    const rightTopPageMat = new THREE.MeshStandardMaterial({
+    const rightTopPageMat = new THREE.MeshLambertMaterial({
       color: bgColor || '#ffffff',
-      roughness: 0.94,
-      metalness: 0,
-      envMapIntensity: 0.02,
     });
-    const turnFrontMat = new THREE.MeshStandardMaterial({
+    const turnFrontMat = new THREE.MeshLambertMaterial({
       color: bgColor || '#ffffff',
-      roughness: 0.94,
-      metalness: 0,
-      envMapIntensity: 0.02,
       side: THREE.FrontSide,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
-    const turnBackMat = new THREE.MeshStandardMaterial({
+    const turnBackMat = new THREE.MeshLambertMaterial({
       color: bgColor || '#ffffff',
-      roughness: 0.94,
-      metalness: 0,
-      envMapIntensity: 0.02,
       side: THREE.BackSide,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -773,6 +794,7 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
 
     syncBookPose();
 
+    let poseDirty = true;
     let rafId = 0;
     let needsRender = true;
     let lastTime = performance.now();
@@ -780,12 +802,12 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     const applyCameraTransition = (dt: number) => {
       const s = sceneStateRef.current;
       if (!s.cameraTargetPos || !s.cameraTargetLook) return;
-      const lerp = isSoftGl ? 1 : Math.min(1, dt * 5.2);
+      const lerp = isSoftGl ? 1 : Math.min(1, dt * 6.0);
       camera.position.lerp(s.cameraTargetPos, lerp);
       controls.target.lerp(s.cameraTargetLook, lerp);
       if (
-        camera.position.distanceTo(s.cameraTargetPos) < 0.025 &&
-        controls.target.distanceTo(s.cameraTargetLook) < 0.025
+        camera.position.distanceTo(s.cameraTargetPos) < 0.02 &&
+        controls.target.distanceTo(s.cameraTargetLook) < 0.02
       ) {
         camera.position.copy(s.cameraTargetPos);
         controls.target.copy(s.cameraTargetLook);
@@ -820,23 +842,36 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
         if (Math.abs(s.targetOpen - s.currentOpen) <= 0.003) {
           s.currentOpen = s.targetOpen;
         }
+        poseDirty = true;
         animating = true;
         needsRender = true;
       }
 
       // Animate curved turning sheet with synchronous texture commit on completion (zero flash!)
       if (s.turningActive) {
-        s.turningProgress = Math.min(1, s.turningProgress + (isSoftGl ? 1 : dt * 1.65));
+        s.turningProgress = Math.min(1, s.turningProgress + (isSoftGl ? 1 : dt * 1.75));
         if (s.turningProgress >= 1) {
           finishActiveFlipSync();
         }
+        poseDirty = true;
         animating = true;
         needsRender = true;
       }
 
       applyCameraTransition(dt);
-      syncBookPose();
-      controls.update();
+
+      // Only rebuild page-turn geometry & shadow map when the book actually moved — zero work during pure orbit/zoom!
+      if (poseDirty) {
+        poseDirty = false;
+        syncBookPose();
+        renderer.shadowMap.needsUpdate = true;
+      }
+
+      const dampingChanged = controls.update();
+      if (dampingChanged) {
+        animating = true;
+        needsRender = true;
+      }
 
       if (needsRender) {
         needsRender = false;
@@ -848,17 +883,71 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
       }
     };
 
+    const cancelCameraGlide = () => {
+      sceneStateRef.current.cameraTargetPos = null;
+      sceneStateRef.current.cameraTargetLook = null;
+    };
+    controls.addEventListener('start', cancelCameraGlide);
     controls.addEventListener('change', requestRender);
 
-    const setTextureSafe = (mat: THREE.MeshStandardMaterial, nextTex: THREE.Texture) => {
+    const getCachedPageTexture = (key: string, canvas: HTMLCanvasElement): THREE.CanvasTexture => {
+      let tex = pageTextureCacheRef.current.get(key);
+      if (!tex) {
+        tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = maxAniso;
+        tex.needsUpdate = true;
+        pageTextureCacheRef.current.set(key, tex);
+      }
+      return tex;
+    };
+
+    const setTextureSafe = (
+      mat: THREE.MeshStandardMaterial | THREE.MeshLambertMaterial,
+      nextTex: THREE.Texture,
+      isCached = false
+    ) => {
       const prev = mat.map;
-      nextTex.colorSpace = THREE.SRGBColorSpace;
-      nextTex.anisotropy = maxAniso;
-      nextTex.needsUpdate = true;
+      if (prev === nextTex) return;
+      if (!isCached) {
+        nextTex.colorSpace = THREE.SRGBColorSpace;
+        nextTex.anisotropy = maxAniso;
+        nextTex.needsUpdate = true;
+      }
       mat.map = nextTex;
       mat.color.setHex(0xffffff);
       mat.needsUpdate = true;
-      if (prev && prev !== nextTex) prev.dispose();
+      if (prev && !isCached) {
+        // Only dispose untracked cover textures; page textures remain pooled in pageTextureCacheRef
+        let inPool = false;
+        pageTextureCacheRef.current.forEach((v) => {
+          if (v === prev) inPool = true;
+        });
+        if (!inPool) prev.dispose();
+      }
+    };
+
+    let pendingLeftKey = '';
+    let pendingRightKey = '';
+    let prefetchTimer: number | null = null;
+
+    const schedulePrefetchNeighbors = (centerIdx: number) => {
+      if (prefetchTimer !== null) window.clearTimeout(prefetchTimer);
+      prefetchTimer = window.setTimeout(async () => {
+        if (disposed) return;
+        const order = [centerIdx + 1, centerIdx - 1, centerIdx + 2]
+          .filter((i) => i >= 0 && i < totalSpreads);
+        for (const idx of order) {
+          if (disposed) return;
+          const [lC, rC] = await Promise.all([
+            renderPageCanvasCached(idx * 2, true),
+            renderPageCanvasCached(idx * 2 + 1, false),
+          ]);
+          if (disposed) return;
+          getCachedPageTexture(getPageCacheKey(idx * 2, true), lC);
+          getCachedPageTexture(getPageCacheKey(idx * 2 + 1, false), rC);
+        }
+      }, 120);
     };
 
     const finishActiveFlipSync = () => {
@@ -869,15 +958,19 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
         s.spreadIndex = s.pendingSpread;
         s.pendingSpread = null;
       }
-      if (s.pendingLeftCanvas) {
-        setTextureSafe(leftTopPageMat, new THREE.CanvasTexture(s.pendingLeftCanvas));
+      if (s.pendingLeftCanvas && pendingLeftKey) {
+        setTextureSafe(leftTopPageMat, getCachedPageTexture(pendingLeftKey, s.pendingLeftCanvas), true);
         s.pendingLeftCanvas = null;
+        pendingLeftKey = '';
       }
-      if (s.pendingRightCanvas) {
-        setTextureSafe(rightTopPageMat, new THREE.CanvasTexture(s.pendingRightCanvas));
+      if (s.pendingRightCanvas && pendingRightKey) {
+        setTextureSafe(rightTopPageMat, getCachedPageTexture(pendingRightKey, s.pendingRightCanvas), true);
         s.pendingRightCanvas = null;
+        pendingRightKey = '';
       }
       turnGroup.visible = false;
+      poseDirty = true;
+      schedulePrefetchNeighbors(s.spreadIndex);
     };
 
     const updateCoverTextures = async (cfg: PhotobookCoverConfig, matId: CoverMaterial) => {
@@ -891,7 +984,9 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
         [frontOutsideMat, backOutsideMat, spineOutsideMat, boardEdgeMat].forEach((m) => {
           m.bumpMap = nextBump;
           m.bumpScale = matCfg.bumpScale;
-          m.roughness = matCfg.roughness;
+          m.roughness = Math.max(0.94, matCfg.roughness);
+          m.metalness = 0.0;
+          m.envMapIntensity = 0.0;
           m.needsUpdate = true;
         });
         boardEdgeMat.color.set(cfg.coverColor);
@@ -912,6 +1007,7 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
         setTextureSafe(frontOutsideMat, new THREE.CanvasTexture(frontC));
         setTextureSafe(backOutsideMat, new THREE.CanvasTexture(backC));
         setTextureSafe(spineOutsideMat, new THREE.CanvasTexture(spineC));
+        renderer.shadowMap.needsUpdate = true;
         requestRender();
       } finally {
         if (!disposed) setIsLoadingTextures(false);
@@ -929,9 +1025,10 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
       if (disposed || ver !== sceneStateRef.current.spreadTexVersion || sceneStateRef.current.turningActive) {
         return;
       }
-      setTextureSafe(leftTopPageMat, new THREE.CanvasTexture(leftC));
-      setTextureSafe(rightTopPageMat, new THREE.CanvasTexture(rightC));
+      setTextureSafe(leftTopPageMat, getCachedPageTexture(getPageCacheKey(safeIdx * 2, true), leftC), true);
+      setTextureSafe(rightTopPageMat, getCachedPageTexture(getPageCacheKey(safeIdx * 2 + 1, false), rightC), true);
       requestRender();
+      schedulePrefetchNeighbors(safeIdx);
     };
 
     const triggerFlip = async (nextIdx: number) => {
@@ -952,22 +1049,21 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
       ]);
       if (disposed || ver !== s.spreadTexVersion) return;
 
+      const oldLKey = getPageCacheKey(s.spreadIndex * 2, true);
+      const oldRKey = getPageCacheKey(s.spreadIndex * 2 + 1, false);
+      const newLKey = getPageCacheKey(clamped * 2, true);
+      const newRKey = getPageCacheKey(clamped * 2 + 1, false);
+
       if (dir === 1) {
-        // Turning right page leftward:
-        // Resting left stays oldL, resting right becomes newR immediately under the lifting sheet.
-        // Turning leaf shows oldR on front (facing up on right) and newL on back (facing up on left).
-        setTextureSafe(leftTopPageMat, new THREE.CanvasTexture(oldL));
-        setTextureSafe(rightTopPageMat, new THREE.CanvasTexture(newR));
-        setTextureSafe(turnFrontMat, new THREE.CanvasTexture(oldR));
-        setTextureSafe(turnBackMat, new THREE.CanvasTexture(newL));
+        setTextureSafe(leftTopPageMat, getCachedPageTexture(oldLKey, oldL), true);
+        setTextureSafe(rightTopPageMat, getCachedPageTexture(newRKey, newR), true);
+        setTextureSafe(turnFrontMat, getCachedPageTexture(oldRKey, oldR), true);
+        setTextureSafe(turnBackMat, getCachedPageTexture(newLKey, newL), true);
       } else {
-        // Turning left page rightward:
-        // Resting right stays oldR, resting left becomes newL immediately under the lifting sheet.
-        // Turning leaf shows oldL on back (facing up on left) and newR on front (facing up on right).
-        setTextureSafe(leftTopPageMat, new THREE.CanvasTexture(newL));
-        setTextureSafe(rightTopPageMat, new THREE.CanvasTexture(oldR));
-        setTextureSafe(turnFrontMat, new THREE.CanvasTexture(newR));
-        setTextureSafe(turnBackMat, new THREE.CanvasTexture(oldL));
+        setTextureSafe(leftTopPageMat, getCachedPageTexture(newLKey, newL), true);
+        setTextureSafe(rightTopPageMat, getCachedPageTexture(oldRKey, oldR), true);
+        setTextureSafe(turnFrontMat, getCachedPageTexture(newRKey, newR), true);
+        setTextureSafe(turnBackMat, getCachedPageTexture(oldLKey, oldL), true);
       }
 
       s.turningDirection = dir;
@@ -976,7 +1072,11 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
       s.pendingSpread = clamped;
       s.pendingLeftCanvas = newL;
       s.pendingRightCanvas = newR;
+      pendingLeftKey = newLKey;
+      pendingRightKey = newRKey;
+      poseDirty = true;
       syncBookPose();
+      renderer.shadowMap.needsUpdate = true;
       requestRender();
     };
 
@@ -1008,9 +1108,9 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
       tableMat.map = nextTable;
       tableMat.needsUpdate = true;
       prevTable.dispose();
-      hemiLight.intensity = dark ? 0.56 : 0.72;
-      keyLight.intensity = dark ? 1.62 : 1.44;
-      rimLight.intensity = dark ? 0.42 : 0.28;
+      hemiLight.intensity = dark ? 1.25 : 1.48;
+      keyLight.intensity = dark ? 1.65 : 1.50;
+      rimLight.intensity = dark ? 0.38 : 0.32;
       requestRender();
     };
 
@@ -1035,7 +1135,13 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     });
     ro.observe(container);
 
-    // Initial texture build
+    // Pre-warm shaders on GPU once so first flip/orbit never stutters
+    if (!isSoftGl) {
+      renderer.compile(scene, camera);
+    }
+
+    // Initial texture build (single pass)
+    initialCoverMountedRef.current = true;
     Promise.all([
       updateCoverTextures(coverConfig, activeMaterial),
       updateSpreadTextures(sceneStateRef.current.spreadIndex),
@@ -1047,12 +1153,17 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     return () => {
       disposed = true;
       engineApiRef.current = null;
+      if (prefetchTimer !== null) window.clearTimeout(prefetchTimer);
       if (rafId) cancelAnimationFrame(rafId);
       ro.disconnect();
+      controls.removeEventListener('start', cancelCameraGlide);
       controls.removeEventListener('change', requestRender);
       controls.dispose();
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
+
+      pageTextureCacheRef.current.forEach((tex) => tex.dispose());
+      pageTextureCacheRef.current.clear();
 
       scene.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
@@ -1082,8 +1193,9 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     engineApiRef.current?.updateStudioTheme(darkStudio);
   }, [darkStudio]);
 
-  // Sync cover edits live
+  // Sync cover edits live (skip duplicate initial call right after mount)
   useEffect(() => {
+    if (!initialCoverMountedRef.current) return;
     engineApiRef.current?.updateCoverTextures(coverConfig, activeMaterial);
   }, [coverConfig, activeMaterial]);
 

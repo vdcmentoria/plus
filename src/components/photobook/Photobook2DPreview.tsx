@@ -40,6 +40,11 @@ interface Photobook2DPreviewProps {
   showPageNumbers: boolean;
   pageMarginPct?: number;
   includeTitleSpread?: boolean;
+  titlePageHideLogo?: boolean;
+  titlePageLogoScale?: number;
+  titlePageLogoDecoupled?: boolean;
+  titlePageLogoX?: number;
+  titlePageLogoY?: number;
   slotTransforms: Record<string, PhotobookSlotTransform>;
   collection?: any;
   preflightErrorCount: number;
@@ -80,6 +85,11 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
   showPageNumbers,
   pageMarginPct = 11,
   includeTitleSpread = false,
+  titlePageHideLogo = false,
+  titlePageLogoScale = 0.42,
+  titlePageLogoDecoupled = false,
+  titlePageLogoX = 50,
+  titlePageLogoY = 36,
   slotTransforms,
   collection,
   preflightErrorCount,
@@ -174,6 +184,13 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
                         subtitle: coverConfig.subtitle,
                         dateText: coverConfig.dateText,
                         foilColor: coverConfig.foilColor,
+                        logoUrl: coverConfig.logoUrl,
+                        logoTint: coverConfig.logoTint,
+                        hideLogo: titlePageHideLogo,
+                        logoScale: titlePageLogoScale,
+                        logoDecoupled: titlePageLogoDecoupled,
+                        logoX: titlePageLogoX,
+                        logoY: titlePageLogoY,
                       }
                     : undefined,
               },
@@ -215,6 +232,11 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
       showPageNumbers,
       pageMarginPct,
       includeTitleSpread,
+      titlePageHideLogo,
+      titlePageLogoScale,
+      titlePageLogoDecoupled,
+      titlePageLogoX,
+      titlePageLogoY,
     ]
   );
 
