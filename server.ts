@@ -2345,6 +2345,65 @@ async function startServer() {
     }
   });
 
+  // Atomic client likes/favorites sync (merges per visitor/client key without overwriting others)
+  app.post('/api/collections/:id/favorites', async (req, res) => {
+    try {
+      const colId = String(req.params.id || '').trim();
+      if (!colId) return res.status(400).json({ error: 'ID da coleção obrigatório.' });
+
+      const rawKey = String(req.body?.visitorKey || 'visitante').trim();
+      const safeKey = rawKey.replace(/[^a-zA-Z0-9_@-]/g, '_').slice(0, 120) || 'visitante';
+      const urls = Array.isArray(req.body?.urls)
+        ? Array.from(
+            new Set(
+              req.body.urls
+                .filter((u: any) => typeof u === 'string' && u.trim().length > 0)
+                .map((u: string) => u.trim())
+            )
+          ).slice(0, 5000)
+        : [];
+      const email = typeof req.body?.email === 'string' ? req.body.email.trim().slice(0, 180) : '';
+      const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 120) : '';
+
+      const collections = [...readCollections()];
+      const idx = collections.findIndex((c: any) => String(c.id) === colId);
+      if (idx === -1) {
+        return res.status(404).json({ error: 'Coleção não encontrada.' });
+      }
+
+      const existing = collections[idx];
+      const currentFavorites =
+        existing.clientFavorites && typeof existing.clientFavorites === 'object' && !Array.isArray(existing.clientFavorites)
+          ? { ...existing.clientFavorites }
+          : {};
+
+      if (urls.length === 0) {
+        delete currentFavorites[safeKey];
+      } else {
+        currentFavorites[safeKey] = {
+          ...(currentFavorites[safeKey] || {}),
+          urls,
+          ...(email ? { email } : {}),
+          ...(name ? { name } : {}),
+          updatedAt: new Date().toISOString(),
+        };
+      }
+
+      collections[idx] = {
+        ...existing,
+        clientFavorites: currentFavorites,
+        updatedAt: new Date().toISOString(),
+      };
+
+      writeCollections(collections);
+      flushDbSyncNow('collections', () => collectionsCache).catch(() => {});
+
+      return res.json({ success: true, clientFavorites: currentFavorites });
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Erro ao salvar favoritos.' });
+    }
+  });
+
   // Facial Recognition Index CRUD (persisted locally + Cloudflare R2 sync)
   app.get('/api/collections/:id/face-index', (req, res) => {
     try {
@@ -4796,12 +4855,12 @@ async function startServer() {
         } catch {}
       }
 
-      // Enforce active usage plan for photographer gallery mutations (allow public client selection saves & recovery)
+      // Enforce active usage plan for photographer gallery mutations (allow public client selection/favorite saves & recovery)
       const isPublicClientSelectionOnly =
         Boolean(collectionData.id) &&
         !req.headers['x-user-id'] &&
         !req.headers['x-user-email'] &&
-        Boolean(collectionData.clientSelections);
+        (Boolean(collectionData.clientSelections) || Boolean(collectionData.clientFavorites));
       if (!isFromRecovery && !isPublicClientSelectionOnly) {
         const actorUid = String(req.headers['x-user-id'] || collectionData.ownerId || '').trim();
         const actorEmail = String(req.headers['x-user-email'] || collectionData.ownerEmail || '').trim().toLowerCase();

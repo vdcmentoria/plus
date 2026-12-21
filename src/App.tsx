@@ -173,6 +173,7 @@ import {
 } from './components/SecurePhotoProtection';
 import { StockWatermarkOverlay, isWatermarkEnabledForCollection } from './components/StockWatermarkOverlay';
 import { FaceIndexManagerPanel } from './components/FaceIndexManagerPanel';
+import { ClientSelectionTab, countUniqueClientFavorites } from './components/ClientSelectionTab';
 import {
   GalleryFaceSearchBar,
   GalleryFaceSearchDrawer,
@@ -5744,7 +5745,11 @@ function EditorView({
     setEditLinkName(initialLinkParts.name);
   }, [initialLinkParts.prefix, initialLinkParts.name]);
 
-  const [editorTab, setEditorTab] = useState<'midia' | 'videos' | 'design' | 'layout' | 'loja' | 'aparencia' | 'privacidade' | 'download' | 'album' | 'slideshow' | 'rostos'>('midia');
+  const [editorTab, setEditorTab] = useState<'midia' | 'selecao' | 'videos' | 'design' | 'layout' | 'loja' | 'aparencia' | 'privacidade' | 'download' | 'album' | 'slideshow' | 'rostos'>('midia');
+  const clientFavoritesCount = useMemo(
+    () => countUniqueClientFavorites(collection),
+    [collection?.id, collection?.clientFavorites, collection?.media]
+  );
   const [mobileEditorPane, setMobileEditorPane] = useState<'settings' | 'preview'>('settings');
   const [showPaymentWarningModal, setShowPaymentWarningModal] = useState(false);
   const [requestedLojaTab, setRequestedLojaTab] = useState<'geral' | 'marca' | 'escolhas' | 'historico' | 'config' | undefined>(undefined);
@@ -7589,6 +7594,7 @@ function EditorView({
       <div className="lg:hidden bg-white dark:bg-zinc-900 border-b border-gray-200 dark:border-zinc-800 px-2 py-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar shrink-0">
         {[
           { id: 'midia', label: 'Fotos', icon: ImageIcon },
+          { id: 'selecao', label: clientFavoritesCount > 0 ? `Seleção (${clientFavoritesCount})` : 'Seleção', icon: Heart },
           { id: 'videos', label: 'Vídeos', icon: Video },
           { id: 'design', label: 'Capa', icon: Sparkles },
           { id: 'layout', label: 'Layout', icon: LayoutGrid },
@@ -7649,6 +7655,21 @@ function EditorView({
                 >
                   <ImageIcon className="w-4 h-4 shrink-0" />
                   {!isSidebarCollapsed && <span>Fotos</span>}
+                </button>
+                <button 
+                  onClick={() => setEditorTab('selecao')}
+                  className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center p-3 relative' : 'justify-between gap-2 px-3 py-2'} font-medium text-sm rounded transition-colors ${editorTab === 'selecao' ? 'bg-[#D05634] text-white' : 'text-gray-600 hover:bg-gray-50'}`}
+                  title={isSidebarCollapsed ? "Seleção do Cliente" : undefined}
+                >
+                  <span className={`flex items-center ${isSidebarCollapsed ? 'justify-center' : 'gap-3 min-w-0'}`}>
+                    <Heart className={`w-4 h-4 shrink-0 ${editorTab === 'selecao' ? 'fill-white/25' : ''}`} />
+                    {!isSidebarCollapsed && <span className="truncate">Seleção do Cliente</span>}
+                  </span>
+                  {!isSidebarCollapsed && clientFavoritesCount > 0 && (
+                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums shrink-0 ${editorTab === 'selecao' ? 'bg-white/25 text-white' : 'bg-[#FFF0EB] text-[#D05634]'}`}>
+                      {clientFavoritesCount}
+                    </span>
+                  )}
                 </button>
                 <button 
                   onClick={() => setEditorTab('videos')}
@@ -8205,6 +8226,14 @@ function EditorView({
               </div>
             )}
           </div>
+        ) : editorTab === 'selecao' ? (
+          <ClientSelectionTab
+            collection={collection}
+            onUpdateCollection={onUpdateCollection}
+            getThumbnailUrl={getMediaThumbnailUrl}
+            isVideoUrl={isVideoUrl}
+            onOpenLightbox={(idx) => setEditorLightboxIndex(idx)}
+          />
         ) : editorTab === 'videos' || editorTab === 'design' || editorTab === 'layout' || editorTab === 'privacidade' || editorTab === 'download' || editorTab === 'aparencia' || editorTab === 'loja' || editorTab === 'album' || editorTab === 'slideshow' || editorTab === 'rostos' ? (
           <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#fafafa] dark:bg-zinc-950">
             {/* Mobile & Tablet Portrait Switcher: Ajustes vs Preview */}
@@ -10696,26 +10725,18 @@ function EditorView({
 
                 <EditorAccordionSection
                   title="Ações nas Fotos"
-                  icon={<Heart className="w-4 h-4" />}
+                  icon={<Send className="w-4 h-4" />}
                   summary={`${
                     [
-                      collection?.showFavoriteIcon !== false,
                       collection?.showSharePhotoIcon !== false,
                       collection?.showDownloadPhotoIcon !== false,
                     ].filter(Boolean).length
-                  } de 3 ícones ativos`}
+                  } de 2 ícones ativos`}
                   isOpen={Boolean(openSettingsSections['photo_actions'])}
                   onToggle={() => toggleSettingsSection('photo_actions')}
                 >
                   <div className="divide-y divide-gray-100 dark:divide-zinc-800">
                     {[
-                      {
-                        key: 'showFavoriteIcon',
-                        label: 'Fotos favoritas',
-                        description: 'Exibe o coração nas fotos e o filtro Favoritos no topo',
-                        icon: <Heart className="w-3.5 h-3.5 text-gray-500 shrink-0" />,
-                        enabled: collection?.showFavoriteIcon !== false,
-                      },
                       {
                         key: 'showSharePhotoIcon',
                         label: 'Enviar link da foto',
@@ -16292,10 +16313,39 @@ function PublicGalleryView({
         try {
           localStorage.setItem(`favorites_${collection.id}`, JSON.stringify(next));
         } catch {}
+
+        // Persist to server atomically so photographer sees client likes in "Seleção do Cliente"
+        try {
+          let visitorKey = '';
+          const cleanEmail = (clientEmail || '').trim();
+          const cachedName = localStorage.getItem(`client_name_${collection.id}`) || '';
+          if (cleanEmail) {
+            visitorKey = cleanEmail.replace(/\./g, '_');
+          } else {
+            const storedVid = localStorage.getItem(`fav_visitor_${collection.id}`);
+            if (storedVid) {
+              visitorKey = storedVid;
+            } else {
+              visitorKey = `visitante_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+              localStorage.setItem(`fav_visitor_${collection.id}`, visitorKey);
+            }
+          }
+          fetch(`/api/collections/${encodeURIComponent(String(collection.id))}/favorites`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              visitorKey,
+              urls: next,
+              ...(cleanEmail ? { email: cleanEmail } : {}),
+              ...(cachedName ? { name: cachedName } : {}),
+            }),
+          }).catch(() => {});
+        } catch {}
+
         return next;
       });
     },
-    [collection?.id]
+    [collection?.id, clientEmail]
   );
 
   const handleSharePhotoLink = useCallback(
