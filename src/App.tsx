@@ -14959,6 +14959,13 @@ function PublicGalleryView({
   const [selectionLoginError, setSelectionLoginError] = useState<string | null>(null);
   const [selectionLoginBusy, setSelectionLoginBusy] = useState(false);
   const pendingFavoriteUrlRef = useRef<string | null>(null);
+  const favoriteSyncSeqRef = useRef<number>(Date.now());
+  const favoriteSyncTimerRef = useRef<number | null>(null);
+  const favoriteSyncInFlightRef = useRef<boolean>(false);
+  const pendingFavoriteSyncRef = useRef<{ urls: string[]; overrideToken?: string; merge?: boolean; keepalive?: boolean } | null>(null);
+  const legacyFavoritesSyncedKeyRef = useRef<string | null>(null);
+  const latestFavoriteUrlsRef = useRef<string[]>(favoriteUrls);
+  latestFavoriteUrlsRef.current = favoriteUrls;
   const [photoShareToast, setPhotoShareToast] = useState<string | null>(null);
   const deepLinkedPhotoAppliedRef = useRef<string | null>(null);
   const [isDownloadingSingle, setIsDownloadingSingle] = useState(false);
@@ -16315,7 +16322,175 @@ function PublicGalleryView({
         (Array.isArray(collection?.selectionUsers) && collection.selectionUsers.length > 0 && collection?.requireSelectionUser !== false)
     );
 
-  // Hydrate favorites from server for signed-in selection user (maps indices -> active vault/raw media URLs)
+  const readLocalFavoritesRaw = useCallback((): string[] => {
+    if (!collection?.id) return [];
+    try {
+      const raw = localStorage.getItem(`favorites_${collection.id}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((u) => typeof u === 'string' && u.trim()) : [];
+    } catch {
+      return [];
+    }
+  }, [collection?.id]);
+
+  const flushFavoriteSyncQueue = useCallback(
+    async (opts?: { keepalive?: boolean }) => {
+      if (!collection?.id) return;
+      if (favoriteSyncInFlightRef.current && !opts?.keepalive) return;
+      const pending = pendingFavoriteSyncRef.current;
+      if (!pending) return;
+      pendingFavoriteSyncRef.current = null;
+      favoriteSyncInFlightRef.current = true;
+
+      const { urls: nextUrls, overrideToken, merge } = pending;
+      const mediaArr: string[] = Array.isArray(collection?.media) ? collection.media : [];
+      const indices = nextUrls
+        .map((u) => mediaArr.indexOf(u))
+        .filter((i) => i >= 0);
+
+      favoriteSyncSeqRef.current = Math.max(Date.now(), favoriteSyncSeqRef.current + 1);
+      const clientSeq = favoriteSyncSeqRef.current;
+
+      const activeToken = overrideToken ?? selectionAuthSession?.token ?? '';
+      let visitorKey = '';
+      const cleanEmail = (clientEmail || '').trim();
+      const cachedName = (() => {
+        try {
+          return localStorage.getItem(`client_name_${collection.id}`) || '';
+        } catch {
+          return '';
+        }
+      })();
+      if (!activeToken) {
+        if (cleanEmail) {
+          visitorKey = cleanEmail.replace(/\./g, '_');
+        } else {
+          try {
+            const storedVid = localStorage.getItem(`fav_visitor_${collection.id}`);
+            if (storedVid) {
+              visitorKey = storedVid;
+            } else {
+              visitorKey = `visitante_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+              localStorage.setItem(`fav_visitor_${collection.id}`, visitorKey);
+            }
+          } catch {
+            visitorKey = `visitante_${Date.now().toString(36)}`;
+          }
+        }
+      }
+
+      const payloadBody = JSON.stringify({
+        ...(activeToken ? { selectionToken: activeToken } : { visitorKey }),
+        urls: nextUrls,
+        indices,
+        clientSeq,
+        ...(merge ? { merge: true } : {}),
+        ...(cleanEmail ? { email: cleanEmail } : {}),
+        ...(cachedName ? { name: cachedName } : {}),
+      });
+
+      const maxAttempts = opts?.keepalive ? 1 : 3;
+      let synced = false;
+      try {
+        for (let attempt = 0; attempt < maxAttempts; attempt++) {
+          try {
+            const r = await fetch(`/api/collections/${encodeURIComponent(String(collection.id))}/favorites`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(activeToken ? { 'x-selection-token': activeToken } : {}),
+              },
+              body: payloadBody,
+              keepalive: Boolean(opts?.keepalive),
+            });
+            if (r.status === 401) {
+              setSelectionAuthSession(null);
+              try {
+                sessionStorage.removeItem(`sel_auth_${collection.id}`);
+                localStorage.removeItem(`sel_auth_${collection.id}`);
+              } catch {}
+              setSelectionLoginError('Entre com seu usuário criado pelo fotógrafo para salvar suas favoritas.');
+              setShowSelectionLoginModal(true);
+              synced = true;
+              break;
+            }
+            if (r.ok) {
+              synced = true;
+              if (activeToken && selectionAuthSession?.user?.id) {
+                try {
+                  localStorage.setItem(`favorites_owner_${collection.id}`, String(selectionAuthSession.user.id));
+                } catch {}
+              }
+              break;
+            }
+          } catch {
+            if (attempt < maxAttempts - 1) {
+              await new Promise((resolve) => window.setTimeout(resolve, 600 * (attempt + 1)));
+            }
+          }
+        }
+        if (!synced && !opts?.keepalive) {
+          setPhotoShareToast('Não foi possível sincronizar suas curtidas agora. Elas seguem salvas neste aparelho.');
+          window.setTimeout(() => setPhotoShareToast(null), 3500);
+        }
+      } finally {
+        favoriteSyncInFlightRef.current = false;
+        // If newer edits queued while this request was in flight, flush the latest snapshot next
+        if (pendingFavoriteSyncRef.current && !opts?.keepalive) {
+          void flushFavoriteSyncQueue();
+        }
+      }
+    },
+    [collection?.id, collection?.media, clientEmail, selectionAuthSession?.token, selectionAuthSession?.user?.id]
+  );
+
+  const persistFavoritesToServer = useCallback(
+    (nextUrls: string[], overrideToken?: string, options?: { immediate?: boolean; merge?: boolean }) => {
+      if (!collection?.id) return;
+      pendingFavoriteSyncRef.current = {
+        urls: nextUrls,
+        overrideToken,
+        merge: options?.merge,
+      };
+      if (favoriteSyncTimerRef.current !== null) {
+        window.clearTimeout(favoriteSyncTimerRef.current);
+        favoriteSyncTimerRef.current = null;
+      }
+      if (options?.immediate) {
+        void flushFavoriteSyncQueue();
+      } else {
+        favoriteSyncTimerRef.current = window.setTimeout(() => {
+          favoriteSyncTimerRef.current = null;
+          void flushFavoriteSyncQueue();
+        }, 250);
+      }
+    },
+    [collection?.id, flushFavoriteSyncQueue]
+  );
+
+  // Flush any pending favorite saves if the user closes/switches tab right after clicking hearts
+  useEffect(() => {
+    const flushNow = () => {
+      if (favoriteSyncTimerRef.current !== null) {
+        window.clearTimeout(favoriteSyncTimerRef.current);
+        favoriteSyncTimerRef.current = null;
+      }
+      if (pendingFavoriteSyncRef.current) {
+        void flushFavoriteSyncQueue({ keepalive: true });
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    window.addEventListener('pagehide', flushNow);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [flushFavoriteSyncQueue]);
+
+  // Hydrate favorites from server for signed-in selection user & rescue legacy local favorites
   useEffect(() => {
     if (!collection?.id) return;
     let cancelled = false;
@@ -16358,10 +16533,41 @@ function PublicGalleryView({
             Array.isArray(data.favoriteUrls) ? data.favoriteUrls : [],
             Array.isArray(data.favoriteIndices) ? data.favoriteIndices : []
           );
-          setFavoriteUrls(mapped);
+
+          // Rescue unowned legacy localStorage favorites (saved before selection login existed) or same-user local favorites
+          const localUrls = readLocalFavoritesRaw();
+          const localOwner = (() => {
+            try {
+              return localStorage.getItem(`favorites_owner_${collection.id}`) || '';
+            } catch {
+              return '';
+            }
+          })();
+          const canMergeLocal =
+            localUrls.length > 0 && (!localOwner || localOwner === String(selectionAuthSession.user?.id || ''));
+
+          const mediaArr: string[] = Array.isArray(collection?.media) ? collection.media : [];
+          const mergedSet = new Set<string>(mapped);
+          let rescuedCount = 0;
+          if (canMergeLocal) {
+            localUrls.forEach((u) => {
+              if ((mediaArr.length === 0 || mediaArr.includes(u)) && !mergedSet.has(u)) {
+                mergedSet.add(u);
+                rescuedCount++;
+              }
+            });
+          }
+
+          const finalList = Array.from(mergedSet);
+          setFavoriteUrls(finalList);
           try {
-            localStorage.setItem(`favorites_${collection.id}`, JSON.stringify(mapped));
+            localStorage.setItem(`favorites_${collection.id}`, JSON.stringify(finalList));
+            localStorage.setItem(`favorites_owner_${collection.id}`, String(selectionAuthSession.user?.id || ''));
           } catch {}
+
+          if (rescuedCount > 0) {
+            persistFavoritesToServer(finalList, selectionAuthSession.token, { immediate: true, merge: true });
+          }
         })
         .catch(() => {});
       return () => {
@@ -16369,22 +16575,36 @@ function PublicGalleryView({
       };
     }
 
-    try {
-      const raw = localStorage.getItem(`favorites_${collection.id}`);
-      const parsed = raw ? JSON.parse(raw) : [];
-      if (Array.isArray(parsed)) {
-        setFavoriteUrls(parsed);
-      } else {
-        setFavoriteUrls([]);
-      }
-    } catch {
-      setFavoriteUrls([]);
+    const localUrls = readLocalFavoritesRaw();
+    setFavoriteUrls(localUrls);
+
+    // Auto-sync pre-existing localStorage hearts to server when login is NOT required
+    const autoSyncKey = `${collection.id}:anon:${localUrls.length}`;
+    if (
+      !isEditorPreview &&
+      !requiresSelectionLogin &&
+      localUrls.length > 0 &&
+      Array.isArray(collection?.media) &&
+      collection.media.length > 0 &&
+      legacyFavoritesSyncedKeyRef.current !== autoSyncKey
+    ) {
+      legacyFavoritesSyncedKeyRef.current = autoSyncKey;
+      persistFavoritesToServer(localUrls, undefined, { immediate: true, merge: true });
     }
 
     return () => {
       cancelled = true;
     };
-  }, [collection?.id, collection?.media?.length, selectionAuthSession?.token]);
+  }, [
+    collection?.id,
+    collection?.media,
+    selectionAuthSession?.token,
+    selectionAuthSession?.user?.id,
+    requiresSelectionLogin,
+    isEditorPreview,
+    readLocalFavoritesRaw,
+    persistFavoritesToServer,
+  ]);
 
   // Open specific photo from ?photo=<index> shared link
   useEffect(() => {
@@ -16404,64 +16624,6 @@ function PublicGalleryView({
     } catch {}
   }, [collection?.id, collection?.media?.length]);
 
-  const persistFavoritesToServer = useCallback(
-    (nextUrls: string[], overrideToken?: string) => {
-      if (!collection?.id) return;
-      const mediaArr: string[] = Array.isArray(collection?.media) ? collection.media : [];
-      const indices = nextUrls
-        .map((u) => mediaArr.indexOf(u))
-        .filter((i) => i >= 0);
-
-      const activeToken = overrideToken ?? selectionAuthSession?.token ?? '';
-      let visitorKey = '';
-      const cleanEmail = (clientEmail || '').trim();
-      const cachedName = localStorage.getItem(`client_name_${collection.id}`) || '';
-      if (!activeToken) {
-        if (cleanEmail) {
-          visitorKey = cleanEmail.replace(/\./g, '_');
-        } else {
-          const storedVid = localStorage.getItem(`fav_visitor_${collection.id}`);
-          if (storedVid) {
-            visitorKey = storedVid;
-          } else {
-            visitorKey = `visitante_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-            try {
-              localStorage.setItem(`fav_visitor_${collection.id}`, visitorKey);
-            } catch {}
-          }
-        }
-      }
-
-      fetch(`/api/collections/${encodeURIComponent(String(collection.id))}/favorites`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(activeToken ? { 'x-selection-token': activeToken } : {}),
-        },
-        body: JSON.stringify({
-          ...(activeToken ? { selectionToken: activeToken } : { visitorKey }),
-          urls: nextUrls,
-          indices,
-          ...(cleanEmail ? { email: cleanEmail } : {}),
-          ...(cachedName ? { name: cachedName } : {}),
-        }),
-      })
-        .then(async (r) => {
-          if (r.status === 401) {
-            setSelectionAuthSession(null);
-            try {
-              sessionStorage.removeItem(`sel_auth_${collection.id}`);
-              localStorage.removeItem(`sel_auth_${collection.id}`);
-            } catch {}
-            setSelectionLoginError('Entre com seu usuário criado pelo fotógrafo para salvar suas favoritas.');
-            setShowSelectionLoginModal(true);
-          }
-        })
-        .catch(() => {});
-    },
-    [collection?.id, collection?.media, clientEmail, selectionAuthSession?.token]
-  );
-
   const toggleFavoriteUrl = useCallback(
     (url: string) => {
       if (!url || !collection?.id) return;
@@ -16472,16 +16634,19 @@ function PublicGalleryView({
         return;
       }
 
-      setFavoriteUrls((prev) => {
-        const next = prev.includes(url) ? prev.filter((u) => u !== url) : [...prev, url];
-        try {
-          localStorage.setItem(`favorites_${collection.id}`, JSON.stringify(next));
-        } catch {}
-        persistFavoritesToServer(next);
-        return next;
-      });
+      const prev = latestFavoriteUrlsRef.current;
+      const next = prev.includes(url) ? prev.filter((u) => u !== url) : [...prev, url];
+      latestFavoriteUrlsRef.current = next;
+      setFavoriteUrls(next);
+      try {
+        localStorage.setItem(`favorites_${collection.id}`, JSON.stringify(next));
+        if (selectionAuthSession?.user?.id) {
+          localStorage.setItem(`favorites_owner_${collection.id}`, String(selectionAuthSession.user.id));
+        }
+      } catch {}
+      persistFavoritesToServer(next);
     },
-    [collection?.id, requiresSelectionLogin, selectionAuthSession?.token, persistFavoritesToServer]
+    [collection?.id, requiresSelectionLogin, selectionAuthSession?.token, selectionAuthSession?.user?.id, persistFavoritesToServer]
   );
 
   const handleSelectionLoginSubmit = useCallback(
@@ -16514,7 +16679,7 @@ function PublicGalleryView({
           localStorage.setItem(`sel_auth_${collection.id}`, JSON.stringify(sessionObj));
         } catch {}
 
-        // Hydrate this user's saved favorites + apply pending heart toggle if user clicked a photo
+        // Hydrate this user's saved favorites + rescue legacy unowned localStorage favorites + apply pending heart toggle
         const mediaArr: string[] = Array.isArray(collection?.media) ? collection.media : [];
         const hydratedSet = new Set<string>();
         if (Array.isArray(data.favoriteIndices)) {
@@ -16525,6 +16690,24 @@ function PublicGalleryView({
         if (Array.isArray(data.favoriteUrls)) {
           data.favoriteUrls.forEach((u: string) => {
             if (mediaArr.includes(u)) hydratedSet.add(u);
+          });
+        }
+
+        const localUrls = readLocalFavoritesRaw();
+        const localOwner = (() => {
+          try {
+            return localStorage.getItem(`favorites_owner_${collection.id}`) || '';
+          } catch {
+            return '';
+          }
+        })();
+        let rescuedLocalCount = 0;
+        if (localUrls.length > 0 && (!localOwner || localOwner === String(data.user.id))) {
+          localUrls.forEach((u) => {
+            if ((mediaArr.length === 0 || mediaArr.includes(u)) && !hydratedSet.has(u)) {
+              hydratedSet.add(u);
+              rescuedLocalCount++;
+            }
           });
         }
 
@@ -16539,22 +16722,27 @@ function PublicGalleryView({
         setFavoriteUrls(mergedNext);
         try {
           localStorage.setItem(`favorites_${collection.id}`, JSON.stringify(mergedNext));
+          localStorage.setItem(`favorites_owner_${collection.id}`, String(data.user.id));
         } catch {}
-        if (pendingUrl) {
-          persistFavoritesToServer(mergedNext, data.token);
+        if (pendingUrl || rescuedLocalCount > 0) {
+          persistFavoritesToServer(mergedNext, data.token, { immediate: true, merge: rescuedLocalCount > 0 && !pendingUrl });
         }
 
         setShowSelectionLoginModal(false);
         setSelectionPassInput('');
-        setPhotoShareToast(`Conectado como ${data.user.name}!`);
-        window.setTimeout(() => setPhotoShareToast(null), 2600);
+        setPhotoShareToast(
+          rescuedLocalCount > 0
+            ? `Conectado como ${data.user.name}! ${rescuedLocalCount} curtidas deste aparelho foram sincronizadas.`
+            : `Conectado como ${data.user.name}!`
+        );
+        window.setTimeout(() => setPhotoShareToast(null), 3500);
       } catch {
         setSelectionLoginError('Erro de conexão ao entrar. Tente novamente.');
       } finally {
         setSelectionLoginBusy(false);
       }
     },
-    [collection?.id, collection?.media, selectionLoginInput, selectionPassInput, persistFavoritesToServer]
+    [collection?.id, collection?.media, selectionLoginInput, selectionPassInput, readLocalFavoritesRaw, persistFavoritesToServer]
   );
 
   const handleSharePhotoLink = useCallback(

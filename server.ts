@@ -2774,8 +2774,14 @@ async function startServer() {
         return res.status(403).json({ error: 'Acesso não autorizado.' });
       }
 
+      const rawClientSelections =
+        col?.clientSelections && typeof col.clientSelections === 'object' && !Array.isArray(col.clientSelections)
+          ? col.clientSelections
+          : {};
+
       return res.json({
         clientFavorites: normalizeClientFavoritesMap(col),
+        clientSelections: rawClientSelections,
         users: sanitizeSelectionUsersPublic(col),
         requireSelectionUser: isSelectionUserRequiredForCol(col),
       });
@@ -2967,19 +2973,62 @@ async function startServer() {
 
       const urls = Array.from(resolvedUrlSet);
       const indices = Array.from(resolvedIdxSet).sort((a, b) => a - b);
+      const shouldMerge = req.body?.merge === true;
+      const incomingSeqRaw = Number(req.body?.clientSeq);
+      const hasIncomingSeq = Number.isFinite(incomingSeqRaw) && incomingSeqRaw > 0;
 
       const currentFavorites = normalizeClientFavoritesMap(existing);
+      const existingEntry = currentFavorites[safeKey];
 
-      if (urls.length === 0) {
+      // Ignore stale out-of-order non-merge requests for the same key
+      if (
+        !shouldMerge &&
+        hasIncomingSeq &&
+        existingEntry &&
+        Number.isFinite(Number(existingEntry.clientSeq)) &&
+        incomingSeqRaw < Number(existingEntry.clientSeq)
+      ) {
+        return res.json({
+          success: true,
+          staleIgnored: true,
+          savedCount: Array.isArray(existingEntry.urls) ? existingEntry.urls.length : 0,
+          ...(boundUserId
+            ? {
+                userId: boundUserId,
+                favoriteUrls: Array.isArray(existingEntry.urls) ? existingEntry.urls : [],
+                favoriteIndices: Array.isArray(existingEntry.indices) ? existingEntry.indices : [],
+              }
+            : {}),
+        });
+      }
+
+      let finalUrls = urls;
+      let finalIndices = indices;
+
+      if (shouldMerge && existingEntry) {
+        const mergedUrlSet = new Set<string>(Array.isArray(existingEntry.urls) ? existingEntry.urls : []);
+        const mergedIdxSet = new Set<number>(Array.isArray(existingEntry.indices) ? existingEntry.indices : []);
+        urls.forEach((u) => mergedUrlSet.add(u));
+        indices.forEach((i) => mergedIdxSet.add(i));
+        finalUrls = Array.from(mergedUrlSet);
+        finalIndices = Array.from(mergedIdxSet).sort((a, b) => a - b);
+      }
+
+      const nextSeq = hasIncomingSeq
+        ? Math.max(incomingSeqRaw, Number(existingEntry?.clientSeq || 0))
+        : Number(existingEntry?.clientSeq || 0);
+
+      if (finalUrls.length === 0) {
         delete currentFavorites[safeKey];
       } else {
         currentFavorites[safeKey] = {
-          ...(currentFavorites[safeKey] || {}),
+          ...(existingEntry || {}),
           ...(boundUserId ? { userId: boundUserId } : {}),
-          urls,
-          indices,
+          urls: finalUrls,
+          indices: finalIndices,
           ...(userDisplayLogin ? { email: userDisplayLogin } : {}),
           ...(userDisplayName ? { name: userDisplayName } : {}),
+          ...(nextSeq > 0 ? { clientSeq: nextSeq } : {}),
           updatedAt: new Date().toISOString(),
         };
       }
@@ -2995,7 +3044,8 @@ async function startServer() {
 
       return res.json({
         success: true,
-        ...(boundUserId ? { userId: boundUserId, favoriteUrls: urls, favoriteIndices: indices } : {}),
+        savedCount: finalUrls.length,
+        ...(boundUserId ? { userId: boundUserId, favoriteUrls: finalUrls, favoriteIndices: finalIndices } : {}),
       });
     } catch (err: any) {
       return res.status(500).json({ error: err?.message || 'Erro ao salvar favoritos.' });
@@ -5595,11 +5645,41 @@ async function startServer() {
                 ? collectionData.image
                 : (existingCol.image || incomingMedia[0] || '');
 
+          const mergeClientSelectionsMaps = (existingMap: any, incomingMap: any) => {
+            const base = existingMap && typeof existingMap === 'object' && !Array.isArray(existingMap) ? existingMap : {};
+            const inc = incomingMap && typeof incomingMap === 'object' && !Array.isArray(incomingMap) ? incomingMap : {};
+            const merged: Record<string, any> = { ...base };
+            for (const [k, v] of Object.entries(inc) as [string, any][]) {
+              if (!v || typeof v !== 'object') continue;
+              const prevEntry = base[k];
+              if (!prevEntry || typeof prevEntry !== 'object') {
+                merged[k] = v;
+                continue;
+              }
+              const prevTime = new Date(prevEntry.updatedAt || 0).getTime() || 0;
+              const incTime = new Date(v.updatedAt || 0).getTime() || 0;
+              // Keep whichever entry is newer; if incoming has no timestamp or is older, keep server entry
+              if (incTime >= prevTime) {
+                merged[k] = {
+                  ...prevEntry,
+                  ...v,
+                  // Preserve downloadedIndices if incoming snapshot didn't include them
+                  ...(Array.isArray(prevEntry.downloadedIndices) && !Array.isArray(v.downloadedIndices)
+                    ? { downloadedIndices: prevEntry.downloadedIndices }
+                    : {}),
+                };
+              }
+            }
+            return merged;
+          };
+
           if (isPublicClientSelectionOnly) {
-            // Public visitor selection saves MUST NEVER overwrite gallery settings, pricing, cover, media, or users
+            // Public visitor selection saves MUST NEVER overwrite gallery settings, pricing, cover, media, users, or other clients' selections
             collections[index] = {
               ...existingCol,
-              ...(collectionData.clientSelections ? { clientSelections: collectionData.clientSelections } : {}),
+              ...(collectionData.clientSelections
+                ? { clientSelections: mergeClientSelectionsMaps(existingCol.clientSelections, collectionData.clientSelections) }
+                : {}),
               updatedAt: new Date().toISOString(),
             };
           } else {
@@ -5613,10 +5693,16 @@ async function startServer() {
               if (existingCol.priceUpdatedAt !== undefined) preservedPricing.priceUpdatedAt = existingCol.priceUpdatedAt;
             }
 
-            // NEVER let a stale editor save overwrite server-side clientFavorites or selectionUsers
+            // NEVER let a stale editor save overwrite server-side clientFavorites, clientSelections, or selectionUsers
             const preservedSelectionState: Record<string, any> = {};
             if (existingCol.clientFavorites !== undefined) {
               preservedSelectionState.clientFavorites = existingCol.clientFavorites;
+            }
+            if (existingCol.clientSelections !== undefined) {
+              preservedSelectionState.clientSelections = mergeClientSelectionsMaps(
+                existingCol.clientSelections,
+                collectionData.clientSelections
+              );
             }
             if (existingCol.selectionUsers !== undefined) {
               preservedSelectionState.selectionUsers = existingCol.selectionUsers;

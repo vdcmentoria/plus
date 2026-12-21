@@ -203,6 +203,19 @@ export function countUniqueClientFavorites(collection: any): number {
       }
     }
   }
+  const serverSelections = collection.clientSelections;
+  if (serverSelections && typeof serverSelections === 'object' && !Array.isArray(serverSelections) && media.length > 0) {
+    for (const entry of Object.values(serverSelections) as any[]) {
+      if (Array.isArray(entry?.selection)) {
+        entry.selection.forEach((idx: any) => {
+          const n = Number(idx);
+          if (Number.isInteger(n) && n >= 0 && n < media.length) {
+            seen.add(media[n]);
+          }
+        });
+      }
+    }
+  }
   readLocalFavoriteUrls(collection.id).forEach((u) => {
     if (mediaSet.size === 0 || mediaSet.has(u)) seen.add(u);
   });
@@ -225,6 +238,11 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
   const [serverFavsState, setServerFavsState] = useState<Record<string, ClientFavoriteEntry>>(() =>
     collection?.clientFavorites && typeof collection.clientFavorites === 'object' && !Array.isArray(collection.clientFavorites)
       ? collection.clientFavorites
+      : {}
+  );
+  const [serverSelectionsState, setServerSelectionsState] = useState<Record<string, any>>(() =>
+    collection?.clientSelections && typeof collection.clientSelections === 'object' && !Array.isArray(collection.clientSelections)
+      ? collection.clientSelections
       : {}
   );
   const [selectionUsers, setSelectionUsers] = useState<SelectionUserPublic[]>(() =>
@@ -305,6 +323,9 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
       if (data?.clientFavorites && typeof data.clientFavorites === 'object') {
         setServerFavsState(data.clientFavorites);
       }
+      if (data?.clientSelections && typeof data.clientSelections === 'object') {
+        setServerSelectionsState(data.clientSelections);
+      }
       if (Array.isArray(data?.users)) {
         setSelectionUsers(data.users);
       }
@@ -366,6 +387,31 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
       });
     }
 
+    // Merge store/album clientSelections (e.g. galleries where clients selected photos by login)
+    for (const [key, entry] of Object.entries(serverSelectionsState || {}) as [string, any][]) {
+      if (!entry || typeof entry !== 'object' || !Array.isArray(entry.selection)) continue;
+      const resolvedUrls = new Set<string>();
+      entry.selection.forEach((idxVal: any) => {
+        const idx = Number(idxVal);
+        if (Number.isInteger(idx) && idx >= 0 && idx < media.length) {
+          resolvedUrls.add(media[idx]);
+        }
+      });
+      if (resolvedUrls.size === 0) continue;
+      const selKey = `sel:${key}`;
+      const baseLabel = entry.name?.trim() || entry.email?.trim() || key.replace(/_/g, '.');
+      const label = `${baseLabel} (Seleção)`;
+      groupCounts.set(selKey, { key: selKey, label, count: resolvedUrls.size, updatedAt: entry.updatedAt, isUser: true });
+      resolvedUrls.forEach((u) => {
+        serverUrlsSet.add(u);
+        const list = urlToClients.get(u) || [];
+        if (!list.some((c) => c.key === selKey)) {
+          list.push({ key: selKey, label, updatedAt: entry.updatedAt });
+          urlToClients.set(u, list);
+        }
+      });
+    }
+
     // Merge local favorites (only ones not already on server)
     const localOnly = readLocalFavoriteUrls(collection?.id).filter(
       (u) => mediaIndexMap.has(u) && !serverUrlsSet.has(u)
@@ -409,7 +455,7 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
       clientGroups: groups,
       legacyGroups: groups.filter((g) => !g.isUser && g.key !== '__local__'),
     };
-  }, [collection?.id, serverFavsState, selectionUsers, media, metaList, isVideoUrl, localRefreshTick]);
+  }, [collection?.id, serverFavsState, serverSelectionsState, selectionUsers, media, metaList, isVideoUrl, localRefreshTick]);
 
   // Reset invalid client filter
   useEffect(() => {
@@ -1285,8 +1331,8 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
           <p className="text-xs text-gray-500 dark:text-zinc-400 max-w-sm leading-relaxed">
             {favoritesEnabled
               ? selectionUsers.length === 0
-                ? 'Crie um usuário de seleção acima e envie para o cliente. Cada foto curtida ficará salva diretamente nessa conta e aparecerá aqui.'
-                : 'Assim que o cliente entrar com o usuário criado por você e clicar no coração nas fotos, elas aparecerão automaticamente aqui.'
+                ? 'Crie um usuário de seleção acima e envie para o cliente. Se o cliente já marcou fotos antes neste link, peça para ele reabrir a galeria no mesmo aparelho para enviar as curtidas automaticamente.'
+                : 'Assim que o cliente entrar com o usuário criado por você e clicar no coração nas fotos, elas aparecerão automaticamente aqui (inclusive curtidas já salvas no aparelho dele).'
               : 'O coração de seleção está desativado. Ative o botão acima para que seus clientes possam escolher as fotos favoritas.'}
           </p>
         </div>
