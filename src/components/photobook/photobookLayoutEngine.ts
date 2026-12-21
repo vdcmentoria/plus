@@ -43,6 +43,18 @@ export interface DesignStylePreset {
 
 export const DESIGN_STYLE_PRESETS: DesignStylePreset[] = [
   {
+    id: 'celso_clean',
+    name: 'Editorial Autoral (Padrão)',
+    subtitle: 'Respiro amplo, filete fino e ritmo de revista',
+    bgColor: '#FAF8F5',
+    borderType: 'Nenhuma',
+    borderColor: '#E5DFD6',
+    gapSize: 'Fina',
+    showPageNumbers: false,
+    captionColor: '#4A433B',
+    captionFont: 'serif',
+  },
+  {
     id: 'minimal',
     name: 'Minimalista',
     subtitle: 'Branco puro e respiro amplo',

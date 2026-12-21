@@ -1,6 +1,7 @@
 import {
   BorderStyle,
   COVER_FONT_PAIRINGS,
+  COVER_STYLE_DEFS,
   GapStyle,
   LayoutCell,
   PhotobookCoverConfig,
@@ -10,6 +11,12 @@ import {
   getGapWidthPx,
   getLayoutCells,
 } from './photobookTypes';
+import {
+  drawCircularTextOnCanvas,
+  drawEditorialOrnamentOnCanvas,
+  splitEditorialTitle,
+  splitVerticalEditorial,
+} from '../../data/editorialCoverPresets';
 import {
   getClientPreviewCandidateUrls,
   getPrimaryPreviewImageUrl,
@@ -475,10 +482,14 @@ export async function renderCoverFrontToCanvas(
   if (!ctx) return canvas;
 
   const fontPair = COVER_FONT_PAIRINGS[config.fontPairing] || COVER_FONT_PAIRINGS.cormorant_montserrat;
-  const isScriptDisplay = fontPair.display.includes('Great Vibes') || fontPair.display.includes('Alex Brush');
+  const isScriptDisplay = /Great Vibes|Alex Brush|Allura|Pinyon Script|Parisienne|Dancing Script|Sacramento/i.test(
+    fontPair.display
+  );
   const displayWeight = isScriptDisplay ? '400' : '500';
   const displayStyle = fontPair.displayStyle || 'normal';
   const baseUnit = Math.min(width, height);
+  const styleDef = COVER_STYLE_DEFS.find((s) => s.id === config.styleId);
+  const resolvedOrnament = config.ornamentId ?? styleDef?.defaultOrnament ?? 'none';
 
   if (typeof document !== 'undefined' && document.fonts?.load) {
     await Promise.all([
@@ -987,6 +998,549 @@ export async function renderCoverFrontToCanvas(
       drawSpacedText(ctx, String(config.dateText).toUpperCase(), width / 2, height * 0.93, baseUnit * 0.008);
     }
     ctx.restore();
+  } else if (style === 'revista_empilhada') {
+    // High-contrast stacked magazine masthead (FRIDA / DAVID)
+    if (mainImg) {
+      drawImageFitted(ctx, mainImg, 0, 0, width, height, {
+        zoom: config.photoZoom,
+        focusX: config.photoFocusX,
+        focusY: config.photoFocusY,
+      });
+    } else {
+      drawPhotoPlaceholder(0, 0, width, height);
+    }
+    const topScrim = ctx.createLinearGradient(0, 0, 0, height * 0.56);
+    topScrim.addColorStop(0, `rgba(0,0,0,${Math.min(0.75, Math.max(0.28, config.overlayOpacity + 0.16))})`);
+    topScrim.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = topScrim;
+    ctx.fillRect(0, 0, width, height * 0.56);
+
+    const [partA, partB] = splitEditorialTitle(config.title);
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.92);
+    ctx.font = `500 ${Math.round(baseUnit * 0.02)}px ${fontPair.body}`;
+    drawSpacedText(ctx, (config.subtitle || 'THE WEDDING').toUpperCase(), width / 2, height * 0.075, baseUnit * 0.014);
+
+    const longest = (partB && partB.length > partA.length ? partB : partA).toUpperCase();
+    let mastSize = Math.round(baseUnit * 0.22);
+    ctx.font = `400 ${mastSize}px ${fontPair.display}`;
+    while (mastSize > 28 && ctx.measureText(longest).width > width * 0.88) {
+      mastSize -= 3;
+      ctx.font = `400 ${mastSize}px ${fontPair.display}`;
+    }
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.32)';
+    ctx.shadowBlur = baseUnit * 0.03;
+    ctx.fillStyle = config.textColor || '#FFFFFF';
+    if (partB) {
+      ctx.textAlign = 'center';
+      ctx.fillText(partA.toUpperCase(), width / 2, height * 0.195);
+      ctx.fillText(partB.toUpperCase(), width / 2, height * 0.195 + mastSize * 0.92);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillText(partA.toUpperCase(), width / 2, height * 0.24);
+    }
+    ctx.restore();
+
+    if (config.dateText) {
+      ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.9);
+      ctx.font = `400 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
+      drawSpacedText(ctx, config.dateText.toUpperCase(), width / 2, height * 0.92, baseUnit * 0.008);
+    }
+  } else if (style === 'vertical_monolith') {
+    // Stacked centered vertical display (GABI / TEO, DOMENICO)
+    if (mainImg) {
+      drawImageFitted(ctx, mainImg, 0, 0, width, height, {
+        zoom: config.photoZoom,
+        focusX: config.photoFocusX,
+        focusY: config.photoFocusY,
+      });
+    } else {
+      drawPhotoPlaceholder(0, 0, width, height);
+    }
+    const midGrad = ctx.createRadialGradient(width / 2, height * 0.5, baseUnit * 0.05, width / 2, height * 0.5, baseUnit * 0.65);
+    midGrad.addColorStop(0, `rgba(0,0,0,${Math.min(0.65, config.overlayOpacity + 0.14)})`);
+    midGrad.addColorStop(1, 'rgba(0,0,0,0.08)');
+    ctx.fillStyle = midGrad;
+    ctx.fillRect(0, 0, width, height);
+
+    const lines = splitVerticalEditorial(config.title);
+    const lineH = baseUnit * 0.13;
+    let fontSize = Math.round(baseUnit * (lines.length > 2 ? 0.105 : 0.145));
+    ctx.font = `400 ${fontSize}px ${fontPair.display}`;
+    const longest = lines.reduce((a, b) => (b.length > a.length ? b : a), '');
+    while (fontSize > 26 && ctx.measureText(longest).width > width * 0.72) {
+      fontSize -= 2;
+      ctx.font = `400 ${fontSize}px ${fontPair.display}`;
+    }
+    ctx.textBaseline = 'middle';
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.4)';
+    ctx.shadowBlur = baseUnit * 0.025;
+    ctx.fillStyle = config.textColor || '#FFFFFF';
+    const startY = height * 0.48 - ((lines.length - 1) * lineH) / 2;
+    lines.forEach((ln, i) => {
+      drawSpacedText(ctx, ln, width / 2, startY + i * lineH, fontSize * 0.08);
+    });
+    ctx.restore();
+
+    ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.92);
+    ctx.font = `italic 400 ${Math.round(baseUnit * 0.028)}px ${fontPair.display}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(config.subtitle || 'pré-wedding', width / 2, height * 0.73);
+
+    if (config.dateText) {
+      ctx.font = `400 ${Math.round(baseUnit * 0.017)}px ${fontPair.body}`;
+      drawSpacedText(ctx, config.dateText.toUpperCase(), width / 2, height * 0.9, baseUnit * 0.01);
+    }
+  } else if (style === 'hollow_outline') {
+    // Hollow stroke editorial display (CHILE)
+    if (mainImg) {
+      drawImageFitted(ctx, mainImg, 0, 0, width, height, {
+        zoom: config.photoZoom,
+        focusX: config.photoFocusX,
+        focusY: config.photoFocusY,
+      });
+    } else {
+      drawPhotoPlaceholder(0, 0, width, height);
+    }
+    ctx.fillStyle = `rgba(0,0,0,${Math.min(0.65, config.overlayOpacity)})`;
+    ctx.fillRect(0, 0, width, height);
+
+    const upperTitle = (config.title || 'DESTINO').toUpperCase();
+    let outlineSize = Math.round(baseUnit * 0.19);
+    ctx.font = `500 ${outlineSize}px ${fontPair.display}`;
+    while (outlineSize > 30 && ctx.measureText(upperTitle).width > width * 0.88) {
+      outlineSize -= 3;
+      ctx.font = `500 ${outlineSize}px ${fontPair.display}`;
+    }
+
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.9);
+    ctx.font = `500 ${Math.round(baseUnit * 0.02)}px ${fontPair.body}`;
+    drawSpacedText(ctx, (config.subtitle || 'DESTINATION').toUpperCase(), width / 2, height * 0.36, baseUnit * 0.016);
+
+    ctx.save();
+    ctx.font = `500 ${outlineSize}px ${fontPair.display}`;
+    ctx.textAlign = 'center';
+    ctx.strokeStyle = config.textColor || '#FFFFFF';
+    ctx.lineWidth = Math.max(1.5, baseUnit * 0.0032);
+    ctx.strokeText(upperTitle, width / 2, height * 0.5);
+    ctx.restore();
+
+    if (config.dateText) {
+      ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.88);
+      ctx.font = `400 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
+      drawSpacedText(ctx, config.dateText.toUpperCase(), width / 2, height * 0.65, baseUnit * 0.012);
+    }
+  } else if (style === 'vinhedo_botanico') {
+    // Warm cream top wash with vineyard/mountain sketch & classic serif (Gabriela & Cesar)
+    if (mainImg) {
+      drawImageFitted(ctx, mainImg, 0, height * 0.32, width, height * 0.68, {
+        zoom: config.photoZoom,
+        focusX: config.photoFocusX,
+        focusY: config.photoFocusY,
+      });
+    } else {
+      drawPhotoPlaceholder(0, height * 0.32, width, height * 0.68);
+    }
+    const topWash = ctx.createLinearGradient(0, 0, 0, height * 0.62);
+    topWash.addColorStop(0, config.coverColor || '#EFECE6');
+    topWash.addColorStop(0.55, config.coverColor || '#EFECE6');
+    topWash.addColorStop(1, rgba(config.coverColor || '#EFECE6', 0));
+    ctx.fillStyle = topWash;
+    ctx.fillRect(0, 0, width, height * 0.62);
+
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = foilFill;
+    ctx.font = `500 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
+    drawSpacedText(ctx, (config.dateText || '2026').toUpperCase(), width / 2, height * 0.1, baseUnit * 0.009);
+
+    drawEditorialOrnamentOnCanvas(
+      ctx,
+      resolvedOrnament === 'none' ? 'vineyard_sketch' : resolvedOrnament,
+      width / 2,
+      height * 0.2,
+      baseUnit * 0.34,
+      config.foilColor || '#7C6D58'
+    );
+
+    ctx.fillStyle = config.textColor || '#3A322A';
+    let titleSize = Math.round(baseUnit * 0.056);
+    ctx.font = `400 ${titleSize}px ${fontPair.display}`;
+    const upper = (config.title || 'Nossa História').toUpperCase();
+    while (titleSize > 18 && ctx.measureText(upper).width > width * 0.84) {
+      titleSize -= 2;
+      ctx.font = `400 ${titleSize}px ${fontPair.display}`;
+    }
+    drawSpacedText(ctx, upper, width / 2, height * 0.3, titleSize * 0.1);
+
+    ctx.fillStyle = rgba(config.textColor || '#3A322A', 0.72);
+    ctx.font = `italic 400 ${Math.round(baseUnit * 0.022)}px ${fontPair.display}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(config.subtitle || 'spa do vinho · edição editorial', width / 2, height * 0.36);
+  } else if (
+    style === 'caligrafia_ramo' ||
+    style === 'script_coracao' ||
+    style === 'coroa_floral' ||
+    style === 'passaro_poetico' ||
+    style === 'familia_nuvem' ||
+    style === 'familia_coroa'
+  ) {
+    // Expressive calligraphy + delicate monoline vector ornament
+    const isLightMat = style === 'coroa_floral';
+    if (mainImg) {
+      drawImageFitted(
+        ctx,
+        mainImg,
+        0,
+        isLightMat ? height * 0.34 : 0,
+        width,
+        isLightMat ? height * 0.66 : height,
+        {
+          zoom: config.photoZoom,
+          focusX: config.photoFocusX,
+          focusY: config.photoFocusY,
+        }
+      );
+    } else {
+      drawPhotoPlaceholder(0, isLightMat ? height * 0.34 : 0, width, isLightMat ? height * 0.66 : height);
+    }
+
+    if (isLightMat) {
+      const fade = ctx.createLinearGradient(0, 0, 0, height * 0.56);
+      fade.addColorStop(0, config.coverColor || '#EFE9DF');
+      fade.addColorStop(0.58, config.coverColor || '#EFE9DF');
+      fade.addColorStop(1, rgba(config.coverColor || '#EFE9DF', 0));
+      ctx.fillStyle = fade;
+      ctx.fillRect(0, 0, width, height * 0.56);
+    } else {
+      const scrim = ctx.createLinearGradient(0, height * 0.22, 0, height * 0.85);
+      scrim.addColorStop(0, 'rgba(0,0,0,0)');
+      scrim.addColorStop(0.5, `rgba(0,0,0,${Math.min(0.62, Math.max(0.16, config.overlayOpacity + 0.1))})`);
+      scrim.addColorStop(1, 'rgba(0,0,0,0.08)');
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    const anchorY = isLightMat ? height * 0.26 : height * 0.5;
+    const ornY = anchorY - baseUnit * 0.11;
+    const ornColor = isLightMat ? config.foilColor || '#8E6E4E' : config.textColor || '#FFFFFF';
+
+    drawEditorialOrnamentOnCanvas(
+      ctx,
+      resolvedOrnament !== 'none' ? resolvedOrnament : 'botanical_sprig',
+      width / 2,
+      ornY,
+      baseUnit * (style === 'script_coracao' ? 0.32 : 0.26),
+      ornColor
+    );
+
+    ctx.textBaseline = 'middle';
+    ctx.save();
+    if (!isLightMat) {
+      ctx.shadowColor = 'rgba(0,0,0,0.38)';
+      ctx.shadowBlur = baseUnit * 0.024;
+    }
+    ctx.fillStyle = config.textColor || (isLightMat ? '#4A3628' : '#FFFFFF');
+    let titleSize = Math.round(baseUnit * (isScriptDisplay ? 0.135 : 0.085));
+    ctx.font = `400 ${titleSize}px ${fontPair.display}`;
+    const raw = String(config.title || 'Nossa História');
+    while (titleSize > 26 && ctx.measureText(raw).width > width * 0.86) {
+      titleSize -= 2;
+      ctx.font = `400 ${titleSize}px ${fontPair.display}`;
+    }
+    ctx.textAlign = 'center';
+    ctx.fillText(raw, width / 2, anchorY);
+    ctx.restore();
+
+    ctx.fillStyle = rgba(config.textColor || (isLightMat ? '#4A3628' : '#FFFFFF'), 0.86);
+    ctx.font = `500 ${Math.round(baseUnit * 0.017)}px ${fontPair.body}`;
+    drawSpacedText(
+      ctx,
+      `${(config.subtitle || 'EDIÇÃO ESPECIAL').toUpperCase()}${config.dateText ? `  ·  ${config.dateText}` : ''}`,
+      width / 2,
+      anchorY + baseUnit * 0.085,
+      baseUnit * 0.008
+    );
+  } else if (style === 'etiqueta_editorial') {
+    // Minimal dark label strip "THE WEDDING" + italic serif names (Giorgia & Marcello)
+    if (mainImg) {
+      drawImageFitted(ctx, mainImg, 0, 0, width, height, {
+        zoom: config.photoZoom,
+        focusX: config.photoFocusX,
+        focusY: config.photoFocusY,
+      });
+    } else {
+      drawPhotoPlaceholder(0, 0, width, height);
+    }
+    const scrim = ctx.createLinearGradient(0, height * 0.45, 0, height);
+    scrim.addColorStop(0, 'rgba(0,0,0,0)');
+    scrim.addColorStop(1, `rgba(0,0,0,${Math.min(0.75, config.overlayOpacity + 0.34)})`);
+    ctx.fillStyle = scrim;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.textBaseline = 'middle';
+    const kicker = (config.subtitle || 'THE WEDDING').toUpperCase();
+    ctx.font = `500 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
+    const kw = ctx.measureText(kicker).width + kicker.length * baseUnit * 0.008 + baseUnit * 0.07;
+    const kh = baseUnit * 0.046;
+    const ky = height * 0.72;
+    ctx.fillStyle = 'rgba(18,18,18,0.82)';
+    ctx.fillRect(width / 2 - kw / 2, ky - kh / 2, kw, kh);
+    ctx.fillStyle = '#FFFFFF';
+    drawSpacedText(ctx, kicker, width / 2, ky, baseUnit * 0.008);
+
+    ctx.fillStyle = config.textColor || '#FFFFFF';
+    let titleSize = Math.round(baseUnit * 0.072);
+    ctx.font = `italic 400 ${titleSize}px ${fontPair.display}`;
+    const raw = String(config.title || 'Nossa História');
+    while (titleSize > 22 && ctx.measureText(raw).width > width * 0.86) {
+      titleSize -= 2;
+      ctx.font = `italic 400 ${titleSize}px ${fontPair.display}`;
+    }
+    ctx.textAlign = 'center';
+    ctx.fillText(raw, width / 2, height * 0.82);
+
+    if (config.dateText) {
+      ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.8);
+      ctx.font = `400 ${Math.round(baseUnit * 0.016)}px ${fontPair.body}`;
+      drawSpacedText(ctx, config.dateText.toUpperCase(), width / 2, height * 0.9, baseUnit * 0.009);
+    }
+  } else if (style === 'selo_circular') {
+    // Circular text-on-path seal around couple names (Grazielli & Gabriel / Laís & Daniel)
+    if (mainImg) {
+      drawImageFitted(ctx, mainImg, 0, 0, width, height, {
+        zoom: config.photoZoom,
+        focusX: config.photoFocusX,
+        focusY: config.photoFocusY,
+      });
+    } else {
+      drawPhotoPlaceholder(0, 0, width, height);
+    }
+    ctx.fillStyle = `rgba(0,0,0,${Math.min(0.65, config.overlayOpacity + 0.06)})`;
+    ctx.fillRect(0, 0, width, height);
+
+    const cx = width / 2;
+    const cy = height * 0.5;
+    const r = baseUnit * 0.24;
+
+    ctx.save();
+    ctx.strokeStyle = rgba(config.foilColor || '#FFFFFF', 0.72);
+    ctx.lineWidth = Math.max(1.2, baseUnit * 0.0022);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.82, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = config.textColor || '#FFFFFF';
+    ctx.font = `500 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
+    drawCircularTextOnCanvas(
+      ctx,
+      (config.subtitle || 'NOSSO CASAMENTO').toUpperCase(),
+      cx,
+      cy,
+      r * 0.98,
+      -Math.PI * 0.82,
+      Math.PI * 0.64,
+      true
+    );
+    if (config.dateText) {
+      drawCircularTextOnCanvas(
+        ctx,
+        String(config.dateText).toUpperCase(),
+        cx,
+        cy,
+        r * 0.98,
+        Math.PI * 0.82,
+        Math.PI * 0.64,
+        false
+      );
+    }
+    ctx.restore();
+
+    const [p1, p2] = splitEditorialTitle(config.title);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = config.textColor || '#FFFFFF';
+    const ts = Math.round(baseUnit * 0.066);
+    ctx.font = `400 ${ts}px ${fontPair.display}`;
+    if (p2) {
+      ctx.fillText(p1, cx, cy - ts * 0.56);
+      ctx.font = `italic 400 ${Math.round(ts * 0.5)}px ${fontPair.display}`;
+      ctx.fillText('&', cx, cy + ts * 0.02);
+      ctx.font = `400 ${ts}px ${fontPair.display}`;
+      ctx.fillText(p2, cx, cy + ts * 0.62);
+    } else {
+      ctx.fillText(p1, cx, cy);
+    }
+  } else if (style === 'brasao_diamante' || style === 'aneis_monograma' || style === 'lotus_minimal') {
+    // Refined monogram crest & geometric emblem covers (Julia, Amanda & Fernando, Cecília)
+    const isMat = style === 'aneis_monograma' || style === 'lotus_minimal';
+    if (isMat) {
+      if (mainImg) {
+        drawImageFitted(ctx, mainImg, 0, height * 0.44, width, height * 0.56, {
+          zoom: config.photoZoom,
+          focusX: config.photoFocusX,
+          focusY: config.photoFocusY,
+        });
+      }
+      const fade = ctx.createLinearGradient(0, 0, 0, height * 0.62);
+      fade.addColorStop(0, config.coverColor);
+      fade.addColorStop(0.68, config.coverColor);
+      fade.addColorStop(1, rgba(config.coverColor, 0));
+      ctx.fillStyle = fade;
+      ctx.fillRect(0, 0, width, height * 0.62);
+    } else {
+      drawOuterFrame(0.055, 0.45);
+      if (mainImg) {
+        drawImageFitted(ctx, mainImg, 0, 0, width, height, {
+          zoom: config.photoZoom,
+          focusX: config.photoFocusX,
+          focusY: config.photoFocusY,
+        });
+        ctx.fillStyle = `rgba(0,0,0,${Math.min(0.65, config.overlayOpacity + 0.2)})`;
+        ctx.fillRect(0, 0, width, height);
+      }
+    }
+
+    const cy = isMat ? height * 0.22 : height * 0.4;
+    const ornId =
+      style === 'brasao_diamante'
+        ? 'diamond_crest'
+        : style === 'aneis_monograma'
+        ? 'compass_rings'
+        : 'lotus_crest';
+
+    drawEditorialOrnamentOnCanvas(
+      ctx,
+      resolvedOrnament !== 'none' ? resolvedOrnament : ornId,
+      width / 2,
+      cy,
+      baseUnit * (style === 'brasao_diamante' ? 0.36 : 0.3),
+      config.foilColor
+    );
+
+    if (style !== 'lotus_minimal') {
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = foilFill;
+      ctx.font = `500 ${Math.round(baseUnit * 0.056)}px ${fontPair.display}`;
+      drawSpacedText(ctx, (config.monogram || 'FL').toUpperCase(), width / 2, cy, baseUnit * 0.01);
+    }
+
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = config.textColor;
+    let titleSize = Math.round(baseUnit * 0.048);
+    ctx.font = `400 ${titleSize}px ${fontPair.display}`;
+    const upper = (config.title || 'Nossa História').toUpperCase();
+    while (titleSize > 18 && ctx.measureText(upper).width > width * 0.84) {
+      titleSize -= 2;
+      ctx.font = `400 ${titleSize}px ${fontPair.display}`;
+    }
+    drawSpacedText(ctx, upper, width / 2, isMat ? height * 0.36 : height * 0.68, titleSize * 0.14);
+
+    ctx.fillStyle = rgba(config.textColor, 0.78);
+    ctx.font = `500 ${Math.round(baseUnit * 0.017)}px ${fontPair.body}`;
+    drawSpacedText(
+      ctx,
+      [config.subtitle?.toUpperCase(), config.dateText?.toUpperCase()].filter(Boolean).join('   ·   '),
+      width / 2,
+      isMat ? height * 0.42 : height * 0.75,
+      baseUnit * 0.008
+    );
+  } else if (style === 'selo_litoral' || style === 'carimbo_destino') {
+    // Destination / Coastal / Travel bold condensed stamps (Mel & Bruno, Itália & Grécia)
+    if (mainImg) {
+      drawImageFitted(ctx, mainImg, 0, 0, width, height, {
+        zoom: config.photoZoom,
+        focusX: config.photoFocusX,
+        focusY: config.photoFocusY,
+      });
+    } else {
+      drawPhotoPlaceholder(0, 0, width, height);
+    }
+    ctx.fillStyle = `rgba(0,0,0,${Math.min(0.65, config.overlayOpacity + 0.08)})`;
+    ctx.fillRect(0, 0, width, height);
+
+    drawEditorialOrnamentOnCanvas(
+      ctx,
+      style === 'selo_litoral' ? 'wave_rings' : 'hairline_arrow',
+      width / 2,
+      height * (style === 'selo_litoral' ? 0.36 : 0.61),
+      baseUnit * 0.28,
+      config.foilColor || '#FFFFFF'
+    );
+
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = config.textColor || '#FFFFFF';
+    let ts = Math.round(baseUnit * 0.095);
+    ctx.font = `500 ${ts}px ${fontPair.display}`;
+    const upper = (config.title || 'DESTINO').toUpperCase();
+    while (ts > 24 && ctx.measureText(upper).width > width * 0.86) {
+      ts -= 2;
+      ctx.font = `500 ${ts}px ${fontPair.display}`;
+    }
+    drawSpacedText(ctx, upper, width / 2, height * 0.52, ts * 0.12);
+
+    ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.88);
+    ctx.font = `500 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
+    drawSpacedText(
+      ctx,
+      [config.subtitle?.toUpperCase(), config.dateText?.toUpperCase()].filter(Boolean).join('  ·  '),
+      width / 2,
+      height * (style === 'selo_litoral' ? 0.62 : 0.42),
+      baseUnit * 0.009
+    );
+  } else if (style === 'aquarela_serif') {
+    // Soft translucent watercolor wash strip over photo (Fernanda & Pedro)
+    if (mainImg) {
+      drawImageFitted(ctx, mainImg, 0, 0, width, height, {
+        zoom: config.photoZoom,
+        focusX: config.photoFocusX,
+        focusY: config.photoFocusY,
+      });
+    } else {
+      drawPhotoPlaceholder(0, 0, width, height);
+    }
+    const bandY = height * 0.33;
+    const bandH = height * 0.34;
+    const washGrad = ctx.createLinearGradient(0, bandY, 0, bandY + bandH);
+    washGrad.addColorStop(0, rgba(config.coverColor || '#F7F3EE', 0));
+    washGrad.addColorStop(0.22, rgba(config.coverColor || '#F7F3EE', 0.88));
+    washGrad.addColorStop(0.78, rgba(config.coverColor || '#F7F3EE', 0.88));
+    washGrad.addColorStop(1, rgba(config.coverColor || '#F7F3EE', 0));
+    ctx.fillStyle = washGrad;
+    ctx.fillRect(0, bandY, width, bandH);
+
+    drawEditorialOrnamentOnCanvas(
+      ctx,
+      resolvedOrnament !== 'none' ? resolvedOrnament : 'botanical_sprig',
+      width / 2,
+      height * 0.41,
+      baseUnit * 0.24,
+      config.foilColor || '#6D655E'
+    );
+
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = config.textColor || '#2B2520';
+    let ts = Math.round(baseUnit * 0.068);
+    ctx.font = `400 ${ts}px ${fontPair.display}`;
+    const raw = String(config.title || 'Nossa História');
+    while (ts > 20 && ctx.measureText(raw).width > width * 0.82) {
+      ts -= 2;
+      ctx.font = `400 ${ts}px ${fontPair.display}`;
+    }
+    drawSpacedText(ctx, raw, width / 2, height * 0.5, ts * 0.06);
+
+    ctx.fillStyle = rgba(config.textColor || '#2B2520', 0.72);
+    ctx.font = `500 ${Math.round(baseUnit * 0.016)}px ${fontPair.body}`;
+    drawSpacedText(
+      ctx,
+      [config.subtitle?.toUpperCase(), config.dateText?.toUpperCase()].filter(Boolean).join('  ·  '),
+      width / 2,
+      height * 0.57,
+      baseUnit * 0.009
+    );
   }
 
   return canvas;

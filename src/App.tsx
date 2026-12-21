@@ -143,6 +143,14 @@ import {
   type ActiveDragTrashItem,
   type FallingPaperDrop,
 } from './components/DragToTrashLayer';
+import {
+  GALLERY_EDITORIAL_PRESETS,
+  GALLERY_EDITORIAL_PRESET_MAP,
+} from './data/editorialCoverPresets';
+import {
+  EditorialOrnamentSvg,
+  GalleryCoverArtOverlay,
+} from './components/GalleryCoverArtOverlay';
 import { PublicWebsiteView } from './components/PublicWebsiteView';
 import { SiteBuilderView } from './components/SiteBuilderView';
 import { AIStudioView } from './components/AIStudioView';
@@ -5148,11 +5156,18 @@ const COVER_FONT_OPTIONS: Array<{ value: string; label: string; stack: string }>
   { value: 'Montserrat', label: 'Montserrat (Geométrica)', stack: "'Montserrat', sans-serif" },
   { value: 'DM Sans', label: 'DM Sans (Minimalista)', stack: "'DM Sans', sans-serif" },
   { value: 'Playfair Display', label: 'Playfair Display (Editorial)', stack: "'Playfair Display', serif" },
+  { value: 'Bodoni Moda', label: 'Bodoni Moda (Revista Alta)', stack: "'Bodoni Moda', serif" },
   { value: 'Cormorant Garamond', label: 'Cormorant Garamond (Poética)', stack: "'Cormorant Garamond', serif" },
   { value: 'Cinzel', label: 'Cinzel (Clássica Luxo)', stack: "'Cinzel', serif" },
   { value: 'Lora', label: 'Lora (Serifada)', stack: "'Lora', serif" },
+  { value: 'Oswald', label: 'Oswald (Condensada Impacto)', stack: "'Oswald', sans-serif" },
   { value: 'Great Vibes', label: 'Great Vibes (Caligráfica)', stack: "'Great Vibes', cursive" },
   { value: 'Alex Brush', label: 'Alex Brush (Assinatura Script)', stack: "'Alex Brush', cursive" },
+  { value: 'Allura', label: 'Allura (Caligrafia Romântica)', stack: "'Allura', cursive" },
+  { value: 'Pinyon Script', label: 'Pinyon Script (Realeza)', stack: "'Pinyon Script', cursive" },
+  { value: 'Parisienne', label: 'Parisienne (Poética Leve)', stack: "'Parisienne', cursive" },
+  { value: 'Dancing Script', label: 'Dancing Script (Afetuosa)', stack: "'Dancing Script', cursive" },
+  { value: 'Sacramento', label: 'Sacramento (Traço Fino)', stack: "'Sacramento', cursive" },
   { value: 'Mrs Saint Delafield', label: 'Mrs Saint Delafield (Autógrafo)', stack: "'Mrs Saint Delafield', cursive" },
 ];
 
@@ -5162,6 +5177,15 @@ function resolveCoverFontStack(fontName?: string): string {
 }
 
 function getDefaultCoverFontSizes(coverLayout?: string) {
+  const edPreset = coverLayout ? GALLERY_EDITORIAL_PRESET_MAP[coverLayout] : undefined;
+  if (edPreset) {
+    return {
+      titleDesktop: edPreset.titleDesk,
+      titleMobile: edPreset.titleMob,
+      dateDesktop: 12,
+      dateMobile: 10,
+    };
+  }
   switch (coverLayout) {
     case 'editorial':
       return { titleDesktop: 52, titleMobile: 32, dateDesktop: 12, dateMobile: 10 };
@@ -9059,6 +9083,7 @@ function EditorView({
                         atelier_central: 'Atelier Central',
                         passepartout_duplo: 'Passe-Partout',
                         assinatura_script: 'Assinatura Script',
+                        ...Object.fromEntries(GALLERY_EDITORIAL_PRESETS.map((p) => [p.id, p.label])),
                       } as Record<string, string>)[collection?.coverLayout || 'centered'] || 'Centralizado'
                     }
                     isOpen={Boolean(openDesignSections['cover_layout'])}
@@ -9239,7 +9264,74 @@ function EditorView({
                         </button>
                       </div>
 
-                      {['moldura_fina', 'atelier_central', 'assinatura_script'].includes(collection?.coverLayout) && (
+                      <div className="pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
+                            Artes Editoriais & Tipografia Fine Art
+                          </span>
+                          <span className="text-[10px] text-gray-400 dark:text-zinc-500">
+                            {GALLERY_EDITORIAL_PRESETS.length} estilos
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          {GALLERY_EDITORIAL_PRESETS.map((preset) => {
+                            const active = collection?.coverLayout === preset.id;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() =>
+                                  onUpdateCollection(collection.id, {
+                                    coverLayout: preset.id,
+                                    coverTitleFont: preset.titleFont,
+                                    coverDateFont: preset.eyebrowFont,
+                                    coverEyebrow: collection?.coverEyebrow?.trim()
+                                      ? collection.coverEyebrow
+                                      : preset.defaultEyebrow,
+                                    coverTitleSizeDesktop: preset.titleDesk,
+                                    coverTitleSizeMobile: preset.titleMob,
+                                    coverOverlayOpacity: preset.defaultOverlay,
+                                  })
+                                }
+                                title={preset.shortDesc}
+                                className={`p-2 rounded-lg border text-left transition-all cursor-pointer flex flex-col items-center gap-1 ${
+                                  active
+                                    ? 'border-[#D05634] bg-[#D05634]/8 text-[#D05634]'
+                                    : 'border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-gray-700 dark:text-zinc-200 hover:border-gray-400 dark:hover:border-zinc-500'
+                                }`}
+                              >
+                                <div className="h-7 flex items-center justify-center w-full">
+                                  {preset.ornamentId !== 'none' ? (
+                                    <EditorialOrnamentSvg ornamentId={preset.ornamentId} className="w-12 h-6" />
+                                  ) : (
+                                    <span
+                                      className={`text-[15px] leading-none ${preset.uppercase ? 'uppercase tracking-wider' : ''}`}
+                                      style={{ fontFamily: resolveCoverFontStack(preset.titleFont) }}
+                                    >
+                                      {preset.id === 'contorno_destino' ? (
+                                        <span className="text-transparent [-webkit-text-stroke:0.7px_currentColor]">Aa</span>
+                                      ) : preset.id === 'revista_empilhada' ? (
+                                        <span className="flex flex-col text-[8px] leading-[0.9] tracking-[0.06em]">
+                                          <span>AB</span>
+                                          <span>CD</span>
+                                        </span>
+                                      ) : (
+                                        'Aa'
+                                      )}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[11px] font-medium truncate w-full text-center">
+                                  {preset.label}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {(['moldura_fina', 'atelier_central', 'assinatura_script'].includes(collection?.coverLayout) ||
+                        Boolean(GALLERY_EDITORIAL_PRESET_MAP[collection?.coverLayout])) && (
                         <div className="pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-2.5">
                           <div>
                             <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-1">
@@ -9247,21 +9339,23 @@ function EditorView({
                                 ? 'Subtítulo abaixo da assinatura'
                                 : collection?.coverLayout === 'atelier_central'
                                 ? 'Assinatura inferior (estúdio)'
-                                : 'Subtítulo superior (acima do título)'}
+                                : 'Subtítulo / Evento (ex.: THE WEDDING)'}
                             </label>
                             <input
                               type="text"
                               value={collection?.coverEyebrow ?? ''}
                               onChange={(e) => onUpdateCollection(collection.id, { coverEyebrow: e.target.value })}
                               placeholder={
-                                collection?.coverLayout === 'assinatura_script'
+                                GALLERY_EDITORIAL_PRESET_MAP[collection?.coverLayout]?.defaultEyebrow ||
+                                (collection?.coverLayout === 'assinatura_script'
                                   ? 'Ex.: FOTOGRAFIA ARTÍSTICA'
-                                  : 'Ex.: STUDIO FOTOGRAFIA'
+                                  : 'Ex.: STUDIO FOTOGRAFIA')
                               }
                               className="w-full px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs text-gray-800 dark:text-zinc-100 focus:outline-none focus:border-[#D05634]"
                             />
                           </div>
-                          {collection?.coverLayout !== 'assinatura_script' && (
+                          {collection?.coverLayout !== 'assinatura_script' &&
+                            !GALLERY_EDITORIAL_PRESET_MAP[collection?.coverLayout] && (
                             <div>
                               <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-1">
                                 Texto do botão da capa
@@ -14191,6 +14285,23 @@ function PublicFolderView({
               {folderEyebrow || 'FOTOGRAFIA ARTÍSTICA'}
             </p>
           </div>
+        ) : GALLERY_EDITORIAL_PRESET_MAP[folderLayout] ? (
+          <GalleryCoverArtOverlay
+            layoutId={folderLayout}
+            title={folderDisplayTitle}
+            eyebrow={folderEyebrow}
+            dateText={folder?.coverDateText}
+            showTitle={folder?.showTitleOnCover !== false}
+            showDate={folder?.showDateOnCover !== false}
+            titleFont={folderTitleFont}
+            dateFont={folderDateFont}
+            titleMob={folderTitleMob}
+            titleDesk={folderTitleDesk}
+            dateMob={10}
+            dateDesk={12}
+            customTextColor={folder?.coverHeroTextColor}
+            brandLabel={folderEyebrow}
+          />
         ) : (
         <div
           className={`absolute inset-0 flex flex-col ${
@@ -17264,6 +17375,24 @@ function PublicGalleryView({
                   {collection?.coverEyebrow?.trim() || 'FOTOGRAFIA ARTÍSTICA'}
                 </p>
               </div>
+            ) : GALLERY_EDITORIAL_PRESET_MAP[collection.coverLayout || ''] ? (
+              <GalleryCoverArtOverlay
+                layoutId={collection.coverLayout}
+                title={(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
+                eyebrow={collection?.coverEyebrow}
+                dateText={(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
+                showTitle={collection.showTitleOnCover !== false}
+                showDate={collection.showDateOnCover !== false}
+                titleFont={pubTitleFont}
+                dateFont={pubDateFont}
+                titleMob={pubTitleMob}
+                titleDesk={pubTitleDesk}
+                dateMob={pubDateMob}
+                dateDesk={pubDateDesk}
+                titleTracking={pubTitleTracking}
+                customTextColor={customHeroTextColor || undefined}
+                brandLabel={brandLabel}
+              />
             ) : (
             <div className={`absolute inset-0 z-20 flex flex-col ${
               collection.coverLayout === 'left-aligned' ? 'items-start justify-center px-6 sm:px-16 lg:px-32' :

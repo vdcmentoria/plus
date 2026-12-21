@@ -30,6 +30,31 @@ import {
   resolvePhotobookDisplayUrl,
 } from './photobookCanvasRenderer';
 import { PhotobookThumb } from './PhotobookThumb';
+import {
+  EDITORIAL_CATEGORY_LABELS,
+  EditorialCategory,
+  EditorialOrnamentId,
+} from '../../data/editorialCoverPresets';
+import { EditorialOrnamentSvg } from '../GalleryCoverArtOverlay';
+
+const ORNAMENT_CHOICES: { id: EditorialOrnamentId; label: string }[] = [
+  { id: 'none', label: 'Sem adorno' },
+  { id: 'vineyard_sketch', label: 'Vinhedo' },
+  { id: 'botanical_sprig', label: 'Ramo' },
+  { id: 'floral_crown', label: 'Coroa Floral' },
+  { id: 'wreath_arcs', label: 'Louros' },
+  { id: 'heart_swash', label: 'Coração' },
+  { id: 'diamond_crest', label: 'Diamante' },
+  { id: 'lotus_crest', label: 'Lótus' },
+  { id: 'compass_rings', label: 'Anéis' },
+  { id: 'wave_rings', label: 'Ondas' },
+  { id: 'perched_bird', label: 'Pássaro' },
+  { id: 'tiny_crown', label: 'Coroa' },
+  { id: 'cloud_arc', label: 'Nuvem' },
+  { id: 'sun_flower', label: 'Girassol' },
+  { id: 'hairline_arrow', label: 'Seta' },
+  { id: 'crescent_star', label: 'Lua' },
+];
 
 interface PhotobookCoverGeneratorProps {
   initialConfig: PhotobookCoverConfig;
@@ -76,6 +101,7 @@ const CoverStyleThumb: React.FC<CoverStyleThumbProps> = ({
       textColor: def.defaultTextColor,
       fontPairing: def.defaultFont,
       overlayOpacity: def.defaultOverlay,
+      ornamentId: def.defaultOrnament ?? 'none',
     };
     renderCoverFrontToCanvas(canvas, previewConfig, collection, { width: w, height: h }).catch(() => {
       if (!active) return;
@@ -135,6 +161,7 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
   const [config, setConfig] = useState<PhotobookCoverConfig>(initialConfig);
   const [previewMode, setPreviewMode] = useState<'front' | 'wrap'>('front');
   const [activeTab, setActiveTab] = useState<'styles' | 'photo' | 'text' | 'material'>('styles');
+  const [styleCategory, setStyleCategory] = useState<'all' | EditorialCategory>('all');
   const [isRendering, setIsRendering] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -193,6 +220,7 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
       textColor: def.defaultTextColor,
       fontPairing: def.defaultFont,
       overlayOpacity: def.defaultOverlay,
+      ornamentId: def.defaultOrnament ?? 'none',
       secondaryPhotos:
         prev.secondaryPhotos && prev.secondaryPhotos.length >= 2
           ? prev.secondaryPhotos
@@ -406,12 +434,37 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
           <div className="flex-1 overflow-y-auto p-4 space-y-5 custom-scrollbar">
             {activeTab === 'styles' && (
               <>
-                <div>
-                  <p className="text-[11px] text-neutral-400 leading-relaxed mb-3">
-                    Modelos gerados automaticamente com a foto e o título do seu álbum, inspirados em editoriais de luxo (estilo Celso Modeneze & Canvas Fine Art).
+                <div className="space-y-3">
+                  <p className="text-[11px] text-neutral-400 leading-relaxed">
+                    28 artes de capa geradas com sua foto e tipografia editorial — inspiradas em identidades Fine Art (estilo Celso Modeneze).
                   </p>
+                  <div className="flex flex-wrap gap-1.5 pb-1">
+                    {(['all', 'editorial', 'romantico', 'monograma', 'familia', 'viagem'] as const).map((cat) => {
+                      const active = styleCategory === cat;
+                      const label =
+                        cat === 'all'
+                          ? `Todos (${COVER_STYLE_DEFS.length})`
+                          : EDITORIAL_CATEGORY_LABELS[cat].split(' ')[0];
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setStyleCategory(cat)}
+                          className={`px-2.5 py-1 rounded text-[10px] font-medium border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#D4AF37] text-black border-[#D4AF37]'
+                              : 'bg-black/30 text-neutral-300 border-white/10 hover:border-white/30'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
                   <div className="grid grid-cols-2 gap-3">
-                    {COVER_STYLE_DEFS.map((def) => (
+                    {COVER_STYLE_DEFS.filter(
+                      (def) => styleCategory === 'all' || (def.category || 'editorial') === styleCategory
+                    ).map((def) => (
                       <CoverStyleThumb
                         key={def.id}
                         styleId={def.id}
@@ -681,6 +734,39 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                           <span className="text-[9px] uppercase tracking-wider text-neutral-400">
                             {pair.label}
                           </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="pt-3 border-t border-white/10">
+                  <label className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-400 mb-2">
+                    Ilustração / Ornamento em Traço Fino
+                  </label>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {ORNAMENT_CHOICES.map((orn) => {
+                      const currentOrn =
+                        config.ornamentId ??
+                        COVER_STYLE_DEFS.find((s) => s.id === config.styleId)?.defaultOrnament ??
+                        'none';
+                      const active = currentOrn === orn.id;
+                      return (
+                        <button
+                          key={orn.id}
+                          type="button"
+                          onClick={() => setConfig((prev) => ({ ...prev, ornamentId: orn.id }))}
+                          className={`p-1.5 rounded border flex flex-col items-center gap-1 transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#F5E6CC]'
+                              : 'border-white/10 bg-black/20 text-neutral-400 hover:border-white/30'
+                          }`}
+                        >
+                          {orn.id === 'none' ? (
+                            <span className="h-6 flex items-center text-[10px] opacity-60">—</span>
+                          ) : (
+                            <EditorialOrnamentSvg ornamentId={orn.id} className="w-10 h-6" />
+                          )}
+                          <span className="text-[9px] truncate w-full text-center">{orn.label}</span>
                         </button>
                       );
                     })}

@@ -276,16 +276,16 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
   const [albumSize, setAlbumSize] = useState<string>(initialSize);
 
   const [appearance, setAppearance] = useState<PhotobookAppearance>(() => ({
-    bgColor: collection?.albumAppearance?.bgColor || '#FFFFFF',
+    bgColor: collection?.albumAppearance?.bgColor || '#FAF8F5',
     borderType: (collection?.albumAppearance?.borderType as BorderStyle) || 'Nenhuma',
-    borderColor: collection?.albumAppearance?.borderColor || '#111111',
+    borderColor: collection?.albumAppearance?.borderColor || '#E5DFD6',
     gapSize: (collection?.albumAppearance?.gapSize as GapStyle) || 'Fina',
-    paddingPx: collection?.albumAppearance?.paddingPx ?? 24,
+    paddingPx: collection?.albumAppearance?.paddingPx ?? 36,
     preferredTemplateIds:
       collection?.albumAppearance?.preferredTemplateIds ||
       TEMPLATE_LIBRARY.map((t) => t.id),
-    designStyleId: (collection?.albumAppearance?.designStyleId as DesignStyleId) || 'minimal',
-    showPageNumbers: collection?.albumAppearance?.showPageNumbers ?? true,
+    designStyleId: (collection?.albumAppearance?.designStyleId as DesignStyleId) || 'celso_clean',
+    showPageNumbers: collection?.albumAppearance?.showPageNumbers ?? false,
     showBleed: collection?.albumAppearance?.showBleed ?? false,
     bleedMm: collection?.albumAppearance?.bleedMm ?? 3,
   }));
@@ -1994,7 +1994,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           {/* Instant Design Styles */}
           <div>
             <h3 className="font-bold text-gray-900 mb-3">Estilos Prontos</h3>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
               {DESIGN_STYLE_PRESETS.map((preset) => {
                 const active = appearance.designStyleId === preset.id;
                 return (
