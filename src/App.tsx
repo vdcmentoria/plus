@@ -254,7 +254,7 @@ import {
 } from './lib/slideshowAudioEngine';
 import { SlideshowSettingsPanel } from './components/SlideshowSettingsPanel';
 import { GalleryMusicSettingsSection } from './components/GalleryMusicSettingsSection';
-import { GalleryMusicBarPlayer } from './components/GalleryMusicBarPlayer';
+import { GalleryMusicBarPlayer, GalleryMusicBarPlayerData } from './components/GalleryMusicBarPlayer';
 import { VideoGallerySection } from './components/VideoGallerySection';
 import { VideoGallerySettingsPanel } from './components/VideoGallerySettingsPanel';
 import {
@@ -13791,7 +13791,7 @@ function StoreCartModal({
   );
 }
 
-function PhotobookMockup({ images, onClose, onFinish, collection, onUpdateCollection, isClientMode = false }: { images: string[], onClose: () => void, onFinish: () => void, collection: any, onUpdateCollection?: (id: any, updates: any) => void, isClientMode?: boolean }) {
+function PhotobookMockup({ images, onClose, onFinish, collection, onUpdateCollection, isClientMode = false, musicPlayer }: { images: string[], onClose: () => void, onFinish: () => void, collection: any, onUpdateCollection?: (id: any, updates: any) => void, isClientMode?: boolean, musicPlayer?: GalleryMusicBarPlayerData }) {
   return (
     <PhotobookStudio
       images={images}
@@ -13800,6 +13800,7 @@ function PhotobookMockup({ images, onClose, onFinish, collection, onUpdateCollec
       collection={collection}
       onUpdateCollection={onUpdateCollection}
       isClientMode={isClientMode}
+      musicPlayer={musicPlayer}
     />
   );
 }
@@ -18827,6 +18828,7 @@ function PublicGalleryView({
           collection={collection} 
           images={photobookSelection} 
           isClientMode={true}
+          musicPlayer={galleryMusicPlayerProps}
           onClose={() => setShowPhotobook(false)} 
           onFinish={() => {
             setShowPhotobook(false);

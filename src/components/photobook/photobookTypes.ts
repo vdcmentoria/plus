@@ -147,6 +147,52 @@ export interface PhotobookCoverConfig {
   /** Optional free horizontal/vertical offset (%) for decorative lines/rings/dividers drag-and-drop */
   decorX?: number;
   decorY?: number;
+  /** Photoshop-style blend mode applied to the custom cover logo */
+  logoBlendMode?: CoverBlendMode;
+  /** Photoshop-style blend mode applied to the visual identity (typography & ornament) */
+  identityBlendMode?: CoverBlendMode;
+}
+
+export type CoverBlendMode =
+  | 'normal'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'darken'
+  | 'lighten'
+  | 'color-dodge'
+  | 'color-burn'
+  | 'hard-light'
+  | 'soft-light'
+  | 'difference'
+  | 'exclusion'
+  | 'hue'
+  | 'saturation'
+  | 'color'
+  | 'luminosity';
+
+export const COVER_BLEND_MODES: { id: CoverBlendMode; label: string }[] = [
+  { id: 'normal', label: 'Normal' },
+  { id: 'multiply', label: 'Multiplicar' },
+  { id: 'screen', label: 'Divisão (Screen)' },
+  { id: 'overlay', label: 'Sobrepor' },
+  { id: 'darken', label: 'Escurecer' },
+  { id: 'lighten', label: 'Clarear' },
+  { id: 'color-dodge', label: 'Subexposição' },
+  { id: 'color-burn', label: 'Superexposição' },
+  { id: 'hard-light', label: 'Luz Direta' },
+  { id: 'soft-light', label: 'Luz Indireta' },
+  { id: 'difference', label: 'Diferença' },
+  { id: 'exclusion', label: 'Exclusão' },
+  { id: 'hue', label: 'Matiz' },
+  { id: 'saturation', label: 'Saturação' },
+  { id: 'color', label: 'Cor' },
+  { id: 'luminosity', label: 'Luminosidade' },
+];
+
+export function toCanvasBlendMode(mode?: CoverBlendMode): GlobalCompositeOperation {
+  if (!mode || mode === 'normal') return 'source-over';
+  return mode;
 }
 
 export type CoverElementRole = 'title' | 'subtitle' | 'date' | 'ornament' | 'monogram' | 'decor';
@@ -339,6 +385,90 @@ export const COVER_FOIL_SWATCHES: { name: string; hex: string }[] = [
   { name: 'Branco', hex: '#FFFFFF' },
   { name: 'Grafite', hex: '#2B241E' },
 ];
+
+function getHexLuminance(hex?: string): number {
+  const clean = String(hex || '').replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) return 1;
+  const r = parseInt(full.slice(0, 2), 16) / 255;
+  const g = parseInt(full.slice(2, 4), 16) / 255;
+  const b = parseInt(full.slice(4, 6), 16) / 255;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+export interface ResolvedTitleSpreadIdentity {
+  ornamentId: EditorialOrnamentId;
+  fontPairing: CoverFontPairingId;
+  titleFont: string;
+  bodyFont: string;
+  displayStyle: string;
+  tracking: number;
+  accentColor: string;
+  inkColor: string;
+  isDarkBg: boolean;
+  identityBlendMode: CoverBlendMode;
+  logoBlendMode: CoverBlendMode;
+}
+
+export function resolveTitleSpreadIdentity(
+  coverConfig: {
+    styleId?: CoverStyleId;
+    ornamentId?: EditorialOrnamentId;
+    fontPairing?: CoverFontPairingId;
+    foilColor?: string;
+    textColor?: string;
+    identityBlendMode?: CoverBlendMode;
+    logoBlendMode?: CoverBlendMode;
+  },
+  bgColor?: string
+): ResolvedTitleSpreadIdentity {
+  const bgLum = getHexLuminance(bgColor || '#FFFFFF');
+  const isDarkBg = bgLum < 0.35;
+  const styleDef = COVER_STYLE_DEFS.find((s) => s.id === coverConfig.styleId);
+  const ornamentId: EditorialOrnamentId =
+    coverConfig.ornamentId !== undefined
+      ? coverConfig.ornamentId
+      : styleDef?.defaultOrnament ?? 'botanical_sprig';
+  const fontPairing: CoverFontPairingId =
+    coverConfig.fontPairing || styleDef?.defaultFont || 'cormorant_montserrat';
+  const pair = COVER_FONT_PAIRINGS[fontPairing] || COVER_FONT_PAIRINGS.cormorant_montserrat;
+
+  const rawFoil = coverConfig.foilColor || '#B5944E';
+  const rawInk = coverConfig.textColor || '';
+  const foilLum = getHexLuminance(rawFoil);
+  const inkLum = rawInk ? getHexLuminance(rawInk) : isDarkBg ? 0.9 : 0.15;
+
+  let accentColor = rawFoil;
+  let inkColor = rawInk || (isDarkBg ? '#F5EFE6' : '#2B2C2E');
+
+  if (!isDarkBg) {
+    if (foilLum > 0.78) accentColor = '#B5944E';
+    if (!rawInk || inkLum > 0.78) inkColor = '#2B2C2E';
+  } else {
+    if (foilLum < 0.16) accentColor = '#E6CFA0';
+    if (!rawInk || inkLum < 0.16) inkColor = '#F5EFE6';
+  }
+
+  return {
+    ornamentId,
+    fontPairing,
+    titleFont: pair.display,
+    bodyFont: pair.body,
+    displayStyle: pair.displayStyle || 'normal',
+    tracking: pair.tracking ?? 0.04,
+    accentColor,
+    inkColor,
+    isDarkBg,
+    identityBlendMode: coverConfig.identityBlendMode || 'normal',
+    logoBlendMode: coverConfig.logoBlendMode || 'normal',
+  };
+}
 
 export const COVER_FONT_PAIRINGS: Record<
   CoverFontPairingId,

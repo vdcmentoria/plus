@@ -180,10 +180,16 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
                 titleSpreadText:
                   includeTitleSpread && sIdx === 0 && (pages[1] || []).length === 0
                     ? {
+                        styleId: coverConfig.styleId,
                         title: coverConfig.title,
                         subtitle: coverConfig.subtitle,
                         dateText: coverConfig.dateText,
                         foilColor: coverConfig.foilColor,
+                        textColor: coverConfig.textColor,
+                        ornamentId: coverConfig.ornamentId,
+                        fontPairing: coverConfig.fontPairing,
+                        logoBlendMode: coverConfig.logoBlendMode,
+                        identityBlendMode: coverConfig.identityBlendMode,
                         logoUrl: coverConfig.logoUrl,
                         logoTint: coverConfig.logoTint,
                         hideLogo: titlePageHideLogo,

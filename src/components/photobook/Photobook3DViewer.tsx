@@ -366,7 +366,7 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     const layoutIdx = pageLayouts[pageIdx] || 0;
     const titleSig =
       includeTitleSpread && pageIdx === 1 && safeImgs.length === 0
-        ? `|T:${coverConfig.title}|${coverConfig.subtitle}|${coverConfig.dateText}|${coverConfig.logoUrl || ''}|${coverConfig.logoTint || ''}|${titlePageHideLogo ? 1 : 0}|${titlePageLogoScale}|${titlePageLogoDecoupled ? 1 : 0}|${titlePageLogoX}|${titlePageLogoY}`
+        ? `|T:${coverConfig.styleId}|${coverConfig.title}|${coverConfig.subtitle}|${coverConfig.dateText}|${coverConfig.foilColor || ''}|${coverConfig.textColor || ''}|${coverConfig.ornamentId ?? ''}|${coverConfig.fontPairing || ''}|${coverConfig.logoBlendMode || ''}|${coverConfig.identityBlendMode || ''}|${coverConfig.logoUrl || ''}|${coverConfig.logoTint || ''}|${titlePageHideLogo ? 1 : 0}|${titlePageLogoScale}|${titlePageLogoDecoupled ? 1 : 0}|${titlePageLogoX}|${titlePageLogoY}`
         : '';
     return `${pageIdx}:${isLeft ? 'L' : 'R'}:${isPano ? 'P' : 'N'}:${layoutIdx}:${bgColor}:${borderType}:${borderColor}:${gapSize}:${showPageNumbers ? 1 : 0}:${pageMarginPct}:${includeTitleSpread ? 1 : 0}${titleSig}:${JSON.stringify(customCells?.[pageIdx] || '')}:${JSON.stringify(captions?.[pageIdx] || '')}:${JSON.stringify(slotTransforms?.[`${pageIdx}:0`] || '')}:${safeImgs.join('|')}`;
   };
@@ -443,10 +443,16 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
           titleSpreadText:
             includeTitleSpread && pageIdx === 1 && safeImgs.length === 0
               ? {
+                  styleId: coverConfig.styleId,
                   title: coverConfig.title,
                   subtitle: coverConfig.subtitle,
                   dateText: coverConfig.dateText,
                   foilColor: coverConfig.foilColor,
+                  textColor: coverConfig.textColor,
+                  ornamentId: coverConfig.ornamentId,
+                  fontPairing: coverConfig.fontPairing,
+                  logoBlendMode: coverConfig.logoBlendMode,
+                  identityBlendMode: coverConfig.identityBlendMode,
                   logoUrl: coverConfig.logoUrl,
                   logoTint: coverConfig.logoTint,
                   hideLogo: titlePageHideLogo,

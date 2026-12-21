@@ -15,11 +15,13 @@ import {
   X,
 } from 'lucide-react';
 import {
+  COVER_BLEND_MODES,
   COVER_COLOR_SWATCHES,
   COVER_FOIL_SWATCHES,
   COVER_FONT_PAIRINGS,
   COVER_MATERIALS,
   COVER_STYLE_DEFS,
+  CoverBlendMode,
   CoverElementBound,
   CoverElementRole,
   CoverFontPairingId,
@@ -44,8 +46,9 @@ import {
   formatCoverTitleForFont,
 } from '../../data/editorialCoverPresets';
 import { EditorialOrnamentSvg } from '../GalleryCoverArtOverlay';
+import { GalleryMusicBarPlayer, GalleryMusicBarPlayerData } from '../GalleryMusicBarPlayer';
 
-const ORNAMENT_CHOICES: { id: EditorialOrnamentId; label: string }[] = [
+export const ORNAMENT_CHOICES: { id: EditorialOrnamentId; label: string }[] = [
   { id: 'none', label: 'Sem adorno' },
   { id: 'vineyard_sketch', label: 'Vinhedo' },
   { id: 'botanical_sprig', label: 'Ramo' },
@@ -98,6 +101,7 @@ interface PhotobookCoverGeneratorProps {
   onApply: (config: PhotobookCoverConfig) => void;
   onOpen3D?: (config: PhotobookCoverConfig) => void;
   onClose: () => void;
+  musicPlayer?: GalleryMusicBarPlayerData;
 }
 
 interface CoverStyleThumbProps {
@@ -191,6 +195,7 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
   onApply,
   onOpen3D,
   onClose,
+  musicPlayer,
 }) => {
   const [config, setConfig] = useState<PhotobookCoverConfig>(initialConfig);
   const [previewMode, setPreviewMode] = useState<'front' | 'wrap'>('front');
@@ -601,7 +606,13 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
+          {musicPlayer?.enabled && (
+            <>
+              <GalleryMusicBarPlayer player={musicPlayer} isDark={true} compact />
+              <span className="hidden sm:block w-px h-5 bg-white/10" />
+            </>
+          )}
           <div className="hidden sm:flex items-center rounded-md bg-white/[0.06] p-0.5">
             <button
               type="button"
@@ -1213,6 +1224,27 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                 <div className="pt-3 border-t border-white/10 space-y-4">
                   <div>
                     <label className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-400 mb-2">
+                      Modo de Mesclagem (Identidade)
+                    </label>
+                    <select
+                      value={config.identityBlendMode || 'normal'}
+                      onChange={(e) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          identityBlendMode: e.target.value as CoverBlendMode,
+                        }))
+                      }
+                      className="w-full px-3 py-2 rounded-md bg-black/40 border border-white/15 focus:border-[#D4AF37] outline-none text-xs text-white cursor-pointer"
+                    >
+                      {COVER_BLEND_MODES.map((m) => (
+                        <option key={m.id} value={m.id} className="bg-[#1a1a1d] text-white">
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-400 mb-2">
                       Escala do Nome (Manual Editorial)
                     </label>
                     <div className="grid grid-cols-3 gap-1.5">
@@ -1398,6 +1430,28 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                             );
                           })}
                         </div>
+                      </div>
+
+                      <div>
+                        <span className="block text-[9px] uppercase tracking-wider text-neutral-400 mb-1.5">
+                          Modo de Mesclagem (Logo)
+                        </span>
+                        <select
+                          value={config.logoBlendMode || 'normal'}
+                          onChange={(e) =>
+                            setConfig((prev) => ({
+                              ...prev,
+                              logoBlendMode: e.target.value as CoverBlendMode,
+                            }))
+                          }
+                          className="w-full px-2.5 py-1.5 rounded-md bg-black/40 border border-white/15 focus:border-[#D4AF37] outline-none text-[11px] text-white cursor-pointer"
+                        >
+                          {COVER_BLEND_MODES.map((m) => (
+                            <option key={m.id} value={m.id} className="bg-[#1a1a1d] text-white">
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     </div>
                   )}

@@ -46,7 +46,12 @@ import {
 import {
   AlbumFormat,
   BorderStyle,
+  COVER_BLEND_MODES,
+  COVER_FOIL_SWATCHES,
+  COVER_FONT_PAIRINGS,
   COVER_STYLE_DEFS,
+  CoverBlendMode,
+  CoverFontPairingId,
   CoverMaterial,
   DesignStyleId,
   GapStyle,
@@ -67,6 +72,7 @@ import {
   getPageDimensionsCm,
   getSpreadAspectRatio,
   inferFormatFromSize,
+  resolveTitleSpreadIdentity,
 } from './photobookTypes';
 import {
   DESIGN_STYLE_PRESETS,
@@ -82,12 +88,19 @@ import {
   renderSpreadToCanvas,
   resolvePhotobookDisplayUrl,
 } from './photobookCanvasRenderer';
-import { PhotobookCoverGenerator } from './PhotobookCoverGenerator';
+import { ORNAMENT_CHOICES, PhotobookCoverGenerator } from './PhotobookCoverGenerator';
 import { Photobook3DViewer } from './Photobook3DViewer';
 import { Photobook2DPreview } from './Photobook2DPreview';
 import { PhotobookThumb } from './PhotobookThumb';
-import { EVENT_NARRATIVE_GUIDES, EventNarrativeType } from '../../data/editorialCoverPresets';
+import {
+  EVENT_NARRATIVE_GUIDES,
+  EditorialOrnamentId,
+  EventNarrativeType,
+  formatCoverTitleForFont,
+  isScriptFontFamily,
+} from '../../data/editorialCoverPresets';
 import { EditorialOrnamentSvg } from '../GalleryCoverArtOverlay';
+import { GalleryMusicBarPlayer, GalleryMusicBarPlayerData } from '../GalleryMusicBarPlayer';
 
 export interface PhotobookStudioProps {
   images: string[];
@@ -97,6 +110,8 @@ export interface PhotobookStudioProps {
   onUpdateCollection?: (id: any, updates: any) => void;
   /** True when opened by client inside public gallery */
   isClientMode?: boolean;
+  /** Shared gallery music player shown in studio & cover top bars */
+  musicPlayer?: GalleryMusicBarPlayerData;
 }
 
 interface HistorySnapshot {
@@ -401,6 +416,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
   collection,
   onUpdateCollection,
   isClientMode = false,
+  musicPlayer,
 }) => {
   const initialSize =
     collection?.albumSize || collection?.albumSettings?.tamanho || '30x30';
@@ -513,6 +529,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState('');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [titleEditorOpen, setTitleEditorOpen] = useState(false);
   const [titleLogoDragging, setTitleLogoDragging] = useState(false);
   const [titleLogoSnap, setTitleLogoSnap] = useState<{ v: boolean; h: boolean }>({ v: false, h: false });
   const titleLogoDragRef = useRef<{
@@ -1932,9 +1949,27 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     notify('Configurações salvas');
   };
 
+  const updateCoverIdentity = useCallback(
+    (patch: Partial<PhotobookCoverConfig>) => {
+      setCoverConfig((prev) => {
+        const next = { ...prev, ...patch };
+        persist({ albumCoverConfig: next });
+        return next;
+      });
+    },
+    [persist]
+  );
+
   const handleApplyCover = (nextCover: PhotobookCoverConfig) => {
+    const logoChanged = Boolean(nextCover.logoUrl && nextCover.logoUrl !== coverConfig.logoUrl);
     setCoverConfig(nextCover);
-    persist({ albumCoverConfig: nextCover });
+    if (logoChanged && appearance.titlePageHideLogo) {
+      const nextAppearance = { ...appearance, titlePageHideLogo: false };
+      setAppearance(nextAppearance);
+      persist({ albumCoverConfig: nextCover, albumAppearance: nextAppearance });
+    } else {
+      persist({ albumCoverConfig: nextCover });
+    }
     notify('Capa aplicada ao fotolivro!');
   };
 
@@ -2014,10 +2049,16 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
             titleSpreadText:
               (appearance.includeTitleSpread ?? true) && s === 0 && (bookPages[1] || []).length === 0
                 ? {
+                    styleId: coverConfig.styleId,
                     title: coverConfig.title,
                     subtitle: coverConfig.subtitle,
                     dateText: coverConfig.dateText,
                     foilColor: coverConfig.foilColor,
+                    textColor: coverConfig.textColor,
+                    ornamentId: coverConfig.ornamentId,
+                    fontPairing: coverConfig.fontPairing,
+                    logoBlendMode: coverConfig.logoBlendMode,
+                    identityBlendMode: coverConfig.identityBlendMode,
                     logoUrl: coverConfig.logoUrl,
                     logoTint: coverConfig.logoTint,
                     hideLogo: appearance.titlePageHideLogo ?? false,
@@ -2568,113 +2609,119 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
         >
           {pageImages.length === 0 ? (
             (appearance.includeTitleSpread ?? true) && pageIndex === 1 ? (
-              <div
-                className="w-full h-full flex flex-col items-center justify-center text-center px-4 select-none"
-                style={{ color: isDarkBg ? '#F5EFE6' : '#2B2C2E' }}
-              >
-                {(() => {
-                  const hasCoverLogo = Boolean(coverConfig.logoUrl);
-                  const hideLogo = Boolean(appearance.titlePageHideLogo);
-                  const isDecoupled = Boolean(appearance.titlePageLogoDecoupled);
-                  const logoScale = Math.max(0.14, Math.min(0.92, appearance.titlePageLogoScale ?? 0.42));
-                  const logoDisplayUrl = hasCoverLogo
-                    ? resolvePhotobookDisplayUrl(coverConfig.logoUrl!, collection)
-                    : '';
-                  const tint = coverConfig.logoTint || 'original';
-                  const logoFilter =
-                    tint === 'light'
-                      ? isDarkBg
-                        ? 'brightness(0) invert(1)'
-                        : 'brightness(0)'
-                      : tint === 'dark'
-                      ? isDarkBg
-                        ? 'brightness(0) invert(1)'
-                        : 'brightness(0)'
-                      : tint === 'foil'
-                      ? 'brightness(0) saturate(100%) invert(61%) sepia(26%) saturate(650%) hue-rotate(8deg) brightness(94%) contrast(88%)'
-                      : undefined;
+              (() => {
+                const resolvedIdentity = resolveTitleSpreadIdentity(coverConfig, appearance.bgColor);
+                const isScriptTitle = isScriptFontFamily(resolvedIdentity.titleFont);
+                const displayTitle = formatCoverTitleForFont(
+                  coverConfig.title || 'Nossa História',
+                  resolvedIdentity.titleFont
+                );
+                const hasCoverLogo = Boolean(coverConfig.logoUrl);
+                const hideLogo = Boolean(appearance.titlePageHideLogo);
+                const isDecoupled = Boolean(appearance.titlePageLogoDecoupled);
+                const logoScale = Math.max(0.14, Math.min(0.92, appearance.titlePageLogoScale ?? 0.42));
+                const logoDisplayUrl = hasCoverLogo
+                  ? resolvePhotobookDisplayUrl(coverConfig.logoUrl!, collection)
+                  : '';
+                const tint = coverConfig.logoTint || 'original';
+                const logoFilter =
+                  tint === 'light'
+                    ? resolvedIdentity.isDarkBg
+                      ? 'brightness(0) invert(1)'
+                      : 'brightness(0)'
+                    : tint === 'dark'
+                    ? resolvedIdentity.isDarkBg
+                      ? 'brightness(0) invert(1)'
+                      : 'brightness(0)'
+                    : tint === 'foil'
+                    ? 'brightness(0) saturate(100%) invert(61%) sepia(26%) saturate(650%) hue-rotate(8deg) brightness(94%) contrast(88%)'
+                    : undefined;
 
-                  const updateTitleLogo = (patch: Partial<PhotobookAppearance>) => {
-                    const next = { ...appearance, ...patch };
-                    setAppearance(next);
-                    persist({ albumAppearance: next });
-                  };
+                const updateTitleLogo = (patch: Partial<PhotobookAppearance>) => {
+                  const next = { ...appearance, ...patch };
+                  setAppearance(next);
+                  persist({ albumAppearance: next });
+                };
 
-                  const renderToolbar = (placeBelow = false) => (
-                    <div
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => e.stopPropagation()}
-                      className={`absolute left-1/2 -translate-x-1/2 ${
-                        placeBelow ? 'top-full mt-2' : 'bottom-full mb-2'
-                      } flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-white/92 border border-black/12 shadow-[0_6px_20px_rgba(0,0,0,0.16)] text-[#2B2C2E] z-40 whitespace-nowrap transition-opacity duration-150 ${
-                        titleLogoDragging ? 'opacity-100' : 'opacity-0 group-hover/tlogo:opacity-100'
-                      }`}
+                const renderToolbar = (placeBelow = false) => (
+                  <div
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                    className={`absolute left-1/2 -translate-x-1/2 ${
+                      placeBelow ? 'top-full mt-2' : 'bottom-full mb-2'
+                    } flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-white/92 border border-black/12 shadow-[0_6px_20px_rgba(0,0,0,0.16)] text-[#2B2C2E] z-40 whitespace-nowrap transition-opacity duration-150 ${
+                      titleLogoDragging ? 'opacity-100' : 'opacity-0 group-hover/tlogo:opacity-100'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateTitleLogo({
+                          titlePageLogoScale: Math.max(0.14, Number((logoScale - 0.06).toFixed(2))),
+                        })
+                      }
+                      className="p-1 rounded hover:bg-black/8 transition-colors cursor-pointer"
+                      title="Diminuir logo"
                     >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateTitleLogo({
-                            titlePageLogoScale: Math.max(0.14, Number((logoScale - 0.06).toFixed(2))),
-                          })
-                        }
-                        className="p-1 rounded hover:bg-black/8 transition-colors cursor-pointer"
-                        title="Diminuir logo"
-                      >
-                        <Minus className="w-3 h-3" />
-                      </button>
-                      <span className="px-1 text-[10px] font-semibold tabular-nums min-w-[34px] text-center">
-                        {Math.round(logoScale * 100)}%
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateTitleLogo({
-                            titlePageLogoScale: Math.min(0.92, Number((logoScale + 0.06).toFixed(2))),
-                          })
-                        }
-                        className="p-1 rounded hover:bg-black/8 transition-colors cursor-pointer"
-                        title="Aumentar logo"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                      <span className="w-px h-3.5 bg-black/12 mx-0.5" />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateTitleLogo(
-                            isDecoupled
-                              ? { titlePageLogoDecoupled: false, titlePageLogoX: 50, titlePageLogoY: 36 }
-                              : { titlePageLogoDecoupled: true }
-                          )
-                        }
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                      <Minus className="w-3 h-3" />
+                    </button>
+                    <span className="px-1 text-[10px] font-semibold tabular-nums min-w-[34px] text-center">
+                      {Math.round(logoScale * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateTitleLogo({
+                          titlePageLogoScale: Math.min(0.92, Number((logoScale + 0.06).toFixed(2))),
+                        })
+                      }
+                      className="p-1 rounded hover:bg-black/8 transition-colors cursor-pointer"
+                      title="Aumentar logo"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                    <span className="w-px h-3.5 bg-black/12 mx-0.5" />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateTitleLogo(
                           isDecoupled
-                            ? 'bg-[#B5944E]/20 text-[#7A5F24] ring-1 ring-[#B5944E]/50'
-                            : 'hover:bg-black/8'
-                        }`}
-                        title={
-                          isDecoupled
-                            ? 'Reacoplar logo acima do título'
-                            : 'Desacoplar logo para mover livremente'
-                        }
-                      >
-                        <Layers className="w-3 h-3" />
-                        {isDecoupled ? 'Solto' : 'Desacoplar'}
-                      </button>
-                      <span className="w-px h-3.5 bg-black/12 mx-0.5" />
-                      <button
-                        type="button"
-                        onClick={() => updateTitleLogo({ titlePageHideLogo: true })}
-                        className="p-1 rounded text-rose-700 hover:bg-rose-500/12 transition-colors cursor-pointer"
-                        title="Remover logo desta página (mantém na capa)"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
-                  );
+                            ? { titlePageLogoDecoupled: false, titlePageLogoX: 50, titlePageLogoY: 36 }
+                            : { titlePageLogoDecoupled: true }
+                        )
+                      }
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                        isDecoupled
+                          ? 'bg-[#B5944E]/20 text-[#7A5F24] ring-1 ring-[#B5944E]/50'
+                          : 'hover:bg-black/8'
+                      }`}
+                      title={
+                        isDecoupled
+                          ? 'Reacoplar logo acima do título'
+                          : 'Desacoplar logo para mover livremente'
+                      }
+                    >
+                      <Layers className="w-3 h-3" />
+                      {isDecoupled ? 'Solto' : 'Desacoplar'}
+                    </button>
+                    <span className="w-px h-3.5 bg-black/12 mx-0.5" />
+                    <button
+                      type="button"
+                      onClick={() => updateTitleLogo({ titlePageHideLogo: true })}
+                      className="p-1 rounded text-rose-700 hover:bg-rose-500/12 transition-colors cursor-pointer"
+                      title="Remover logo desta página (mantém na capa)"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                );
 
-                  if (hasCoverLogo && !hideLogo && !isDecoupled) {
-                    return (
+                return (
+                  <div
+                    className="w-full h-full flex flex-col items-center justify-center text-center px-4 select-none"
+                    style={{ color: resolvedIdentity.inkColor }}
+                  >
+                    {hasCoverLogo && !hideLogo && !isDecoupled && (
                       <div
                         className="group/tlogo relative mb-4 flex items-center justify-center rounded transition-all hover:ring-1 hover:ring-[#B5944E]/60 hover:bg-black/[0.02] p-1"
                         style={{ width: `${Math.min(100, logoScale * 125)}%`, maxWidth: '94%' }}
@@ -2684,41 +2731,82 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                           alt="Logo do casamento"
                           draggable={false}
                           className="w-full h-auto object-contain pointer-events-none select-none"
-                          style={logoFilter ? { filter: logoFilter } : undefined}
+                          style={{
+                            ...(logoFilter ? { filter: logoFilter } : {}),
+                            mixBlendMode: resolvedIdentity.logoBlendMode,
+                          }}
                         />
                         {renderToolbar(false)}
                       </div>
-                    );
-                  }
+                    )}
 
-                  if (!hasCoverLogo && !hideLogo) {
-                    return (
-                      <EditorialOrnamentSvg
-                        ornamentId="botanical_sprig"
-                        color={coverConfig.foilColor || '#B5944E'}
-                        className="w-24 h-10 mb-3 opacity-90"
-                      />
-                    );
-                  }
-                  return null;
-                })()}
-                <p
-                  className="text-xl md:text-2xl font-normal tracking-wide leading-tight"
-                  style={{ fontFamily: '"Cormorant Garamond", serif' }}
-                >
-                  {coverConfig.title || 'Nossa História'}
-                </p>
-                {coverConfig.subtitle && (
-                  <p className="mt-2 text-[9px] uppercase tracking-[0.34em] opacity-65">
-                    {coverConfig.subtitle}
-                  </p>
-                )}
-                {coverConfig.dateText && (
-                  <p className="mt-1 text-[8px] uppercase tracking-[0.26em] opacity-40">
-                    {coverConfig.dateText}
-                  </p>
-                )}
-              </div>
+                    <div
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedPageIndex(pageIndex);
+                        setSelectedSlot(null);
+                        setTitleEditorOpen((v) => !v);
+                      }}
+                      className={`group/tidentity relative flex flex-col items-center justify-center rounded-md px-4 py-3 cursor-pointer transition-all ${
+                        titleEditorOpen
+                          ? 'ring-1 ring-[#B5944E]/80 bg-[#B5944E]/[0.05]'
+                          : 'hover:ring-1 hover:ring-[#B5944E]/50 hover:bg-black/[0.02]'
+                      }`}
+                      style={{ mixBlendMode: resolvedIdentity.identityBlendMode }}
+                      title="Clique para editar a identidade visual desta página"
+                    >
+                      {!hasCoverLogo &&
+                        !hideLogo &&
+                        resolvedIdentity.ornamentId &&
+                        resolvedIdentity.ornamentId !== 'none' && (
+                          <EditorialOrnamentSvg
+                            ornamentId={resolvedIdentity.ornamentId}
+                            color={resolvedIdentity.accentColor}
+                            className="w-24 h-10 mb-3 opacity-90"
+                          />
+                        )}
+                      <p
+                        className={`${
+                          isScriptTitle
+                            ? 'text-3xl md:text-4xl leading-[1.08]'
+                            : 'text-xl md:text-2xl tracking-wide leading-tight'
+                        } font-normal`}
+                        style={{
+                          fontFamily: resolvedIdentity.titleFont,
+                          fontStyle: resolvedIdentity.displayStyle as React.CSSProperties['fontStyle'],
+                        }}
+                      >
+                        {displayTitle}
+                      </p>
+                      {coverConfig.subtitle && (
+                        <p
+                          className="mt-2 text-[9px] uppercase tracking-[0.34em] opacity-70"
+                          style={{ fontFamily: resolvedIdentity.bodyFont }}
+                        >
+                          {coverConfig.subtitle}
+                        </p>
+                      )}
+                      {coverConfig.dateText && (
+                        <p
+                          className="mt-1 text-[8px] uppercase tracking-[0.26em] opacity-48"
+                          style={{ fontFamily: resolvedIdentity.bodyFont }}
+                        >
+                          {coverConfig.dateText}
+                        </p>
+                      )}
+                      <span
+                        className={`pointer-events-none absolute -top-2.5 right-2 px-1.5 py-0.5 rounded text-[8px] font-semibold uppercase tracking-wider bg-white/92 text-[#2B2C2E] border border-black/10 shadow-sm transition-opacity ${
+                          titleEditorOpen
+                            ? 'opacity-100'
+                            : 'opacity-0 group-hover/tidentity:opacity-100'
+                        }`}
+                      >
+                        Editar
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()
             ) : (
               <div
                 className="w-full h-full flex flex-col items-center justify-center gap-2 select-none"
@@ -2855,7 +2943,10 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                     alt="Logo do casamento"
                     draggable={false}
                     className="w-full h-auto object-contain pointer-events-none select-none"
-                    style={logoFilter ? { filter: logoFilter } : undefined}
+                    style={{
+                      ...(logoFilter ? { filter: logoFilter } : {}),
+                      mixBlendMode: coverConfig.logoBlendMode || 'normal',
+                    }}
                   />
                   <div
                     onPointerDown={(e) => e.stopPropagation()}
@@ -3553,6 +3644,16 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
 
         {/* Right: Quiet Actions + Single Primary CTA */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {musicPlayer?.enabled && (
+            <>
+              <GalleryMusicBarPlayer player={musicPlayer} isDark={!isLight} compact />
+              <span
+                className={`hidden sm:block w-px h-4 mx-0.5 ${
+                  isLight ? 'bg-black/[0.08]' : 'bg-white/[0.1]'
+                }`}
+              />
+            </>
+          )}
           <button
             type="button"
             onClick={toggleEditorTheme}
@@ -4719,36 +4820,43 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                               style={{ inset: `${marginPct}%` }}
                             >
                               {rImgs.length === 0 && (appearance.includeTitleSpread ?? true) && rIdx === 1 ? (
-                                <div className="w-full h-full flex flex-col items-center justify-center gap-0.5 opacity-60">
-                                  {coverConfig.logoUrl && !appearance.titlePageHideLogo ? (
-                                    <img
-                                      src={resolvePhotobookDisplayUrl(coverConfig.logoUrl, collection)}
-                                      alt=""
-                                      draggable={false}
-                                      className="max-w-[60%] max-h-[42%] object-contain"
-                                      style={
-                                        coverConfig.logoTint === 'light' && !isDarkBg
-                                          ? { filter: 'brightness(0)' }
-                                          : coverConfig.logoTint === 'dark' && isDarkBg
-                                          ? { filter: 'brightness(0) invert(1)' }
-                                          : undefined
-                                      }
-                                    />
-                                  ) : !appearance.titlePageHideLogo ? (
-                                    <span
-                                      className="w-4 h-px"
-                                      style={{ backgroundColor: coverConfig.foilColor || '#B5944E' }}
-                                    />
-                                  ) : null}
-                                  <span
-                                    className="w-8 h-[2px] rounded-full"
-                                    style={{ backgroundColor: isDarkBg ? '#F5EFE6' : '#2B2C2E' }}
-                                  />
-                                  <span
-                                    className="w-5 h-px opacity-60"
-                                    style={{ backgroundColor: isDarkBg ? '#F5EFE6' : '#2B2C2E' }}
-                                  />
-                                </div>
+                                (() => {
+                                  const thumbId = resolveTitleSpreadIdentity(coverConfig, appearance.bgColor);
+                                  return (
+                                    <div className="w-full h-full flex flex-col items-center justify-center gap-0.5 opacity-75">
+                                      {coverConfig.logoUrl && !appearance.titlePageHideLogo ? (
+                                        <img
+                                          src={resolvePhotobookDisplayUrl(coverConfig.logoUrl, collection)}
+                                          alt=""
+                                          draggable={false}
+                                          className="max-w-[60%] max-h-[42%] object-contain"
+                                          style={{
+                                            ...(coverConfig.logoTint === 'light' && !thumbId.isDarkBg
+                                              ? { filter: 'brightness(0)' }
+                                              : coverConfig.logoTint === 'dark' && thumbId.isDarkBg
+                                              ? { filter: 'brightness(0) invert(1)' }
+                                              : {}),
+                                            mixBlendMode: thumbId.logoBlendMode,
+                                          }}
+                                        />
+                                      ) : !appearance.titlePageHideLogo && thumbId.ornamentId !== 'none' ? (
+                                        <EditorialOrnamentSvg
+                                          ornamentId={thumbId.ornamentId}
+                                          color={thumbId.accentColor}
+                                          className="w-5 h-2.5"
+                                        />
+                                      ) : null}
+                                      <span
+                                        className="w-8 h-[2px] rounded-full"
+                                        style={{ backgroundColor: thumbId.inkColor }}
+                                      />
+                                      <span
+                                        className="w-5 h-px opacity-60"
+                                        style={{ backgroundColor: thumbId.inkColor }}
+                                      />
+                                    </div>
+                                  );
+                                })()
                               ) : (
                                 rImgs.map((src, idx) =>
                                   renderThumbSlot(
@@ -5273,6 +5381,261 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
         )}
       </AnimatePresence>
 
+      {/* Floating Inline Editor for Opening Title Page Identity */}
+      <AnimatePresence>
+        {titleEditorOpen && currentPage === 0 && (appearance.includeTitleSpread ?? true) && (bookPages[1] || []).length === 0 && (
+          <motion.div
+            initial={{ opacity: 0, x: 20, scale: 0.98 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, x: 20, scale: 0.98 }}
+            transition={{ duration: 0.18 }}
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            className={`fixed right-5 top-[72px] z-[120] w-[308px] max-h-[calc(100vh-140px)] overflow-y-auto rounded-xl border shadow-2xl p-4 space-y-3.5 ${
+              isLight
+                ? 'bg-[#FAF8F4]/96 border-[#1E1D1B]/12 text-[#1E1D1B] backdrop-blur-md'
+                : 'bg-[#1C1B19]/96 border-white/12 text-[#F4F1EB] backdrop-blur-md'
+            }`}
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-current/10">
+              <div>
+                <h4 className="text-[11px] font-semibold uppercase tracking-[0.16em]">
+                  Identidade da Abertura
+                </h4>
+                <p className="text-[10px] opacity-55 mt-0.5">
+                  Sincronizada com a capa do álbum
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTitleEditorOpen(false)}
+                className="p-1 rounded-md opacity-60 hover:opacity-100 hover:bg-black/5 cursor-pointer"
+                title="Fechar editor"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              <div>
+                <label className="block text-[9px] font-semibold uppercase tracking-[0.14em] opacity-60 mb-1">
+                  Título
+                </label>
+                <input
+                  type="text"
+                  value={coverConfig.title || ''}
+                  onChange={(e) => updateCoverIdentity({ title: e.target.value })}
+                  placeholder="Bruna & Gabriel"
+                  className={`w-full px-2.5 py-1.5 rounded-md border text-xs outline-none transition-colors ${
+                    isLight
+                      ? 'bg-white border-black/12 focus:border-[#B5944E] text-[#1E1D1B]'
+                      : 'bg-black/40 border-white/14 focus:border-[#D4AF37] text-white'
+                  }`}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[9px] font-semibold uppercase tracking-[0.14em] opacity-60 mb-1">
+                  Subtítulo
+                </label>
+                <input
+                  type="text"
+                  value={coverConfig.subtitle || ''}
+                  onChange={(e) => updateCoverIdentity({ subtitle: e.target.value })}
+                  placeholder="EDIÇÃO FINE ART"
+                  className={`w-full px-2.5 py-1.5 rounded-md border text-xs outline-none transition-colors ${
+                    isLight
+                      ? 'bg-white border-black/12 focus:border-[#B5944E] text-[#1E1D1B]'
+                      : 'bg-black/40 border-white/14 focus:border-[#D4AF37] text-white'
+                  }`}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[9px] font-semibold uppercase tracking-[0.14em] opacity-60 mb-1">
+                  Data
+                </label>
+                <input
+                  type="text"
+                  value={coverConfig.dateText || ''}
+                  onChange={(e) => updateCoverIdentity({ dateText: e.target.value })}
+                  placeholder="17/12/2026"
+                  className={`w-full px-2.5 py-1.5 rounded-md border text-xs outline-none transition-colors ${
+                    isLight
+                      ? 'bg-white border-black/12 focus:border-[#B5944E] text-[#1E1D1B]'
+                      : 'bg-black/40 border-white/14 focus:border-[#D4AF37] text-white'
+                  }`}
+                />
+              </div>
+
+              <div>
+                <label className="block text-[9px] font-semibold uppercase tracking-[0.14em] opacity-60 mb-1">
+                  Tipografia
+                </label>
+                <select
+                  value={coverConfig.fontPairing || 'cormorant_montserrat'}
+                  onChange={(e) =>
+                    updateCoverIdentity({ fontPairing: e.target.value as CoverFontPairingId })
+                  }
+                  className={`w-full px-2.5 py-1.5 rounded-md border text-xs outline-none cursor-pointer ${
+                    isLight
+                      ? 'bg-white border-black/12 focus:border-[#B5944E] text-[#1E1D1B]'
+                      : 'bg-[#171614] border-white/14 focus:border-[#D4AF37] text-white'
+                  }`}
+                >
+                  {(Object.keys(COVER_FONT_PAIRINGS) as CoverFontPairingId[]).map((fid) => (
+                    <option key={fid} value={fid}>
+                      {COVER_FONT_PAIRINGS[fid].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[9px] font-semibold uppercase tracking-[0.14em] opacity-60 mb-1">
+                  Ornamento
+                </label>
+                <select
+                  value={
+                    coverConfig.ornamentId !== undefined
+                      ? coverConfig.ornamentId
+                      : COVER_STYLE_DEFS.find((s) => s.id === coverConfig.styleId)?.defaultOrnament ??
+                        'botanical_sprig'
+                  }
+                  onChange={(e) =>
+                    updateCoverIdentity({ ornamentId: e.target.value as EditorialOrnamentId })
+                  }
+                  className={`w-full px-2.5 py-1.5 rounded-md border text-xs outline-none cursor-pointer ${
+                    isLight
+                      ? 'bg-white border-black/12 focus:border-[#B5944E] text-[#1E1D1B]'
+                      : 'bg-[#171614] border-white/14 focus:border-[#D4AF37] text-white'
+                  }`}
+                >
+                  {ORNAMENT_CHOICES.map((orn) => (
+                    <option key={orn.id} value={orn.id}>
+                      {orn.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[9px] font-semibold uppercase tracking-[0.14em] opacity-60 mb-1.5">
+                  Cor do Destaque / Ornamento
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {COVER_FOIL_SWATCHES.map((sw) => {
+                    const active = (coverConfig.foilColor || '#B5944E').toLowerCase() === sw.hex.toLowerCase();
+                    return (
+                      <button
+                        key={sw.hex}
+                        type="button"
+                        onClick={() => updateCoverIdentity({ foilColor: sw.hex })}
+                        title={sw.name}
+                        className={`w-6 h-6 rounded-full border transition-transform cursor-pointer ${
+                          active
+                            ? 'ring-2 ring-[#B5944E] scale-110 border-white'
+                            : 'border-black/20 hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: sw.hex }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[9px] font-semibold uppercase tracking-[0.14em] opacity-60 mb-1">
+                  Modo de Mesclagem (Identidade)
+                </label>
+                <select
+                  value={coverConfig.identityBlendMode || 'normal'}
+                  onChange={(e) =>
+                    updateCoverIdentity({ identityBlendMode: e.target.value as CoverBlendMode })
+                  }
+                  className={`w-full px-2.5 py-1.5 rounded-md border text-xs outline-none cursor-pointer ${
+                    isLight
+                      ? 'bg-white border-black/12 focus:border-[#B5944E] text-[#1E1D1B]'
+                      : 'bg-[#171614] border-white/14 focus:border-[#D4AF37] text-white'
+                  }`}
+                >
+                  {COVER_BLEND_MODES.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {coverConfig.logoUrl && (
+                <div className="pt-2 border-t border-current/10 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[9px] font-semibold uppercase tracking-[0.14em] opacity-60">
+                      Logo na Página
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = {
+                          ...appearance,
+                          titlePageHideLogo: !appearance.titlePageHideLogo,
+                        };
+                        setAppearance(next);
+                        persist({ albumAppearance: next });
+                      }}
+                      className={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer transition-colors ${
+                        appearance.titlePageHideLogo
+                          ? 'bg-[#B5944E]/20 text-[#8C6D2F]'
+                          : isLight
+                          ? 'bg-black/6 hover:bg-black/10'
+                          : 'bg-white/10 hover:bg-white/15'
+                      }`}
+                    >
+                      {appearance.titlePageHideLogo ? 'Mostrar Logo' : 'Ocultar Logo'}
+                    </button>
+                  </div>
+                  <div>
+                    <label className="block text-[9px] font-semibold uppercase tracking-[0.14em] opacity-60 mb-1">
+                      Modo de Mesclagem (Logo)
+                    </label>
+                    <select
+                      value={coverConfig.logoBlendMode || 'normal'}
+                      onChange={(e) =>
+                        updateCoverIdentity({ logoBlendMode: e.target.value as CoverBlendMode })
+                      }
+                      className={`w-full px-2.5 py-1.5 rounded-md border text-xs outline-none cursor-pointer ${
+                        isLight
+                          ? 'bg-white border-black/12 focus:border-[#B5944E] text-[#1E1D1B]'
+                          : 'bg-[#171614] border-white/14 focus:border-[#D4AF37] text-white'
+                      }`}
+                    >
+                      {COVER_BLEND_MODES.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="pt-2 border-t border-current/10 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setTitleEditorOpen(false);
+                  setShowCoverGenerator(true);
+                }}
+                className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-md text-[11px] font-semibold bg-[#B5944E] hover:bg-[#c5a35c] text-black transition-colors cursor-pointer"
+              >
+                <Wand2 className="w-3.5 h-3.5" /> Abrir Estúdio de Capa
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
       {/* Editorial Cover Generator Modal */}
       {showCoverGenerator && (
         <PhotobookCoverGenerator
@@ -5287,6 +5650,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
             setShow3DViewer(true);
           }}
           onClose={() => setShowCoverGenerator(false)}
+          musicPlayer={musicPlayer}
         />
       )}
 

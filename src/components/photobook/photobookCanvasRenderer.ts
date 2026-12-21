@@ -2,8 +2,11 @@ import {
   BorderStyle,
   COVER_FONT_PAIRINGS,
   COVER_STYLE_DEFS,
+  CoverBlendMode,
   CoverElementBound,
   CoverElementRole,
+  CoverFontPairingId,
+  CoverStyleId,
   GapStyle,
   LayoutCell,
   PhotobookCoverConfig,
@@ -13,8 +16,11 @@ import {
   getBorderWidthPx,
   getGapWidthPx,
   getLayoutCells,
+  resolveTitleSpreadIdentity,
+  toCanvasBlendMode,
 } from './photobookTypes';
 import {
+  EditorialOrnamentId,
   drawCircularTextOnCanvas,
   drawEditorialOrnamentOnCanvas,
   formatCoverTitleForFont,
@@ -566,8 +572,10 @@ export async function renderCoverFrontToCanvas(
 
   let activeGroupShiftX = 0;
   let activeGroupShiftY = 0;
+  const identityCompositeOp = toCanvasBlendMode(config.identityBlendMode);
   const withTextShift = (fn: () => void, includeVertical = true) => {
     ctx.save();
+    ctx.globalCompositeOperation = identityCompositeOp;
     const prevX = activeGroupShiftX;
     const prevY = activeGroupShiftY;
     if (!isDecoupled) {
@@ -619,6 +627,7 @@ export async function renderCoverFrontToCanvas(
       shape: box.shape,
     });
     ctx.save();
+    ctx.globalCompositeOperation = identityCompositeOp;
     ctx.translate(off.dx, off.dy);
     fn();
     ctx.restore();
@@ -2707,6 +2716,7 @@ export async function renderCoverFrontToCanvas(
     const tint = config.logoTint || 'original';
 
     ctx.save();
+    ctx.globalCompositeOperation = toCanvasBlendMode(config.logoBlendMode);
     if (tint === 'original') {
       ctx.drawImage(logoImg, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
     } else {
@@ -2901,10 +2911,16 @@ export interface SpreadRenderParams {
   includeCropMarks?: boolean;
   pageMarginPct?: number; // 0..22, default 11 (~22% total breathing space per designer.md)
   titleSpreadText?: {
+    styleId?: CoverStyleId;
     title: string;
     subtitle?: string;
     dateText?: string;
     foilColor?: string;
+    textColor?: string;
+    ornamentId?: EditorialOrnamentId;
+    fontPairing?: CoverFontPairingId;
+    logoBlendMode?: CoverBlendMode;
+    identityBlendMode?: CoverBlendMode;
     logoUrl?: string;
     logoTint?: 'original' | 'foil' | 'light' | 'dark';
     hideLogo?: boolean;
@@ -2924,7 +2940,8 @@ function drawTintedTitleLogo(
   scaleFrac: number,
   rawTint: 'original' | 'foil' | 'light' | 'dark' | undefined,
   isDarkBg: boolean,
-  foilColor: string
+  foilColor: string,
+  logoBlendMode?: CoverBlendMode
 ): number {
   const natW = logoImg.naturalWidth || (logoImg as any).width || 300;
   const natH = logoImg.naturalHeight || (logoImg as any).height || 300;
@@ -2937,6 +2954,7 @@ function drawTintedTitleLogo(
   if (effectiveTint === 'dark' && isDarkBg) effectiveTint = 'light';
 
   ctx.save();
+  ctx.globalCompositeOperation = toCanvasBlendMode(logoBlendMode);
   if (effectiveTint === 'original') {
     ctx.drawImage(logoImg, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
   } else {
@@ -2986,10 +3004,16 @@ export async function renderSinglePageToCanvas(
     isLeftPage: boolean;
     pageMarginPct?: number;
     titleSpreadText?: {
+      styleId?: CoverStyleId;
       title: string;
       subtitle?: string;
       dateText?: string;
       foilColor?: string;
+      textColor?: string;
+      ornamentId?: EditorialOrnamentId;
+      fontPairing?: CoverFontPairingId;
+      logoBlendMode?: CoverBlendMode;
+      identityBlendMode?: CoverBlendMode;
       logoUrl?: string;
       logoTint?: 'original' | 'foil' | 'light' | 'dark';
       hideLogo?: boolean;
@@ -3022,11 +3046,12 @@ export async function renderSinglePageToCanvas(
   if (params.images.length === 0 && params.titleSpreadText) {
     const tCfg = params.titleSpreadText;
     const baseUnit = Math.min(width, height);
-    const isDark = ['#111111', '#141416', '#18181b', '#27272a', '#000000'].includes(
-      (params.bgColor || '').toLowerCase()
-    );
-    const ink = isDark ? '#F5EFE6' : '#2B2C2E';
-    const accent = tCfg.foilColor || '#B5944E';
+    const resolved = resolveTitleSpreadIdentity(tCfg, params.bgColor);
+    const isDark = resolved.isDarkBg;
+    const ink = resolved.inkColor;
+    const accent = resolved.accentColor;
+    const isScript = isScriptFontFamily(resolved.titleFont);
+    const fontStyle = resolved.displayStyle === 'italic' ? 'italic ' : '';
     const cy = height * 0.52;
 
     const logoImg =
@@ -3039,50 +3064,55 @@ export async function renderSinglePageToCanvas(
       if (tCfg.logoDecoupled) {
         const lcx = ((tCfg.logoX ?? 50) / 100) * width;
         const lcy = ((tCfg.logoY ?? 36) / 100) * height;
-        drawTintedTitleLogo(ctx, logoImg, lcx, lcy, width, scaleFrac, tCfg.logoTint, isDark, accent);
+        drawTintedTitleLogo(ctx, logoImg, lcx, lcy, width, scaleFrac, tCfg.logoTint, isDark, accent, resolved.logoBlendMode);
       } else {
         const estH = (width * scaleFrac) / Math.max(0.25, (logoImg.naturalWidth || 300) / Math.max(1, logoImg.naturalHeight || 300));
         const logoCy = Math.max(height * 0.16, cy - estH * 0.5 - baseUnit * 0.075);
-        drawTintedTitleLogo(ctx, logoImg, width / 2, logoCy, width, scaleFrac, tCfg.logoTint, isDark, accent);
+        drawTintedTitleLogo(ctx, logoImg, width / 2, logoCy, width, scaleFrac, tCfg.logoTint, isDark, accent, resolved.logoBlendMode);
       }
-    } else if (!tCfg.hideLogo) {
-      drawEditorialOrnamentOnCanvas(ctx, 'botanical_sprig', width / 2, cy - baseUnit * 0.1, baseUnit * 0.22, accent);
+    }
+
+    ctx.save();
+    ctx.globalCompositeOperation = toCanvasBlendMode(resolved.identityBlendMode);
+    if (!logoImg && !tCfg.hideLogo && resolved.ornamentId && resolved.ornamentId !== 'none') {
+      drawEditorialOrnamentOnCanvas(ctx, resolved.ornamentId, width / 2, cy - baseUnit * 0.105, baseUnit * 0.22, accent);
     }
 
     ctx.textBaseline = 'middle';
     ctx.fillStyle = ink;
-    let titleSize = Math.round(baseUnit * 0.064);
-    ctx.font = `400 ${titleSize}px "Cormorant Garamond", serif`;
-    const rawTitle = String(tCfg.title || 'Nossa História');
-    while (titleSize > 18 && ctx.measureText(rawTitle).width > width * 0.78) {
+    let titleSize = Math.round(baseUnit * (isScript ? 0.095 : 0.064));
+    ctx.font = `${fontStyle}400 ${titleSize}px ${resolved.titleFont}`;
+    const rawTitle = formatCoverTitleForFont(String(tCfg.title || 'Nossa História'), resolved.titleFont);
+    while (titleSize > 18 && ctx.measureText(rawTitle).width > width * 0.8) {
       titleSize -= 2;
-      ctx.font = `400 ${titleSize}px "Cormorant Garamond", serif`;
+      ctx.font = `${fontStyle}400 ${titleSize}px ${resolved.titleFont}`;
     }
     ctx.textAlign = 'center';
     ctx.fillText(rawTitle, width / 2, cy);
 
     if (tCfg.subtitle) {
       ctx.fillStyle = rgba(ink, 0.72);
-      ctx.font = `500 ${Math.round(baseUnit * 0.015)}px "Montserrat", sans-serif`;
+      ctx.font = `500 ${Math.round(baseUnit * 0.015)}px ${resolved.bodyFont}`;
       drawSpacedText(
         ctx,
         tCfg.subtitle.toUpperCase(),
         width / 2,
-        cy + baseUnit * 0.068,
+        cy + baseUnit * (isScript ? 0.078 : 0.068),
         baseUnit * 0.01
       );
     }
     if (tCfg.dateText) {
       ctx.fillStyle = rgba(ink, 0.48);
-      ctx.font = `400 ${Math.round(baseUnit * 0.013)}px "Montserrat", sans-serif`;
+      ctx.font = `400 ${Math.round(baseUnit * 0.013)}px ${resolved.bodyFont}`;
       drawSpacedText(
         ctx,
         tCfg.dateText.toUpperCase(),
         width / 2,
-        cy + baseUnit * 0.105,
+        cy + baseUnit * (isScript ? 0.116 : 0.105),
         baseUnit * 0.008
       );
     }
+    ctx.restore();
     return canvas;
   }
 
@@ -3257,8 +3287,11 @@ export async function renderSpreadToCanvas(
       if (side === 'right' && images.length === 0 && params.titleSpreadText) {
         const tCfg = params.titleSpreadText;
         const baseUnit = Math.min(halfW, innerH);
-        const ink = isDark ? '#F5EFE6' : '#2B2C2E';
-        const accent = tCfg.foilColor || '#B5944E';
+        const resolved = resolveTitleSpreadIdentity(tCfg, params.bgColor);
+        const ink = resolved.inkColor;
+        const accent = resolved.accentColor;
+        const isScript = isScriptFontFamily(resolved.titleFont);
+        const fontStyle = resolved.displayStyle === 'italic' ? 'italic ' : '';
         const cx = offsetX + halfW / 2;
         const cy = innerH * 0.52;
 
@@ -3267,7 +3300,7 @@ export async function renderSpreadToCanvas(
           if (tCfg.logoDecoupled) {
             const lcx = offsetX + ((tCfg.logoX ?? 50) / 100) * halfW;
             const lcy = ((tCfg.logoY ?? 36) / 100) * innerH;
-            drawTintedTitleLogo(ctx, spreadTitleLogoImg, lcx, lcy, halfW, scaleFrac, tCfg.logoTint, isDark, accent);
+            drawTintedTitleLogo(ctx, spreadTitleLogoImg, lcx, lcy, halfW, scaleFrac, tCfg.logoTint, resolved.isDarkBg, accent, resolved.logoBlendMode);
           } else {
             const estH =
               (halfW * scaleFrac) /
@@ -3276,44 +3309,47 @@ export async function renderSpreadToCanvas(
                 (spreadTitleLogoImg.naturalWidth || 300) / Math.max(1, spreadTitleLogoImg.naturalHeight || 300)
               );
             const logoCy = Math.max(innerH * 0.16, cy - estH * 0.5 - baseUnit * 0.075);
-            drawTintedTitleLogo(ctx, spreadTitleLogoImg, cx, logoCy, halfW, scaleFrac, tCfg.logoTint, isDark, accent);
+            drawTintedTitleLogo(ctx, spreadTitleLogoImg, cx, logoCy, halfW, scaleFrac, tCfg.logoTint, resolved.isDarkBg, accent, resolved.logoBlendMode);
           }
-        } else if (!tCfg.hideLogo) {
-          drawEditorialOrnamentOnCanvas(ctx, 'botanical_sprig', cx, cy - baseUnit * 0.1, baseUnit * 0.22, accent);
         }
 
         ctx.save();
+        ctx.globalCompositeOperation = toCanvasBlendMode(resolved.identityBlendMode);
+        if (!spreadTitleLogoImg && !tCfg.hideLogo && resolved.ornamentId && resolved.ornamentId !== 'none') {
+          drawEditorialOrnamentOnCanvas(ctx, resolved.ornamentId, cx, cy - baseUnit * 0.105, baseUnit * 0.22, accent);
+        }
+
         ctx.textBaseline = 'middle';
         ctx.fillStyle = ink;
-        let titleSize = Math.round(baseUnit * 0.064);
-        ctx.font = `400 ${titleSize}px "Cormorant Garamond", serif`;
-        const rawTitle = String(tCfg.title || 'Nossa História');
-        while (titleSize > 18 && ctx.measureText(rawTitle).width > halfW * 0.78) {
+        let titleSize = Math.round(baseUnit * (isScript ? 0.095 : 0.064));
+        ctx.font = `${fontStyle}400 ${titleSize}px ${resolved.titleFont}`;
+        const rawTitle = formatCoverTitleForFont(String(tCfg.title || 'Nossa História'), resolved.titleFont);
+        while (titleSize > 18 && ctx.measureText(rawTitle).width > halfW * 0.8) {
           titleSize -= 2;
-          ctx.font = `400 ${titleSize}px "Cormorant Garamond", serif`;
+          ctx.font = `${fontStyle}400 ${titleSize}px ${resolved.titleFont}`;
         }
         ctx.textAlign = 'center';
         ctx.fillText(rawTitle, cx, cy);
 
         if (tCfg.subtitle) {
           ctx.fillStyle = rgba(ink, 0.72);
-          ctx.font = `500 ${Math.round(baseUnit * 0.015)}px "Montserrat", sans-serif`;
+          ctx.font = `500 ${Math.round(baseUnit * 0.015)}px ${resolved.bodyFont}`;
           drawSpacedText(
             ctx,
             tCfg.subtitle.toUpperCase(),
             cx,
-            cy + baseUnit * 0.068,
+            cy + baseUnit * (isScript ? 0.078 : 0.068),
             baseUnit * 0.01
           );
         }
         if (tCfg.dateText) {
           ctx.fillStyle = rgba(ink, 0.48);
-          ctx.font = `400 ${Math.round(baseUnit * 0.013)}px "Montserrat", sans-serif`;
+          ctx.font = `400 ${Math.round(baseUnit * 0.013)}px ${resolved.bodyFont}`;
           drawSpacedText(
             ctx,
             tCfg.dateText.toUpperCase(),
             cx,
-            cy + baseUnit * 0.105,
+            cy + baseUnit * (isScript ? 0.116 : 0.105),
             baseUnit * 0.008
           );
         }
