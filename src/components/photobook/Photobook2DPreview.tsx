@@ -38,6 +38,8 @@ interface Photobook2DPreviewProps {
   borderColor: string;
   gapSize: GapStyle;
   showPageNumbers: boolean;
+  pageMarginPct?: number;
+  includeTitleSpread?: boolean;
   slotTransforms: Record<string, PhotobookSlotTransform>;
   collection?: any;
   preflightErrorCount: number;
@@ -76,6 +78,8 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
   borderColor,
   gapSize,
   showPageNumbers,
+  pageMarginPct = 11,
+  includeTitleSpread = false,
   slotTransforms,
   collection,
   preflightErrorCount,
@@ -162,6 +166,16 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
                 collection,
                 includePageNumbers: !isPano && showPageNumbers,
                 includeCreaseShadow: true,
+                pageMarginPct,
+                titleSpreadText:
+                  includeTitleSpread && sIdx === 0 && (pages[1] || []).length === 0
+                    ? {
+                        title: coverConfig.title,
+                        subtitle: coverConfig.subtitle,
+                        dateText: coverConfig.dateText,
+                        foilColor: coverConfig.foilColor,
+                      }
+                    : undefined,
               },
               { width: w, height: h }
             );
@@ -199,6 +213,8 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
       gapSize,
       slotTransforms,
       showPageNumbers,
+      pageMarginPct,
+      includeTitleSpread,
     ]
   );
 
@@ -295,6 +311,7 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
       : `Lâmina ${activeDisplaySlide} · Páginas ${activeDisplaySlide * 2 - 1}–${activeDisplaySlide * 2}`;
 
   const isSingle = (s: number) => s === 0 || s === maxSlide;
+  const isFrontCoverStage = !flip && slide === 0;
 
   // CSS background styling for left/right halves of a spread or a full single cover
   const halfBgStyle = (url: string | undefined, side: 'left' | 'right', singleCover: boolean): React.CSSProperties => {
@@ -336,17 +353,83 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
     if (!flip) {
       const url = cache[slide];
       if (isSingle(slide)) {
+        const isFront = slide === 0;
         return (
-          <div className="relative flex items-center justify-center" style={singleStageStyle}>
-            {url ? (
-              <div className="w-full h-full rounded-[3px] overflow-hidden shadow-[0_38px_90px_rgba(0,0,0,0.68)] bg-white">
-                <img src={url} alt={slideLabel} className="w-full h-full object-contain block" />
-              </div>
-            ) : (
-              <div className="text-xs text-neutral-400 tracking-wide">
-                {isRendering ? 'Renderizando visualização 2D...' : 'Carregando lâmina...'}
+          <div className="relative flex flex-col items-center justify-center">
+            {isFront && (
+              <div className="mb-4 md:mb-5 text-[11px] font-normal uppercase tracking-[0.44em] text-[#8E8A82] select-none">
+                CAPA
               </div>
             )}
+            <div
+              className="relative flex items-center justify-center"
+              style={
+                isFront
+                  ? {
+                      ...singleStageStyle,
+                      height: 'min(calc(100vh - 245px), 740px)',
+                    }
+                  : singleStageStyle
+              }
+            >
+              {url ? (
+                <div
+                  className={`relative w-full h-full overflow-hidden bg-white ${
+                    isFront
+                      ? 'rounded-[2px] shadow-[20px_28px_54px_rgba(0,0,0,0.22),6px_8px_16px_rgba(0,0,0,0.10)] ring-1 ring-black/[0.06]'
+                      : 'rounded-[3px] shadow-[0_38px_90px_rgba(0,0,0,0.68)]'
+                  }`}
+                >
+                  <img src={url} alt={slideLabel} className="w-full h-full object-cover block" />
+                  {/* Realistic hardcover spine hinge crease & edge bevels */}
+                  {isFront && (
+                    <>
+                      <div
+                        className="pointer-events-none absolute inset-y-0 left-0"
+                        style={{
+                          width: '3.6%',
+                          background:
+                            'linear-gradient(to right, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.06) 55%, rgba(0,0,0,0.08) 100%)',
+                        }}
+                      />
+                      <div
+                        className="pointer-events-none absolute inset-y-0"
+                        style={{
+                          left: '3.6%',
+                          width: '3px',
+                          background:
+                            'linear-gradient(to right, rgba(0,0,0,0.22) 0%, rgba(255,255,255,0.45) 45%, rgba(0,0,0,0.04) 100%)',
+                        }}
+                      />
+                      <div
+                        className="pointer-events-none absolute inset-y-0"
+                        style={{
+                          left: 'calc(3.6% + 3px)',
+                          width: '2.2%',
+                          background:
+                            'linear-gradient(to right, rgba(0,0,0,0.06) 0%, transparent 100%)',
+                        }}
+                      />
+                      <div
+                        className="pointer-events-none absolute inset-0"
+                        style={{
+                          boxShadow:
+                            'inset 1px 0 0 rgba(255,255,255,0.35), inset -1px 0 0 rgba(0,0,0,0.12), inset 0 1px 0 rgba(255,255,255,0.28), inset 0 -1px 0 rgba(0,0,0,0.14)',
+                        }}
+                      />
+                    </>
+                  )}
+                </div>
+              ) : (
+                <div
+                  className={`text-xs tracking-wide ${
+                    isFront ? 'text-[#8E8A82]' : 'text-neutral-400'
+                  }`}
+                >
+                  {isRendering ? 'Renderizando visualização 2D...' : 'Carregando lâmina...'}
+                </div>
+              )}
+            </div>
           </div>
         );
       }
@@ -635,12 +718,34 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
       </div>
 
       {/* Stage */}
-      <div className="flex-1 relative flex items-center justify-center p-6 md:p-10 bg-[radial-gradient(circle_at_50%_40%,#2c2c30_0%,#141416_80%)] overflow-hidden">
+      <div
+        className={`flex-1 relative flex items-center justify-center p-6 md:p-10 overflow-hidden transition-colors duration-300 ${
+          isFrontCoverStage
+            ? ''
+            : 'bg-[radial-gradient(circle_at_50%_40%,#2c2c30_0%,#141416_80%)]'
+        }`}
+        style={
+          isFrontCoverStage
+            ? {
+                backgroundColor: '#ECE9E4',
+                backgroundImage: [
+                  'radial-gradient(circle at 50% 42%, rgba(255,255,255,0.52) 0%, rgba(232,229,222,0.18) 55%, rgba(210,206,198,0.45) 100%)',
+                  'repeating-linear-gradient(0deg, rgba(160,152,140,0.035) 0px, rgba(160,152,140,0.035) 1px, transparent 1px, transparent 4px)',
+                  'repeating-linear-gradient(1deg, rgba(255,255,255,0.18) 0px, rgba(255,255,255,0.18) 2px, transparent 2px, transparent 9px)',
+                ].join(','),
+              }
+            : undefined
+        }
+      >
         <button
           type="button"
           onClick={() => navigateTo(activeDisplaySlide - 1)}
           disabled={activeDisplaySlide === 0}
-          className="absolute left-4 md:left-8 p-3 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 transition-all z-40 cursor-pointer"
+          className={`absolute left-4 md:left-8 p-3 rounded-full disabled:opacity-20 transition-all z-40 cursor-pointer ${
+            isFrontCoverStage
+              ? 'bg-black/[0.06] hover:bg-black/[0.12] text-neutral-700'
+              : 'bg-white/10 hover:bg-white/20 text-white'
+          }`}
           aria-label="Página anterior"
         >
           <ChevronLeft className="w-6 h-6" />
@@ -652,7 +757,11 @@ export const Photobook2DPreview: React.FC<Photobook2DPreviewProps> = ({
           type="button"
           onClick={() => navigateTo(activeDisplaySlide + 1)}
           disabled={activeDisplaySlide === maxSlide}
-          className="absolute right-4 md:right-8 p-3 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-20 transition-all z-40 cursor-pointer"
+          className={`absolute right-4 md:right-8 p-3 rounded-full disabled:opacity-20 transition-all z-40 cursor-pointer ${
+            isFrontCoverStage
+              ? 'bg-black/[0.06] hover:bg-black/[0.12] text-neutral-700'
+              : 'bg-white/10 hover:bg-white/20 text-white'
+          }`}
           aria-label="Próxima página"
         >
           <ChevronRight className="w-6 h-6" />

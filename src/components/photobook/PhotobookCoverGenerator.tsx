@@ -5,10 +5,13 @@ import {
   Download,
   Image as ImageIcon,
   Layers,
+  Move,
   Palette,
   RefreshCw,
   Sparkles,
+  Trash2,
   Type,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -25,6 +28,7 @@ import {
   getPageAspectRatio,
 } from './photobookTypes';
 import {
+  loadCorsSafeImage,
   renderCoverFrontToCanvas,
   renderFullWrapCoverToCanvas,
   resolvePhotobookDisplayUrl,
@@ -34,6 +38,8 @@ import {
   EDITORIAL_CATEGORY_LABELS,
   EditorialCategory,
   EditorialOrnamentId,
+  extractEditorialPaletteFromImage,
+  formatCoverTitleForFont,
 } from '../../data/editorialCoverPresets';
 import { EditorialOrnamentSvg } from '../GalleryCoverArtOverlay';
 
@@ -54,6 +60,32 @@ const ORNAMENT_CHOICES: { id: EditorialOrnamentId; label: string }[] = [
   { id: 'sun_flower', label: 'Girassol' },
   { id: 'hairline_arrow', label: 'Seta' },
   { id: 'crescent_star', label: 'Lua' },
+  { id: 'mariana_bouquet', label: 'Buquê Floral' },
+  { id: 'olive_branch_sprig', label: 'Oliveira' },
+  { id: 'lavender_wildflower', label: 'Lavanda' },
+  { id: 'citrus_center_branch', label: 'Ramo Central' },
+  { id: 'world_map_outline', label: 'Mapa Mundi' },
+  { id: 'peony_line_art', label: 'Peônia' },
+  { id: 'starburst_constellation', label: 'Estrelas' },
+  { id: 'palm_seagulls', label: 'Palmeiras' },
+  { id: 'tree_of_life', label: 'Árvore' },
+  { id: 'rose_cluster_fine', label: 'Rosas Ink' },
+  { id: 'butterflies_drift', label: 'Borboletas' },
+  { id: 'wheat_sparkles', label: 'Trigo' },
+  { id: 'travel_trio_icons', label: 'Trio Viagem' },
+  { id: 'hot_air_balloon', label: 'Balão' },
+  { id: 'monstera_waves', label: 'Costela' },
+  { id: 'vintage_key', label: 'Chave' },
+  { id: 'twin_leaves_crest', label: 'Folhas Duplas' },
+  { id: 'cactus_lightbulb', label: 'Lâmpada' },
+  { id: 'lighthouse_banner', label: 'Farol' },
+  { id: 'mountain_trio', label: 'Montanhas' },
+  { id: 'yarn_heart', label: 'Coração Lã' },
+  { id: 'copperplate_flourish', label: 'Arabesco' },
+  { id: 'lotus_blossom_color', label: 'Lótus Rosa' },
+  { id: 'birds_horizon', label: 'Andorinhas' },
+  { id: 'botanical_vine_bloom', label: 'Vinha' },
+  { id: 'pastel_bow', label: 'Laço' },
 ];
 
 interface PhotobookCoverGeneratorProps {
@@ -124,10 +156,10 @@ const CoverStyleThumb: React.FC<CoverStyleThumbProps> = ({
     <button
       type="button"
       onClick={onClick}
-      className={`group text-left rounded-lg overflow-hidden border transition-all bg-[#1a1a1c] cursor-pointer ${
+      className={`group text-left rounded-lg overflow-hidden transition-all cursor-pointer ${
         selected
-          ? 'border-[#D4AF37] ring-1 ring-[#D4AF37]/60 shadow-lg'
-          : 'border-white/10 hover:border-white/30'
+          ? 'bg-[#D4AF37]/15 ring-1 ring-[#D4AF37]/60 shadow-lg'
+          : 'bg-white/[0.04] hover:bg-white/[0.08]'
       }`}
     >
       <div className="w-full overflow-hidden bg-[#111] flex items-center justify-center p-2">
@@ -136,7 +168,7 @@ const CoverStyleThumb: React.FC<CoverStyleThumbProps> = ({
           className="w-full h-auto block rounded-[2px] shadow-md group-hover:scale-[1.02] transition-transform duration-300"
         />
       </div>
-      <div className="px-2.5 py-2 border-t border-white/5 flex items-center justify-between gap-2">
+      <div className="px-2.5 py-2 flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="text-[11px] font-semibold text-white truncate">{def.name}</div>
           <div className="text-[9px] text-neutral-400 uppercase tracking-[0.14em] truncate">
@@ -164,7 +196,209 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
   const [styleCategory, setStyleCategory] = useState<'all' | EditorialCategory>('all');
   const [isRendering, setIsRendering] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isExtractingColor, setIsExtractingColor] = useState(false);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [logoError, setLogoError] = useState<string | null>(null);
+  const [logoInfo, setLogoInfo] = useState<string | null>(null);
+  const [dragTarget, setDragTarget] = useState<'logo' | 'text' | 'title' | 'subtitle' | 'date' | 'ornament' | null>(null);
+  const [dragModeEnabled, setDragModeEnabled] = useState(true);
+  const [snapGuides, setSnapGuides] = useState<{ v: boolean; h: boolean }>({ v: false, h: false });
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageContainerRef = useRef<HTMLDivElement | null>(null);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const dragOriginRef = useRef<{
+    target: 'logo' | 'text' | 'title' | 'subtitle' | 'date' | 'ornament';
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+  } | null>(null);
+
+  const handleUploadLogo = async (file: File | undefined | null) => {
+    if (!file) return;
+    setLogoError(null);
+    setLogoInfo(null);
+    const nameLower = (file.name || '').toLowerCase();
+    const isAllowed =
+      file.type === 'image/png' ||
+      file.type === 'image/svg+xml' ||
+      nameLower.endsWith('.png') ||
+      nameLower.endsWith('.svg');
+    if (!isAllowed) {
+      setLogoError('Envie apenas arquivo PNG (fundo transparente) ou SVG.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setLogoError('O arquivo ultrapassa o limite máximo de 5 MB.');
+      return;
+    }
+    setIsUploadingLogo(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      if (collection?.id) fd.append('collectionId', String(collection.id));
+      if (config.logoUrl) fd.append('previousLogoUrl', config.logoUrl);
+
+      const resp = await fetch('/api/photobook/upload-logo', {
+        method: 'POST',
+        body: fd,
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.url) {
+        throw new Error(data?.error || 'Falha ao enviar o logo.');
+      }
+      const savedKb = Math.max(1, Math.round((data.size || 0) / 1024));
+      const origKb = Math.max(1, Math.round((data.originalSize || file.size) / 1024));
+      setConfig((prev) => ({
+        ...prev,
+        logoUrl: data.url,
+        logoScale: prev.logoScale ?? 0.34,
+        logoX: prev.logoX ?? 50,
+        logoY: prev.logoY ?? 34,
+        logoTint: prev.logoTint ?? 'original',
+        ornamentId: 'none',
+      }));
+      setLogoInfo(`Salvo otimizado: ${savedKb} KB (original ${origKb} KB)`);
+    } catch (err: any) {
+      setLogoError(err?.message || 'Erro ao salvar logo.');
+    } finally {
+      setIsUploadingLogo(false);
+      if (logoInputRef.current) logoInputRef.current.value = '';
+    }
+  };
+
+  // Drag logo, grouped text, or decoupled individual elements freely on the cover preview canvas
+  // with invisible magnetic center snap guides (x = 50%, y = 50%).
+  const handleStagePointerDown = (
+    e: React.PointerEvent,
+    target: 'logo' | 'text' | 'title' | 'subtitle' | 'date' | 'ornament'
+  ) => {
+    if (previewMode !== 'front' || !dragModeEnabled) return;
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setDragTarget(target);
+    let startX = 50;
+    let startY = 50;
+    if (target === 'logo') {
+      startX = config.logoX ?? 50;
+      startY = config.logoY ?? 34;
+    } else if (target === 'text') {
+      startX = config.titleX ?? 50;
+      startY = config.identityPositionY ?? 50;
+    } else if (target === 'title') {
+      startX = config.titleX ?? 50;
+      startY = config.titleY ?? 50;
+    } else if (target === 'subtitle') {
+      startX = config.subtitleX ?? 50;
+      startY = config.subtitleY ?? 50;
+    } else if (target === 'date') {
+      startX = config.dateX ?? 50;
+      startY = config.dateY ?? 50;
+    } else if (target === 'ornament') {
+      startX = config.ornamentX ?? 50;
+      startY = config.ornamentY ?? 50;
+    }
+    dragOriginRef.current = {
+      target,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startX,
+      startY,
+    };
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent) => {
+    const origin = dragOriginRef.current;
+    const canvasEl = mainCanvasRef.current;
+    if (!origin || !canvasEl) return;
+    const rect = canvasEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dxPct = ((e.clientX - origin.startClientX) / rect.width) * 100;
+    const dyPct = ((e.clientY - origin.startClientY) / rect.height) * 100;
+    let nextX = Math.max(6, Math.min(94, Number((origin.startX + dxPct).toFixed(1))));
+    let nextY = Math.max(6, Math.min(94, Number((origin.startY + dyPct).toFixed(1))));
+
+    // Magnetic center snap (Canva/Photoshop feel — invisible until snapped)
+    const SNAP_THRESHOLD = 2.4;
+    const snappedV = Math.abs(nextX - 50) <= SNAP_THRESHOLD;
+    const snappedH = Math.abs(nextY - 50) <= SNAP_THRESHOLD;
+    if (snappedV) nextX = 50;
+    if (snappedH) nextY = 50;
+    setSnapGuides({ v: snappedV, h: snappedH });
+
+    if (origin.target === 'logo') {
+      setConfig((prev) => ({ ...prev, logoX: nextX, logoY: nextY }));
+    } else if (origin.target === 'text') {
+      setConfig((prev) => ({ ...prev, titleX: nextX, identityPositionY: nextY, titleY: nextY }));
+    } else if (origin.target === 'title') {
+      setConfig((prev) => ({ ...prev, decoupleElements: true, titleX: nextX, titleY: nextY }));
+    } else if (origin.target === 'subtitle') {
+      setConfig((prev) => ({ ...prev, decoupleElements: true, subtitleX: nextX, subtitleY: nextY }));
+    } else if (origin.target === 'date') {
+      setConfig((prev) => ({ ...prev, decoupleElements: true, dateX: nextX, dateY: nextY }));
+    } else if (origin.target === 'ornament') {
+      setConfig((prev) => ({ ...prev, decoupleElements: true, ornamentX: nextX, ornamentY: nextY }));
+    }
+  };
+
+  const handleStagePointerUp = () => {
+    dragOriginRef.current = null;
+    setDragTarget(null);
+    setSnapGuides({ v: false, h: false });
+  };
+
+  const handleResetPositions = () => {
+    setConfig((prev) => ({
+      ...prev,
+      titleX: 50,
+      titleY: 50,
+      subtitleX: 50,
+      subtitleY: 50,
+      dateX: 50,
+      dateY: 50,
+      ornamentX: 50,
+      ornamentY: 50,
+      logoX: 50,
+      logoY: 34,
+      identityPositionY: 50,
+    }));
+  };
+
+  const hasCustomPositions =
+    (config.titleX ?? 50) !== 50 ||
+    (config.titleY ?? 50) !== 50 ||
+    (config.subtitleX ?? 50) !== 50 ||
+    (config.subtitleY ?? 50) !== 50 ||
+    (config.dateX ?? 50) !== 50 ||
+    (config.dateY ?? 50) !== 50 ||
+    (config.ornamentX ?? 50) !== 50 ||
+    (config.ornamentY ?? 50) !== 50 ||
+    (config.identityPositionY ?? 50) !== 50;
+
+  const handleHarvestPhotoColors = async () => {
+    if (!config.photoUrl || isExtractingColor) return;
+    setIsExtractingColor(true);
+    try {
+      const img = await loadCorsSafeImage(config.photoUrl, collection);
+      if (!img) return;
+      const palette = extractEditorialPaletteFromImage(img);
+      setConfig((prev) => ({
+        ...prev,
+        foilColor: palette.accentHex,
+        textColor: palette.textHex,
+        coverColor:
+          prev.styleId === 'vinhedo_botanico' ||
+          prev.styleId === 'coroa_floral' ||
+          prev.styleId === 'aneis_monograma' ||
+          prev.styleId === 'lotus_minimal'
+            ? palette.bgTintHex
+            : prev.coverColor,
+      }));
+    } finally {
+      setIsExtractingColor(false);
+    }
+  };
 
   const pageAspect = useMemo(() => getPageAspectRatio(albumSize), [albumSize]);
   const uniquePhotos = useMemo(
@@ -308,7 +542,7 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="hidden sm:flex items-center rounded-md border border-white/10 bg-black/30 p-0.5">
+          <div className="hidden sm:flex items-center rounded-md bg-white/[0.06] p-0.5">
             <button
               type="button"
               onClick={() => setPreviewMode('front')}
@@ -332,7 +566,7 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
           <button
             type="button"
             onClick={handleRandomize}
-            className="hidden md:flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider border border-white/15 hover:border-white/35 rounded-md text-neutral-200 transition-colors cursor-pointer"
+            className="hidden md:flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider bg-white/[0.06] hover:bg-white/[0.12] rounded-md text-neutral-200 transition-colors cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" /> Sugerir Arte
           </button>
@@ -341,7 +575,7 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
             type="button"
             onClick={handleExportPng}
             disabled={isExporting}
-            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider border border-white/15 hover:border-white/35 rounded-md text-neutral-200 transition-colors disabled:opacity-50 cursor-pointer"
+            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider bg-white/[0.06] hover:bg-white/[0.12] rounded-md text-neutral-200 transition-colors disabled:opacity-50 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" /> {isExporting ? 'Exportando...' : 'PNG'}
           </button>
@@ -353,7 +587,7 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                 onApply(config);
                 onOpen3D(config);
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider bg-white/10 hover:bg-white/20 border border-white/15 rounded-md text-white transition-colors cursor-pointer"
+              className="flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider bg-white/[0.08] hover:bg-white/[0.15] rounded-md text-white transition-colors cursor-pointer"
             >
               <Box className="w-3.5 h-3.5" /> Ver em 3D
             </button>
@@ -376,11 +610,168 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
       <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
         {/* Left Canvas Stage */}
         <div className="flex-1 bg-[radial-gradient(circle_at_50%_40%,#2a2826_0%,#141416_72%)] flex flex-col items-center justify-center p-6 md:p-10 overflow-auto relative">
-          <div className="relative max-w-full max-h-full flex items-center justify-center">
+          <div
+            ref={stageContainerRef}
+            onPointerMove={handleStagePointerMove}
+            onPointerUp={handleStagePointerUp}
+            onPointerCancel={handleStagePointerUp}
+            className="relative max-w-full max-h-full flex items-center justify-center select-none"
+          >
             <canvas
               ref={mainCanvasRef}
-              className="max-w-full max-h-[68vh] w-auto h-auto block rounded-[3px] shadow-[0_38px_90px_rgba(0,0,0,0.65),0_12px_28px_rgba(0,0,0,0.5)] border border-white/10"
+              className="max-w-full max-h-[68vh] w-auto h-auto block rounded-[3px] shadow-[0_38px_90px_rgba(0,0,0,0.65),0_12px_28px_rgba(0,0,0,0.5)]"
             />
+            {previewMode === 'front' && dragModeEnabled && (
+              <div className="absolute inset-0 pointer-events-none">
+                {/* Invisible magnetic center snap guides — appear ONLY while snapped during drag */}
+                {snapGuides.v && (
+                  <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-px bg-[#0ab0c4] shadow-[0_0_8px_rgba(10,176,196,0.9)] z-30 pointer-events-none" />
+                )}
+                {snapGuides.h && (
+                  <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-[#0ab0c4] shadow-[0_0_8px_rgba(10,176,196,0.9)] z-30 pointer-events-none" />
+                )}
+
+                {config.logoUrl && (
+                  <div
+                    onPointerDown={(e) => handleStagePointerDown(e, 'logo')}
+                    style={{
+                      left: `${config.logoX ?? 50}%`,
+                      top: `${config.logoY ?? 34}%`,
+                      width: `${Math.max(16, (config.logoScale ?? 0.34) * 100)}%`,
+                      height: '18%',
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                    className={`pointer-events-auto absolute rounded cursor-grab active:cursor-grabbing flex items-start justify-center transition-colors ${
+                      dragTarget === 'logo'
+                        ? 'bg-[#B5944E]/20 ring-1 ring-[#B5944E]'
+                        : 'hover:bg-white/10'
+                    }`}
+                    title="Arraste para mover o logo na capa"
+                  >
+                    <span className="mt-1 px-1.5 py-0.5 rounded bg-black/65 text-[8px] font-semibold uppercase tracking-wider text-white/90 flex items-center gap-1 opacity-0 hover:opacity-100">
+                      <Move className="w-2.5 h-2.5" /> Logo
+                    </span>
+                  </div>
+                )}
+
+                {config.decoupleElements ? (
+                  <>
+                    {/* Individual draggable hitbox: Ornamento */}
+                    {(config.ornamentId && config.ornamentId !== 'none') && (
+                      <div
+                        onPointerDown={(e) => handleStagePointerDown(e, 'ornament')}
+                        style={{
+                          left: `${config.ornamentX ?? 50}%`,
+                          top: `${Math.max(12, Math.min(88, 36 + ((config.ornamentY ?? 50) - 50)))}%`,
+                          width: '32%',
+                          height: '12%',
+                          transform: 'translate(-50%, -50%)',
+                        }}
+                        className={`pointer-events-auto absolute rounded cursor-grab active:cursor-grabbing flex items-center justify-center transition-colors ${
+                          dragTarget === 'ornament'
+                            ? 'bg-[#D4AF37]/20 ring-1 ring-[#D4AF37]'
+                            : 'hover:bg-white/10 hover:ring-1 hover:ring-white/40'
+                        }`}
+                        title="Arraste para mover o ornamento"
+                      >
+                        <span className="px-1.5 py-0.5 rounded bg-black/70 text-[8px] font-semibold uppercase tracking-wider text-white/95 opacity-0 hover:opacity-100">
+                          Ornamento
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Individual draggable hitbox: Subtítulo */}
+                    <div
+                      onPointerDown={(e) => handleStagePointerDown(e, 'subtitle')}
+                      style={{
+                        left: `${config.subtitleX ?? 50}%`,
+                        top: `${Math.max(8, Math.min(92, (config.styleId === 'revista_empilhada' ? 14 : 62) + ((config.subtitleY ?? 50) - 50)))}%`,
+                        width: '48%',
+                        height: '9%',
+                        transform: 'translate(-50%, -50%)',
+                      }}
+                      className={`pointer-events-auto absolute rounded cursor-grab active:cursor-grabbing flex items-center justify-center transition-colors ${
+                        dragTarget === 'subtitle'
+                          ? 'bg-emerald-400/20 ring-1 ring-emerald-400'
+                          : 'hover:bg-white/10 hover:ring-1 hover:ring-white/40'
+                      }`}
+                      title="Arraste para mover o subtítulo"
+                    >
+                      <span className="px-1.5 py-0.5 rounded bg-black/70 text-[8px] font-semibold uppercase tracking-wider text-white/95 opacity-0 hover:opacity-100">
+                        Subtítulo
+                      </span>
+                    </div>
+
+                    {/* Individual draggable hitbox: Título */}
+                    <div
+                      onPointerDown={(e) => handleStagePointerDown(e, 'title')}
+                      style={{
+                        left: `${config.titleX ?? 50}%`,
+                        top: `${Math.max(12, Math.min(88, (config.styleId === 'revista_empilhada' ? 36 : 50) + ((config.titleY ?? 50) - 50)))}%`,
+                        width: '66%',
+                        height: '16%',
+                        transform: 'translate(-50%, -50%)',
+                      }}
+                      className={`pointer-events-auto absolute rounded cursor-grab active:cursor-grabbing flex items-center justify-center transition-colors ${
+                        dragTarget === 'title'
+                          ? 'bg-[#0ab0c4]/20 ring-1 ring-[#0ab0c4]'
+                          : 'hover:bg-white/10 hover:ring-1 hover:ring-white/40'
+                      }`}
+                      title="Arraste para mover o título"
+                    >
+                      <span className="px-1.5 py-0.5 rounded bg-black/70 text-[8px] font-semibold uppercase tracking-wider text-white/95 opacity-0 hover:opacity-100">
+                        Título
+                      </span>
+                    </div>
+
+                    {/* Individual draggable hitbox: Data */}
+                    {config.dateText && (
+                      <div
+                        onPointerDown={(e) => handleStagePointerDown(e, 'date')}
+                        style={{
+                          left: `${config.dateX ?? 50}%`,
+                          top: `${Math.max(10, Math.min(94, 90 + ((config.dateY ?? 50) - 50)))}%`,
+                          width: '36%',
+                          height: '8%',
+                          transform: 'translate(-50%, -50%)',
+                        }}
+                        className={`pointer-events-auto absolute rounded cursor-grab active:cursor-grabbing flex items-center justify-center transition-colors ${
+                          dragTarget === 'date'
+                            ? 'bg-amber-400/20 ring-1 ring-amber-400'
+                            : 'hover:bg-white/10 hover:ring-1 hover:ring-white/40'
+                        }`}
+                        title="Arraste para mover a data"
+                      >
+                        <span className="px-1.5 py-0.5 rounded bg-black/70 text-[8px] font-semibold uppercase tracking-wider text-white/95 opacity-0 hover:opacity-100">
+                          Data
+                        </span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div
+                    onPointerDown={(e) => handleStagePointerDown(e, 'text')}
+                    style={{
+                      left: `${config.titleX ?? 50}%`,
+                      top: `${config.identityPositionY ?? 50}%`,
+                      width: '68%',
+                      height: '20%',
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                    className={`pointer-events-auto absolute rounded cursor-grab active:cursor-grabbing flex items-end justify-center transition-colors ${
+                      dragTarget === 'text'
+                        ? 'bg-[#0ab0c4]/15 ring-1 ring-[#0ab0c4]'
+                        : 'hover:bg-white/5'
+                    }`}
+                    title="Arraste para mover o texto na capa"
+                  >
+                    <span className="mb-1 px-1.5 py-0.5 rounded bg-black/65 text-[8px] font-semibold uppercase tracking-wider text-white/90 flex items-center gap-1 opacity-0 hover:opacity-100">
+                      <Move className="w-2.5 h-2.5" /> Texto
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
             {isRendering && (
               <div className="absolute bottom-3 right-3 px-2.5 py-1 rounded bg-black/75 text-[10px] uppercase tracking-widest text-neutral-300">
                 Atualizando...
@@ -388,16 +779,54 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
             )}
           </div>
 
-          <div className="mt-5 flex items-center gap-4 text-[10px] uppercase tracking-[0.18em] text-neutral-400">
-            <span>
-              {COVER_STYLE_DEFS.find((s) => s.id === config.styleId)?.name}
-            </span>
-            <span>·</span>
-            <span>
-              {COVER_MATERIALS.find((m) => m.id === config.material)?.label}
-            </span>
-            <span>·</span>
-            <span>{albumSize} cm</span>
+          <div className="mt-4 flex items-center gap-2.5 flex-wrap justify-center">
+            {previewMode === 'front' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setDragModeEnabled((v) => !v)}
+                  className={`px-3 py-1 rounded-full text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    dragModeEnabled
+                      ? 'bg-[#B5944E]/25 text-[#FAF8F5]'
+                      : 'bg-white/8 text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  <Move className="w-3 h-3" />
+                  {dragModeEnabled ? 'Arrastar ativo' : 'Ativar arrastar'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setConfig((prev) => ({ ...prev, decoupleElements: !prev.decoupleElements }))
+                  }
+                  className={`px-3 py-1 rounded-full text-[10px] font-semibold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    config.decoupleElements
+                      ? 'bg-[#0ab0c4]/25 text-[#A5F3FC] ring-1 ring-[#0ab0c4]/50'
+                      : 'bg-white/8 text-neutral-300 hover:text-white'
+                  }`}
+                  title="Mover Título, Subtítulo, Data e Ornamento separadamente"
+                >
+                  <Layers className="w-3 h-3" />
+                  {config.decoupleElements ? 'Elementos desacoplados' : 'Desacoplar elementos'}
+                </button>
+                {hasCustomPositions && (
+                  <button
+                    type="button"
+                    onClick={handleResetPositions}
+                    className="px-2.5 py-1 rounded-full text-[10px] font-semibold uppercase tracking-wider bg-white/8 hover:bg-white/15 text-neutral-300 transition-colors cursor-pointer"
+                  >
+                    Centralizar tudo
+                  </button>
+                )}
+              </>
+            )}
+            <div className="flex items-center gap-3 text-[10px] uppercase tracking-[0.18em] text-neutral-400">
+              <span>{COVER_STYLE_DEFS.find((s) => s.id === config.styleId)?.name}</span>
+              <span>·</span>
+              <span>{COVER_MATERIALS.find((m) => m.id === config.material)?.label}</span>
+              <span>·</span>
+              <span>{albumSize} cm</span>
+            </div>
           </div>
         </div>
 
@@ -436,7 +865,7 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
               <>
                 <div className="space-y-3">
                   <p className="text-[11px] text-neutral-400 leading-relaxed">
-                    28 artes de capa geradas com sua foto e tipografia editorial — inspiradas em identidades Fine Art (estilo Celso Modeneze).
+                    {COVER_STYLE_DEFS.length} artes de capa geradas com sua foto e tipografia editorial — inspiradas em identidades Fine Art (estilo Celso Modeneze).
                   </p>
                   <div className="flex flex-wrap gap-1.5 pb-1">
                     {(['all', 'editorial', 'romantico', 'monograma', 'familia', 'viagem'] as const).map((cat) => {
@@ -450,10 +879,10 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                           key={cat}
                           type="button"
                           onClick={() => setStyleCategory(cat)}
-                          className={`px-2.5 py-1 rounded text-[10px] font-medium border transition-colors cursor-pointer ${
+                          className={`px-2.5 py-1 rounded text-[10px] font-medium transition-colors cursor-pointer ${
                             active
-                              ? 'bg-[#D4AF37] text-black border-[#D4AF37]'
-                              : 'bg-black/30 text-neutral-300 border-white/10 hover:border-white/30'
+                              ? 'bg-[#D4AF37] text-black'
+                              : 'bg-white/[0.06] text-neutral-300 hover:bg-white/[0.12]'
                           }`}
                         >
                           {label}
@@ -722,14 +1151,14 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                           key={fid}
                           type="button"
                           onClick={() => setConfig((prev) => ({ ...prev, fontPairing: fid }))}
-                          className={`w-full px-3 py-2.5 rounded-md border text-left flex items-center justify-between transition-colors cursor-pointer ${
+                          className={`w-full px-3 py-2.5 rounded-md text-left flex items-center justify-between transition-colors cursor-pointer ${
                             active
-                              ? 'border-[#D4AF37] bg-[#D4AF37]/10 text-white'
-                              : 'border-white/10 hover:border-white/25 text-neutral-300'
+                              ? 'bg-[#D4AF37]/18 text-white'
+                              : 'bg-white/[0.04] hover:bg-white/[0.08] text-neutral-300'
                           }`}
                         >
                           <span style={{ fontFamily: pair.display }} className="text-lg leading-none">
-                            {config.title || 'Nossa História'}
+                            {formatCoverTitleForFont(config.title || 'Nossa História', pair.display)}
                           </span>
                           <span className="text-[9px] uppercase tracking-wider text-neutral-400">
                             {pair.label}
@@ -739,6 +1168,236 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                     })}
                   </div>
                 </div>
+                <div className="pt-3 border-t border-white/10 space-y-4">
+                  <div>
+                    <label className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-400 mb-2">
+                      Escala do Nome (Manual Editorial)
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(
+                        [
+                          { id: 'signature', label: 'Assinatura' },
+                          { id: 'balanced', label: 'Equilibrado' },
+                          { id: 'giant', label: 'Gigante' },
+                        ] as const
+                      ).map((opt) => {
+                        const active = (config.nameScale || 'balanced') === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setConfig((prev) => ({ ...prev, nameScale: opt.id }))}
+                            className={`py-2 px-2 rounded-md text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#B5944E]/28 text-[#FAF8F5]'
+                                : 'bg-white/[0.05] text-neutral-300 hover:bg-white/[0.1]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[10px] uppercase tracking-wider text-neutral-300 mb-1.5">
+                      <span>Posição Vertical (Área de Respiro)</span>
+                      <span className="tabular-nums text-neutral-400">
+                        {config.identityPositionY ?? 50}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={15}
+                      max={85}
+                      step={1}
+                      value={config.identityPositionY ?? 50}
+                      onChange={(e) =>
+                        setConfig((prev) => ({ ...prev, identityPositionY: Number(e.target.value) }))
+                      }
+                      className="w-full accent-[#B5944E]"
+                    />
+                    <div className="flex justify-between text-[9px] text-neutral-500 mt-0.5">
+                      <span>Topo (Céu)</span>
+                      <span>Centro</span>
+                      <span>Base</span>
+                    </div>
+                  </div>
+                </div>
+                <div className="pt-3 border-t border-white/10 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-400">
+                      Logo do Casamento (PNG / SVG · máx 5 MB)
+                    </label>
+                    {config.logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfig((prev) => ({ ...prev, logoUrl: undefined }));
+                          setLogoInfo(null);
+                        }}
+                        className="text-[10px] text-red-400 hover:text-red-300 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" /> Remover
+                      </button>
+                    )}
+                  </div>
+
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/png,image/svg+xml,.png,.svg"
+                    className="hidden"
+                    onChange={(e) => handleUploadLogo(e.target.files?.[0])}
+                  />
+
+                  <button
+                    type="button"
+                    disabled={isUploadingLogo}
+                    onClick={() => logoInputRef.current?.click()}
+                    className="w-full py-2.5 px-3 rounded-lg bg-white/8 hover:bg-white/14 text-neutral-100 text-[11px] font-medium flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-[#B5944E]" />
+                    {isUploadingLogo
+                      ? 'Compactando e enviando...'
+                      : config.logoUrl
+                      ? 'Trocar Logo (PNG ou SVG vazado)'
+                      : 'Enviar Logo (PNG ou SVG vazado)'}
+                  </button>
+
+                  {logoError && (
+                    <p className="text-[10px] text-red-400 leading-snug">{logoError}</p>
+                  )}
+                  {logoInfo && (
+                    <p className="text-[10px] text-emerald-400 leading-snug">{logoInfo}</p>
+                  )}
+
+                  {config.logoUrl && (
+                    <div className="space-y-3 bg-black/25 rounded-lg p-3">
+                      <div className="flex items-center justify-between text-[10px] text-neutral-300">
+                        <span>Tamanho do Logo</span>
+                        <span className="tabular-nums text-neutral-400">
+                          {Math.round((config.logoScale ?? 0.34) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={12}
+                        max={85}
+                        value={Math.round((config.logoScale ?? 0.34) * 100)}
+                        onChange={(e) =>
+                          setConfig((prev) => ({ ...prev, logoScale: Number(e.target.value) / 100 }))
+                        }
+                        className="w-full accent-[#B5944E]"
+                      />
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <div className="flex justify-between text-[9px] text-neutral-400 mb-1">
+                            <span>Logo Horizontal</span>
+                            <span className="tabular-nums">{Math.round(config.logoX ?? 50)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={10}
+                            max={90}
+                            value={Math.round(config.logoX ?? 50)}
+                            onChange={(e) =>
+                              setConfig((prev) => ({ ...prev, logoX: Number(e.target.value) }))
+                            }
+                            className="w-full accent-[#B5944E]"
+                          />
+                        </div>
+                        <div>
+                          <div className="flex justify-between text-[9px] text-neutral-400 mb-1">
+                            <span>Logo Vertical</span>
+                            <span className="tabular-nums">{Math.round(config.logoY ?? 34)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={10}
+                            max={90}
+                            value={Math.round(config.logoY ?? 34)}
+                            onChange={(e) =>
+                              setConfig((prev) => ({ ...prev, logoY: Number(e.target.value) }))
+                            }
+                            className="w-full accent-[#B5944E]"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <span className="block text-[9px] uppercase tracking-wider text-neutral-400 mb-1.5">
+                          Cor do Logo
+                        </span>
+                        <div className="grid grid-cols-4 gap-1">
+                          {(
+                            [
+                              { id: 'original', label: 'Original' },
+                              { id: 'light', label: 'Branco' },
+                              { id: 'dark', label: 'Escuro' },
+                              { id: 'foil', label: 'Foil' },
+                            ] as const
+                          ).map((t) => {
+                            const active = (config.logoTint || 'original') === t.id;
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => setConfig((prev) => ({ ...prev, logoTint: t.id }))}
+                                className={`py-1 rounded text-[10px] font-medium transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-[#B5944E] text-black'
+                                    : 'bg-white/6 text-neutral-300 hover:bg-white/12'
+                                }`}
+                              >
+                                {t.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <div>
+                      <div className="flex justify-between text-[9px] text-neutral-400 mb-1">
+                        <span>Texto Horizontal</span>
+                        <span className="tabular-nums">{Math.round(config.titleX ?? 50)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={15}
+                        max={85}
+                        value={Math.round(config.titleX ?? 50)}
+                        onChange={(e) =>
+                          setConfig((prev) => ({ ...prev, titleX: Number(e.target.value) }))
+                        }
+                        className="w-full accent-[#B5944E]"
+                      />
+                    </div>
+                    <div className="flex items-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setConfig((prev) => ({
+                            ...prev,
+                            titleX: 50,
+                            titleY: 50,
+                            identityPositionY: 50,
+                            logoX: 50,
+                            logoY: 34,
+                          }))
+                        }
+                        className="w-full py-1.5 rounded bg-white/8 hover:bg-white/14 text-[10px] text-neutral-300 cursor-pointer"
+                      >
+                        Centralizar tudo
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
                 <div className="pt-3 border-t border-white/10">
                   <label className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-400 mb-2">
                     Ilustração / Ornamento em Traço Fino
@@ -755,10 +1414,10 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                           key={orn.id}
                           type="button"
                           onClick={() => setConfig((prev) => ({ ...prev, ornamentId: orn.id }))}
-                          className={`p-1.5 rounded border flex flex-col items-center gap-1 transition-colors cursor-pointer ${
+                          className={`p-1.5 rounded flex flex-col items-center gap-1 transition-colors cursor-pointer ${
                             active
-                              ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#F5E6CC]'
-                              : 'border-white/10 bg-black/20 text-neutral-400 hover:border-white/30'
+                              ? 'bg-[#D4AF37]/20 text-[#F5E6CC]'
+                              : 'bg-white/[0.04] text-neutral-400 hover:bg-white/[0.09] hover:text-neutral-200'
                           }`}
                         >
                           {orn.id === 'none' ? (
@@ -789,10 +1448,10 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                           key={mat.id}
                           type="button"
                           onClick={() => setConfig((prev) => ({ ...prev, material: mat.id as CoverMaterial }))}
-                          className={`py-2 px-2 rounded-md border text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
+                          className={`py-2 px-2 rounded-md text-[10px] font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
                             active
-                              ? 'border-[#D4AF37] bg-[#D4AF37]/15 text-[#F5E6CC]'
-                              : 'border-white/10 text-neutral-300 hover:border-white/30'
+                              ? 'bg-[#D4AF37]/22 text-[#F5E6CC]'
+                              : 'bg-white/[0.05] text-neutral-300 hover:bg-white/[0.1]'
                           }`}
                         >
                           {mat.label}
@@ -801,6 +1460,16 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                     })}
                   </div>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={handleHarvestPhotoColors}
+                  disabled={!config.photoUrl || isExtractingColor}
+                  className="w-full py-2.5 px-3 rounded-md bg-[#B5944E]/18 hover:bg-[#B5944E]/28 text-[#FAF8F5] text-[10px] font-semibold uppercase tracking-[0.16em] flex items-center justify-center gap-2 transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#B5944E]" />
+                  {isExtractingColor ? 'Analisando Foto...' : 'Colher Cor da Foto (Paleta Suave)'}
+                </button>
 
                 <div>
                   <label className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-400 mb-2">
@@ -858,10 +1527,10 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                           type="button"
                           title={sw.name}
                           onClick={() => setConfig((prev) => ({ ...prev, foilColor: sw.hex }))}
-                          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-[10px] transition-colors cursor-pointer ${
+                          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[10px] transition-colors cursor-pointer ${
                             active
-                              ? 'border-[#D4AF37] bg-white/10 text-white'
-                              : 'border-white/10 text-neutral-400 hover:border-white/30'
+                              ? 'bg-[#D4AF37]/22 text-white'
+                              : 'bg-white/[0.05] text-neutral-400 hover:bg-white/[0.1] hover:text-neutral-200'
                           }`}
                         >
                           <span
@@ -903,12 +1572,17 @@ export const PhotobookCoverGenerator: React.FC<PhotobookCoverGeneratorProps> = (
                 </div>
 
                 <label className="flex items-center justify-between pt-3 border-t border-white/10 cursor-pointer">
-                  <span className="text-xs text-neutral-200">Moldura / Filete Editorial na Capa</span>
+                  <div>
+                    <span className="block text-xs text-neutral-200">Moldura / Filete na Capa</span>
+                    <span className="block text-[10px] text-neutral-500">
+                      Desligado por padrão (manual editorial)
+                    </span>
+                  </div>
                   <input
                     type="checkbox"
                     checked={config.showBorderFrame}
                     onChange={(e) => setConfig((prev) => ({ ...prev, showBorderFrame: e.target.checked }))}
-                    className="w-4 h-4 accent-[#D4AF37] cursor-pointer"
+                    className="w-4 h-4 accent-[#B5944E] cursor-pointer"
                   />
                 </label>
               </div>

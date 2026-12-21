@@ -45,6 +45,8 @@ interface Photobook3DViewerProps {
   borderColor: string;
   gapSize: GapStyle;
   showPageNumbers?: boolean;
+  pageMarginPct?: number;
+  includeTitleSpread?: boolean;
   slotTransforms?: Record<string, PhotobookSlotTransform>;
   collection?: any;
   initialSpread?: number;
@@ -283,6 +285,8 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
   borderColor,
   gapSize,
   showPageNumbers = true,
+  pageMarginPct = 11,
+  includeTitleSpread = false,
   slotTransforms,
   collection,
   initialSpread = 0,
@@ -347,7 +351,7 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
     const isPano = panoSpreads.includes(spreadIdx);
     const safeImgs = pages[pageIdx] || [];
     const layoutIdx = pageLayouts[pageIdx] || 0;
-    const key = `${pageIdx}:${isLeft ? 'L' : 'R'}:${isPano ? 'P' : 'N'}:${layoutIdx}:${bgColor}:${borderType}:${borderColor}:${gapSize}:${showPageNumbers ? 1 : 0}:${JSON.stringify(customCells?.[pageIdx] || '')}:${JSON.stringify(captions?.[pageIdx] || '')}:${JSON.stringify(slotTransforms?.[`${pageIdx}:0`] || '')}:${safeImgs.join('|')}`;
+    const key = `${pageIdx}:${isLeft ? 'L' : 'R'}:${isPano ? 'P' : 'N'}:${layoutIdx}:${bgColor}:${borderType}:${borderColor}:${gapSize}:${showPageNumbers ? 1 : 0}:${pageMarginPct}:${includeTitleSpread ? 1 : 0}:${JSON.stringify(customCells?.[pageIdx] || '')}:${JSON.stringify(captions?.[pageIdx] || '')}:${JSON.stringify(slotTransforms?.[`${pageIdx}:0`] || '')}:${safeImgs.join('|')}`;
     const existing = pageCanvasCacheRef.current.get(key);
     if (existing) return existing;
 
@@ -383,6 +387,7 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
           collection,
           includePageNumbers: false,
           includeCreaseShadow: true,
+          pageMarginPct,
         },
         { width: fullW, height: h }
       );
@@ -409,6 +414,16 @@ export const Photobook3DViewer: React.FC<Photobook3DViewerProps> = ({
           includePageNumbers: showPageNumbers,
           includeCreaseShadow: true,
           isLeftPage: isLeft,
+          pageMarginPct,
+          titleSpreadText:
+            includeTitleSpread && pageIdx === 1 && safeImgs.length === 0
+              ? {
+                  title: coverConfig.title,
+                  subtitle: coverConfig.subtitle,
+                  dateText: coverConfig.dateText,
+                  foilColor: coverConfig.foilColor,
+                }
+              : undefined,
         },
         { width: w, height: h }
       );

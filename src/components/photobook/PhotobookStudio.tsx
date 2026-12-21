@@ -20,6 +20,7 @@ import {
   LayoutGrid,
   Maximize,
   Minimize2,
+  Moon,
   Move,
   Palette,
   PanelLeftClose,
@@ -32,6 +33,7 @@ import {
   Settings,
   Sparkles,
   Star,
+  Sun,
   Trash2,
   Type,
   Undo2,
@@ -83,6 +85,8 @@ import { PhotobookCoverGenerator } from './PhotobookCoverGenerator';
 import { Photobook3DViewer } from './Photobook3DViewer';
 import { Photobook2DPreview } from './Photobook2DPreview';
 import { PhotobookThumb } from './PhotobookThumb';
+import { EVENT_NARRATIVE_GUIDES, EventNarrativeType } from '../../data/editorialCoverPresets';
+import { EditorialOrnamentSvg } from '../GalleryCoverArtOverlay';
 
 export interface PhotobookStudioProps {
   images: string[];
@@ -99,6 +103,153 @@ interface HistorySnapshot {
   layouts: Record<number, number>;
   panoSpreads: number[];
   customCells: Record<number, LayoutCell[]>;
+  slotTransforms: Record<string, PhotobookSlotTransform>;
+}
+
+function cloneCustomCells(cells: Record<number, LayoutCell[]>): Record<number, LayoutCell[]> {
+  const out: Record<number, LayoutCell[]> = {};
+  Object.keys(cells || {}).forEach((k) => {
+    const numKey = Number(k);
+    if (Array.isArray(cells[numKey])) {
+      out[numKey] = cells[numKey].map((c) => ({ ...c }));
+    }
+  });
+  return out;
+}
+
+function cloneSlotTransforms(
+  transforms: Record<string, PhotobookSlotTransform>
+): Record<string, PhotobookSlotTransform> {
+  const out: Record<string, PhotobookSlotTransform> = {};
+  Object.keys(transforms || {}).forEach((k) => {
+    if (transforms[k]) out[k] = { ...transforms[k] };
+  });
+  return out;
+}
+
+function cloneHistorySnapshot(snap: HistorySnapshot): HistorySnapshot {
+  return {
+    pages: snap.pages.map((p) => [...p]),
+    layouts: { ...snap.layouts },
+    panoSpreads: [...snap.panoSpreads],
+    customCells: cloneCustomCells(snap.customCells),
+    slotTransforms: cloneSlotTransforms(snap.slotTransforms),
+  };
+}
+
+interface SlotFloatingToolbarProps {
+  visible: boolean;
+  hasReset: boolean;
+  weight: number;
+  fit: 'cover' | 'contain';
+  onCycleWeight: () => void;
+  onToggleFit: () => void;
+  onSpanSpread: () => void;
+  onZoomIn: () => void;
+  onReset: () => void;
+  onRemove: () => void;
+}
+
+/** Minimalist frosted-white floating toolbar that automatically stacks vertically only when it doesn't fit horizontally */
+function SlotFloatingToolbar({
+  visible,
+  hasReset,
+  weight,
+  fit,
+  onCycleWeight,
+  onToggleFit,
+  onSpanSpread,
+  onZoomIn,
+  onReset,
+  onRemove,
+}: SlotFloatingToolbarProps) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [vertical, setVertical] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    const parent = el?.parentElement;
+    if (!parent) return;
+    const minHorizontalWidth = hasReset ? 248 : 220;
+    const measure = () => {
+      setVertical(parent.clientWidth < minHorizontalWidth);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(parent);
+    return () => ro.disconnect();
+  }, [hasReset]);
+
+  const btnBase =
+    'bg-white/82 hover:bg-white/95 active:bg-white text-[#2C2A27] border border-black/12 shadow-[0_2px_8px_rgba(30,29,27,0.12)] backdrop-blur-md rounded-[4px] transition-colors cursor-pointer font-medium whitespace-nowrap';
+
+  return (
+    <div
+      ref={ref}
+      className={`absolute top-1.5 right-1.5 flex gap-1 transition-opacity z-20 ${
+        vertical ? 'flex-col items-end' : 'flex-row items-center'
+      } ${visible ? 'opacity-100' : 'opacity-0 group-hover/slot:opacity-100'}`}
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        onClick={onCycleWeight}
+        className={`${btnBase} px-1.5 py-1 text-[9.5px] leading-none flex items-center gap-0.5`}
+        title="Prioridade da foto (tecla S)"
+      >
+        <Star
+          className={`w-2.5 h-2.5 ${
+            weight >= 2 ? 'fill-[#9E7B32] text-[#9E7B32]' : 'text-[#4A4640]'
+          }`}
+        />
+        <span>{weight}</span>
+      </button>
+      <button
+        type="button"
+        onClick={onToggleFit}
+        className={`${btnBase} px-2 py-1 text-[9.5px] leading-none`}
+        title="Alternar inteira / preencher (tecla F)"
+      >
+        {fit === 'contain' ? 'Preencher' : 'Inteira'}
+      </button>
+      <button
+        type="button"
+        onClick={onSpanSpread}
+        className={`${btnBase} px-2 py-1 text-[9.5px] leading-none flex items-center gap-1`}
+        title="Espalhar nas 2 páginas"
+      >
+        <Maximize className="w-2.5 h-2.5 text-[#3B3833]" />
+        <span>2 pág.</span>
+      </button>
+      <button
+        type="button"
+        onClick={onZoomIn}
+        className={`${btnBase} p-1`}
+        title="Aproximar zoom"
+      >
+        <ZoomIn className="w-3 h-3 text-[#2C2A27]" />
+      </button>
+      {hasReset && (
+        <button
+          type="button"
+          onClick={onReset}
+          className={`${btnBase} p-1`}
+          title="Resetar enquadramento"
+        >
+          <RotateCcw className="w-3 h-3 text-[#2C2A27]" />
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={onRemove}
+        className="bg-white/82 hover:bg-[#8C2D2D] text-[#2C2A27] hover:text-white border border-black/12 hover:border-[#8C2D2D] shadow-[0_2px_8px_rgba(30,29,27,0.12)] backdrop-blur-md rounded-[4px] transition-colors cursor-pointer p-1"
+        title="Remover foto (Delete)"
+      >
+        <X className="w-3 h-3" />
+      </button>
+    </div>
+  );
 }
 
 const TEMPLATE_LIBRARY = [
@@ -133,7 +284,7 @@ function isDarkHex(hex: string): boolean {
 
 function MiniCellsThumb({ cells, active }: { cells: LayoutCell[]; active: boolean }) {
   return (
-    <div className="relative w-full h-full bg-white/5 rounded-[2px] overflow-hidden">
+    <div className="relative w-full h-full rounded-[2px] overflow-hidden">
       {cells.map((c, i) => (
         <div
           key={i}
@@ -145,7 +296,7 @@ function MiniCellsThumb({ cells, active }: { cells: LayoutCell[]; active: boolea
             height: `calc(${c.h * 100}% - 3px)`,
           }}
           className={`rounded-[1px] transition-colors ${
-            active ? 'bg-[#D4AF37]' : 'bg-[#0ab0c4]/65'
+            active ? 'bg-[#B5944E]' : 'bg-current opacity-35'
           }`}
         />
       ))}
@@ -154,7 +305,7 @@ function MiniCellsThumb({ cells, active }: { cells: LayoutCell[]; active: boolea
 }
 
 function MiniTemplatePreview({ kind }: { kind: string }) {
-  const block = 'bg-[#0ab0c4]/70 rounded-[1.5px]';
+  const block = 'bg-[#2B2926]/70 rounded-[1.5px]';
   switch (kind) {
     case 'full':
       return <div className={`w-full h-full ${block}`} />;
@@ -276,7 +427,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
   const [albumSize, setAlbumSize] = useState<string>(initialSize);
 
   const [appearance, setAppearance] = useState<PhotobookAppearance>(() => ({
-    bgColor: collection?.albumAppearance?.bgColor || '#FAF8F5',
+    bgColor: collection?.albumAppearance?.bgColor || '#FFFFFF',
     borderType: (collection?.albumAppearance?.borderType as BorderStyle) || 'Nenhuma',
     borderColor: collection?.albumAppearance?.borderColor || '#E5DFD6',
     gapSize: (collection?.albumAppearance?.gapSize as GapStyle) || 'Fina',
@@ -288,6 +439,9 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     showPageNumbers: collection?.albumAppearance?.showPageNumbers ?? false,
     showBleed: collection?.albumAppearance?.showBleed ?? false,
     bleedMm: collection?.albumAppearance?.bleedMm ?? 3,
+    pageMarginPct: collection?.albumAppearance?.pageMarginPct ?? 11,
+    eventType: (collection?.albumAppearance?.eventType as EventNarrativeType) || 'casamento',
+    includeTitleSpread: collection?.albumAppearance?.includeTitleSpread ?? true,
   }));
   const [templateFilter, setTemplateFilter] = useState<'all' | 'selected' | 'editorial' | 'clean' | 'grid'>('all');
 
@@ -352,6 +506,25 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState('');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [editorTheme, setEditorTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return (localStorage.getItem('frameplus_photobook_theme') as 'dark' | 'light') || 'light';
+    } catch {
+      return 'light';
+    }
+  });
+  const isLight = editorTheme === 'light';
+  const toggleEditorTheme = useCallback(() => {
+    setEditorTheme((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      try {
+        localStorage.setItem('frameplus_photobook_theme', next);
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   // Real image natural dimension metadata cache for DP solver & DPI preflight
   const [naturalSizes, setNaturalSizes] = useState<Record<string, { w: number; h: number }>>({});
@@ -376,13 +549,30 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
   const [draggedDockSrc, setDraggedDockSrc] = useState<string | null>(null);
   const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
 
-  // Interactive corner-resize & pan refs
+  // Interactive 8-handle free edge/corner resize (can exceed margins & bleed) & pan refs
   const activeResizeRef = useRef<{
-    pageIndex: number;
-    imgIndex: number;
+    cellsKey: number;
+    cellIdx: number;
+    handle: 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'move';
     startX: number;
     startY: number;
-    startScale: number;
+    startCell: LayoutCell;
+    containerW: number;
+    containerH: number;
+    count: number;
+    layoutIdx: number;
+    isPano: boolean;
+    isRightPage: boolean;
+    lockNormRatio?: number;
+    startSnapshot: HistorySnapshot;
+    latestCell: LayoutCell;
+    didChange: boolean;
+  } | null>(null);
+  const [snapGuides, setSnapGuides] = useState<{
+    cellsKey: number;
+    vCenter: boolean;
+    hCenter: boolean;
+    spreadCenter?: boolean;
   } | null>(null);
   const activePanRef = useRef<{
     pageIndex: number;
@@ -391,17 +581,55 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     startY: number;
     startFx: number;
     startFy: number;
+    startSnapshot: HistorySnapshot;
+    didChange: boolean;
+    latestFx: number;
+    latestFy: number;
   } | null>(null);
+  // Pages awaiting natural image size probe so they snap to exact original proportions on entry
+  const pendingNaturalFitRef = useRef<Set<number>>(new Set());
 
-  // Undo / Redo stacks
+  // Undo / Redo stacks (up to 60 steps, tracking moves, resizes, pans, transforms, layouts & photos)
   const [undoStack, setUndoStack] = useState<HistorySnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<HistorySnapshot[]>([]);
+  const latestSnapshotRef = useRef<HistorySnapshot>({
+    pages: [],
+    layouts: {},
+    panoSpreads: [],
+    customCells: {},
+    slotTransforms: {},
+  });
+  const lastTransformCoalesceRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
 
   const toastTimerRef = useRef<number | null>(null);
+  const spreadStripRef = useRef<HTMLDivElement | null>(null);
+  const [spreadStripOverflow, setSpreadStripOverflow] = useState({
+    hasOverflow: false,
+    canLeft: false,
+    canRight: false,
+  });
   const notify = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2800);
+  }, []);
+
+  const updateSpreadStripOverflow = useCallback(() => {
+    const el = spreadStripRef.current;
+    if (!el) return;
+    const hasOverflow = el.scrollWidth > el.clientWidth + 4;
+    setSpreadStripOverflow({
+      hasOverflow,
+      canLeft: hasOverflow && el.scrollLeft > 4,
+      canRight: hasOverflow && el.scrollLeft < el.scrollWidth - el.clientWidth - 4,
+    });
+  }, []);
+
+  const scrollSpreadStrip = useCallback((dir: -1 | 1) => {
+    const el = spreadStripRef.current;
+    if (!el) return;
+    const delta = Math.max(180, Math.round(el.clientWidth * 0.72));
+    el.scrollBy({ left: dir * delta, behavior: 'smooth' });
   }, []);
 
   const persist = useCallback(
@@ -470,6 +698,15 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     setAutoBuildSpreads((prev) => Math.max(minSpreads, Math.min(maxSpreads, prev)));
   }, [minSpreads, maxSpreads]);
 
+  // Keep live snapshot ref in sync so drag/resize/pan/keyboard handlers never capture stale state
+  latestSnapshotRef.current = {
+    pages: bookPages,
+    layouts: pageLayouts,
+    panoSpreads,
+    customCells,
+    slotTransforms,
+  };
+
   // Commit book state with undo history + persistence
   const commitBookState = useCallback(
     (
@@ -481,14 +718,10 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     ) => {
       const nextPages = ensureEvenPages(nextPagesRaw);
       if (recordUndo) {
+        lastTransformCoalesceRef.current = { key: '', ts: 0 };
         setUndoStack((prev) => [
-          ...prev.slice(-24),
-          {
-            pages: bookPages.map((p) => [...p]),
-            layouts: { ...pageLayouts },
-            panoSpreads: [...panoSpreads],
-            customCells: { ...customCells },
-          },
+          ...prev.slice(-59),
+          cloneHistorySnapshot(latestSnapshotRef.current),
         ]);
         setRedoStack([]);
       }
@@ -503,7 +736,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
         albumCustomCells: nextCustomCells,
       });
     },
-    [bookPages, pageLayouts, panoSpreads, customCells, persist]
+    [pageLayouts, panoSpreads, customCells, persist]
   );
 
   const totalSpreads = Math.max(1, Math.ceil(bookPages.length / 2));
@@ -516,33 +749,240 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     }
   }, [currentPage, totalSpreads]);
 
-  // Global mouse move/up handlers for smooth ViaColor-style corner resize & photo pan
+  // Keep spread miniature strip overflow arrows accurate & scroll active spread into view
   useEffect(() => {
-    const onMove = (e: MouseEvent) => {
+    if (step !== 'editor') return;
+    const el = spreadStripRef.current;
+    if (!el) return;
+    const raf = requestAnimationFrame(updateSpreadStripOverflow);
+    const activeBtn = el.querySelector(`[data-spread-thumb="${currentPage}"]`) as HTMLElement | null;
+    if (activeBtn) {
+      activeBtn.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+    }
+    const ro = new ResizeObserver(updateSpreadStripOverflow);
+    ro.observe(el);
+    window.addEventListener('resize', updateSpreadStripOverflow);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      window.removeEventListener('resize', updateSpreadStripOverflow);
+    };
+  }, [step, totalSpreads, currentPage, inspectorOpen, albumSize, updateSpreadStripOverflow]);
+
+  // Global pointer move/up handlers for free 8-handle resize (exceeds margins & bleed) & photo pan
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
       if (activeResizeRef.current) {
         const r = activeResizeRef.current;
-        const dx = e.clientX - r.startX;
-        const dy = e.clientY - r.startY;
-        const delta = (dx + dy) / 260;
-        const nextScale = Math.max(0.45, Math.min(1, Number((r.startScale + delta).toFixed(3))));
-        const key = `${r.pageIndex}:${r.imgIndex}`;
-        setSlotTransforms((prev) => ({
-          ...prev,
-          [key]: {
-            fit: prev[key]?.fit || 'cover',
-            zoom: prev[key]?.zoom ?? 1,
-            focusX: prev[key]?.focusX ?? 50,
-            focusY: prev[key]?.focusY ?? 50,
-            rotation: prev[key]?.rotation ?? 0,
-            frameScale: nextScale,
-          },
-        }));
+        const dx = (e.clientX - r.startX) / Math.max(40, r.containerW);
+        const dy = (e.clientY - r.startY) / Math.max(40, r.containerH);
+        const s = r.startCell;
+        let x = s.x;
+        let y = s.y;
+        let w = s.w;
+        let h = s.h;
+        const minDim = 0.08;
+        // Allow photos to bleed past outer edges AND cross seamlessly across the center fold to the opposite page
+        const minCoordX = r.isPano ? -0.45 : r.isRightPage ? -1.45 : -0.45;
+        const maxCoordX = r.isPano ? 1.45 : r.isRightPage ? 1.45 : 2.45;
+        const minCoordY = -0.45;
+        const maxCoordY = 1.45;
+
+        const SNAP_MOVE = 0.022;
+        const SNAP_EDGE = 0.016;
+        let snapV = false;
+        let snapH = false;
+        let snapSpreadCenter = false;
+
+        // Calculate where the spread center fold lies in this page's normalized coordinate space
+        const marginRatio = Math.max(0, Math.min(0.2, appearance.pageMarginPct ?? 11)) / 100;
+        const contentSpan = Math.max(0.2, 1 - 2 * marginRatio);
+        const foldOffset = marginRatio / contentSpan;
+        const spreadCenterX = r.isPano ? 0.5 : r.isRightPage ? -foldOffset : 1 + foldOffset;
+
+        if (r.handle === 'move') {
+          x = Math.max(minCoordX, Math.min(maxCoordX - w, s.x + dx));
+          y = Math.max(minCoordY, Math.min(maxCoordY - h, s.y + dy));
+          const cx = x + w / 2;
+          const cy = y + h / 2;
+          if (Math.abs(cx - 0.5) <= SNAP_MOVE) {
+            x = 0.5 - w / 2;
+            snapV = true;
+          } else if (!r.isPano && Math.abs(cx - spreadCenterX) <= SNAP_MOVE) {
+            x = spreadCenterX - w / 2;
+            snapSpreadCenter = true;
+          }
+          if (Math.abs(cy - 0.5) <= SNAP_MOVE) {
+            y = 0.5 - h / 2;
+            snapH = true;
+          }
+        } else if (r.lockNormRatio && r.lockNormRatio > 0) {
+          // Preserve exact visible contour proportion for 'contain' photos on every resize handle
+          const ratio = r.lockNormRatio;
+          const minW = Math.max(minDim, minDim * ratio);
+          const minH = minW / ratio;
+          const maxSpanW = maxCoordX - minCoordX;
+          const maxSpanH = maxCoordY - minCoordY;
+          const maxWByBounds = Math.min(maxSpanW, maxSpanH * ratio);
+
+          if (r.handle === 'e') {
+            const cxLeft = s.x;
+            const cy = s.y + s.h / 2;
+            w = Math.max(minW, Math.min(maxCoordX - cxLeft, maxWByBounds, s.w + dx));
+            if (Math.abs(cxLeft + w - 0.5) <= SNAP_EDGE) {
+              w = Math.max(minW, 0.5 - cxLeft);
+              snapV = true;
+            } else if (!r.isPano && Math.abs(cxLeft + w - spreadCenterX) <= SNAP_EDGE) {
+              w = Math.max(minW, spreadCenterX - cxLeft);
+              snapSpreadCenter = true;
+            }
+            h = w / ratio;
+            y = Math.max(minCoordY, Math.min(maxCoordY - h, cy - h / 2));
+          } else if (r.handle === 'w') {
+            const right = s.x + s.w;
+            const cy = s.y + s.h / 2;
+            w = Math.max(minW, Math.min(right - minCoordX, maxWByBounds, s.w - dx));
+            let nextX = right - w;
+            if (Math.abs(nextX - 0.5) <= SNAP_EDGE) {
+              nextX = 0.5;
+              w = Math.max(minW, right - nextX);
+              snapV = true;
+            } else if (!r.isPano && Math.abs(nextX - spreadCenterX) <= SNAP_EDGE) {
+              nextX = spreadCenterX;
+              w = Math.max(minW, right - nextX);
+              snapSpreadCenter = true;
+            }
+            x = right - w;
+            h = w / ratio;
+            y = Math.max(minCoordY, Math.min(maxCoordY - h, cy - h / 2));
+          } else if (r.handle === 's') {
+            const cx = s.x + s.w / 2;
+            h = Math.max(minH, Math.min(maxCoordY - s.y, maxWByBounds / ratio, s.h + dy));
+            if (Math.abs(s.y + h - 0.5) <= SNAP_EDGE) {
+              h = Math.max(minH, 0.5 - s.y);
+              snapH = true;
+            }
+            w = h * ratio;
+            x = Math.max(minCoordX, Math.min(maxCoordX - w, cx - w / 2));
+          } else if (r.handle === 'n') {
+            const bottom = s.y + s.h;
+            const cx = s.x + s.w / 2;
+            h = Math.max(minH, Math.min(bottom - minCoordY, maxWByBounds / ratio, s.h - dy));
+            let nextY = bottom - h;
+            if (Math.abs(nextY - 0.5) <= SNAP_EDGE) {
+              nextY = 0.5;
+              h = Math.max(minH, bottom - nextY);
+              snapH = true;
+            }
+            y = bottom - h;
+            w = h * ratio;
+            x = Math.max(minCoordX, Math.min(maxCoordX - w, cx - w / 2));
+          } else {
+            // Corner handles anchored at opposite corner
+            const anchorRight = r.handle.includes('w');
+            const anchorBottom = r.handle.includes('n');
+            const dw = anchorRight ? -dx : dx;
+            const dh = anchorBottom ? -dy : dy;
+            const scaleByW = (s.w + dw) / Math.max(0.01, s.w);
+            const scaleByH = (s.h + dh) / Math.max(0.01, s.h);
+            const targetScale =
+              Math.abs(scaleByW - 1) >= Math.abs(scaleByH - 1) ? scaleByW : scaleByH;
+            const maxW = anchorRight ? s.x + s.w - minCoordX : maxCoordX - s.x;
+            const maxH = anchorBottom ? s.y + s.h - minCoordY : maxCoordY - s.y;
+            const maxWAllowed = Math.min(maxW, maxH * ratio);
+            w = Math.max(minW, Math.min(maxWAllowed, s.w * targetScale));
+            h = w / ratio;
+            x = anchorRight ? s.x + s.w - w : s.x;
+            y = anchorBottom ? s.y + s.h - h : s.y;
+          }
+        } else {
+          if (r.handle.includes('w')) {
+            let nextX = Math.max(minCoordX, Math.min(s.x + s.w - minDim, s.x + dx));
+            if (Math.abs(nextX - 0.5) <= SNAP_EDGE) {
+              nextX = 0.5;
+              snapV = true;
+            } else if (!r.isPano && Math.abs(nextX - spreadCenterX) <= SNAP_EDGE) {
+              nextX = spreadCenterX;
+              snapSpreadCenter = true;
+            }
+            w = s.x + s.w - nextX;
+            x = nextX;
+          }
+          if (r.handle.includes('e')) {
+            w = Math.max(minDim, Math.min(maxCoordX - s.x, s.w + dx));
+            if (Math.abs(x + w - 0.5) <= SNAP_EDGE) {
+              w = Math.max(minDim, 0.5 - x);
+              snapV = true;
+            } else if (!r.isPano && Math.abs(x + w - spreadCenterX) <= SNAP_EDGE) {
+              w = Math.max(minDim, spreadCenterX - x);
+              snapSpreadCenter = true;
+            }
+          }
+          if (r.handle.includes('n')) {
+            let nextY = Math.max(minCoordY, Math.min(s.y + s.h - minDim, s.y + dy));
+            if (Math.abs(nextY - 0.5) <= SNAP_EDGE) {
+              nextY = 0.5;
+              snapH = true;
+            }
+            h = s.y + s.h - nextY;
+            y = nextY;
+          }
+          if (r.handle.includes('s')) {
+            h = Math.max(minDim, Math.min(maxCoordY - s.y, s.h + dy));
+            if (Math.abs(y + h - 0.5) <= SNAP_EDGE) {
+              h = Math.max(minDim, 0.5 - y);
+              snapH = true;
+            }
+          }
+        }
+
+        if (snapV || snapH || snapSpreadCenter) {
+          setSnapGuides({
+            cellsKey: r.cellsKey,
+            vCenter: snapV,
+            hCenter: snapH,
+            spreadCenter: snapSpreadCenter,
+          });
+        } else {
+          setSnapGuides((prev) => (prev ? null : prev));
+        }
+
+        const updated: LayoutCell = {
+          x: Number(x.toFixed(4)),
+          y: Number(y.toFixed(4)),
+          w: Number(w.toFixed(4)),
+          h: Number(h.toFixed(4)),
+        };
+
+        if (
+          Math.abs(updated.x - s.x) > 0.0005 ||
+          Math.abs(updated.y - s.y) > 0.0005 ||
+          Math.abs(updated.w - s.w) > 0.0005 ||
+          Math.abs(updated.h - s.h) > 0.0005
+        ) {
+          r.didChange = true;
+        }
+        r.latestCell = updated;
+
+        setCustomCells((prev) => {
+          const base =
+            prev[r.cellsKey] && prev[r.cellsKey].length === r.count
+              ? prev[r.cellsKey].map((c) => ({ ...c }))
+              : getLayoutCells(r.count, r.layoutIdx, prev[r.cellsKey]).map((c) => ({ ...c }));
+          base[r.cellIdx] = updated;
+          return { ...prev, [r.cellsKey]: base };
+        });
       } else if (activePanRef.current) {
         const p = activePanRef.current;
         const dx = e.clientX - p.startX;
         const dy = e.clientY - p.startY;
-        const nextFx = Math.max(0, Math.min(100, p.startFx - dx * 0.25));
-        const nextFy = Math.max(0, Math.min(100, p.startFy - dy * 0.25));
+        const nextFx = Math.round(Math.max(0, Math.min(100, p.startFx - dx * 0.25)));
+        const nextFy = Math.round(Math.max(0, Math.min(100, p.startFy - dy * 0.25)));
+        if (nextFx !== p.startFx || nextFy !== p.startFy) {
+          p.didChange = true;
+        }
+        p.latestFx = nextFx;
+        p.latestFy = nextFy;
         const key = `${p.pageIndex}:${p.imgIndex}`;
         setSlotTransforms((prev) => ({
           ...prev,
@@ -551,82 +991,174 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
             frameScale: prev[key]?.frameScale ?? 1,
             zoom: prev[key]?.zoom ?? 1,
             rotation: prev[key]?.rotation ?? 0,
-            focusX: Math.round(nextFx),
-            focusY: Math.round(nextFy),
+            focusX: nextFx,
+            focusY: nextFy,
           },
         }));
       }
     };
     const onUp = () => {
-      if (activeResizeRef.current || activePanRef.current) {
+      if (activeResizeRef.current) {
+        const finished = activeResizeRef.current;
         activeResizeRef.current = null;
+        setSnapGuides(null);
+        if (finished.didChange) {
+          lastTransformCoalesceRef.current = { key: '', ts: 0 };
+          const nextCells = cloneCustomCells(latestSnapshotRef.current.customCells);
+          const base =
+            nextCells[finished.cellsKey] && nextCells[finished.cellsKey].length === finished.count
+              ? nextCells[finished.cellsKey].map((c) => ({ ...c }))
+              : getLayoutCells(
+                  finished.count,
+                  finished.layoutIdx,
+                  nextCells[finished.cellsKey]
+                ).map((c) => ({ ...c }));
+          base[finished.cellIdx] = { ...finished.latestCell };
+          nextCells[finished.cellsKey] = base;
+          setUndoStack((prev) => [...prev.slice(-59), finished.startSnapshot]);
+          setRedoStack([]);
+          persist({ albumCustomCells: nextCells });
+        }
+      }
+      if (activePanRef.current) {
+        const finished = activePanRef.current;
         activePanRef.current = null;
-        setSlotTransforms((current) => {
-          persist({ albumSlotTransforms: current });
-          return current;
-        });
+        if (finished.didChange) {
+          lastTransformCoalesceRef.current = { key: '', ts: 0 };
+          const key = `${finished.pageIndex}:${finished.imgIndex}`;
+          const nextTransforms = cloneSlotTransforms(latestSnapshotRef.current.slotTransforms);
+          nextTransforms[key] = {
+            fit: nextTransforms[key]?.fit || 'cover',
+            frameScale: nextTransforms[key]?.frameScale ?? 1,
+            zoom: nextTransforms[key]?.zoom ?? 1,
+            rotation: nextTransforms[key]?.rotation ?? 0,
+            focusX: finished.latestFx,
+            focusY: finished.latestFy,
+          };
+          setUndoStack((prev) => [...prev.slice(-59), finished.startSnapshot]);
+          setRedoStack([]);
+          persist({ albumSlotTransforms: nextTransforms });
+        }
       }
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-  }, [persist]);
+  }, [persist, appearance.pageMarginPct]);
 
-  // Undo / Redo
+  // Compute exact original-aspect cells for a page (or panoramic spread) so photos never arrive distorted/cropped
+  const computeExactAspectCells = useCallback(
+    (urls: string[], isPanoSpread: boolean): LayoutCell[] | null => {
+      if (!urls || urls.length === 0) return null;
+      const metas = urls.map((u) => {
+        const m = photoMetaMap[u];
+        if (m) return m;
+        return {
+          url: u,
+          width: 2400,
+          height: 1600,
+          aspectRatio: 1.5,
+          weight: photoWeights[u] || 1,
+          orientation: 'landscape' as const,
+        };
+      });
+      const containerAspect = isPanoSpread
+        ? getSpreadAspectRatio(albumSize)
+        : getPageAspectRatio(albumSize);
+      return solveOptimalCellsForPhotos(metas, containerAspect, true);
+    },
+    [albumSize, photoMetaMap, photoWeights]
+  );
+
+  // Auto-snap newly added pages to their real original proportions once natural image sizes finish loading
+  useEffect(() => {
+    if (pendingNaturalFitRef.current.size === 0) return;
+    let changed = false;
+    const nextCustom = { ...customCells };
+    (Array.from(pendingNaturalFitRef.current) as number[]).forEach((pgIdx) => {
+      const spreadIdx = Math.floor(pgIdx / 2);
+      const isPanoPage = panoSpreads.includes(spreadIdx) && pgIdx === spreadIdx * 2;
+      const urls = isPanoPage
+        ? [...(bookPages[pgIdx] || []), ...(bookPages[pgIdx + 1] || [])]
+        : bookPages[pgIdx] || [];
+      if (urls.length === 0) {
+        pendingNaturalFitRef.current.delete(pgIdx);
+        return;
+      }
+      if (urls.every((u) => Boolean(naturalSizes[u]))) {
+        const fitted = computeExactAspectCells(urls, isPanoPage);
+        if (fitted) {
+          nextCustom[pgIdx] = fitted;
+          changed = true;
+        }
+        pendingNaturalFitRef.current.delete(pgIdx);
+      }
+    });
+    if (changed) {
+      setCustomCells(nextCustom);
+      persist({ albumCustomCells: nextCustom });
+    }
+  }, [naturalSizes, bookPages, panoSpreads, customCells, computeExactAspectCells, persist]);
+
+  // Undo / Redo — restores pages, layouts, panoramic spreads, exact cell positions/sizes, and slot transforms
   const handleUndo = useCallback(() => {
     if (undoStack.length === 0) return;
+    lastTransformCoalesceRef.current = { key: '', ts: 0 };
     const prev = undoStack[undoStack.length - 1];
-    setRedoStack((r) => [
-      ...r.slice(-24),
-      {
-        pages: bookPages.map((p) => [...p]),
-        layouts: { ...pageLayouts },
-        panoSpreads: [...panoSpreads],
-        customCells: { ...customCells },
-      },
-    ]);
+    const currentSnap = cloneHistorySnapshot(latestSnapshotRef.current);
+    setRedoStack((r) => [...r.slice(-59), currentSnap]);
     setUndoStack((u) => u.slice(0, -1));
-    setBookPages(prev.pages);
-    setPageLayouts(prev.layouts);
-    setPanoSpreads(prev.panoSpreads);
-    setCustomCells(prev.customCells || {});
+    const nextCustom = cloneCustomCells(prev.customCells || {});
+    const nextTransforms = cloneSlotTransforms(prev.slotTransforms || {});
+    setBookPages(prev.pages.map((p) => [...p]));
+    setPageLayouts({ ...prev.layouts });
+    setPanoSpreads([...prev.panoSpreads]);
+    setCustomCells(nextCustom);
+    setSlotTransforms(nextTransforms);
+    setSelectedSlot((sel) =>
+      sel && prev.pages[sel.pageIndex]?.[sel.imgIndex] ? sel : null
+    );
     persist({
       albumPagesObj: prev.pages.map((imgs) => ({ images: imgs })),
       albumPageLayouts: prev.layouts,
       albumPanoSpreads: prev.panoSpreads,
-      albumCustomCells: prev.customCells || {},
+      albumCustomCells: nextCustom,
+      albumSlotTransforms: nextTransforms,
     });
     notify('Alteração desfeita');
-  }, [undoStack, bookPages, pageLayouts, panoSpreads, customCells, persist, notify]);
+  }, [undoStack, persist, notify]);
 
   const handleRedo = useCallback(() => {
     if (redoStack.length === 0) return;
+    lastTransformCoalesceRef.current = { key: '', ts: 0 };
     const next = redoStack[redoStack.length - 1];
-    setUndoStack((u) => [
-      ...u.slice(-24),
-      {
-        pages: bookPages.map((p) => [...p]),
-        layouts: { ...pageLayouts },
-        panoSpreads: [...panoSpreads],
-        customCells: { ...customCells },
-      },
-    ]);
+    const currentSnap = cloneHistorySnapshot(latestSnapshotRef.current);
+    setUndoStack((u) => [...u.slice(-59), currentSnap]);
     setRedoStack((r) => r.slice(0, -1));
-    setBookPages(next.pages);
-    setPageLayouts(next.layouts);
-    setPanoSpreads(next.panoSpreads);
-    setCustomCells(next.customCells || {});
+    const nextCustom = cloneCustomCells(next.customCells || {});
+    const nextTransforms = cloneSlotTransforms(next.slotTransforms || {});
+    setBookPages(next.pages.map((p) => [...p]));
+    setPageLayouts({ ...next.layouts });
+    setPanoSpreads([...next.panoSpreads]);
+    setCustomCells(nextCustom);
+    setSlotTransforms(nextTransforms);
+    setSelectedSlot((sel) =>
+      sel && next.pages[sel.pageIndex]?.[sel.imgIndex] ? sel : null
+    );
     persist({
       albumPagesObj: next.pages.map((imgs) => ({ images: imgs })),
       albumPageLayouts: next.layouts,
       albumPanoSpreads: next.panoSpreads,
-      albumCustomCells: next.customCells || {},
+      albumCustomCells: nextCustom,
+      albumSlotTransforms: nextTransforms,
     });
     notify('Alteração refeita');
-  }, [redoStack, bookPages, pageLayouts, panoSpreads, customCells, persist, notify]);
+  }, [redoStack, persist, notify]);
 
   // Real-time preflight quality validator
   const preflightIssues = useMemo(
@@ -639,9 +1171,10 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
         slotTransforms,
         metaMap: photoMetaMap,
         albumSize,
+        pageMarginPct: appearance.pageMarginPct ?? 11,
         getCells: getLayoutCells,
       }),
-    [bookPages, panoSpreads, customCells, pageLayouts, slotTransforms, photoMetaMap, albumSize]
+    [bookPages, panoSpreads, customCells, pageLayouts, slotTransforms, photoMetaMap, albumSize, appearance.pageMarginPct]
   );
 
   const issueBySlot = useMemo(() => {
@@ -664,24 +1197,42 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
   );
 
   const updateSlotTransform = useCallback(
-    (pageIndex: number, imgIndex: number, patch: Partial<PhotobookSlotTransform>) => {
+    (
+      pageIndex: number,
+      imgIndex: number,
+      patch: Partial<PhotobookSlotTransform>,
+      options?: { coalesceKey?: string }
+    ) => {
       const key = `${pageIndex}:${imgIndex}`;
-      setSlotTransforms((prev) => {
-        const next: Record<string, PhotobookSlotTransform> = {
-          ...prev,
-          [key]: {
-            fit: prev[key]?.fit || 'cover',
-            frameScale: prev[key]?.frameScale ?? 1,
-            zoom: prev[key]?.zoom ?? 1,
-            focusX: prev[key]?.focusX ?? 50,
-            focusY: prev[key]?.focusY ?? 50,
-            rotation: prev[key]?.rotation ?? 0,
-            ...patch,
-          },
-        };
-        persist({ albumSlotTransforms: next });
-        return next;
-      });
+      const now = Date.now();
+      const shouldPushUndo = !(
+        options?.coalesceKey &&
+        lastTransformCoalesceRef.current.key === options.coalesceKey &&
+        now - lastTransformCoalesceRef.current.ts < 450
+      );
+      if (shouldPushUndo) {
+        setUndoStack((u) => [...u.slice(-59), cloneHistorySnapshot(latestSnapshotRef.current)]);
+        setRedoStack([]);
+      }
+      lastTransformCoalesceRef.current = {
+        key: options?.coalesceKey || '',
+        ts: options?.coalesceKey ? now : 0,
+      };
+      const prevTransforms = latestSnapshotRef.current.slotTransforms;
+      const next: Record<string, PhotobookSlotTransform> = {
+        ...prevTransforms,
+        [key]: {
+          fit: prevTransforms[key]?.fit || 'cover',
+          frameScale: prevTransforms[key]?.frameScale ?? 1,
+          zoom: prevTransforms[key]?.zoom ?? 1,
+          focusX: prevTransforms[key]?.focusX ?? 50,
+          focusY: prevTransforms[key]?.focusY ?? 50,
+          rotation: prevTransforms[key]?.rotation ?? 0,
+          ...patch,
+        },
+      };
+      setSlotTransforms(next);
+      persist({ albumSlotTransforms: next });
     },
     [persist]
   );
@@ -746,6 +1297,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
       gapSize: preset.gapSize,
       showPageNumbers: preset.showPageNumbers,
       designStyleId: preset.id,
+      pageMarginPct: preset.pageMarginPct,
     };
     setAppearance(next);
     persist({ albumAppearance: next });
@@ -769,6 +1321,9 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
         const dp = buildDpSmartSpreads(images, photoMetaMap, target, getPageAspectRatio(albumSize), {
           startWithHero: true,
           endWithHero: true,
+          eventType: appearance.eventType || 'casamento',
+          includeTitleSpread: appearance.includeTitleSpread ?? true,
+          enforceAlternatingDensity: true,
         });
         commitBookState(dp.pages, dp.layouts, dp.panoSpreads, dp.customCells, false);
         setCurrentPage(0);
@@ -856,11 +1411,20 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
       const nextPages = bookPages.map((p) => [...p]);
       nextPages[pageIndex] = nextPages[pageIndex].filter((_, i) => i !== imgIndex);
       const nextCustom = { ...customCells };
-      delete nextCustom[pageIndex];
+      const spreadIdx = Math.floor(pageIndex / 2);
+      const isPanoPage = panoSpreads.includes(spreadIdx) && pageIndex === spreadIdx * 2;
+      const remaining = nextPages[pageIndex];
+      if (remaining.length > 0) {
+        const fitted = computeExactAspectCells(remaining, isPanoPage);
+        if (fitted) nextCustom[pageIndex] = fitted;
+        else delete nextCustom[pageIndex];
+      } else {
+        delete nextCustom[pageIndex];
+      }
       commitBookState(nextPages, pageLayouts, panoSpreads, nextCustom);
       setSelectedSlot(null);
     },
-    [bookPages, commitBookState, customCells, pageLayouts, panoSpreads]
+    [bookPages, commitBookState, computeExactAspectCells, customCells, pageLayouts, panoSpreads]
   );
 
   const cycleCurrentPageLayout = useCallback(() => {
@@ -897,6 +1461,9 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
         e.preventDefault();
         if (e.shiftKey) handleRedo();
         else handleUndo();
+      } else if ((e.metaKey || e.ctrlKey) && key === 'y') {
+        e.preventDefault();
+        handleRedo();
       } else if (e.key === 'ArrowRight') {
         const nextS = Math.min(totalSpreads - 1, currentPage + 1);
         setCurrentPage(nextS);
@@ -926,6 +1493,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
         removeImageFromPage(selectedSlot.pageIndex, selectedSlot.imgIndex);
       } else if (e.key === 'Escape') {
         setSelectedSlot(null);
+        setPanMode(false);
         setShowExportMenu(false);
       }
     };
@@ -974,7 +1542,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     [images, usageCounts]
   );
 
-  // Page & slot operations
+  // Page & slot operations — always preserve real original photo proportions on entry
   const addImageToPage = (imageUrl: string, targetPageIdx = selectedPageIndex) => {
     if (!imageUrl) return;
     const nextPages = bookPages.length > 0 ? bookPages.map((p) => [...p]) : [[], []];
@@ -984,8 +1552,15 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
       return;
     }
     nextPages[safeIdx].push(imageUrl);
+    const spreadIdx = Math.floor(safeIdx / 2);
+    const isPanoPage = panoSpreads.includes(spreadIdx) && safeIdx === spreadIdx * 2;
     const nextCustom = { ...customCells };
-    delete nextCustom[safeIdx];
+    const fitted = computeExactAspectCells(nextPages[safeIdx], isPanoPage);
+    if (fitted) nextCustom[safeIdx] = fitted;
+    else delete nextCustom[safeIdx];
+    if (nextPages[safeIdx].some((u) => !naturalSizes[u])) {
+      pendingNaturalFitRef.current.add(safeIdx);
+    }
     commitBookState(nextPages, pageLayouts, panoSpreads, nextCustom);
   };
 
@@ -1042,8 +1617,21 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
       if (!nextPages[targetPageIndex]) nextPages[targetPageIndex] = [];
       nextPages[targetPageIndex].push(src);
       const nextCustom = { ...customCells };
-      delete nextCustom[srcPg];
-      delete nextCustom[targetPageIndex];
+      if (nextPages[srcPg].length > 0) {
+        const fitSrc = computeExactAspectCells(nextPages[srcPg], false);
+        if (fitSrc) nextCustom[srcPg] = fitSrc;
+        else delete nextCustom[srcPg];
+      } else {
+        delete nextCustom[srcPg];
+      }
+      const spreadIdx = Math.floor(targetPageIndex / 2);
+      const isPanoTarget = panoSpreads.includes(spreadIdx) && targetPageIndex === spreadIdx * 2;
+      const fitDst = computeExactAspectCells(nextPages[targetPageIndex], isPanoTarget);
+      if (fitDst) nextCustom[targetPageIndex] = fitDst;
+      else delete nextCustom[targetPageIndex];
+      if (nextPages[targetPageIndex].some((u) => !naturalSizes[u])) {
+        pendingNaturalFitRef.current.add(targetPageIndex);
+      }
       commitBookState(nextPages, pageLayouts, panoSpreads, nextCustom);
     }
   };
@@ -1151,14 +1739,57 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
       nextPages[rightIdx] = all.slice(split);
       nextLayouts[leftIdx] = 0;
       nextLayouts[rightIdx] = 0;
+      const fitL = computeExactAspectCells(nextPages[leftIdx], false);
+      const fitR = computeExactAspectCells(nextPages[rightIdx], false);
+      if (fitL) nextCustom[leftIdx] = fitL;
+      if (fitR) nextCustom[rightIdx] = fitR;
     } else {
       nextPano = [...panoSpreads, currentPage];
       const all = [...(nextPages[leftIdx] || []), ...(nextPages[rightIdx] || [])];
       nextPages[leftIdx] = all;
       nextPages[rightIdx] = [];
       nextLayouts[leftIdx] = 0;
+      const fitPano = computeExactAspectCells(all, true);
+      if (fitPano) nextCustom[leftIdx] = fitPano;
     }
     commitBookState(nextPages, nextLayouts, nextPano, nextCustom);
+  };
+
+  // One-click: span a single photo full-bleed across both pages of the current spread
+  const spanSinglePhotoAcrossSpread = (targetUrl?: string) => {
+    const leftIdx = currentPage * 2;
+    const rightIdx = leftIdx + 1;
+    const chosen =
+      targetUrl ||
+      (selectedSlot ? bookPages[selectedSlot.pageIndex]?.[selectedSlot.imgIndex] : undefined) ||
+      bookPages[leftIdx]?.[0] ||
+      bookPages[rightIdx]?.[0];
+    if (!chosen) {
+      notify('Selecione ou adicione uma foto primeiro.');
+      return;
+    }
+    const nextPages = bookPages.map((p) => [...p]);
+    nextPages[leftIdx] = [chosen];
+    nextPages[rightIdx] = [];
+    const nextPano = panoSpreads.includes(currentPage)
+      ? panoSpreads
+      : [...panoSpreads, currentPage];
+    const m = Math.max(0, Math.min(20, appearance.pageMarginPct ?? 11)) / 100;
+    const spanW = 1 / Math.max(0.2, 1 - 2 * m);
+    const offset = -m * spanW;
+    const fullBleedCell: LayoutCell = {
+      x: Number(offset.toFixed(4)),
+      y: Number(offset.toFixed(4)),
+      w: Number(spanW.toFixed(4)),
+      h: Number(spanW.toFixed(4)),
+    };
+    const nextCustom = { ...customCells, [leftIdx]: [fullBleedCell] };
+    delete nextCustom[rightIdx];
+    const nextLayouts = { ...pageLayouts, [leftIdx]: 0, [rightIdx]: 0 };
+    commitBookState(nextPages, nextLayouts, nextPano, nextCustom);
+    setSelectedPageIndex(leftIdx);
+    setSelectedSlot({ pageIndex: leftIdx, imgIndex: 0 });
+    notify('Foto espalhada nas duas páginas (sangrada)!');
   };
 
   const handleApplyAutoBuild = () => {
@@ -1198,7 +1829,13 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
         photoMetaMap,
         autoBuildSpreads,
         getPageAspectRatio(albumSize),
-        { startWithHero: autoBuildHeroBookends, endWithHero: autoBuildHeroBookends }
+        {
+          startWithHero: autoBuildHeroBookends,
+          endWithHero: autoBuildHeroBookends,
+          eventType: appearance.eventType || 'casamento',
+          includeTitleSpread: autoBuildReplaceAll ? (appearance.includeTitleSpread ?? true) : false,
+          enforceAlternatingDensity: true,
+        }
       );
       const mergedLayouts = { ...baseLayouts };
       Object.entries(built.layouts).forEach(([k, v]) => {
@@ -1333,6 +1970,16 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
             slotTransforms,
             collection,
             includePageNumbers: !isPano && appearance.showPageNumbers !== false,
+            pageMarginPct: appearance.pageMarginPct ?? 11,
+            titleSpreadText:
+              (appearance.includeTitleSpread ?? true) && s === 0 && (bookPages[1] || []).length === 0
+                ? {
+                    title: coverConfig.title,
+                    subtitle: coverConfig.subtitle,
+                    dateText: coverConfig.dateText,
+                    foilColor: coverConfig.foilColor,
+                  }
+                : undefined,
             includeCreaseShadow: false,
             bleedRatio,
             includeCropMarks: printReady,
@@ -1502,9 +2149,15 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     pageIndex: number,
     imgIdx: number,
     cell: LayoutCell,
-    isPano: boolean
+    isPano: boolean,
+    absIdxOverride?: number,
+    cellsKeyOverride?: number,
+    totalCountOverride?: number
   ) => {
     const slotKey = `${pageIndex}:${imgIdx}`;
+    const cellsKey = cellsKeyOverride ?? pageIndex;
+    const cellIdx = absIdxOverride ?? imgIdx;
+    const totalCount = totalCountOverride ?? (bookPages[pageIndex]?.length || 1);
     const transform: PhotobookSlotTransform = slotTransforms[slotKey] || {
       fit: 'cover',
       frameScale: 1,
@@ -1520,14 +2173,74 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     const issue = issueBySlot.get(slotKey);
     const meta = photoMetaMap[src];
     const weight = photoWeights[src] || 1;
-    const slotW = cell.w * (isPano ? dims.width * 2 * 0.904 : dims.width * 0.89);
-    const slotH = cell.h * (isPano ? dims.height * 0.904 : dims.height * 0.89);
+    const marginFrac = Math.max(0, Math.min(20, appearance.pageMarginPct ?? 11)) / 100;
+    const innerFrac = Math.max(0.2, 1 - 2 * marginFrac);
+    const slotW = cell.w * (isPano ? dims.width * 2 * innerFrac : dims.width * innerFrac);
+    const slotH = cell.h * (dims.height * innerFrac);
     const liveDpi = meta ? estimateSlotDpi(meta.width, meta.height, slotW, slotH, transform) : 300;
+
+    // Fit selection outline & handles strictly to the visible image contour when 'contain' (e.g., vertical portrait inside horizontal slot)
+    let tightW = 1;
+    let tightH = 1;
+    if (transform.fit === 'contain' && meta && meta.width > 0 && meta.height > 0) {
+      const imgAspect = meta.width / Math.max(1, meta.height);
+      const slotAspect = slotW / Math.max(0.01, slotH);
+      if (slotAspect > imgAspect * 1.005) {
+        tightW = Math.max(0.08, Math.min(1, imgAspect / slotAspect));
+      } else if (imgAspect > slotAspect * 1.005) {
+        tightH = Math.max(0.08, Math.min(1, slotAspect / imgAspect));
+      }
+    }
+
+    const startHandleResize = (
+      e: React.PointerEvent,
+      handle: 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'move'
+    ) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const parentEl = (e.currentTarget as HTMLElement).closest('[data-page-container]') as HTMLElement | null;
+      const rect = parentEl?.getBoundingClientRect();
+      const visW = cell.w * tightW;
+      const visH = cell.h * tightH;
+      const visX = cell.x + (cell.w - visW) / 2;
+      const visY = cell.y + (cell.h - visH) / 2;
+      const anchoredCell: LayoutCell =
+        transform.fit === 'contain' && (tightW < 0.995 || tightH < 0.995)
+          ? {
+              x: Number(visX.toFixed(4)),
+              y: Number(visY.toFixed(4)),
+              w: Number(visW.toFixed(4)),
+              h: Number(visH.toFixed(4)),
+            }
+          : { ...cell };
+      const lockNormRatio =
+        transform.fit === 'contain' && handle !== 'move' && anchoredCell.h > 0
+          ? anchoredCell.w / anchoredCell.h
+          : undefined;
+      activeResizeRef.current = {
+        cellsKey,
+        cellIdx,
+        handle,
+        startX: e.clientX,
+        startY: e.clientY,
+        startCell: anchoredCell,
+        containerW: rect?.width || 420,
+        containerH: rect?.height || 420,
+        count: totalCount,
+        layoutIdx: pageLayouts[cellsKey] || 0,
+        isPano,
+        isRightPage: pageIndex % 2 === 1,
+        lockNormRatio,
+        startSnapshot: cloneHistorySnapshot(latestSnapshotRef.current),
+        latestCell: { ...anchoredCell },
+        didChange: false,
+      };
+    };
 
     return (
       <div
         key={`${pageIndex}-${imgIdx}-${isPano ? 'p' : 'n'}`}
-        draggable={!panMode}
+        draggable={!panMode && !isSelected}
         onClick={(e) => {
           e.stopPropagation();
           setSelectedPageIndex(pageIndex);
@@ -1539,25 +2252,38 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           e.stopPropagation();
           const step = e.deltaY < 0 ? 0.08 : -0.08;
           const nextZoom = Math.max(1, Math.min(2.6, Number(((transform.zoom || 1) + step).toFixed(2))));
-          updateSlotTransform(pageIndex, imgIdx, { zoom: nextZoom });
+          updateSlotTransform(
+            pageIndex,
+            imgIdx,
+            { zoom: nextZoom },
+            { coalesceKey: `wheel:${pageIndex}:${imgIdx}` }
+          );
         }}
-        onMouseDown={(e) => {
+        onPointerDown={(e) => {
           if ((panMode || e.shiftKey) && e.button === 0) {
             e.preventDefault();
             e.stopPropagation();
             setSelectedSlot({ pageIndex, imgIndex: imgIdx });
+            const startFx = transform.focusX ?? 50;
+            const startFy = transform.focusY ?? 50;
             activePanRef.current = {
               pageIndex,
               imgIndex: imgIdx,
               startX: e.clientX,
               startY: e.clientY,
-              startFx: transform.focusX ?? 50,
-              startFy: transform.focusY ?? 50,
+              startFx,
+              startFy,
+              startSnapshot: cloneHistorySnapshot(latestSnapshotRef.current),
+              didChange: false,
+              latestFx: startFx,
+              latestFy: startFy,
             };
+          } else if (isSelected && e.button === 0) {
+            startHandleResize(e, 'move');
           }
         }}
         onDragStart={(e) => {
-          if (panMode || e.shiftKey) {
+          if (panMode || e.shiftKey || isSelected) {
             e.preventDefault();
             return;
           }
@@ -1584,9 +2310,15 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
         onDrop={(e) => handleDropOnSlot(e, pageIndex, imgIdx)}
         onDoubleClick={(e) => {
           e.stopPropagation();
-          updateSlotTransform(pageIndex, imgIdx, {
-            fit: transform.fit === 'contain' ? 'cover' : 'contain',
-          });
+          setSelectedPageIndex(pageIndex);
+          setSelectedSlot({ pageIndex, imgIndex: imgIdx });
+          if (panMode && isSelected) {
+            setPanMode(false);
+            notify('Modo mover quadro ativado');
+          } else {
+            setPanMode(true);
+            notify('Modo realocar ativado — arraste a imagem ou pressione Esc para sair');
+          }
         }}
         style={{
           position: 'absolute',
@@ -1599,41 +2331,46 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           isDragged ? 'opacity-40' : 'opacity-100'
         } ${isSelected ? 'z-30' : 'z-10'}`}
       >
-        {/* Inner scalable photo frame (mouse corner handle shrinks/grows cleanly like ViaColor) */}
         <div
+          data-slot-drag="1"
           style={{
-            width: `${frameScale * 100}%`,
-            height: `${frameScale * 100}%`,
+            width: `${tightW * frameScale * 100}%`,
+            height: `${tightH * frameScale * 100}%`,
             border: borderPx > 0 ? `${borderPx}px solid ${appearance.borderColor}` : 'none',
           }}
-          className={`relative overflow-hidden transition-shadow bg-black/[0.03] ${
+          className={`relative transition-shadow bg-transparent ${
             panMode ? 'cursor-grab active:cursor-grabbing' : 'cursor-move'
-          } ${isDropTarget ? 'ring-2 ring-[#0ab0c4]' : ''} ${
-            isSelected ? 'ring-2 ring-[#0ab0c4] shadow-lg' : ''
+          } ${isDropTarget ? 'ring-1 ring-[#B5944E]' : ''} ${
+            isSelected
+              ? panMode
+                ? 'ring-2 ring-[#B5944E]/90 shadow-[0_8px_24px_rgba(30,29,27,0.16)]'
+                : 'ring-1 ring-[#B5944E] shadow-[0_8px_24px_rgba(30,29,27,0.14)]'
+              : ''
           }`}
         >
-          <PhotobookThumb
-            src={src}
-            collection={collection}
-            preferredWidth={1600}
-            alt=""
-            draggable={false}
-            className={`w-full h-full pointer-events-none select-none transition-transform duration-150 ${
-              transform.fit === 'contain' ? 'object-contain' : 'object-cover'
-            }`}
-            style={{
-              objectPosition: `${transform.focusX ?? 50}% ${transform.focusY ?? 50}%`,
-              transform: transform.zoom && transform.zoom > 1 ? `scale(${transform.zoom})` : undefined,
-            }}
-          />
+          <div className="w-full h-full overflow-hidden pointer-events-none">
+            <PhotobookThumb
+              src={src}
+              collection={collection}
+              preferredWidth={1600}
+              alt=""
+              draggable={false}
+              className={`w-full h-full pointer-events-none select-none transition-transform duration-150 ${
+                transform.fit === 'contain' ? 'object-contain' : 'object-cover'
+              }`}
+              style={{
+                objectPosition: `${transform.focusX ?? 50}% ${transform.focusY ?? 50}%`,
+                transform: transform.zoom && transform.zoom > 1 ? `scale(${transform.zoom})` : undefined,
+              }}
+            />
+          </div>
 
-          {/* Compact preflight warning corner indicator */}
           {showGuides && issue && (
             <div
-              className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[9px] font-semibold flex items-center gap-1 shadow ${
+              className={`absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-[4px] text-[9px] font-medium flex items-center gap-1 shadow-sm backdrop-blur-md border ${
                 issue.severity === 'error'
-                  ? 'bg-red-600/90 text-white'
-                  : 'bg-amber-500/90 text-black'
+                  ? 'bg-white/85 text-[#8C2D2D] border-[#8C2D2D]/25'
+                  : 'bg-white/82 text-[#2C2A27] border-black/12'
               }`}
               title={`${issue.message} — ${issue.detail}`}
             >
@@ -1642,92 +2379,66 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
             </div>
           )}
 
-          {/* Per-slot floating controls on hover or selection */}
-          <div
-            className={`absolute top-1.5 right-1.5 flex items-center gap-1 transition-opacity z-20 ${
-              isSelected ? 'opacity-100' : 'opacity-0 group-hover/slot:opacity-100'
-            }`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={() => cyclePhotoWeight(src)}
-              className="px-1.5 py-1 rounded bg-black/75 text-[#D4AF37] text-[9px] font-bold hover:bg-black cursor-pointer flex items-center gap-0.5"
-              title="Alternar importância / peso (tecla S)"
-            >
-              <Star className={`w-2.5 h-2.5 ${weight >= 2 ? 'fill-[#D4AF37]' : ''}`} />
-              {weight}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                updateSlotTransform(pageIndex, imgIdx, {
-                  fit: transform.fit === 'contain' ? 'cover' : 'contain',
-                })
-              }
-              className="px-1.5 py-1 rounded bg-black/75 text-white text-[9px] font-bold hover:bg-black cursor-pointer whitespace-nowrap"
-              title="Alternar inteira / preencher (tecla F)"
-            >
-              {transform.fit === 'contain' ? 'Preencher' : 'Inteira'}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                updateSlotTransform(pageIndex, imgIdx, {
-                  zoom: Math.min(2.6, Number(((transform.zoom || 1) + 0.15).toFixed(2))),
-                })
-              }
-              className="p-1 rounded bg-black/75 text-white hover:bg-black cursor-pointer"
-              title="Aproximar zoom (ou rode o scroll)"
-            >
-              <ZoomIn className="w-3 h-3" />
-            </button>
-            {((transform.zoom && transform.zoom > 1.02) || frameScale < 0.99) && (
-              <button
-                type="button"
-                onClick={() =>
-                  updateSlotTransform(pageIndex, imgIdx, {
-                    zoom: 1,
-                    frameScale: 1,
-                    focusX: 50,
-                    focusY: 50,
-                  })
-                }
-                className="p-1 rounded bg-black/75 text-white hover:bg-black cursor-pointer"
-                title="Resetar enquadramento e tamanho"
-              >
-                <RotateCcw className="w-3 h-3" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => removeImageFromPage(pageIndex, imgIdx)}
-              className="p-1 rounded bg-red-600/90 text-white hover:bg-red-700 cursor-pointer"
-              title="Remover foto (Delete)"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          </div>
+          {isSelected && panMode && (
+            <div className="absolute bottom-1.5 left-1.5 px-2 py-1 rounded-[4px] bg-white/82 text-[#2C2A27] border border-black/12 shadow-[0_2px_8px_rgba(30,29,27,0.12)] backdrop-blur-md text-[9px] font-medium flex items-center gap-1 pointer-events-none z-20">
+              <Move className="w-2.5 h-2.5 text-[#8C6D2F]" />
+              <span>Realocar</span>
+            </div>
+          )}
 
-          {/* Corner Mouse Resize Handle (shrinks/enlarges frameScale cleanly like ViaColor!) */}
+          <SlotFloatingToolbar
+            visible={isSelected}
+            hasReset={Boolean((transform.zoom && transform.zoom > 1.02) || frameScale < 0.99)}
+            weight={weight}
+            fit={transform.fit === 'contain' ? 'contain' : 'cover'}
+            onCycleWeight={() => cyclePhotoWeight(src)}
+            onToggleFit={() =>
+              updateSlotTransform(pageIndex, imgIdx, {
+                fit: transform.fit === 'contain' ? 'cover' : 'contain',
+              })
+            }
+            onSpanSpread={() => spanSinglePhotoAcrossSpread(src)}
+            onZoomIn={() =>
+              updateSlotTransform(pageIndex, imgIdx, {
+                zoom: Math.min(2.6, Number(((transform.zoom || 1) + 0.15).toFixed(2))),
+              })
+            }
+            onReset={() =>
+              updateSlotTransform(pageIndex, imgIdx, {
+                zoom: 1,
+                frameScale: 1,
+                focusX: 50,
+                focusY: 50,
+              })
+            }
+            onRemove={() => removeImageFromPage(pageIndex, imgIdx)}
+          />
+
+          {/* 8 Minimal editorial resize handles — hug exact photo contour & drag freely across center fold */}
           {isSelected && (
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                activeResizeRef.current = {
-                  pageIndex,
-                  imgIndex: imgIdx,
-                  startX: e.clientX,
-                  startY: e.clientY,
-                  startScale: frameScale,
-                };
-              }}
-              onClick={(e) => e.stopPropagation()}
-              className="absolute bottom-0 right-0 w-4 h-4 bg-[#0ab0c4] border-2 border-white rounded-tl-sm cursor-nwse-resize z-30 shadow"
-              title="Arraste para diminuir ou aumentar o tamanho da foto"
-            />
+            <>
+              {(
+                [
+                  { h: 'nw', cls: '-top-1.5 -left-1.5 w-2.5 h-2.5 rounded-full cursor-nwse-resize' },
+                  { h: 'ne', cls: '-top-1.5 -right-1.5 w-2.5 h-2.5 rounded-full cursor-nesw-resize' },
+                  { h: 'sw', cls: '-bottom-1.5 -left-1.5 w-2.5 h-2.5 rounded-full cursor-nesw-resize' },
+                  { h: 'se', cls: '-bottom-1.5 -right-1.5 w-2.5 h-2.5 rounded-full cursor-nwse-resize' },
+                  { h: 'n', cls: '-top-1 left-1/2 -translate-x-1/2 w-5 h-1.5 rounded-full cursor-ns-resize' },
+                  { h: 's', cls: '-bottom-1 left-1/2 -translate-x-1/2 w-5 h-1.5 rounded-full cursor-ns-resize' },
+                  { h: 'w', cls: 'top-1/2 -left-1 -translate-y-1/2 w-1.5 h-5 rounded-full cursor-ew-resize' },
+                  { h: 'e', cls: 'top-1/2 -right-1 -translate-y-1/2 w-1.5 h-5 rounded-full cursor-ew-resize' },
+                ] as const
+              ).map(({ h, cls }) => (
+                <button
+                  key={h}
+                  type="button"
+                  onPointerDown={(e) => startHandleResize(e, h)}
+                  onClick={(e) => e.stopPropagation()}
+                  className={`absolute ${cls} bg-[#B5944E] ring-1 ring-white z-40 shadow-sm touch-none`}
+                  title="Arraste para redimensionar livremente ou cruzar entre as páginas"
+                />
+              ))}
+            </>
           )}
         </div>
       </div>
@@ -1771,7 +2482,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
 
   const renderPage = (pageIndex: number) => {
     const pageImages = bookPages[pageIndex] || [];
-    const isSelected = selectedPageIndex === pageIndex;
+    const hasSelectedSlot = selectedSlot?.pageIndex === pageIndex;
     const isDropEmpty = dragOverTarget === `page:${pageIndex}`;
     const cells = getLayoutCells(
       pageImages.length,
@@ -1793,19 +2504,54 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           if (dragOverTarget === `page:${pageIndex}`) setDragOverTarget(null);
         }}
         onDrop={(e) => handleDropOnEmptyPage(e, pageIndex)}
-        style={{ backgroundColor: appearance.bgColor }}
-        className={`flex-1 relative overflow-hidden transition-shadow ${
-          isSelected ? 'ring-2 ring-inset ring-[#D05634] z-10' : 'z-0'
-        } ${isDropEmpty && pageImages.length === 0 ? 'ring-2 ring-inset ring-[#0ab0c4]' : ''}`}
+        className={`flex-1 relative bg-transparent ${
+          hasSelectedSlot ? 'z-20' : selectedPageIndex === pageIndex ? 'z-10' : 'z-0'
+        } ${isDropEmpty && pageImages.length === 0 ? 'ring-1 ring-inset ring-[#B5944E]/60' : ''}`}
       >
-        <div className="absolute inset-[5.5%]">
+        <div
+          data-page-container={pageIndex}
+          className="absolute"
+          style={{ inset: `${Math.max(0, Math.min(20, appearance.pageMarginPct ?? 11))}%` }}
+        >
           {pageImages.length === 0 ? (
-            <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-neutral-400/70">
-              <ImageIcon className="w-10 h-10 opacity-30" />
-              <p className="text-[9px] uppercase font-bold tracking-[0.22em]">
-                Arraste ou clique em uma foto
-              </p>
-            </div>
+            (appearance.includeTitleSpread ?? true) && pageIndex === 1 ? (
+              <div
+                className="w-full h-full flex flex-col items-center justify-center text-center px-4 select-none"
+                style={{ color: isDarkBg ? '#F5EFE6' : '#2B2C2E' }}
+              >
+                <EditorialOrnamentSvg
+                  ornamentId="botanical_sprig"
+                  color={coverConfig.foilColor || '#B5944E'}
+                  className="w-24 h-10 mb-3 opacity-90"
+                />
+                <p
+                  className="text-xl md:text-2xl font-normal tracking-wide leading-tight"
+                  style={{ fontFamily: '"Cormorant Garamond", serif' }}
+                >
+                  {coverConfig.title || 'Nossa História'}
+                </p>
+                {coverConfig.subtitle && (
+                  <p className="mt-2 text-[9px] uppercase tracking-[0.34em] opacity-65">
+                    {coverConfig.subtitle}
+                  </p>
+                )}
+                {coverConfig.dateText && (
+                  <p className="mt-1 text-[8px] uppercase tracking-[0.26em] opacity-40">
+                    {coverConfig.dateText}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div
+                className="w-full h-full flex flex-col items-center justify-center gap-2 select-none"
+                style={{ color: isDarkBg ? 'rgba(255,255,255,0.28)' : 'rgba(30,29,27,0.24)' }}
+              >
+                <ImageIcon className="w-7 h-7 stroke-[1.25]" />
+                <p className="text-[10px] tracking-[0.2em] uppercase font-medium">
+                  Arraste uma foto
+                </p>
+              </div>
+            )
           ) : (
             pageImages.map((src, idx) => {
               const cell = cells[idx] || { x: 0, y: 0, w: 1, h: 1 };
@@ -1816,34 +2562,26 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
 
         {renderPageCaptionOverlay(pageIndex)}
 
-        {showGuides && (
-          <div className="absolute inset-[5.5%] pointer-events-none z-30 border border-dashed border-[#0ab0c4]/55" />
+        {/* Invisible magnetic center snap guides for individual page — appear ONLY while snapped during drag */}
+        {snapGuides && snapGuides.cellsKey === pageIndex && snapGuides.vCenter && (
+          <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-px bg-[#B5944E] pointer-events-none z-40" />
         )}
-        {showGuides && appearance.showBleed && (
-          <div
-            className="absolute inset-[1.2%] pointer-events-none z-30 border border-dashed border-rose-500/70"
-            title="Linha de corte (sangria)"
-          />
+        {snapGuides && snapGuides.cellsKey === pageIndex && snapGuides.hCenter && (
+          <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-[#B5944E] pointer-events-none z-40" />
         )}
 
         {appearance.showPageNumbers !== false && (
           <div
-            className={`absolute bottom-2.5 ${
-              pageIndex % 2 === 0 ? 'left-4' : 'right-4'
-            } text-[9px] font-bold tracking-[0.25em] uppercase pointer-events-none z-20 tabular-nums`}
+            className={`absolute bottom-3 ${
+              pageIndex % 2 === 0 ? 'left-5' : 'right-5'
+            } text-[9px] font-medium tracking-[0.24em] pointer-events-none z-20 tabular-nums`}
             style={{
-              color: isDarkBg ? 'rgba(255,255,255,0.45)' : 'rgba(0,0,0,0.35)',
+              color: isDarkBg ? 'rgba(255,255,255,0.38)' : 'rgba(30,29,27,0.32)',
             }}
           >
             {String(pageIndex + 1).padStart(2, '0')}
           </div>
         )}
-
-        <div
-          className={`absolute inset-y-0 ${
-            pageIndex % 2 === 0 ? 'right-0 w-9 bg-gradient-to-l' : 'left-0 w-9 bg-gradient-to-r'
-          } from-black/18 via-black/5 to-transparent pointer-events-none z-20`}
-        />
       </div>
     );
   };
@@ -2162,7 +2900,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                 {[0, 1].map((idx) => (
                   <div
                     key={idx}
-                    className="flex-1 overflow-hidden bg-gray-200"
+                    className={`flex-1 overflow-hidden ${images[idx] ? 'bg-transparent' : 'bg-[#EAE5DC]'}`}
                     style={{
                       border:
                         borderPx > 0 ? `${borderPx}px solid ${appearance.borderColor}` : 'none',
@@ -2227,87 +2965,125 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     : null;
 
   return (
-    <div className="fixed inset-0 bg-[#262628] z-[100] flex flex-col select-none text-white">
-      {/* Top Toolbar */}
-      <div className="min-h-[58px] px-3 sm:px-4 py-1.5 bg-[#1c1c1e] border-b border-black/60 flex items-center justify-between gap-2 flex-wrap shrink-0 z-40">
-        {/* Left: Exit + Inspector Toggle + Title + Undo/Redo */}
-        <div className="flex items-center gap-2 min-w-0">
+    <div
+      className={`fixed inset-0 z-[100] flex flex-col select-none transition-colors duration-200 ${
+        isLight ? 'bg-[#F4F1EB] text-[#1E1D1B]' : 'bg-[#171614] text-[#F4F1EB]'
+      }`}
+    >
+      {/* Top Toolbar — Minimalist Editorial */}
+      <header
+        className={`h-[56px] px-4 sm:px-5 flex items-center justify-between gap-3 shrink-0 z-40 border-b transition-colors ${
+          isLight
+            ? 'bg-[#FAF8F4] border-[#1E1D1B]/[0.07]'
+            : 'bg-[#1C1B19] border-white/[0.07]'
+        }`}
+      >
+        {/* Left: Exit + Sidebar Toggle + Serif Title + Quiet Metadata */}
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white transition-colors cursor-pointer"
+            className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+              isLight
+                ? 'hover:bg-black/[0.05] text-[#6E6A63] hover:text-[#1E1D1B]'
+                : 'hover:bg-white/[0.07] text-neutral-400 hover:text-white'
+            }`}
             title="Fechar editor"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4 stroke-[1.5]" />
           </button>
           <button
             type="button"
             onClick={() => setInspectorOpen((o) => !o)}
-            className="hidden md:flex p-2 rounded-lg bg-white/5 hover:bg-white/15 text-neutral-300 hover:text-white transition-colors cursor-pointer"
-            title={inspectorOpen ? 'Recolher painel lateral' : 'Expandir painel lateral'}
+            className={`hidden md:flex p-1.5 rounded-md transition-colors cursor-pointer ${
+              isLight
+                ? 'hover:bg-black/[0.05] text-[#6E6A63] hover:text-[#1E1D1B]'
+                : 'hover:bg-white/[0.07] text-neutral-400 hover:text-white'
+            }`}
+            title={inspectorOpen ? 'Recolher painel' : 'Expandir painel'}
           >
             {inspectorOpen ? (
-              <PanelLeftClose className="w-4 h-4" />
+              <PanelLeftClose className="w-4 h-4 stroke-[1.5]" />
             ) : (
-              <PanelLeftOpen className="w-4 h-4" />
+              <PanelLeftOpen className="w-4 h-4 stroke-[1.5]" />
             )}
           </button>
-          <div className="min-w-0">
-            <h2 className="text-xs sm:text-sm font-semibold text-white truncate max-w-[140px] sm:max-w-[200px]">
+          <div className={`h-4 w-px hidden sm:block ${isLight ? 'bg-black/10' : 'bg-white/10'}`} />
+          <div className="min-w-0 flex items-baseline gap-2.5">
+            <h2
+              className={`text-base sm:text-lg font-normal truncate max-w-[160px] sm:max-w-[230px] leading-none tracking-[-0.01em] ${
+                isLight ? 'text-[#1E1D1B]' : 'text-[#F4F1EB]'
+              }`}
+              style={{ fontFamily: '"Cormorant Garamond", Georgia, serif' }}
+            >
               {settings.nome || coverConfig.title || 'Meu Fotolivro'}
             </h2>
-            <p className="text-[10px] text-neutral-400 tabular-nums whitespace-nowrap">
+            <span
+              className={`hidden md:inline text-[11px] tabular-nums whitespace-nowrap ${
+                isLight ? 'text-[#878177]' : 'text-neutral-500'
+              }`}
+            >
               {albumSize} cm · {images.length} fotos · {totalSpreads} lâminas
-            </p>
+            </span>
           </div>
-          <div className="hidden lg:flex items-center gap-0.5 ml-1 pl-2 border-l border-white/10">
+          <div className="hidden lg:flex items-center gap-0.5 ml-1">
             <button
               type="button"
               disabled={undoStack.length === 0}
               onClick={handleUndo}
-              className="p-1.5 rounded hover:bg-white/10 disabled:opacity-25 text-neutral-300 cursor-pointer"
+              className={`p-1.5 rounded-md disabled:opacity-20 cursor-pointer transition-colors ${
+                isLight ? 'hover:bg-black/[0.05] text-[#5B564F]' : 'hover:bg-white/[0.08] text-neutral-400'
+              }`}
               title="Desfazer (Ctrl+Z)"
             >
-              <Undo2 className="w-3.5 h-3.5" />
+              <Undo2 className="w-3.5 h-3.5 stroke-[1.6]" />
             </button>
             <button
               type="button"
               disabled={redoStack.length === 0}
               onClick={handleRedo}
-              className="p-1.5 rounded hover:bg-white/10 disabled:opacity-25 text-neutral-300 cursor-pointer"
+              className={`p-1.5 rounded-md disabled:opacity-20 cursor-pointer transition-colors ${
+                isLight ? 'hover:bg-black/[0.05] text-[#5B564F]' : 'hover:bg-white/[0.08] text-neutral-400'
+              }`}
               title="Refazer (Ctrl+Shift+Z)"
             >
-              <Redo2 className="w-3.5 h-3.5" />
+              <Redo2 className="w-3.5 h-3.5 stroke-[1.6]" />
             </button>
           </div>
         </div>
 
-        {/* Center: Mode Switch (Editor / 2D / 3D) + Spread Pager */}
-        <div className="flex items-center gap-2 flex-wrap justify-center">
-          <div className="flex items-center gap-0.5 p-0.5 bg-black/40 rounded-lg border border-white/10">
+        {/* Center: Quiet Mode Switch + Minimal Pager + Spread Tools */}
+        <div className="flex items-center gap-3 shrink-0">
+          <div className={`flex items-center gap-0.5 p-0.5 rounded-md ${isLight ? 'bg-black/[0.04]' : 'bg-white/[0.05]'}`}>
             <button
               type="button"
-              className="px-2.5 py-1 rounded-md text-[10px] font-semibold bg-white text-black whitespace-nowrap"
+              className={`px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap ${
+                isLight ? 'bg-white text-[#1E1D1B] shadow-[0_1px_2px_rgba(0,0,0,0.06)]' : 'bg-white/12 text-white'
+              }`}
             >
               Editor
             </button>
             <button
               type="button"
               onClick={() => setShow2DPreview(true)}
-              className="px-2.5 py-1 rounded-md text-[10px] font-medium text-neutral-300 hover:text-white flex items-center gap-1 whitespace-nowrap cursor-pointer"
+              className={`px-2.5 py-1 rounded text-[11px] font-medium flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+                isLight ? 'text-[#6E6A63] hover:text-[#1E1D1B]' : 'text-neutral-400 hover:text-white'
+              }`}
             >
-              <Eye className="w-3 h-3" /> 2D
+              <Eye className="w-3 h-3 stroke-[1.5]" /> 2D
             </button>
             <button
               type="button"
               onClick={() => setShow3DViewer(true)}
-              className="px-2.5 py-1 rounded-md text-[10px] font-semibold text-[#D4AF37] hover:bg-white/10 flex items-center gap-1 whitespace-nowrap cursor-pointer"
+              className={`px-2.5 py-1 rounded text-[11px] font-medium flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors ${
+                isLight ? 'text-[#8C6D2F] hover:text-[#6E531E]' : 'text-[#D4AF37] hover:text-[#E5C96B]'
+              }`}
             >
-              <Box className="w-3 h-3" /> 3D
+              <Box className="w-3 h-3 stroke-[1.5]" /> 3D
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 bg-white text-neutral-900 rounded-full px-2.5 py-1 shadow">
+          <div className="flex items-center gap-1">
             <button
               type="button"
               disabled={currentPage === 0}
@@ -2317,13 +3093,16 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                 setSelectedPageIndex(prev * 2);
                 setSelectedSlot(null);
               }}
-              className="p-0.5 hover:text-[#D05634] disabled:opacity-25 cursor-pointer"
+              className={`p-1 rounded disabled:opacity-20 cursor-pointer transition-colors ${
+                isLight ? 'text-[#5B564F] hover:text-[#1E1D1B]' : 'text-neutral-400 hover:text-white'
+              }`}
+              title="Lâmina anterior"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <ChevronLeft className="w-4 h-4 stroke-[1.5]" />
             </button>
-            <span className="text-[11px] font-bold tracking-wide tabular-nums min-w-[66px] text-center">
-              {leftPgIdx + 1}–{Math.min(rightPgIdx + 1, bookPages.length)}{' '}
-              <span className="font-medium text-neutral-400">/ {bookPages.length}</span>
+            <span className={`text-[11px] font-medium tabular-nums min-w-[54px] text-center ${isLight ? 'text-[#1E1D1B]' : 'text-[#F4F1EB]'}`}>
+              {leftPgIdx + 1}–{Math.min(rightPgIdx + 1, bookPages.length)}
+              <span className={`ml-1 ${isLight ? 'text-[#9A9389]' : 'text-neutral-500'}`}>/ {bookPages.length}</span>
             </span>
             <button
               type="button"
@@ -2334,81 +3113,121 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                 setSelectedPageIndex(next * 2);
                 setSelectedSlot(null);
               }}
-              className="p-0.5 hover:text-[#D05634] disabled:opacity-25 cursor-pointer"
+              className={`p-1 rounded disabled:opacity-20 cursor-pointer transition-colors ${
+                isLight ? 'text-[#5B564F] hover:text-[#1E1D1B]' : 'text-neutral-400 hover:text-white'
+              }`}
+              title="Próxima lâmina"
             >
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-4 h-4 stroke-[1.5]" />
             </button>
           </div>
 
-          <div className="hidden xl:flex items-center gap-1">
+          <div className="hidden xl:flex items-center gap-0.5">
             <button
               type="button"
               onClick={() => setPanMode((p) => !p)}
-              className={`p-1.5 rounded-md border text-[10px] cursor-pointer ${
+              className={`p-1.5 rounded-md transition-colors cursor-pointer ${
                 panMode
-                  ? 'bg-[#0ab0c4]/20 border-[#0ab0c4]/60 text-[#5ce1f0]'
-                  : 'bg-white/5 border-white/10 text-neutral-300 hover:text-white'
+                  ? 'bg-[#B5944E]/20 text-[#8C6D2F]'
+                  : isLight
+                  ? 'hover:bg-black/[0.05] text-[#6E6A63] hover:text-[#1E1D1B]'
+                  : 'hover:bg-white/[0.08] text-neutral-400 hover:text-white'
               }`}
-              title="Modo mover recorte dentro da foto (ou segure Shift)"
+              title="Mover recorte dentro da foto"
             >
-              <Move className="w-3.5 h-3.5" />
+              <Move className="w-3.5 h-3.5 stroke-[1.5]" />
             </button>
             <button
               type="button"
               onClick={shuffleCurrentSpread}
-              className="p-1.5 rounded-md bg-white/5 hover:bg-white/15 border border-white/10 text-[#fcd436] cursor-pointer"
-              title="Embaralhar disposição da lâmina"
+              className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+                isLight
+                  ? 'hover:bg-black/[0.05] text-[#6E6A63] hover:text-[#1E1D1B]'
+                  : 'hover:bg-white/[0.08] text-neutral-400 hover:text-white'
+              }`}
+              title="Alternar disposição"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
+              <RefreshCw className="w-3.5 h-3.5 stroke-[1.5]" />
             </button>
             <button
               type="button"
               onClick={togglePanoramicSpread}
-              className={`p-1.5 rounded-md border cursor-pointer ${
+              className={`p-1.5 rounded-md transition-colors cursor-pointer ${
                 isPano
-                  ? 'bg-[#0ab0c4]/20 border-[#0ab0c4]/50 text-[#5ce1f0]'
-                  : 'bg-white/5 border-white/10 text-neutral-300 hover:text-white'
+                  ? 'bg-[#B5944E]/20 text-[#8C6D2F]'
+                  : isLight
+                  ? 'hover:bg-black/[0.05] text-[#6E6A63] hover:text-[#1E1D1B]'
+                  : 'hover:bg-white/[0.08] text-neutral-400 hover:text-white'
               }`}
               title="Alternar lâmina panorâmica"
             >
-              {isPano ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5" />}
+              {isPano ? <Minimize2 className="w-3.5 h-3.5 stroke-[1.5]" /> : <Maximize className="w-3.5 h-3.5 stroke-[1.5]" />}
             </button>
             <button
               type="button"
               onClick={addNewSpread}
-              className="p-1.5 rounded-md bg-white/5 hover:bg-white/15 border border-white/10 text-neutral-200 cursor-pointer"
-              title="Adicionar nova lâmina"
+              className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+                isLight
+                  ? 'hover:bg-black/[0.05] text-[#6E6A63] hover:text-[#1E1D1B]'
+                  : 'hover:bg-white/[0.08] text-neutral-400 hover:text-white'
+              }`}
+              title="Nova lâmina"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5 stroke-[1.5]" />
             </button>
             <button
               type="button"
               onClick={removeCurrentSpread}
               disabled={totalSpreads <= 1}
-              className="p-1.5 rounded-md bg-white/5 hover:bg-red-500/20 hover:text-red-400 disabled:opacity-25 border border-white/10 text-neutral-300 cursor-pointer"
+              className={`p-1.5 rounded-md transition-colors disabled:opacity-20 cursor-pointer ${
+                isLight
+                  ? 'hover:bg-black/[0.05] text-[#6E6A63] hover:text-[#7A2E2E]'
+                  : 'hover:bg-white/[0.08] text-neutral-400 hover:text-red-400'
+              }`}
               title="Remover lâmina atual"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Trash2 className="w-3.5 h-3.5 stroke-[1.5]" />
             </button>
           </div>
         </div>
 
-        {/* Right: Auto DP + Cover + Export + Settings + Finish */}
-        <div className="flex items-center gap-1.5 flex-wrap justify-end">
+        {/* Right: Quiet Actions + Single Primary CTA */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={toggleEditorTheme}
+            className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+              isLight
+                ? 'hover:bg-black/[0.05] text-[#6E6A63] hover:text-[#1E1D1B]'
+                : 'hover:bg-white/[0.08] text-neutral-400 hover:text-white'
+            }`}
+            title={isLight ? 'Modo escuro' : 'Modo claro'}
+          >
+            {isLight ? <Moon className="w-3.5 h-3.5 stroke-[1.5]" /> : <Sun className="w-3.5 h-3.5 stroke-[1.5]" />}
+          </button>
+
           <button
             type="button"
             onClick={() => setShowCoverGenerator(true)}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white/8 hover:bg-white/15 border border-white/15 text-white text-[10px] font-semibold whitespace-nowrap cursor-pointer"
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              isLight
+                ? 'hover:bg-black/[0.05] text-[#1E1D1B]'
+                : 'hover:bg-white/[0.08] text-[#F4F1EB]'
+            }`}
           >
-            <Wand2 className="w-3 h-3 text-[#D4AF37]" /> Capa
+            <Wand2 className="w-3.5 h-3.5 text-[#B5944E] stroke-[1.5]" /> Capa
           </button>
 
           <button
             type="button"
             onClick={() => setShowAutoBuildModal(true)}
-            className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#fcd436]/20 hover:bg-[#fcd436]/30 border border-[#fcd436]/40 text-[#fcd436] text-[10px] font-bold whitespace-nowrap cursor-pointer"
+            className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              isLight
+                ? 'hover:bg-black/[0.05] text-[#1E1D1B]'
+                : 'hover:bg-white/[0.08] text-[#F4F1EB]'
+            }`}
           >
-            <Sparkles className="w-3 h-3" /> Auto DP
+            <Sparkles className="w-3.5 h-3.5 text-[#B5944E] stroke-[1.5]" /> Auto
           </button>
 
           <div className="relative">
@@ -2416,42 +3235,58 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
               type="button"
               onClick={() => setShowExportMenu((v) => !v)}
               disabled={isExporting}
-              className="hidden md:flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-white/8 hover:bg-white/15 border border-white/15 text-neutral-200 text-[10px] font-semibold disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              className={`hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-medium disabled:opacity-40 whitespace-nowrap transition-colors cursor-pointer ${
+                isLight
+                  ? 'hover:bg-black/[0.05] text-[#1E1D1B]'
+                  : 'hover:bg-white/[0.08] text-[#F4F1EB]'
+              }`}
             >
-              <Download className="w-3 h-3" /> {isExporting ? 'Gerando...' : 'Exportar'}
+              <Download className="w-3.5 h-3.5 stroke-[1.5]" /> {isExporting ? 'Gerando...' : 'Exportar'}
             </button>
             {showExportMenu && (
               <div
-                className="absolute right-0 top-full mt-1.5 w-60 rounded-xl bg-[#18181b] border border-white/15 shadow-2xl p-1.5 z-50"
+                className={`absolute right-0 top-full mt-2 w-60 rounded-lg border shadow-xl p-1.5 z-50 ${
+                  isLight ? 'bg-[#FAF8F4] border-[#1E1D1B]/10 text-[#1E1D1B]' : 'bg-[#1C1B19] border-white/10 text-[#F4F1EB]'
+                }`}
                 onMouseLeave={() => setShowExportMenu(false)}
               >
                 <button
                   type="button"
                   onClick={() => handleExportPdf(true)}
-                  className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/10 text-xs flex flex-col cursor-pointer"
+                  className={`w-full text-left px-3 py-2 rounded-md text-xs flex flex-col cursor-pointer ${
+                    isLight ? 'hover:bg-black/[0.04]' : 'hover:bg-white/[0.06]'
+                  }`}
                 >
-                  <span className="font-semibold text-white">PDF Gráfica (Alta + Sangria)</span>
-                  <span className="text-[10px] text-neutral-400">
+                  <span className="font-medium">PDF Gráfica (Alta + Sangria)</span>
+                  <span className={`text-[10px] ${isLight ? 'text-[#878177]' : 'text-neutral-400'}`}>
                     Com marcas de corte ({appearance.bleedMm ?? 3} mm)
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleExportPdf(false)}
-                  className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/10 text-xs flex flex-col cursor-pointer"
+                  className={`w-full text-left px-3 py-2 rounded-md text-xs flex flex-col cursor-pointer ${
+                    isLight ? 'hover:bg-black/[0.04]' : 'hover:bg-white/[0.06]'
+                  }`}
                 >
-                  <span className="font-semibold text-white">PDF Rápido (Visualização)</span>
-                  <span className="text-[10px] text-neutral-400">Ideal para aprovar por WhatsApp</span>
+                  <span className="font-medium">PDF Visualização</span>
+                  <span className={`text-[10px] ${isLight ? 'text-[#878177]' : 'text-neutral-400'}`}>
+                    Leve para aprovar com o cliente
+                  </span>
                 </button>
                 <button
                   type="button"
                   onClick={handleExportZipPackage}
-                  className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/10 text-xs flex items-center gap-2 cursor-pointer border-t border-white/10 mt-1 pt-2"
+                  className={`w-full text-left px-3 py-2 rounded-md text-xs flex items-center gap-2 cursor-pointer mt-1 pt-2 border-t ${
+                    isLight ? 'hover:bg-black/[0.04] border-black/[0.06]' : 'hover:bg-white/[0.06] border-white/[0.06]'
+                  }`}
                 >
-                  <FileArchive className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                  <FileArchive className="w-3.5 h-3.5 text-[#B5944E] shrink-0" />
                   <div className="min-w-0">
-                    <div className="font-semibold text-white truncate">Pacote ZIP Lâminas + JSON</div>
-                    <div className="text-[10px] text-neutral-400">Pronto para gráfica / diagramação</div>
+                    <div className="font-medium truncate">Pacote ZIP Lâminas + JSON</div>
+                    <div className={`text-[10px] ${isLight ? 'text-[#878177]' : 'text-neutral-400'}`}>
+                      Arquivos para gráfica
+                    </div>
                   </div>
                 </button>
               </div>
@@ -2461,29 +3296,43 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           <button
             type="button"
             onClick={() => setShowSettingsModal(true)}
-            className="p-1.5 rounded-md bg-white/5 hover:bg-white/15 border border-white/10 text-neutral-200 cursor-pointer"
-            title="Ajustes do álbum"
+            className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+              isLight
+                ? 'hover:bg-black/[0.05] text-[#6E6A63] hover:text-[#1E1D1B]'
+                : 'hover:bg-white/[0.08] text-neutral-400 hover:text-white'
+            }`}
+            title="Ajustes"
           >
-            <Settings className="w-4 h-4" />
+            <Settings className="w-3.5 h-3.5 stroke-[1.5]" />
           </button>
 
           <button
             type="button"
             onClick={handleFinishAlbum}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-md bg-[#D05634] hover:bg-[#b84829] text-white text-[10px] font-bold shadow whitespace-nowrap cursor-pointer"
+            className={`ml-1 flex items-center gap-1.5 px-4 py-1.5 rounded-md text-[11px] font-medium tracking-wide whitespace-nowrap transition-colors cursor-pointer ${
+              isLight
+                ? 'bg-[#1E1D1B] hover:bg-[#32302C] text-[#FAF8F4]'
+                : 'bg-[#F4F1EB] hover:bg-white text-[#1E1D1B]'
+            }`}
           >
-            <Check className="w-3.5 h-3.5" /> {isClientMode ? 'Finalizar e Pagar' : 'Finalizar'}
+            <Check className="w-3.5 h-3.5 stroke-[1.8]" /> {isClientMode ? 'Finalizar e Pagar' : 'Finalizar'}
           </button>
         </div>
-      </div>
+      </header>
 
       {/* Main Workspace: Left Inspector + Central Spread Canvas */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* Left Collapsible Inspector Sidebar */}
+        {/* Left Collapsible Minimalist Editorial Inspector */}
         {inspectorOpen && (
-          <aside className="hidden md:flex flex-col w-[264px] shrink-0 bg-[#1c1c1e] border-r border-black/60 min-h-0">
-            {/* Inspector Tabs */}
-            <div className="grid grid-cols-4 border-b border-white/10 shrink-0">
+          <aside
+            className={`hidden md:flex flex-col w-[248px] shrink-0 min-h-0 border-r transition-colors ${
+              isLight
+                ? 'bg-[#FAF8F4] border-[#1E1D1B]/[0.07]'
+                : 'bg-[#1C1B19] border-white/[0.07]'
+            }`}
+          >
+            {/* Quiet Editorial Tabs */}
+            <div className={`grid grid-cols-4 shrink-0 border-b ${isLight ? 'border-[#1E1D1B]/[0.06]' : 'border-white/[0.06]'}`}>
               {([
                 { id: 'layouts' as const, label: 'Layout', icon: LayoutGrid },
                 { id: 'style' as const, label: 'Estilo', icon: Palette },
@@ -2499,20 +3348,22 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                     key={t.id}
                     type="button"
                     onClick={() => setInspectorTab(t.id)}
-                    className={`relative py-2.5 flex flex-col items-center gap-1 text-[10px] font-medium transition-colors cursor-pointer ${
+                    className={`relative py-3 flex flex-col items-center gap-1 text-[10px] tracking-[0.04em] transition-colors cursor-pointer ${
                       active
-                        ? 'text-white bg-white/8 border-b-2 border-[#D4AF37]'
-                        : 'text-neutral-400 hover:text-white'
+                        ? isLight
+                          ? 'text-[#1E1D1B] font-medium border-b border-[#B5944E]'
+                          : 'text-[#F4F1EB] font-medium border-b border-[#B5944E]'
+                        : isLight
+                        ? 'text-[#878177] hover:text-[#1E1D1B]'
+                        : 'text-neutral-500 hover:text-neutral-200'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5" />
+                    <Icon className="w-3.5 h-3.5 stroke-[1.4]" />
                     <span>{t.label}</span>
                     {badgeCount > 0 && (
                       <span
-                        className={`absolute top-1.5 right-2 text-[8px] font-bold px-1 rounded-full tabular-nums ${
-                          preflightErrorCount > 0
-                            ? 'bg-red-500 text-white'
-                            : 'bg-amber-400 text-black'
+                        className={`absolute top-1.5 right-2 text-[9px] tabular-nums font-medium ${
+                          preflightErrorCount > 0 ? 'text-[#7A2E2E]' : 'text-[#8C6D2F]'
                         }`}
                       >
                         {badgeCount}
@@ -2524,45 +3375,67 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
             </div>
 
             {/* Inspector Scroll Body */}
-            <div className="flex-1 overflow-y-auto p-3.5 space-y-4 custom-scrollbar text-xs">
+            <div className="flex-1 overflow-y-auto p-4 space-y-5 custom-scrollbar text-xs">
               {inspectorTab === 'layouts' && (
                 <>
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-neutral-200">
+                      <span className={`text-[11px] font-medium ${isLight ? 'text-[#1E1D1B]' : 'text-[#F4F1EB]'}`}>
                         Página {selectedPageIndex + 1} · {selectedPgImgs.length} foto(s)
                       </span>
                       <button
                         type="button"
                         onClick={togglePanoramicSpread}
-                        className="text-[10px] text-[#5ce1f0] hover:underline cursor-pointer"
+                        className={`text-[10px] underline-offset-2 hover:underline cursor-pointer ${
+                          isLight ? 'text-[#8C6D2F]' : 'text-[#D4AF37]'
+                        }`}
                       >
-                        {isPano ? 'Separar páginas' : 'Tornar panorâmica'}
+                        {isPano ? 'Separar' : 'Panorâmica'}
                       </button>
                     </div>
                     <button
                       type="button"
                       onClick={optimizeCurrentPageDp}
                       disabled={selectedPgImgs.length === 0 && !isPano}
-                      className="w-full py-2 px-3 rounded-lg bg-[#D4AF37] hover:bg-[#e1bf54] disabled:opacity-35 text-black font-semibold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                      className={`w-full py-2 px-3 rounded-md font-medium text-[11px] flex items-center justify-center gap-1.5 transition-colors disabled:opacity-30 cursor-pointer ${
+                        isLight
+                          ? 'bg-[#1E1D1B] hover:bg-[#32302C] text-[#FAF8F4]'
+                          : 'bg-[#F4F1EB] hover:bg-white text-[#1E1D1B]'
+                      }`}
                     >
-                      <Sparkles className="w-3.5 h-3.5" /> Otimizar DP (sem cortes)
+                      <Sparkles className="w-3 h-3 text-[#B5944E]" /> Otimizar sem cortes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => spanSinglePhotoAcrossSpread()}
+                      disabled={selectedPgImgs.length === 0 && !isPano}
+                      className={`w-full py-1.5 px-3 rounded-md border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-30 cursor-pointer ${
+                        isLight
+                          ? 'border-[#1E1D1B]/12 hover:bg-black/[0.03] text-[#3A3732]'
+                          : 'border-white/12 hover:bg-white/[0.05] text-neutral-300'
+                      }`}
+                    >
+                      <Maximize className="w-3 h-3 stroke-[1.5]" /> Espalhar nas 2 páginas
                     </button>
                     {selectedPgImgs.length > 1 && (
                       <button
                         type="button"
                         onClick={smartAutoFillCurrentPage}
-                        className="w-full py-1.5 px-3 rounded-lg bg-white/8 hover:bg-white/15 border border-white/10 text-neutral-200 font-medium text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                        className={`w-full py-1.5 px-3 rounded-md border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                          isLight
+                            ? 'border-[#1E1D1B]/12 hover:bg-black/[0.03] text-[#3A3732]'
+                            : 'border-white/12 hover:bg-white/[0.05] text-neutral-300'
+                        }`}
                       >
-                        <RefreshCcw className="w-3 h-3" /> Encaixar menor corte
+                        <RefreshCcw className="w-3 h-3 stroke-[1.5]" /> Menor corte
                       </button>
                     )}
                   </div>
 
                   {selectedPresets.length > 0 ? (
                     <div>
-                      <div className="text-[10px] font-medium text-neutral-400 mb-2">
-                        Modelos para {selectedPgImgs.length} foto(s)
+                      <div className={`text-[10px] tracking-[0.08em] uppercase mb-2.5 ${isLight ? 'text-[#878177]' : 'text-neutral-500'}`}>
+                        Modelos · {selectedPgImgs.length} foto(s)
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         {selectedPresets.map((preset, idx) => {
@@ -2574,35 +3447,39 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                               key={preset.id}
                               type="button"
                               onClick={() => applyPresetToSelectedPage(idx)}
-                              className={`p-1.5 rounded-lg border text-left transition-all cursor-pointer ${
+                              className={`p-1.5 rounded-md border text-left transition-all cursor-pointer ${
                                 isActive
-                                  ? 'border-[#D4AF37] bg-[#D4AF37]/10'
-                                  : 'border-white/10 bg-black/25 hover:border-white/30'
+                                  ? 'border-[#B5944E] bg-[#B5944E]/[0.08]'
+                                  : isLight
+                                  ? 'border-[#1E1D1B]/[0.08] hover:border-[#1E1D1B]/25 text-[#1E1D1B]'
+                                  : 'border-white/[0.08] hover:border-white/25 text-[#F4F1EB]'
                               }`}
                             >
                               <div className="aspect-[3/2] mb-1">
                                 <MiniCellsThumb cells={preset.cells} active={isActive} />
                               </div>
-                              <div className="text-[9px] text-neutral-300 truncate">{preset.label}</div>
+                              <div className={`text-[9px] truncate ${isLight ? 'text-[#5B564F]' : 'text-neutral-400'}`}>
+                                {preset.label}
+                              </div>
                             </button>
                           );
                         })}
                       </div>
                     </div>
                   ) : (
-                    <p className="text-[11px] text-neutral-400 leading-relaxed">
-                      Adicione fotos clicando na galeria inferior para escolher layouts prontos ou otimizar automaticamente.
+                    <p className={`text-[11px] leading-relaxed ${isLight ? 'text-[#878177]' : 'text-neutral-500'}`}>
+                      Clique ou arraste uma foto da barra inferior para compor esta página.
                     </p>
                   )}
 
                   {/* Selected Slot Controls */}
                   {selectedSlot && activeSlotTransform && activeSlotUrl && (
-                    <div className="pt-3 border-t border-white/10 space-y-2.5">
-                      <div className="text-[11px] font-semibold text-[#5ce1f0]">
+                    <div className={`pt-4 border-t space-y-3 ${isLight ? 'border-[#1E1D1B]/[0.07]' : 'border-white/[0.08]'}`}>
+                      <div className={`text-[10px] uppercase tracking-[0.12em] font-medium ${isLight ? 'text-[#8C6D2F]' : 'text-[#D4AF37]'}`}>
                         Foto Selecionada
                       </div>
                       <div>
-                        <div className="flex justify-between text-[10px] text-neutral-400 mb-1">
+                        <div className={`flex justify-between text-[10px] mb-1 ${isLight ? 'text-[#6E6A63]' : 'text-neutral-400'}`}>
                           <span>Tamanho na moldura</span>
                           <span className="tabular-nums">
                             {Math.round((activeSlotTransform.frameScale ?? 1) * 100)}%
@@ -2614,15 +3491,18 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                           max={100}
                           value={Math.round((activeSlotTransform.frameScale ?? 1) * 100)}
                           onChange={(e) =>
-                            updateSlotTransform(selectedSlot.pageIndex, selectedSlot.imgIndex, {
-                              frameScale: Number(e.target.value) / 100,
-                            })
+                            updateSlotTransform(
+                              selectedSlot.pageIndex,
+                              selectedSlot.imgIndex,
+                              { frameScale: Number(e.target.value) / 100 },
+                              { coalesceKey: `scale:${selectedSlot.pageIndex}:${selectedSlot.imgIndex}` }
+                            )
                           }
-                          className="w-full accent-[#0ab0c4]"
+                          className="w-full accent-[#B5944E] cursor-pointer"
                         />
                       </div>
                       <div>
-                        <div className="flex justify-between text-[10px] text-neutral-400 mb-1">
+                        <div className={`flex justify-between text-[10px] mb-1 ${isLight ? 'text-[#6E6A63]' : 'text-neutral-400'}`}>
                           <span>Zoom interno</span>
                           <span className="tabular-nums">
                             {(activeSlotTransform.zoom ?? 1).toFixed(2)}×
@@ -2634,11 +3514,14 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                           max={260}
                           value={Math.round((activeSlotTransform.zoom ?? 1) * 100)}
                           onChange={(e) =>
-                            updateSlotTransform(selectedSlot.pageIndex, selectedSlot.imgIndex, {
-                              zoom: Number(e.target.value) / 100,
-                            })
+                            updateSlotTransform(
+                              selectedSlot.pageIndex,
+                              selectedSlot.imgIndex,
+                              { zoom: Number(e.target.value) / 100 },
+                              { coalesceKey: `zoom:${selectedSlot.pageIndex}:${selectedSlot.imgIndex}` }
+                            )
                           }
-                          className="w-full accent-[#D4AF37]"
+                          className="w-full accent-[#B5944E] cursor-pointer"
                         />
                       </div>
                       <div className="flex items-center gap-1.5">
@@ -2649,48 +3532,68 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                               fit: activeSlotTransform.fit === 'contain' ? 'cover' : 'contain',
                             })
                           }
-                          className="flex-1 py-1.5 rounded bg-white/8 hover:bg-white/15 text-[10px] font-medium cursor-pointer"
+                          className={`flex-1 py-1.5 rounded-md border text-[10px] font-medium cursor-pointer transition-colors ${
+                            isLight
+                              ? 'border-[#1E1D1B]/12 hover:bg-black/[0.04]'
+                              : 'border-white/12 hover:bg-white/[0.06]'
+                          }`}
                         >
                           {activeSlotTransform.fit === 'contain' ? 'Preencher' : 'Inteira'}
                         </button>
                         <button
                           type="button"
+                          onClick={() => spanSinglePhotoAcrossSpread(activeSlotUrl)}
+                          className={`flex-1 py-1.5 rounded-md border text-[10px] font-medium cursor-pointer transition-colors ${
+                            isLight
+                              ? 'border-[#1E1D1B]/12 hover:bg-black/[0.04]'
+                              : 'border-white/12 hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          2 páginas
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => cyclePhotoWeight(activeSlotUrl)}
-                          className="px-2.5 py-1.5 rounded bg-white/8 hover:bg-white/15 text-[10px] font-semibold text-[#D4AF37] cursor-pointer"
+                          className={`px-2.5 py-1.5 rounded-md border text-[10px] font-medium text-[#B5944E] cursor-pointer transition-colors ${
+                            isLight
+                              ? 'border-[#1E1D1B]/12 hover:bg-black/[0.04]'
+                              : 'border-white/12 hover:bg-white/[0.06]'
+                          }`}
                         >
                           ★ {photoWeights[activeSlotUrl] || 1}
                         </button>
                       </div>
-                      <p className="text-[10px] text-neutral-500 leading-snug">
-                        Dica: arraste o canto azul para diminuir com o mouse, rode o scroll para zoom ou Shift+arraste para reposicionar.
-                      </p>
                     </div>
                   )}
 
                   {/* Quick spread actions for smaller screens */}
-                  <div className="pt-3 border-t border-white/10 grid grid-cols-2 gap-1.5 xl:hidden">
+                  <div className={`pt-3 border-t grid grid-cols-2 gap-1.5 xl:hidden ${isLight ? 'border-[#1E1D1B]/[0.07]' : 'border-white/[0.08]'}`}>
                     <button
                       type="button"
                       onClick={addNewSpread}
-                      className="py-1.5 rounded bg-white/8 hover:bg-white/15 text-[10px] font-medium cursor-pointer"
+                      className={`py-1.5 rounded-md border text-[10px] font-medium cursor-pointer ${
+                        isLight ? 'border-[#1E1D1B]/12 hover:bg-black/[0.04]' : 'border-white/12 hover:bg-white/[0.06]'
+                      }`}
                     >
                       + Lâmina
                     </button>
                     <button
                       type="button"
                       onClick={shuffleCurrentSpread}
-                      className="py-1.5 rounded bg-white/8 hover:bg-white/15 text-[10px] font-medium cursor-pointer"
+                      className={`py-1.5 rounded-md border text-[10px] font-medium cursor-pointer ${
+                        isLight ? 'border-[#1E1D1B]/12 hover:bg-black/[0.04]' : 'border-white/12 hover:bg-white/[0.06]'
+                      }`}
                     >
-                      Embaralhar
+                      Alternar
                     </button>
                   </div>
                 </>
               )}
 
               {inspectorTab === 'style' && (
-                <div className="space-y-4">
+                <div className="space-y-5">
                   <div>
-                    <div className="text-[10px] font-medium text-neutral-400 mb-2">
+                    <div className={`text-[10px] tracking-[0.08em] uppercase mb-2.5 ${isLight ? 'text-[#878177]' : 'text-neutral-500'}`}>
                       Estilos de Design
                     </div>
                     <div className="space-y-1.5">
@@ -2701,21 +3604,23 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                             key={preset.id}
                             type="button"
                             onClick={() => applyDesignStyle(preset.id)}
-                            className={`w-full flex items-center gap-2.5 p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                            className={`w-full flex items-center gap-2.5 p-2 rounded-md border text-left transition-colors cursor-pointer ${
                               active
-                                ? 'border-[#D4AF37] bg-[#D4AF37]/10'
-                                : 'border-white/10 bg-black/20 hover:border-white/25'
+                                ? 'border-[#B5944E] bg-[#B5944E]/[0.08]'
+                                : isLight
+                                ? 'border-[#1E1D1B]/[0.07] hover:border-[#1E1D1B]/20'
+                                : 'border-white/[0.07] hover:border-white/20'
                             }`}
                           >
                             <div
-                              className="w-7 h-7 rounded border border-white/20 shrink-0"
+                              className={`w-6 h-6 rounded-sm border shrink-0 ${isLight ? 'border-black/10' : 'border-white/15'}`}
                               style={{ backgroundColor: preset.bgColor }}
                             />
                             <div className="min-w-0">
-                              <div className="text-[11px] font-semibold text-white truncate">
+                              <div className={`text-[11px] font-medium truncate ${isLight ? 'text-[#1E1D1B]' : 'text-[#F4F1EB]'}`}>
                                 {preset.name}
                               </div>
-                              <div className="text-[9px] text-neutral-400 truncate">
+                              <div className={`text-[9px] truncate ${isLight ? 'text-[#878177]' : 'text-neutral-500'}`}>
                                 {preset.subtitle}
                               </div>
                             </div>
@@ -2725,9 +3630,9 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                     </div>
                   </div>
 
-                  <div className="pt-3 border-t border-white/10 space-y-3">
+                  <div className={`pt-4 border-t space-y-4 ${isLight ? 'border-[#1E1D1B]/[0.07]' : 'border-white/[0.08]'}`}>
                     <div>
-                      <span className="block text-[10px] text-neutral-400 mb-1.5">Fundo</span>
+                      <span className={`block text-[10px] tracking-[0.06em] uppercase mb-2 ${isLight ? 'text-[#878177]' : 'text-neutral-500'}`}>Fundo</span>
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {BG_SWATCHES.map((hex) => (
                           <button
@@ -2738,9 +3643,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                               setAppearance(next);
                               persist({ albumAppearance: next });
                             }}
-                            className={`w-6 h-6 rounded border-2 cursor-pointer ${
+                            className={`w-6 h-6 rounded-sm border cursor-pointer transition-transform ${
                               appearance.bgColor.toLowerCase() === hex.toLowerCase()
-                                ? 'border-[#D4AF37]'
+                                ? 'border-[#B5944E] ring-1 ring-[#B5944E]'
+                                : isLight
+                                ? 'border-black/15'
                                 : 'border-white/20'
                             }`}
                             style={{ backgroundColor: hex }}
@@ -2754,14 +3661,56 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                             setAppearance(next);
                             persist({ albumAppearance: next });
                           }}
-                          className="w-6 h-6 rounded border border-white/20 bg-transparent cursor-pointer"
+                          className="w-6 h-6 rounded-sm bg-transparent cursor-pointer"
                         />
                       </div>
                     </div>
 
+                    <div>
+                      <div className={`flex items-center justify-between text-[10px] mb-1.5 ${isLight ? 'text-[#6E6A63]' : 'text-neutral-400'}`}>
+                        <span>Margem de Respiro</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = { ...appearance, pageMarginPct: 12 };
+                              setAppearance(next);
+                              persist({ albumAppearance: next });
+                            }}
+                            className={`text-[9px] uppercase tracking-wider cursor-pointer transition-colors ${
+                              (appearance.pageMarginPct ?? 12) === 12
+                                ? 'text-[#B5944E] font-medium'
+                                : isLight
+                                ? 'text-[#878177] hover:text-[#1E1D1B]'
+                                : 'text-neutral-500 hover:text-white'
+                            }`}
+                            title="Aplicar margem editorial padrão (24% de branco total)"
+                          >
+                            Padrão 24%
+                          </button>
+                          <span className={`tabular-nums ${isLight ? 'text-[#1E1D1B]' : 'text-neutral-200'}`}>
+                            {appearance.pageMarginPct ?? 11}% ({(appearance.pageMarginPct ?? 11) * 2}%)
+                          </span>
+                        </div>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={20}
+                        step={1}
+                        value={appearance.pageMarginPct ?? 11}
+                        onChange={(e) => {
+                          const next = { ...appearance, pageMarginPct: Number(e.target.value) };
+                          setAppearance(next);
+                          persist({ albumAppearance: next });
+                        }}
+                        className="w-full accent-[#B5944E] cursor-pointer"
+                      />
+                    </div>
+
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <span className="block text-[10px] text-neutral-400 mb-1">Espaço</span>
+                        <span className={`block text-[10px] mb-1 ${isLight ? 'text-[#6E6A63]' : 'text-neutral-400'}`}>Espaço</span>
                         <select
                           value={appearance.gapSize}
                           onChange={(e) => {
@@ -2769,7 +3718,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                             setAppearance(next);
                             persist({ albumAppearance: next });
                           }}
-                          className="w-full px-2 py-1.5 rounded bg-black/35 border border-white/15 text-[11px] text-white"
+                          className={`w-full px-2 py-1.5 rounded-md border text-[11px] outline-none ${
+                            isLight
+                              ? 'bg-transparent border-[#1E1D1B]/12 text-[#1E1D1B]'
+                              : 'bg-transparent border-white/12 text-[#F4F1EB]'
+                          }`}
                         >
                           <option value="Sem espaço">Sem espaço</option>
                           <option value="Fina">Fina</option>
@@ -2778,7 +3731,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                         </select>
                       </div>
                       <div>
-                        <span className="block text-[10px] text-neutral-400 mb-1">Borda</span>
+                        <span className={`block text-[10px] mb-1 ${isLight ? 'text-[#6E6A63]' : 'text-neutral-400'}`}>Borda</span>
                         <select
                           value={appearance.borderType}
                           onChange={(e) => {
@@ -2789,7 +3742,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                             setAppearance(next);
                             persist({ albumAppearance: next });
                           }}
-                          className="w-full px-2 py-1.5 rounded bg-black/35 border border-white/15 text-[11px] text-white"
+                          className={`w-full px-2 py-1.5 rounded-md border text-[11px] outline-none ${
+                            isLight
+                              ? 'bg-transparent border-[#1E1D1B]/12 text-[#1E1D1B]'
+                              : 'bg-transparent border-white/12 text-[#F4F1EB]'
+                          }`}
                         >
                           <option value="Nenhuma">Nenhuma</option>
                           <option value="Fina">Fina</option>
@@ -2799,18 +3756,18 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                       </div>
                     </div>
 
-                    <div className="space-y-2 pt-2 border-t border-white/10 text-[11px]">
+                    <div className="space-y-2.5 pt-2 text-[11px]">
                       <label className="flex items-center justify-between cursor-pointer">
-                        <span className="text-neutral-300">Margem de segurança</span>
+                        <span className={isLight ? 'text-[#3A3732]' : 'text-neutral-300'}>Margem de segurança</span>
                         <input
                           type="checkbox"
                           checked={showGuides}
                           onChange={(e) => setShowGuides(e.target.checked)}
-                          className="accent-[#0ab0c4]"
+                          className="accent-[#B5944E]"
                         />
                       </label>
                       <label className="flex items-center justify-between cursor-pointer">
-                        <span className="text-neutral-300">Sangria gráfica (3 mm)</span>
+                        <span className={isLight ? 'text-[#3A3732]' : 'text-neutral-300'}>Sangria gráfica (3 mm)</span>
                         <input
                           type="checkbox"
                           checked={Boolean(appearance.showBleed)}
@@ -2819,11 +3776,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                             setAppearance(next);
                             persist({ albumAppearance: next });
                           }}
-                          className="accent-rose-500"
+                          className="accent-[#B5944E]"
                         />
                       </label>
                       <label className="flex items-center justify-between cursor-pointer">
-                        <span className="text-neutral-300">Numeração nas páginas</span>
+                        <span className={isLight ? 'text-[#3A3732]' : 'text-neutral-300'}>Numeração nas páginas</span>
                         <input
                           type="checkbox"
                           checked={appearance.showPageNumbers !== false}
@@ -2832,7 +3789,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                             setAppearance(next);
                             persist({ albumAppearance: next });
                           }}
-                          className="accent-[#D4AF37]"
+                          className="accent-[#B5944E]"
                         />
                       </label>
                     </div>
@@ -2843,21 +3800,21 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
               {inspectorTab === 'caption' && (
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-semibold text-neutral-200">
+                    <span className={`text-[11px] font-semibold ${isLight ? 'text-[#1E1D1B]' : 'text-neutral-200'}`}>
                       Legenda · Página {selectedPageIndex + 1}
                     </span>
                     {(currentCaption.text || currentCaption.subtitle) && (
                       <button
                         type="button"
                         onClick={() => clearPageCaption(selectedPageIndex)}
-                        className="text-[10px] text-red-400 hover:underline cursor-pointer"
+                        className="text-[10px] text-red-500 hover:underline cursor-pointer"
                       >
                         Limpar
                       </button>
                     )}
                   </div>
                   <div>
-                    <span className="block text-[10px] text-neutral-400 mb-1">Título ou Frase</span>
+                    <span className={`block text-[10px] mb-1 ${isLight ? 'text-[#6E6A63]' : 'text-neutral-400'}`}>Título ou Frase</span>
                     <input
                       type="text"
                       value={currentCaption.text}
@@ -2865,11 +3822,13 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                         updatePageCaption(selectedPageIndex, { text: e.target.value })
                       }
                       placeholder="Ex: Nosso Grande Dia"
-                      className="w-full px-2.5 py-2 rounded-lg bg-black/35 border border-white/15 text-xs text-white focus:outline-none focus:border-[#D4AF37]"
+                      className={`w-full px-2.5 py-2 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-[#B5944E] ${
+                        isLight ? 'bg-black/[0.05] text-[#1E1D1B]' : 'bg-white/[0.07] text-white'
+                      }`}
                     />
                   </div>
                   <div>
-                    <span className="block text-[10px] text-neutral-400 mb-1">Subtítulo / Data</span>
+                    <span className={`block text-[10px] mb-1 ${isLight ? 'text-[#6E6A63]' : 'text-neutral-400'}`}>Subtítulo / Data</span>
                     <input
                       type="text"
                       value={currentCaption.subtitle || ''}
@@ -2877,12 +3836,14 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                         updatePageCaption(selectedPageIndex, { subtitle: e.target.value })
                       }
                       placeholder="Ex: São Paulo · 2026"
-                      className="w-full px-2.5 py-2 rounded-lg bg-black/35 border border-white/15 text-xs text-white focus:outline-none focus:border-[#D4AF37]"
+                      className={`w-full px-2.5 py-2 rounded-lg text-xs focus:outline-none focus:ring-1 focus:ring-[#B5944E] ${
+                        isLight ? 'bg-black/[0.05] text-[#1E1D1B]' : 'bg-white/[0.07] text-white'
+                      }`}
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <span className="block text-[10px] text-neutral-400 mb-1">Posição</span>
+                      <span className={`block text-[10px] mb-1 ${isLight ? 'text-[#6E6A63]' : 'text-neutral-400'}`}>Posição</span>
                       <select
                         value={currentCaption.position || 'bottom'}
                         onChange={(e) =>
@@ -2890,14 +3851,16 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                             position: e.target.value as 'top' | 'bottom',
                           })
                         }
-                        className="w-full px-2 py-1.5 rounded bg-black/35 border border-white/15 text-[11px]"
+                        className={`w-full px-2 py-1.5 rounded text-[11px] outline-none ${
+                          isLight ? 'bg-black/[0.06] text-[#1E1D1B]' : 'bg-white/[0.07] text-white'
+                        }`}
                       >
                         <option value="bottom">Base</option>
                         <option value="top">Topo</option>
                       </select>
                     </div>
                     <div>
-                      <span className="block text-[10px] text-neutral-400 mb-1">Fonte</span>
+                      <span className={`block text-[10px] mb-1 ${isLight ? 'text-[#6E6A63]' : 'text-neutral-400'}`}>Fonte</span>
                       <select
                         value={currentCaption.fontFamily || 'serif'}
                         onChange={(e) =>
@@ -2905,7 +3868,9 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                             fontFamily: e.target.value as 'serif' | 'sans',
                           })
                         }
-                        className="w-full px-2 py-1.5 rounded bg-black/35 border border-white/15 text-[11px]"
+                        className={`w-full px-2 py-1.5 rounded text-[11px] outline-none ${
+                          isLight ? 'bg-black/[0.06] text-[#1E1D1B]' : 'bg-white/[0.07] text-white'
+                        }`}
                       >
                         <option value="serif">Serifada</option>
                         <option value="sans">Moderna</option>
@@ -2913,7 +3878,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                     </div>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1 bg-black/35 rounded p-0.5 border border-white/10">
+                    <div className={`flex items-center gap-1 rounded p-0.5 ${isLight ? 'bg-black/[0.06]' : 'bg-white/[0.07]'}`}>
                       {([
                         { id: 'left' as const, icon: AlignLeft },
                         { id: 'center' as const, icon: AlignCenter },
@@ -2927,7 +3892,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                             type="button"
                             onClick={() => updatePageCaption(selectedPageIndex, { align: al.id })}
                             className={`p-1.5 rounded cursor-pointer ${
-                              active ? 'bg-white text-black' : 'text-neutral-400 hover:text-white'
+                              active
+                                ? 'bg-white text-black shadow-sm'
+                                : isLight
+                                ? 'text-[#6E6A63] hover:text-[#1E1D1B]'
+                                : 'text-neutral-400 hover:text-white'
                             }`}
                           >
                             <Icon className="w-3.5 h-3.5" />
@@ -2942,7 +3911,9 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                           size: e.target.value as 'sm' | 'md' | 'lg',
                         })
                       }
-                      className="px-2 py-1.5 rounded bg-black/35 border border-white/15 text-[11px]"
+                      className={`px-2 py-1.5 rounded text-[11px] outline-none ${
+                        isLight ? 'bg-black/[0.06] text-[#1E1D1B]' : 'bg-white/[0.07] text-white'
+                      }`}
                     >
                       <option value="sm">Pequeno</option>
                       <option value="md">Médio</option>
@@ -2953,44 +3924,100 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
               )}
 
               {inspectorTab === 'preflight' && (
-                <div className="space-y-2.5">
-                  <div className="text-[11px] font-semibold text-neutral-200 flex items-center justify-between">
-                    <span>Verificação para Impressão</span>
-                    <span className="tabular-nums text-[10px] text-neutral-400">
+                <div className="space-y-3">
+                  <div className={`text-[11px] font-semibold flex items-center justify-between ${isLight ? 'text-[#1E1D1B]' : 'text-neutral-200'}`}>
+                    <span>Revisão em 3 Passadas</span>
+                    <span className={`tabular-nums text-[10px] ${isLight ? 'text-[#6E6A63]' : 'text-neutral-400'}`}>
                       {preflightIssues.length === 0 ? 'OK' : `${preflightIssues.length} alerta(s)`}
                     </span>
                   </div>
+
+                  {/* Compact 3-pass summary bar */}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'narrativa', label: 'Narrativa' },
+                        { id: 'ritmo', label: 'Ritmo' },
+                        { id: 'producao', label: 'Produção' },
+                      ] as const
+                    ).map((p) => {
+                      const count = preflightIssues.filter(
+                        (it) => (it.pass || 'producao') === p.id
+                      ).length;
+                      return (
+                        <div
+                          key={p.id}
+                          className={`rounded-md px-2 py-1.5 text-center ${
+                            count === 0
+                              ? isLight
+                                ? 'bg-emerald-500/10 text-emerald-800'
+                                : 'bg-emerald-500/10 text-emerald-300'
+                              : isLight
+                              ? 'bg-amber-500/12 text-amber-800'
+                              : 'bg-amber-500/12 text-amber-300'
+                          }`}
+                        >
+                          <div className="text-[9px] uppercase tracking-wider opacity-80">{p.label}</div>
+                          <div className="text-[11px] font-semibold tabular-nums">
+                            {count === 0 ? 'OK' : count}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
                   {preflightIssues.length === 0 ? (
-                    <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 text-[11px] leading-relaxed">
-                      Todas as lâminas estão com boa resolução e enquadramento adequado para gráfica.
+                    <div className={`p-3 rounded-lg text-[11px] leading-relaxed ${
+                      isLight ? 'bg-emerald-500/12 text-emerald-800' : 'bg-emerald-500/12 text-emerald-300'
+                    }`}>
+                      Abertura, ritmo alternado, margens de respiro e resolução estão no padrão editorial para gráfica.
                     </div>
                   ) : (
-                    preflightIssues.map((issue) => (
-                      <button
-                        key={issue.id}
-                        type="button"
-                        onClick={() => {
-                          setCurrentPage(issue.spreadIndex);
-                          setSelectedPageIndex(issue.pageIndex);
-                          setSelectedSlot({
-                            pageIndex: issue.pageIndex,
-                            imgIndex: issue.imgIndex,
-                          });
-                        }}
-                        className={`w-full text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
-                          issue.severity === 'error'
-                            ? 'bg-red-500/10 border-red-500/30 hover:bg-red-500/15'
-                            : 'bg-amber-500/10 border-amber-500/25 hover:bg-amber-500/15'
-                        }`}
-                      >
-                        <div className="font-semibold text-[11px] text-white mb-0.5">
-                          {issue.message}
+                    (['narrativa', 'ritmo', 'producao'] as const).map((passId) => {
+                      const passIssues = preflightIssues.filter(
+                        (it) => (it.pass || 'producao') === passId
+                      );
+                      if (passIssues.length === 0) return null;
+                      const passTitle =
+                        passId === 'narrativa'
+                          ? '1 · Narrativa'
+                          : passId === 'ritmo'
+                          ? '2 · Ritmo & Densidade'
+                          : '3 · Produção & Gráfica';
+                      return (
+                        <div key={passId} className="space-y-1.5">
+                          <div className={`text-[9px] font-semibold uppercase tracking-[0.16em] pt-1 ${isLight ? 'text-[#6E6A63]' : 'text-neutral-400'}`}>
+                            {passTitle}
+                          </div>
+                          {passIssues.map((issue) => (
+                            <button
+                              key={issue.id}
+                              type="button"
+                              onClick={() => {
+                                setCurrentPage(issue.spreadIndex);
+                                setSelectedPageIndex(issue.pageIndex);
+                                setSelectedSlot({
+                                  pageIndex: issue.pageIndex,
+                                  imgIndex: issue.imgIndex,
+                                });
+                              }}
+                              className={`w-full text-left p-2.5 rounded-lg transition-colors cursor-pointer ${
+                                issue.severity === 'error'
+                                  ? 'bg-red-500/12 hover:bg-red-500/18'
+                                  : 'bg-amber-500/12 hover:bg-amber-500/18'
+                              }`}
+                            >
+                              <div className={`font-semibold text-[11px] mb-0.5 ${isLight ? 'text-[#1E1D1B]' : 'text-white'}`}>
+                                {issue.message}
+                              </div>
+                              <div className={`text-[10px] leading-snug ${isLight ? 'text-[#4F4C46]' : 'text-neutral-300'}`}>
+                                {issue.detail}
+                              </div>
+                            </button>
+                          ))}
                         </div>
-                        <div className="text-[10px] text-neutral-300 leading-snug">
-                          {issue.detail}
-                        </div>
-                      </button>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               )}
@@ -2998,34 +4025,42 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           </aside>
         )}
 
-        {/* Main Canvas Stage */}
+        {/* Main Canvas Stage — Seamless Flush Fine-Art Spread */}
         <div
-          className="flex-1 flex flex-col items-center justify-center p-4 md:p-6 overflow-auto relative bg-[radial-gradient(circle_at_50%_40%,#3a3a3d_0%,#242426_78%)]"
-          onClick={() => setSelectedSlot(null)}
+          className={`flex-1 flex flex-col items-center justify-center p-6 md:p-10 overflow-auto relative transition-colors ${
+            isLight
+              ? 'bg-[#F2EFE9]'
+              : 'bg-[#171614]'
+          }`}
+          onClick={() => {
+            setSelectedSlot(null);
+            setPanMode(false);
+          }}
         >
           <div
-            className="relative w-full mx-auto shadow-[0_38px_90px_rgba(0,0,0,0.62)] transition-all duration-300"
+            className={`relative w-full mx-auto transition-all duration-300 ${
+              isLight
+                ? 'shadow-[0_24px_64px_rgba(30,29,27,0.12),0_2px_8px_rgba(30,29,27,0.05)]'
+                : 'shadow-[0_30px_80px_rgba(0,0,0,0.6)]'
+            }`}
             style={{
               aspectRatio: String(spreadAspect),
-              maxWidth: albumSize.startsWith('40') || albumSize === '30x30' ? '1000px' : '860px',
-              maxHeight: 'calc(100vh - 280px)',
+              maxWidth: albumSize.startsWith('40') || albumSize === '30x30' ? '1040px' : '900px',
+              maxHeight: 'calc(100vh - 320px)',
             }}
           >
             <div
-              className="absolute -inset-2.5 md:-inset-3.5 rounded-md shadow-inner pointer-events-none"
-              style={{ backgroundColor: coverConfig.coverColor || '#1a1a1a' }}
-            />
-            <div className="absolute -inset-1 bg-[#141414] rounded-[3px] pointer-events-none" />
-
-            <div className="relative w-full h-full flex overflow-hidden rounded-[2px] bg-white z-10">
+              className="relative w-full h-full flex overflow-hidden rounded-[2px] z-10"
+              style={{ backgroundColor: appearance.bgColor }}
+            >
               <AnimatePresence mode="wait" initial={false}>
                 <motion.div
                   key={`${currentPage}-${isPano ? 'p' : 'n'}`}
-                  initial={{ opacity: 0.25 }}
+                  initial={{ opacity: 0.35 }}
                   animate={{ opacity: 1 }}
-                  exit={{ opacity: 0.25 }}
+                  exit={{ opacity: 0.35 }}
                   transition={{ duration: 0.16 }}
-                  className="flex flex-1 w-full h-full"
+                  className="flex flex-1 w-full h-full gap-0 relative"
                 >
                   {isPano ? (
                     <div
@@ -3039,20 +4074,26 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                         setDragOverTarget(`page:${leftPgIdx}`);
                       }}
                       onDrop={(e) => handleDropOnEmptyPage(e, leftPgIdx)}
-                      style={{ backgroundColor: appearance.bgColor }}
-                      className="flex-1 relative overflow-hidden"
+                      className="flex-1 relative overflow-hidden bg-transparent"
                     >
-                      <div className="absolute inset-[4.8%]">
+                      <div
+                        data-page-container={leftPgIdx}
+                        className="absolute"
+                        style={{ inset: `${Math.max(0, Math.min(20, appearance.pageMarginPct ?? 11))}%` }}
+                      >
                         {(() => {
                           const leftImgs = bookPages[leftPgIdx] || [];
                           const rightImgs = bookPages[rightPgIdx] || [];
                           const allPano = [...leftImgs, ...rightImgs];
                           if (allPano.length === 0) {
                             return (
-                              <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-neutral-400/70">
-                                <ImageIcon className="w-12 h-12 opacity-30" />
-                                <p className="text-[10px] uppercase font-bold tracking-[0.22em]">
-                                  Lâmina Panorâmica · Arraste ou clique em uma foto
+                              <div
+                                className="w-full h-full flex flex-col items-center justify-center gap-2 select-none"
+                                style={{ color: isDarkBg ? 'rgba(255,255,255,0.28)' : 'rgba(30,29,27,0.24)' }}
+                              >
+                                <ImageIcon className="w-8 h-8 stroke-[1.25]" />
+                                <p className="text-[10px] tracking-[0.2em] uppercase font-medium">
+                                  Lâmina Panorâmica · Arraste uma foto
                                 </p>
                               </div>
                             );
@@ -3066,127 +4107,381 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                             const srcPg = absIdx < leftImgs.length ? leftPgIdx : rightPgIdx;
                             const srcIdx = absIdx < leftImgs.length ? absIdx : absIdx - leftImgs.length;
                             const cell = cells[absIdx] || { x: 0, y: 0, w: 1, h: 1 };
-                            return renderSlot(src, srcPg, srcIdx, cell, true);
+                            return renderSlot(src, srcPg, srcIdx, cell, true, absIdx, leftPgIdx, allPano.length);
                           });
                         })()}
                       </div>
                       {renderPageCaptionOverlay(leftPgIdx)}
-                      {showGuides && (
-                        <div className="absolute inset-[4.8%] pointer-events-none z-30 border border-dashed border-[#0ab0c4]/55" />
+                      {/* Invisible magnetic center snap guides for panoramic spreads */}
+                      {snapGuides && snapGuides.cellsKey === leftPgIdx && snapGuides.vCenter && (
+                        <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-px bg-[#B5944E] pointer-events-none z-40" />
                       )}
-                      <div className="absolute left-1/2 top-0 bottom-0 w-px bg-black/25 pointer-events-none z-20" />
+                      {snapGuides && snapGuides.cellsKey === leftPgIdx && snapGuides.hCenter && (
+                        <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-[#B5944E] pointer-events-none z-40" />
+                      )}
                     </div>
                   ) : (
                     <>
                       {renderPage(leftPgIdx)}
-                      <div className="w-2 md:w-2.5 bg-neutral-300 relative shrink-0 z-20">
-                        <div className="absolute inset-0 bg-gradient-to-r from-black/25 via-black/10 to-black/25" />
-                      </div>
                       {renderPage(rightPgIdx)}
                     </>
                   )}
                 </motion.div>
               </AnimatePresence>
+
+              {/* ONE unified outer spread safety guide — ZERO lines down the middle crease */}
+              {showGuides && (
+                <div
+                  className={`absolute pointer-events-none z-30 border border-dashed ${
+                    isDarkBg ? 'border-white/20' : 'border-[#1E1D1B]/18'
+                  }`}
+                  style={{
+                    top: `${Math.max(0, Math.min(20, appearance.pageMarginPct ?? 11))}%`,
+                    bottom: `${Math.max(0, Math.min(20, appearance.pageMarginPct ?? 11))}%`,
+                    left: `${Math.max(0, Math.min(20, appearance.pageMarginPct ?? 11)) / 2}%`,
+                    right: `${Math.max(0, Math.min(20, appearance.pageMarginPct ?? 11)) / 2}%`,
+                  }}
+                />
+              )}
+
+              {/* Outer print bleed guide when enabled */}
+              {showGuides && appearance.showBleed && (
+                <div
+                  className="absolute inset-[1.2%] pointer-events-none z-30 border border-dashed border-rose-500/55"
+                  title="Linha de corte (sangria)"
+                />
+              )}
+
+              {/* Single razor-thin center fold hairline — pages sit completely flush */}
+              <div
+                className="absolute left-1/2 -translate-x-1/2 top-0 bottom-0 w-px pointer-events-none z-30"
+                style={{
+                  backgroundColor:
+                    snapGuides?.spreadCenter
+                      ? '#B5944E'
+                      : isDarkBg
+                      ? 'rgba(255,255,255,0.12)'
+                      : 'rgba(30,29,27,0.10)',
+                }}
+              />
             </div>
           </div>
 
-          {/* Spread Quick Strip */}
-          <div className="mt-5 flex items-center gap-1.5 max-w-full overflow-x-auto px-2 pb-1 custom-scrollbar">
-            {Array.from({ length: totalSpreads }).map((_, sIdx) => {
-              const active = sIdx === currentPage;
-              const count =
-                (bookPages[sIdx * 2]?.length || 0) + (bookPages[sIdx * 2 + 1]?.length || 0);
-              const hasIssue = preflightIssues.some((i) => i.spreadIndex === sIdx);
-              return (
-                <button
-                  key={sIdx}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setCurrentPage(sIdx);
-                    setSelectedPageIndex(sIdx * 2);
-                    setSelectedSlot(null);
-                  }}
-                  className={`px-2.5 py-1 rounded text-[10px] font-semibold tabular-nums transition-all shrink-0 cursor-pointer border ${
-                    active
-                      ? 'bg-white text-black border-white shadow'
-                      : 'bg-white/5 text-neutral-300 border-white/10 hover:bg-white/15'
-                  }`}
-                >
-                  L{sIdx + 1}{' '}
-                  <span className={active ? 'text-neutral-500' : 'text-neutral-500'}>
-                    ({count})
-                  </span>
-                  {hasIssue && <span className="ml-1 text-amber-400">!</span>}
-                </button>
-              );
-            })}
+          {/* Live Spread Miniature Thumbnails Strip with Overflow Arrows */}
+          <div className="mt-5 w-full max-w-full flex items-center justify-center gap-2 px-2">
+            {spreadStripOverflow.hasOverflow && (
+              <button
+                type="button"
+                disabled={!spreadStripOverflow.canLeft}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  scrollSpreadStrip(-1);
+                }}
+                aria-label="Ver lâminas anteriores"
+                className={`w-8 h-8 rounded-full border flex items-center justify-center shrink-0 transition-all cursor-pointer disabled:opacity-25 disabled:cursor-default ${
+                  isLight
+                    ? 'bg-[#FAF8F4] border-[#1E1D1B]/12 text-[#1E1D1B] hover:border-[#B5944E] hover:text-[#8C6D2F] shadow-sm'
+                    : 'bg-[#1C1B19] border-white/12 text-[#F4F1EB] hover:border-[#B5944E] hover:text-[#E5D1A2] shadow-sm'
+                }`}
+              >
+                <ChevronLeft className="w-4 h-4 stroke-[1.6]" />
+              </button>
+            )}
+
+            <div
+              ref={spreadStripRef}
+              onScroll={updateSpreadStripOverflow}
+              className="flex items-start gap-3 max-w-full overflow-x-auto px-1 py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {Array.from({ length: totalSpreads }).map((_, sIdx) => {
+                const active = sIdx === currentPage;
+                const lIdx = sIdx * 2;
+                const rIdx = lIdx + 1;
+                const lImgs = bookPages[lIdx] || [];
+                const rImgs = bookPages[rIdx] || [];
+                const isThumbPano = panoSpreads.includes(sIdx);
+                const hasIssue = preflightIssues.some((i) => i.spreadIndex === sIdx);
+                const marginPct = Math.max(0, Math.min(20, appearance.pageMarginPct ?? 11));
+                const miniGap = Math.max(0, Math.round(gapPx * 0.14));
+
+                const renderThumbSlot = (
+                  src: string,
+                  pgIdx: number,
+                  imgIdx: number,
+                  cell: LayoutCell,
+                  keySuffix: string
+                ) => {
+                  const tf = slotTransforms[`${pgIdx}:${imgIdx}`];
+                  const fScale = Math.max(0.45, Math.min(1, tf?.frameScale ?? 1));
+                  return (
+                    <div
+                      key={keySuffix}
+                      style={{
+                        position: 'absolute',
+                        left: `calc(${cell.x * 100}% + ${miniGap / 2}px)`,
+                        top: `calc(${cell.y * 100}% + ${miniGap / 2}px)`,
+                        width: `calc(${cell.w * 100}% - ${miniGap}px)`,
+                        height: `calc(${cell.h * 100}% - ${miniGap}px)`,
+                      }}
+                      className="flex items-center justify-center pointer-events-none"
+                    >
+                      <div
+                        style={{
+                          width: `${fScale * 100}%`,
+                          height: `${fScale * 100}%`,
+                          border:
+                            borderPx > 0
+                              ? `1px solid ${appearance.borderColor}`
+                              : 'none',
+                        }}
+                        className="relative overflow-hidden bg-transparent"
+                      >
+                        <PhotobookThumb
+                          src={src}
+                          collection={collection}
+                          preferredWidth={240}
+                          alt=""
+                          className={`w-full h-full select-none ${
+                            tf?.fit === 'contain' ? 'object-contain' : 'object-cover'
+                          }`}
+                          style={{
+                            objectPosition: `${tf?.focusX ?? 50}% ${tf?.focusY ?? 50}%`,
+                            transform: tf?.zoom && tf.zoom > 1 ? `scale(${tf.zoom})` : undefined,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  );
+                };
+
+                const lCells = getLayoutCells(lImgs.length, pageLayouts[lIdx] || 0, customCells[lIdx]);
+                const rCells = getLayoutCells(rImgs.length, pageLayouts[rIdx] || 0, customCells[rIdx]);
+                const allPano = isThumbPano ? [...lImgs, ...rImgs] : [];
+                const pCells = isThumbPano
+                  ? getLayoutCells(allPano.length, pageLayouts[lIdx] || 0, customCells[lIdx])
+                  : [];
+
+                return (
+                  <button
+                    key={sIdx}
+                    data-spread-thumb={sIdx}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCurrentPage(sIdx);
+                      setSelectedPageIndex(lIdx);
+                      setSelectedSlot(null);
+                    }}
+                    className="group flex flex-col items-center gap-1.5 shrink-0 cursor-pointer focus:outline-none"
+                    title={`Lâmina ${sIdx + 1} · Páginas ${lIdx + 1}–${rIdx + 1}`}
+                  >
+                    <div
+                      className={`relative h-[62px] rounded-[2px] overflow-hidden flex transition-all ${
+                        active
+                          ? 'ring-2 ring-[#B5944E] shadow-[0_8px_20px_rgba(30,29,27,0.18)] scale-[1.03]'
+                          : isLight
+                          ? 'ring-1 ring-[#1E1D1B]/12 hover:ring-[#B5944E]/65 shadow-[0_3px_10px_rgba(30,29,27,0.08)] opacity-85 hover:opacity-100'
+                          : 'ring-1 ring-white/14 hover:ring-[#B5944E]/65 shadow-[0_4px_12px_rgba(0,0,0,0.45)] opacity-80 hover:opacity-100'
+                      }`}
+                      style={{
+                        aspectRatio: String(spreadAspect),
+                        backgroundColor: appearance.bgColor,
+                      }}
+                    >
+                      {isThumbPano ? (
+                        <div className="relative flex-1 bg-transparent overflow-hidden">
+                          <div
+                            className="absolute"
+                            style={{ inset: `${marginPct}%` }}
+                          >
+                            {allPano.map((src, absIdx) => {
+                              const srcPg = absIdx < lImgs.length ? lIdx : rIdx;
+                              const srcIdx = absIdx < lImgs.length ? absIdx : absIdx - lImgs.length;
+                              return renderThumbSlot(
+                                src,
+                                srcPg,
+                                srcIdx,
+                                pCells[absIdx] || { x: 0, y: 0, w: 1, h: 1 },
+                                `p-${absIdx}`
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          {/* Left Page */}
+                          <div className="relative flex-1 bg-transparent">
+                            <div
+                              className="absolute"
+                              style={{ inset: `${marginPct}%` }}
+                            >
+                              {lImgs.map((src, idx) =>
+                                renderThumbSlot(
+                                  src,
+                                  lIdx,
+                                  idx,
+                                  lCells[idx] || { x: 0, y: 0, w: 1, h: 1 },
+                                  `l-${idx}`
+                                )
+                              )}
+                            </div>
+                          </div>
+                          {/* Right Page */}
+                          <div className="relative flex-1 bg-transparent">
+                            <div
+                              className="absolute"
+                              style={{ inset: `${marginPct}%` }}
+                            >
+                              {rImgs.length === 0 && (appearance.includeTitleSpread ?? true) && rIdx === 1 ? (
+                                <div className="w-full h-full flex flex-col items-center justify-center gap-0.5 opacity-45">
+                                  <span
+                                    className="w-4 h-px"
+                                    style={{ backgroundColor: coverConfig.foilColor || '#B5944E' }}
+                                  />
+                                  <span
+                                    className="w-8 h-[2px] rounded-full"
+                                    style={{ backgroundColor: isDarkBg ? '#F5EFE6' : '#2B2C2E' }}
+                                  />
+                                  <span
+                                    className="w-5 h-px opacity-60"
+                                    style={{ backgroundColor: isDarkBg ? '#F5EFE6' : '#2B2C2E' }}
+                                  />
+                                </div>
+                              ) : (
+                                rImgs.map((src, idx) =>
+                                  renderThumbSlot(
+                                    src,
+                                    rIdx,
+                                    idx,
+                                    rCells[idx] || { x: 0, y: 0, w: 1, h: 1 },
+                                    `r-${idx}`
+                                  )
+                                )
+                              )}
+                            </div>
+                          </div>
+                        </>
+                      )}
+
+                      {/* Single razor-thin hairline center crease inside thumbnail */}
+                      <div
+                        className="absolute left-1/2 -translate-x-1/2 top-0 bottom-0 w-px pointer-events-none z-10"
+                        style={{
+                          backgroundColor: isDarkBg
+                            ? 'rgba(255,255,255,0.14)'
+                            : 'rgba(30,29,27,0.12)',
+                        }}
+                      />
+                    </div>
+
+                    <div
+                      className={`flex items-center gap-1 text-[10px] leading-none tabular-nums transition-colors ${
+                        active
+                          ? isLight
+                            ? 'text-[#1E1D1B] font-medium'
+                            : 'text-[#F4F1EB] font-medium'
+                          : isLight
+                          ? 'text-[#878177] group-hover:text-[#1E1D1B]'
+                          : 'text-neutral-500 group-hover:text-neutral-200'
+                      }`}
+                    >
+                      <span>
+                        {lIdx + 1}–{Math.min(rIdx + 1, bookPages.length)}
+                      </span>
+                      {hasIssue && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full bg-[#B5944E] shrink-0"
+                          title="Alerta de qualidade nesta lâmina"
+                        />
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {spreadStripOverflow.hasOverflow && (
+              <button
+                type="button"
+                disabled={!spreadStripOverflow.canRight}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  scrollSpreadStrip(1);
+                }}
+                aria-label="Ver próximas lâminas"
+                className={`w-8 h-8 rounded-full border flex items-center justify-center shrink-0 transition-all cursor-pointer disabled:opacity-25 disabled:cursor-default ${
+                  isLight
+                    ? 'bg-[#FAF8F4] border-[#1E1D1B]/12 text-[#1E1D1B] hover:border-[#B5944E] hover:text-[#8C6D2F] shadow-sm'
+                    : 'bg-[#1C1B19] border-white/12 text-[#F4F1EB] hover:border-[#B5944E] hover:text-[#E5D1A2] shadow-sm'
+                }`}
+              >
+                <ChevronRight className="w-4 h-4 stroke-[1.6]" />
+              </button>
+            )}
           </div>
         </div>
       </div>
 
-      {/* Bottom Photos Dock */}
-      <div className="bg-[#1c1c1e] border-t border-black/60 flex flex-col shrink-0 z-40">
-        <div className="px-4 py-1.5 border-b border-white/8 flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-3">
-            <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-neutral-200 flex items-center gap-1.5">
-              <Layers className="w-3.5 h-3.5 text-[#D4AF37]" /> Fotos do Projeto
+      {/* Bottom Photos Dock — Clean Editorial Strip */}
+      <div
+        className={`flex flex-col shrink-0 z-40 border-t transition-colors ${
+          isLight
+            ? 'bg-[#FAF8F4] border-[#1E1D1B]/[0.07]'
+            : 'bg-[#1C1B19] border-white/[0.07]'
+        }`}
+      >
+        <div className="px-5 py-2 flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-4">
+            <span className={`text-[10px] font-medium uppercase tracking-[0.18em] ${isLight ? 'text-[#5B564F]' : 'text-neutral-400'}`}>
+              Fotos
             </span>
-            <div className="flex items-center gap-0.5 bg-black/30 rounded p-0.5 border border-white/8">
-              <button
-                type="button"
-                onClick={() => setDockFilter('all')}
-                className={`px-2 py-0.5 rounded text-[9px] font-semibold cursor-pointer ${
-                  dockFilter === 'all' ? 'bg-white text-black' : 'text-neutral-400'
-                }`}
-              >
-                Todas ({images.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setDockFilter('unused')}
-                className={`px-2 py-0.5 rounded text-[9px] font-semibold cursor-pointer ${
-                  dockFilter === 'unused' ? 'bg-white text-black' : 'text-neutral-400'
-                }`}
-              >
-                Restantes ({Math.max(0, images.length - usedUniqueCount)})
-              </button>
-              <button
-                type="button"
-                onClick={() => setDockFilter('featured')}
-                className={`px-2 py-0.5 rounded text-[9px] font-semibold cursor-pointer ${
-                  dockFilter === 'featured' ? 'bg-white text-black' : 'text-neutral-400'
-                }`}
-              >
-                ★ Destaques
-              </button>
-            </div>
-            <div className="hidden sm:flex items-center gap-1.5 ml-1">
-              <ZoomOut className="w-3 h-3 text-neutral-400" />
-              <input
-                type="range"
-                min={52}
-                max={136}
-                value={dockImageSize}
-                onChange={(e) => setDockImageSize(Number(e.target.value))}
-                className="w-20 accent-[#D4AF37]"
-              />
-              <ZoomIn className="w-3 h-3 text-neutral-400" />
+            <div className="flex items-center gap-3">
+              {([
+                { id: 'all' as const, label: `Todas (${images.length})` },
+                { id: 'unused' as const, label: `Restantes (${Math.max(0, images.length - usedUniqueCount)})` },
+                { id: 'featured' as const, label: 'Destaques' },
+              ]).map((tab) => {
+                const active = dockFilter === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setDockFilter(tab.id)}
+                    className={`text-[11px] pb-0.5 border-b transition-colors cursor-pointer tabular-nums ${
+                      active
+                        ? isLight
+                          ? 'text-[#1E1D1B] border-[#B5944E] font-medium'
+                          : 'text-[#F4F1EB] border-[#B5944E] font-medium'
+                        : isLight
+                        ? 'text-[#878177] border-transparent hover:text-[#1E1D1B]'
+                        : 'text-neutral-500 border-transparent hover:text-neutral-200'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
-          <span className="text-[10px] text-neutral-400 tabular-nums">
-            {usedUniqueCount} usadas · F: Inteira · R: Layout · S: ★ Peso · Delete: Remover
-          </span>
+          <div className="hidden sm:flex items-center gap-2">
+            <ZoomOut className={`w-3 h-3 stroke-[1.5] ${isLight ? 'text-[#878177]' : 'text-neutral-500'}`} />
+            <input
+              type="range"
+              min={52}
+              max={132}
+              value={dockImageSize}
+              onChange={(e) => setDockImageSize(Number(e.target.value))}
+              className="w-20 accent-[#B5944E] cursor-pointer"
+            />
+            <ZoomIn className={`w-3 h-3 stroke-[1.5] ${isLight ? 'text-[#878177]' : 'text-neutral-500'}`} />
+          </div>
         </div>
 
-        <div className="overflow-x-auto overflow-y-hidden px-4 py-2 custom-scrollbar">
-          <div className="flex gap-2 w-max">
+        <div className="overflow-x-auto overflow-y-hidden px-5 pb-3 pt-1 custom-scrollbar">
+          <div className="flex gap-2.5 w-max">
             {uniqueDockImages.map((img, i) => {
               const count = usageCounts.get(img) || 0;
               const weight = photoWeights[img] || 1;
-              const meta = photoMetaMap[img];
-              const orientTag =
-                meta?.orientation === 'portrait' ? 'V' : meta?.orientation === 'square' ? 'Q' : 'H';
               return (
                 <div
                   key={`${i}-${img.slice(-24)}`}
@@ -3206,10 +4501,10 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                   }}
                   onClick={() => addImageToPage(img)}
                   style={{ width: `${dockImageSize}px`, height: `${Math.round(dockImageSize * 0.68)}px` }}
-                  className={`group relative rounded overflow-hidden bg-neutral-900 border-2 shrink-0 transition-all cursor-pointer ${
+                  className={`group relative rounded-[2px] overflow-hidden shrink-0 transition-all cursor-pointer ${
                     count > 0
-                      ? 'border-emerald-500/70 opacity-65 hover:opacity-100'
-                      : 'border-transparent hover:border-[#D4AF37]'
+                      ? 'opacity-50 hover:opacity-100'
+                      : 'opacity-100 hover:ring-1 hover:ring-[#B5944E]'
                   }`}
                 >
                   <PhotobookThumb
@@ -3219,29 +4514,25 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                     className="w-full h-full object-cover pointer-events-none"
                     alt=""
                   />
-                  {/* Subtle orientation code */}
-                  <span className="absolute bottom-1 left-1 px-1 py-0.2 rounded bg-black/65 text-white/80 text-[8px] font-bold">
-                    {orientTag}
-                  </span>
-                  {/* Clickable star weight toggle */}
+                  {/* Quiet star weight toggle on hover or when featured */}
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
                       cyclePhotoWeight(img);
                     }}
-                    className={`absolute top-1 left-1 px-1 py-0.5 rounded text-[8px] font-bold flex items-center gap-0.5 transition-opacity cursor-pointer ${
+                    className={`absolute top-1 left-1 px-1 py-0.5 rounded-sm text-[8px] font-medium flex items-center gap-0.5 transition-opacity cursor-pointer backdrop-blur-sm ${
                       weight >= 2
-                        ? 'bg-black/80 text-[#D4AF37] opacity-100'
-                        : 'bg-black/65 text-white/70 opacity-0 group-hover:opacity-100'
+                        ? 'bg-[#1E1D1B]/75 text-[#E5D1A2] opacity-100'
+                        : 'bg-[#1E1D1B]/60 text-white/80 opacity-0 group-hover:opacity-100'
                     }`}
-                    title="Peso no Auto-Layout (1 Normal, 2 Destaque, 3 Hero)"
+                    title="Peso no layout automático"
                   >
-                    <Star className={`w-2.5 h-2.5 ${weight >= 2 ? 'fill-[#D4AF37]' : ''}`} />
+                    <Star className={`w-2.5 h-2.5 ${weight >= 2 ? 'fill-[#E5D1A2]' : ''}`} />
                     {weight}
                   </button>
                   {count > 0 && (
-                    <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-bold leading-none shadow tabular-nums">
+                    <span className="absolute top-1 right-1 px-1 py-0.5 rounded-sm bg-[#1E1D1B]/75 text-[#FAF8F4] text-[8px] font-medium leading-none tabular-nums backdrop-blur-sm">
                       {count}×
                     </span>
                   )}
@@ -3249,8 +4540,8 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
               );
             })}
             {uniqueDockImages.length === 0 && (
-              <div className="text-xs text-neutral-500 py-4 px-2">
-                Nenhuma foto corresponde ao filtro selecionado.
+              <div className={`text-xs py-4 px-2 ${isLight ? 'text-[#878177]' : 'text-neutral-500'}`}>
+                Nenhuma foto neste filtro.
               </div>
             )}
           </div>
@@ -3430,6 +4721,53 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                 />
               </div>
 
+              <div className="mb-4">
+                <label className="block text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-2">
+                  Tipo de Evento (Ritmo &amp; Narrativa Editorial)
+                </label>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {EVENT_NARRATIVE_GUIDES.map((guide) => {
+                    const active = (appearance.eventType || 'casamento') === guide.id;
+                    return (
+                      <button
+                        key={guide.id}
+                        type="button"
+                        onClick={() => {
+                          const next = { ...appearance, eventType: guide.id };
+                          setAppearance(next);
+                          persist({ albumAppearance: next });
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#2B2C2E] text-[#FAF8F5] border-[#2B2C2E]'
+                            : 'bg-white text-gray-700 border-gray-200 hover:border-gray-400'
+                        }`}
+                      >
+                        {guide.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {(() => {
+                  const guide =
+                    EVENT_NARRATIVE_GUIDES.find((g) => g.id === (appearance.eventType || 'casamento')) ||
+                    EVENT_NARRATIVE_GUIDES[0];
+                  return (
+                    <div className="bg-[#FAF8F5] border border-[#E5DFD6] rounded-lg px-3 py-2 text-[11px] text-[#4A433B]">
+                      <div className="font-semibold text-[#2B2C2E] mb-0.5">
+                        {guide.recommendedSpreadsRange} · ~{guide.idealAvgPerSpread.toFixed(1)} fotos/lâmina
+                      </div>
+                      <div className="text-[10px] leading-relaxed opacity-90">
+                        Capítulos: {guide.chapters.join(' → ')}
+                      </div>
+                      <div className="text-[10px] leading-relaxed opacity-70 mt-0.5 italic">
+                        {guide.note}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
               <div className="space-y-2.5 text-sm bg-gray-50 border border-gray-200 rounded-xl p-4">
                 <label className="flex items-start gap-2 cursor-pointer">
                   <input
@@ -3439,9 +4777,9 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                     className="accent-[#0ab0c4] mt-1"
                   />
                   <div>
-                    <div className="font-semibold">Programação Dinâmica (Sem cortes · ★ Pesos)</div>
+                    <div className="font-semibold">Programação Dinâmica (Sem cortes · Ritmo Alternado)</div>
                     <div className="text-xs text-gray-500">
-                      Preserva proporção original e dá destaque maior às fotos marcadas com estrelas.
+                      Preserva proporção original e evita 3 lâminas densas seguidas (respiro de revista).
                     </div>
                   </div>
                 </label>
@@ -3464,6 +4802,19 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                   <span className="font-semibold">Distribuição Uniforme</span>
                 </label>
                 <div className="pt-2 border-t border-gray-200 space-y-2 text-xs">
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={appearance.includeTitleSpread ?? true}
+                      onChange={(e) => {
+                        const next = { ...appearance, includeTitleSpread: e.target.checked };
+                        setAppearance(next);
+                        persist({ albumAppearance: next });
+                      }}
+                      className="accent-[#B5944E]"
+                    />
+                    <span>Abertura Ritual (foto à esquerda + página de título limpa à direita)</span>
+                  </label>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
@@ -3538,6 +4889,8 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           borderColor={appearance.borderColor}
           gapSize={appearance.gapSize}
           showPageNumbers={appearance.showPageNumbers !== false}
+          pageMarginPct={appearance.pageMarginPct ?? 11}
+          includeTitleSpread={appearance.includeTitleSpread ?? true}
           slotTransforms={slotTransforms}
           collection={collection}
           preflightErrorCount={preflightErrorCount}
@@ -3570,6 +4923,8 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           borderColor={appearance.borderColor}
           gapSize={appearance.gapSize}
           showPageNumbers={appearance.showPageNumbers !== false}
+          pageMarginPct={appearance.pageMarginPct ?? 11}
+          includeTitleSpread={appearance.includeTitleSpread ?? true}
           slotTransforms={slotTransforms}
           collection={collection}
           initialSpread={currentPage}

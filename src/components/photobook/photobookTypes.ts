@@ -1,4 +1,4 @@
-import type { EditorialCategory, EditorialOrnamentId } from '../../data/editorialCoverPresets';
+import type { EditorialCategory, EditorialOrnamentId, EventNarrativeType } from '../../data/editorialCoverPresets';
 
 export type AlbumFormat = 'square' | 'landscape' | 'portrait';
 
@@ -36,7 +36,28 @@ export type CoverStyleId =
   | 'familia_nuvem'
   | 'familia_coroa'
   | 'carimbo_destino'
-  | 'aquarela_serif';
+  | 'aquarela_serif'
+  // === Bespoke Reference Collection ===
+  | 'mariana_bouquet_cover'
+  | 'nicole_swash'
+  | 'estela_lavender'
+  | 'gabriela_olive'
+  | 'ana_daniel_split'
+  | 'ali_dan_mapa'
+  | 'bernardo_starburst'
+  | 'amanda_palms'
+  | 'teodoro_tree'
+  | 'mary_antonio_rose'
+  | 'beta_samuel_arch'
+  | 'sophia_wheat'
+  | 'joao_balloon'
+  | 'katiuce_lighthouse'
+  | 'barbara_copperplate'
+  | 'fd_chalk_seal'
+  | 'isabella_mountains'
+  | 'laura_yarn_heart'
+  | 'melina_vine'
+  | 'larissa_lotus';
 
 export type CoverMaterial = 'linen' | 'leather' | 'velvet' | 'canvas' | 'matte';
 
@@ -55,7 +76,20 @@ export type CoverFontPairingId =
   | 'parisienne_montserrat'
   | 'oswald_montserrat'
   | 'dancing_lora'
-  | 'sacramento_montserrat';
+  | 'sacramento_montserrat'
+  | 'italiana_cormorant'
+  | 'italiana_tenor'
+  | 'cinzeldec_tenor'
+  | 'herrvon_tenor'
+  | 'mrdehavilland_montserrat'
+  | 'windsong_tenor'
+  | 'fraunces_tenor'
+  | 'labelle_tenor'
+  | 'satisfy_tenor'
+  | 'beaurivage_tenor'
+  | 'tangerine_montserrat'
+  | 'amatic_tenor'
+  | 'petitformal_cormorant';
 
 export type DesignStyleId = 'celso_clean' | 'minimal' | 'editorial' | 'gallery' | 'magazine' | 'noir';
 
@@ -80,6 +114,33 @@ export interface PhotobookCoverConfig {
   photoFocusY: number; // 0 to 100
   showBorderFrame: boolean;
   ornamentId?: EditorialOrnamentId;
+  /** Vertical position (15..85) to place identity inside photo's sky/wall/veil breathing zone */
+  identityPositionY?: number;
+  /** Extreme editorial scale preference from designer.md */
+  nameScale?: 'signature' | 'balanced' | 'giant';
+  /** Custom uploaded transparent wedding logo (compressed PNG/WebP/SVG in Cloudflare R2) */
+  logoUrl?: string;
+  /** Logo scale factor relative to cover width (0.12..0.85, default 0.34) */
+  logoScale?: number;
+  /** Custom X/Y coordinates (0..100%) for drag-and-drop placement on the cover */
+  logoX?: number;
+  logoY?: number;
+  /** Logo color treatment on cover */
+  logoTint?: 'original' | 'light' | 'dark' | 'foil';
+  /** Optional free horizontal/vertical offset (%) for title block drag-and-drop */
+  titleX?: number;
+  titleY?: number;
+  /** Optional free horizontal/vertical offset (%) for subtitle drag-and-drop */
+  subtitleX?: number;
+  subtitleY?: number;
+  /** When true, Subtitle, Title, Date, and Ornament move independently */
+  decoupleElements?: boolean;
+  /** Optional free horizontal/vertical offset (%) for date drag-and-drop */
+  dateX?: number;
+  dateY?: number;
+  /** Optional free horizontal/vertical offset (%) for ornament drag-and-drop */
+  ornamentX?: number;
+  ornamentY?: number;
 }
 
 export interface PhotobookSlotTransform {
@@ -123,6 +184,12 @@ export interface PhotobookAppearance {
   showPageNumbers?: boolean;
   showBleed?: boolean;
   bleedMm?: number;
+  /** Outer white margin ratio percent per side (default 11–13% editorial breathing room) */
+  pageMarginPct?: number;
+  /** Event narrative preset controlling chapter pacing & alternating density */
+  eventType?: EventNarrativeType;
+  /** Optional ritual opening title spread (photo bleed left + identity solid right) */
+  includeTitleSpread?: boolean;
 }
 
 export interface PhotobookPreflightIssue {
@@ -131,7 +198,16 @@ export interface PhotobookPreflightIssue {
   pageIndex: number;
   imgIndex: number;
   severity: 'warning' | 'error';
-  code: 'LOW_DPI' | 'HIGH_CROP' | 'CENTER_CREASE';
+  pass?: 'narrativa' | 'ritmo' | 'producao';
+  code:
+    | 'LOW_DPI'
+    | 'HIGH_CROP'
+    | 'CENTER_CREASE'
+    | 'OPENING_GRID'
+    | 'CLOSING_GRID'
+    | 'DENSE_STREAK'
+    | 'OVERDENSE_SPREAD'
+    | 'TIGHT_MARGIN';
   message: string;
   detail: string;
 }
@@ -211,25 +287,29 @@ export const COVER_MATERIALS: { id: CoverMaterial; label: string; roughness: num
 ];
 
 export const COVER_COLOR_SWATCHES: { name: string; hex: string; suggestedText: string }[] = [
-  { name: 'Areia Linho', hex: '#DDD3C4', suggestedText: '#2C2520' },
-  { name: 'Algodão Cru', hex: '#F3EFE8', suggestedText: '#292524' },
-  { name: 'Taupe Editorial', hex: '#A99988', suggestedText: '#FFFFFF' },
+  { name: 'Branco Puro', hex: '#FFFFFF', suggestedText: '#2B241E' },
+  { name: 'Off-White', hex: '#FAF8F5', suggestedText: '#2B241E' },
+  { name: 'Creme Algodão', hex: '#F3EFE8', suggestedText: '#292524' },
+  { name: 'Areia', hex: '#DDD3C4', suggestedText: '#2C2520' },
+  { name: 'Bege Quente', hex: '#CBBBA6', suggestedText: '#2B241E' },
+  { name: 'Taupe / Greige', hex: '#A99988', suggestedText: '#FFFFFF' },
+  { name: 'Dourado Envelhecido', hex: '#B5944E', suggestedText: '#FAF8F5' },
   { name: 'Terracota', hex: '#9E4B35', suggestedText: '#F8F2E8' },
-  { name: 'Oliva Seco', hex: '#525A48', suggestedText: '#F4F1EA' },
-  { name: 'Azul Marinho', hex: '#1F2C3D', suggestedText: '#F3E7CC' },
-  { name: 'Veludo Vinho', hex: '#4A1E25', suggestedText: '#F3E3C3' },
-  { name: 'Caramelo', hex: '#7A4E2D', suggestedText: '#FAF3E7' },
+  { name: 'Rosé Empoeirado', hex: '#B8928C', suggestedText: '#FFFFFF' },
+  { name: 'Oliva / Sálvia', hex: '#6B745F', suggestedText: '#F4F1EA' },
+  { name: 'Verde-Petróleo', hex: '#2C4C4F', suggestedText: '#F4EFE4' },
   { name: 'Grafite', hex: '#2B2C2E', suggestedText: '#F5F0E6' },
   { name: 'Preto Fosco', hex: '#141414', suggestedText: '#EDE6D6' },
 ];
 
 export const COVER_FOIL_SWATCHES: { name: string; hex: string }[] = [
-  { name: 'Ouro', hex: '#D4AF37' },
+  { name: 'Dourado Envelhecido', hex: '#B5944E' },
+  { name: 'Ouro Suave', hex: '#D4AF37' },
   { name: 'Champagne', hex: '#E6CFA0' },
-  { name: 'Cobre', hex: '#C07A48' },
-  { name: 'Prata', hex: '#E2E4E8' },
+  { name: 'Terracota', hex: '#9E4B35' },
+  { name: 'Off-White', hex: '#FAF8F5' },
   { name: 'Branco', hex: '#FFFFFF' },
-  { name: 'Grafite', hex: '#1D1D1F' },
+  { name: 'Grafite', hex: '#2B241E' },
 ];
 
 export const COVER_FONT_PAIRINGS: Record<
@@ -324,6 +404,97 @@ export const COVER_FONT_PAIRINGS: Record<
     label: 'Traço Fino (Sacramento)',
     display: '"Sacramento", cursive',
     body: '"Montserrat", sans-serif',
+    displayStyle: 'normal',
+    tracking: 0.01,
+  },
+  italiana_cormorant: {
+    label: 'Romanas Ultra-Finas (Italiana)',
+    display: '"Italiana", "Cormorant Garamond", Georgia, serif',
+    body: '"Cormorant Garamond", Georgia, serif',
+    displayStyle: 'normal',
+    tracking: 0.08,
+  },
+  italiana_tenor: {
+    label: 'Galeria Minimal (Italiana + Tenor)',
+    display: '"Italiana", Georgia, serif',
+    body: '"Tenor Sans", sans-serif',
+    displayStyle: 'normal',
+    tracking: 0.1,
+  },
+  cinzeldec_tenor: {
+    label: 'Romano Ornamentado (Cinzel Dec.)',
+    display: '"Cinzel Decorative", "Cinzel", Georgia, serif',
+    body: '"Tenor Sans", sans-serif',
+    displayStyle: 'normal',
+    tracking: 0.08,
+  },
+  herrvon_tenor: {
+    label: 'Assinatura Hairline (Herr Von)',
+    display: '"Herr Von Muellerhoff", cursive',
+    body: '"Tenor Sans", sans-serif',
+    displayStyle: 'normal',
+    tracking: 0.01,
+  },
+  mrdehavilland_montserrat: {
+    label: 'Copperplate Formal (Spencerian)',
+    display: '"Mr De Havilland", cursive',
+    body: '"Montserrat", sans-serif',
+    displayStyle: 'normal',
+    tracking: 0.01,
+  },
+  windsong_tenor: {
+    label: 'Laços & Curvas (WindSong)',
+    display: '"WindSong", cursive',
+    body: '"Tenor Sans", sans-serif',
+    displayStyle: 'normal',
+    tracking: 0.01,
+  },
+  fraunces_tenor: {
+    label: 'Retrô Editorial (Fraunces)',
+    display: '"Fraunces", Georgia, serif',
+    body: '"Tenor Sans", sans-serif',
+    displayStyle: 'normal',
+    tracking: -0.01,
+  },
+  labelle_tenor: {
+    label: 'Solta Autoral (La Belle Aurore)',
+    display: '"La Belle Aurore", cursive',
+    body: '"Tenor Sans", sans-serif',
+    displayStyle: 'normal',
+    tracking: 0.01,
+  },
+  satisfy_tenor: {
+    label: 'Brush Aventura (Satisfy)',
+    display: '"Satisfy", cursive',
+    body: '"Tenor Sans", sans-serif',
+    displayStyle: 'normal',
+    tracking: 0.01,
+  },
+  beaurivage_tenor: {
+    label: 'Caligrafia Dourada (Beau Rivage)',
+    display: '"Beau Rivage", cursive',
+    body: '"Tenor Sans", sans-serif',
+    displayStyle: 'normal',
+    tracking: 0.01,
+  },
+  tangerine_montserrat: {
+    label: 'Swash Alto (Tangerine)',
+    display: '"Tangerine", cursive',
+    body: '"Montserrat", sans-serif',
+    displayStyle: 'normal',
+    tracking: 0.02,
+  },
+  amatic_tenor: {
+    label: 'Newborn Minimal (Amatic)',
+    display: '"Amatic SC", sans-serif',
+    body: '"Tenor Sans", sans-serif',
+    displayStyle: 'normal',
+    tracking: 0.08,
+  },
+  petitformal_cormorant: {
+    label: 'Poema Formal (Petit Script)',
+    display: '"Petit Formal Script", cursive',
+    body: '"Cormorant Garamond", Georgia, serif',
     displayStyle: 'normal',
     tracking: 0.01,
   },
@@ -717,6 +888,287 @@ export const COVER_STYLE_DEFS: CoverStyleDefinition[] = [
     defaultOverlay: 0.08,
     defaultOrnament: 'botanical_sprig',
   },
+  // === Bespoke Reference Collection ===
+  {
+    id: 'mariana_bouquet_cover',
+    name: 'Mariana · Buquê Editorial',
+    inspiration: 'MARIANA [floral] DIOGO',
+    description: 'Serifa ultra-fina dourada com buquê floral central, letras entrelaçadas e subtítulo itálico.',
+    category: 'romantico',
+    defaultMaterial: 'linen',
+    defaultCoverColor: '#EFECE5',
+    defaultFoilColor: '#B5945A',
+    defaultTextColor: '#A98852',
+    defaultFont: 'italiana_cormorant',
+    defaultOverlay: 0.04,
+    defaultOrnament: 'mariana_bouquet',
+  },
+  {
+    id: 'nicole_swash',
+    name: 'Swash Condensado',
+    inspiration: 'Nicole & Rafael',
+    description: 'Tipografia alta em degradê quente com data empilhada e cidade rastreada no topo.',
+    category: 'romantico',
+    defaultMaterial: 'matte',
+    defaultCoverColor: '#F7F4EF',
+    defaultFoilColor: '#8B7968',
+    defaultTextColor: '#4A433D',
+    defaultFont: 'tangerine_montserrat',
+    defaultOverlay: 0.08,
+    defaultOrnament: 'none',
+  },
+  {
+    id: 'estela_lavender',
+    name: 'Caligrafia & Lavanda',
+    inspiration: 'Estela · Doce Espera',
+    description: 'Assinatura de laços longos com raminhos finos de lavanda e degradê chocolate quente.',
+    category: 'familia',
+    defaultMaterial: 'matte',
+    defaultCoverColor: '#F6F3EE',
+    defaultFoilColor: '#8C705B',
+    defaultTextColor: '#4B3629',
+    defaultFont: 'windsong_tenor',
+    defaultOverlay: 0.06,
+    defaultOrnament: 'lavender_wildflower',
+  },
+  {
+    id: 'gabriela_olive',
+    name: 'Toscana & Oliveira',
+    inspiration: 'Gabriela & Henrique',
+    description: 'Romanas finas com ramo inclinado de oliveira e subtítulo caligráfico de destino.',
+    category: 'romantico',
+    defaultMaterial: 'linen',
+    defaultCoverColor: '#F7F6F2',
+    defaultFoilColor: '#808266',
+    defaultTextColor: '#8D7B4A',
+    defaultFont: 'italiana_cormorant',
+    defaultOverlay: 0.06,
+    defaultOrnament: 'olive_branch_sprig',
+  },
+  {
+    id: 'ana_daniel_split',
+    name: 'Ramo Central Split',
+    inspiration: 'Ana e Daniel · Portugal',
+    description: 'Nomes ultrafinos divididos por delicado ramo botânico em traço vertical.',
+    category: 'romantico',
+    defaultMaterial: 'matte',
+    defaultCoverColor: '#EEF0F2',
+    defaultFoilColor: '#5B6059',
+    defaultTextColor: '#3A3E39',
+    defaultFont: 'herrvon_tenor',
+    defaultOverlay: 0.08,
+    defaultOrnament: 'citrus_center_branch',
+  },
+  {
+    id: 'ali_dan_mapa',
+    name: 'Mapa Mundi Linear',
+    inspiration: 'Ali e Dan · Búzios',
+    description: 'Contorno minimalista do mapa-múndi atrás da caligrafia do casal e dois pequenos corações.',
+    category: 'viagem',
+    defaultMaterial: 'canvas',
+    defaultCoverColor: '#DCE2E8',
+    defaultFoilColor: '#32485C',
+    defaultTextColor: '#233240',
+    defaultFont: 'allura_montserrat',
+    defaultOverlay: 0.14,
+    defaultOrnament: 'world_map_outline',
+  },
+  {
+    id: 'bernardo_starburst',
+    name: 'Estrela & Retro Serif',
+    inspiration: 'Bernardo · Doce Espera',
+    description: 'Serifa retrô encorpada em creme com constelação de estrelas e brilhos ao redor.',
+    category: 'familia',
+    defaultMaterial: 'canvas',
+    defaultCoverColor: '#5A4A42',
+    defaultFoilColor: '#F5EBD6',
+    defaultTextColor: '#FAF3E3',
+    defaultFont: 'fraunces_tenor',
+    defaultOverlay: 0.24,
+    defaultOrnament: 'starburst_constellation',
+  },
+  {
+    id: 'amanda_palms',
+    name: 'Palmeiras & Gaivotas',
+    inspiration: 'Amanda e Felipe · Punta Cana',
+    description: 'Serifa moderna em degradê areia→espresso com palmeiras e gaivotas ao vento.',
+    category: 'viagem',
+    defaultMaterial: 'matte',
+    defaultCoverColor: '#F2EFEA',
+    defaultFoilColor: '#8B624C',
+    defaultTextColor: '#5C3A28',
+    defaultFont: 'fraunces_tenor',
+    defaultOverlay: 0.08,
+    defaultOrnament: 'palm_seagulls',
+  },
+  {
+    id: 'teodoro_tree',
+    name: 'Árvore da Vida',
+    inspiration: 'Teodoro · Doce Espera',
+    description: 'Romanas ornamentadas abaixo de copa delicada com folhas ao vento.',
+    category: 'familia',
+    defaultMaterial: 'canvas',
+    defaultCoverColor: '#8C6B43',
+    defaultFoilColor: '#F7EED9',
+    defaultTextColor: '#FAF4E6',
+    defaultFont: 'cinzeldec_tenor',
+    defaultOverlay: 0.24,
+    defaultOrnament: 'tree_of_life',
+  },
+  {
+    id: 'mary_antonio_rose',
+    name: 'Buquê de Rosas Ink',
+    inspiration: 'Mary & Antonio',
+    description: 'Serifa fina em degradê sépia→café sob delicado arranjo de rosas desenhadas à mão.',
+    category: 'romantico',
+    defaultMaterial: 'canvas',
+    defaultCoverColor: '#EFE4D6',
+    defaultFoilColor: '#7A5B3E',
+    defaultTextColor: '#4A3626',
+    defaultFont: 'italiana_tenor',
+    defaultOverlay: 0.08,
+    defaultOrnament: 'rose_cluster_fine',
+  },
+  {
+    id: 'beta_samuel_arch',
+    name: 'Arco Botânico Curvo',
+    inspiration: 'Beta e Samuel',
+    description: 'Nomes curvados em arco envolvendo ilustração floral delicada e subtítulo entre filetes.',
+    category: 'romantico',
+    defaultMaterial: 'matte',
+    defaultCoverColor: '#EAE6E3',
+    defaultFoilColor: '#6D4A42',
+    defaultTextColor: '#543530',
+    defaultFont: 'cormorant_montserrat',
+    defaultOverlay: 0.08,
+    defaultOrnament: 'botanical_vine_bloom',
+  },
+  {
+    id: 'sophia_wheat',
+    name: 'Trigo & Brilho 15 Anos',
+    inspiration: 'Sophia · Quinze Anos',
+    description: 'Assinatura solta em caramelo dourado com ramos de trigo e pequenos diamantes.',
+    category: 'familia',
+    defaultMaterial: 'matte',
+    defaultCoverColor: '#FBF4EC',
+    defaultFoilColor: '#B87B46',
+    defaultTextColor: '#9E6837',
+    defaultFont: 'labelle_tenor',
+    defaultOverlay: 0.06,
+    defaultOrnament: 'wheat_sparkles',
+  },
+  {
+    id: 'joao_balloon',
+    name: 'Balão Vintage',
+    inspiration: 'O Lar do João Pedro',
+    description: 'Cabeçalho curvado sobre balão de ar quente ilustrado dividindo o nome em degradê azul.',
+    category: 'familia',
+    defaultMaterial: 'matte',
+    defaultCoverColor: '#ECEEF0',
+    defaultFoilColor: '#4A8E99',
+    defaultTextColor: '#2E6C78',
+    defaultFont: 'italiana_tenor',
+    defaultOverlay: 0.06,
+    defaultOrnament: 'hot_air_balloon',
+  },
+  {
+    id: 'katiuce_lighthouse',
+    name: 'Selo Farol Costeiro',
+    inspiration: 'Katiuce & Adrian · Sydney',
+    description: 'Selo circular náutico com farol em linha fina, faixa curva e nomes em arco.',
+    category: 'viagem',
+    defaultMaterial: 'canvas',
+    defaultCoverColor: '#23688C',
+    defaultFoilColor: '#FFFFFF',
+    defaultTextColor: '#FFFFFF',
+    defaultFont: 'italiana_tenor',
+    defaultOverlay: 0.24,
+    defaultOrnament: 'lighthouse_banner',
+  },
+  {
+    id: 'barbara_copperplate',
+    name: 'Copperplate Clássico',
+    inspiration: 'Barbara & Henrique',
+    description: 'Caligrafia inglesa formal Spencerian com arabesco simétrico e data em negrito.',
+    category: 'romantico',
+    defaultMaterial: 'canvas',
+    defaultCoverColor: '#231D18',
+    defaultFoilColor: '#F3EDE2',
+    defaultTextColor: '#FFFFFF',
+    defaultFont: 'mrdehavilland_montserrat',
+    defaultOverlay: 0.34,
+    defaultOrnament: 'copperplate_flourish',
+  },
+  {
+    id: 'fd_chalk_seal',
+    name: 'Selo Monograma Giz',
+    inspiration: 'F | D · Elisa e Diego',
+    description: 'Carimbo circular duplo em efeito giz artesanal com iniciais separadas por ramo.',
+    category: 'monograma',
+    defaultMaterial: 'canvas',
+    defaultCoverColor: '#9DAEB4',
+    defaultFoilColor: '#F5F5F2',
+    defaultTextColor: '#FFFFFF',
+    defaultFont: 'cormorant_montserrat',
+    defaultOverlay: 0.16,
+    defaultOrnament: 'citrus_center_branch',
+  },
+  {
+    id: 'isabella_mountains',
+    name: 'Montanhas & Brush',
+    inspiration: 'Isabella e Hugo · Chile',
+    description: 'Escrita brush expressiva empilhada abaixo de trio geométrico de montanhas.',
+    category: 'viagem',
+    defaultMaterial: 'canvas',
+    defaultCoverColor: '#E5E7E9',
+    defaultFoilColor: '#484544',
+    defaultTextColor: '#3A3735',
+    defaultFont: 'satisfy_tenor',
+    defaultOverlay: 0.12,
+    defaultOrnament: 'mountain_trio',
+  },
+  {
+    id: 'laura_yarn_heart',
+    name: 'Coração de Lã Newborn',
+    inspiration: 'Laura · Dez Dias',
+    description: 'Coração em fio de lã terracota com linha solta e legendas laterais horizontais.',
+    category: 'familia',
+    defaultMaterial: 'matte',
+    defaultCoverColor: '#F7F5F2',
+    defaultFoilColor: '#B54238',
+    defaultTextColor: '#8C6258',
+    defaultFont: 'amatic_tenor',
+    defaultOverlay: 0.06,
+    defaultOrnament: 'yarn_heart',
+  },
+  {
+    id: 'melina_vine',
+    name: 'Vinha Botânica Ouro',
+    inspiration: 'Melina · Doce Espera',
+    description: 'Caligrafia fluida em dourado areia sob vinha floral com espirais delicadas.',
+    category: 'familia',
+    defaultMaterial: 'linen',
+    defaultCoverColor: '#EFECE6',
+    defaultFoilColor: '#A88C61',
+    defaultTextColor: '#9C8056',
+    defaultFont: 'beaurivage_tenor',
+    defaultOverlay: 0.06,
+    defaultOrnament: 'botanical_vine_bloom',
+  },
+  {
+    id: 'larissa_lotus',
+    name: 'Lótus Aquarela Rosa',
+    inspiration: 'Larissa · Newborn',
+    description: 'Flor de lótus em aquarela rosa suave sobre caligrafia fina branca.',
+    category: 'familia',
+    defaultMaterial: 'canvas',
+    defaultCoverColor: '#2E2B2A',
+    defaultFoilColor: '#F5C4D2',
+    defaultTextColor: '#FFFFFF',
+    defaultFont: 'petitformal_cormorant',
+    defaultOverlay: 0.24,
+    defaultOrnament: 'lotus_blossom_color',
+  },
 ];
 
 export function deriveDefaultMonogram(title: string): string {
@@ -742,7 +1194,7 @@ export function createDefaultCoverConfig(
   overrideStyle?: CoverStyleId
 ): PhotobookCoverConfig {
   const styleDef =
-    COVER_STYLE_DEFS.find((s) => s.id === (overrideStyle || 'celso_editorial')) ||
+    COVER_STYLE_DEFS.find((s) => s.id === (overrideStyle || 'caligrafia_ramo')) ||
     COVER_STYLE_DEFS[0];
   const rawTitle =
     collection?.albumSettings?.nome ||
@@ -772,7 +1224,7 @@ export function createDefaultCoverConfig(
     photoUrl: primaryPhoto,
     secondaryPhotos,
     title: rawTitle,
-    subtitle: 'EDIÇÃO FINE ART',
+    subtitle: 'THE WEDDING',
     dateText: formattedDate,
     monogram: deriveDefaultMonogram(rawTitle),
     spineText: `${rawTitle}  ·  ${formattedDate}`,
@@ -786,7 +1238,10 @@ export function createDefaultCoverConfig(
     photoZoom: 1,
     photoFocusX: 50,
     photoFocusY: 50,
-    showBorderFrame: true,
+    showBorderFrame: false,
+    ornamentId: styleDef.defaultOrnament ?? 'botanical_sprig',
+    identityPositionY: 46,
+    nameScale: 'balanced',
   };
 }
 
@@ -814,57 +1269,55 @@ export function getLayoutPresetsForCount(count: number): PageLayoutPreset[] {
     return [
       { id: '1-full', label: 'Full Bleed Hero', category: 'clean', cells: [{ x: 0, y: 0, w: 1, h: 1 }] },
       { id: '1-matte-close', label: 'Respiro Fechamento', category: 'editorial', cells: [{ x: 0.2, y: 0.16, w: 0.6, h: 0.68 }] },
-      { id: '1-center', label: 'Moldura Clássica', category: 'editorial', cells: [{ x: 0.1, y: 0.1, w: 0.8, h: 0.8 }] },
-      { id: '1-wide', label: 'Panorâmica Central', category: 'editorial', cells: [{ x: 0, y: 0.18, w: 1, h: 0.64 }] },
-      { id: '1-tall', label: 'Retrato Vertical', category: 'editorial', cells: [{ x: 0.18, y: 0, w: 0.64, h: 1 }] },
-      { id: '1-passe', label: 'Passe-Partout', category: 'editorial', cells: [{ x: 0.14, y: 0.14, w: 0.72, h: 0.72 }] },
+      { id: '1-center', label: 'Bloco Central Limpo', category: 'editorial', cells: [{ x: 0.12, y: 0.12, w: 0.76, h: 0.76 }] },
+      { id: '1-wide', label: 'Faixa Panorâmica', category: 'editorial', cells: [{ x: 0, y: 0.22, w: 1, h: 0.56 }] },
+      { id: '1-tall', label: 'Coluna Vertical', category: 'editorial', cells: [{ x: 0.2, y: 0.04, w: 0.6, h: 0.92 }] },
     ];
   }
   if (count === 2) {
     return [
+      { id: '2-dialogue', label: 'Duas em Diálogo', category: 'editorial', cells: [{ x: 0.04, y: 0.12, w: 0.44, h: 0.76 }, { x: 0.52, y: 0.12, w: 0.44, h: 0.76 }] },
       { id: '2-side', label: 'Lado a Lado', category: 'clean', cells: [{ x: 0, y: 0, w: 0.5, h: 1 }, { x: 0.5, y: 0, w: 0.5, h: 1 }] },
-      { id: '2-70-30', label: 'Editorial 70/30', category: 'editorial', cells: [{ x: 0, y: 0.04, w: 0.68, h: 0.92 }, { x: 0.68, y: 0.18, w: 0.32, h: 0.64 }] },
-      { id: '2-30-70', label: 'Editorial 30/70', category: 'editorial', cells: [{ x: 0, y: 0.18, w: 0.32, h: 0.64 }, { x: 0.32, y: 0.04, w: 0.68, h: 0.92 }] },
+      { id: '2-hero-mini', label: 'Herói + Miniatura', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.66, h: 1 }, { x: 0.74, y: 0.3, w: 0.24, h: 0.4 }] },
+      { id: '2-70-30', label: 'Alinhado 70/30', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.68, h: 1 }, { x: 0.68, y: 0, w: 0.32, h: 1 }] },
+      { id: '2-30-70', label: 'Alinhado 30/70', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.32, h: 1 }, { x: 0.32, y: 0, w: 0.68, h: 1 }] },
       { id: '2-stack', label: 'Empilhadas', category: 'clean', cells: [{ x: 0, y: 0, w: 1, h: 0.5 }, { x: 0, y: 0.5, w: 1, h: 0.5 }] },
-      { id: '2-big-l', label: 'Destaque Esq. 60/40', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.62, h: 1 }, { x: 0.62, y: 0.12, w: 0.38, h: 0.76 }] },
-      { id: '2-big-r', label: 'Destaque Dir. 40/60', category: 'editorial', cells: [{ x: 0, y: 0.12, w: 0.38, h: 0.76 }, { x: 0.38, y: 0, w: 0.62, h: 1 }] },
-      { id: '2-big-t', label: 'Destaque Topo', category: 'editorial', cells: [{ x: 0, y: 0, w: 1, h: 0.66 }, { x: 0, y: 0.66, w: 1, h: 0.34 }] },
-      { id: '2-big-b', label: 'Destaque Base', category: 'editorial', cells: [{ x: 0, y: 0, w: 1, h: 0.34 }, { x: 0, y: 0.34, w: 1, h: 0.66 }] },
-      { id: '2-asym', label: 'Assimetria Suave', category: 'editorial', cells: [{ x: 0, y: 0.06, w: 0.56, h: 0.88 }, { x: 0.56, y: 0.2, w: 0.44, h: 0.6 }] },
     ];
   }
   if (count === 3) {
     return [
-      { id: '3-hero-l', label: 'Âncora Esq. + 2', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.58, h: 1 }, { x: 0.58, y: 0, w: 0.42, h: 0.5 }, { x: 0.58, y: 0.5, w: 0.42, h: 0.5 }] },
-      { id: '3-hero-r', label: '2 + Âncora Dir.', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.42, h: 0.5 }, { x: 0, y: 0.5, w: 0.42, h: 0.5 }, { x: 0.42, y: 0, w: 0.58, h: 1 }] },
-      { id: '3-triptych-mat', label: 'Tríptico Editorial', category: 'editorial', cells: [{ x: 0.02, y: 0.14, w: 0.30, h: 0.72 }, { x: 0.35, y: 0.08, w: 0.30, h: 0.84 }, { x: 0.68, y: 0.14, w: 0.30, h: 0.72 }] },
-      { id: '3-hero-t', label: 'Hero Topo + 2', category: 'editorial', cells: [{ x: 0, y: 0, w: 1, h: 0.58 }, { x: 0, y: 0.58, w: 0.5, h: 0.42 }, { x: 0.5, y: 0.58, w: 0.5, h: 0.42 }] },
-      { id: '3-hero-b', label: '2 + Hero Base', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.5, h: 0.42 }, { x: 0.5, y: 0, w: 0.5, h: 0.42 }, { x: 0, y: 0.42, w: 1, h: 0.58 }] },
-      { id: '3-cols', label: 'Tríptico Vertical', category: 'grid', cells: [{ x: 0, y: 0, w: 1 / 3, h: 1 }, { x: 1 / 3, y: 0, w: 1 / 3, h: 1 }, { x: 2 / 3, y: 0, w: 1 / 3, h: 1 }] },
-      { id: '3-rows', label: 'Tríptico Horizontal', category: 'grid', cells: [{ x: 0, y: 0, w: 1, h: 1 / 3 }, { x: 0, y: 1 / 3, w: 1, h: 1 / 3 }, { x: 0, y: 2 / 3, w: 1, h: 1 / 3 }] },
+      { id: '3-hero-l', label: 'Herói Esq. + 2', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.6, h: 1 }, { x: 0.6, y: 0, w: 0.4, h: 0.5 }, { x: 0.6, y: 0.5, w: 0.4, h: 0.5 }] },
+      { id: '3-hero-r', label: '2 + Herói Dir.', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.4, h: 0.5 }, { x: 0, y: 0.5, w: 0.4, h: 0.5 }, { x: 0.4, y: 0, w: 0.6, h: 1 }] },
+      { id: '3-asym', label: 'Bloco Assimétrico Alinhado', category: 'editorial', cells: [{ x: 0.04, y: 0.08, w: 0.54, h: 0.84 }, { x: 0.6, y: 0.08, w: 0.36, h: 0.41 }, { x: 0.6, y: 0.51, w: 0.36, h: 0.41 }] },
+      { id: '3-strip', label: 'Faixa Horizontal', category: 'editorial', cells: [{ x: 0, y: 0.24, w: 1 / 3, h: 0.52 }, { x: 1 / 3, y: 0.24, w: 1 / 3, h: 0.52 }, { x: 2 / 3, y: 0.24, w: 1 / 3, h: 0.52 }] },
+      { id: '3-cols', label: 'Tríptico Alinhado', category: 'clean', cells: [{ x: 0, y: 0, w: 1 / 3, h: 1 }, { x: 1 / 3, y: 0, w: 1 / 3, h: 1 }, { x: 2 / 3, y: 0, w: 1 / 3, h: 1 }] },
+      { id: '3-hero-t', label: 'Herói Topo + 2', category: 'editorial', cells: [{ x: 0, y: 0, w: 1, h: 0.6 }, { x: 0, y: 0.6, w: 0.5, h: 0.4 }, { x: 0.5, y: 0.6, w: 0.5, h: 0.4 }] },
     ];
   }
   if (count === 4) {
     return [
-      { id: '4-hero-l', label: 'Âncora Esq. + 3', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.62, h: 1 }, { x: 0.62, y: 0, w: 0.38, h: 1 / 3 }, { x: 0.62, y: 1 / 3, w: 0.38, h: 1 / 3 }, { x: 0.62, y: 2 / 3, w: 0.38, h: 1 / 3 }] },
-      { id: '4-hero-r', label: '3 + Âncora Dir.', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.38, h: 1 / 3 }, { x: 0, y: 1 / 3, w: 0.38, h: 1 / 3 }, { x: 0, y: 2 / 3, w: 0.38, h: 1 / 3 }, { x: 0.38, y: 0, w: 0.62, h: 1 }] },
-      { id: '4-hero-t', label: 'Hero Topo + 3', category: 'editorial', cells: [{ x: 0, y: 0, w: 1, h: 0.62 }, { x: 0, y: 0.62, w: 1 / 3, h: 0.38 }, { x: 1 / 3, y: 0.62, w: 1 / 3, h: 0.38 }, { x: 2 / 3, y: 0.62, w: 1 / 3, h: 0.38 }] },
-      { id: '4-grid', label: 'Grade 2×2 Limpa', category: 'grid', cells: [{ x: 0, y: 0, w: 0.5, h: 0.5 }, { x: 0.5, y: 0, w: 0.5, h: 0.5 }, { x: 0, y: 0.5, w: 0.5, h: 0.5 }, { x: 0.5, y: 0.5, w: 0.5, h: 0.5 }] },
-      { id: '4-asym', label: 'Assimétrico Fine Art', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.5, h: 0.62 }, { x: 0.5, y: 0, w: 0.5, h: 0.38 }, { x: 0, y: 0.62, w: 0.5, h: 0.38 }, { x: 0.5, y: 0.38, w: 0.5, h: 0.62 }] },
+      { id: '4-grid', label: 'Grade 2×2 Simétrica', category: 'grid', cells: [{ x: 0, y: 0, w: 0.5, h: 0.5 }, { x: 0.5, y: 0, w: 0.5, h: 0.5 }, { x: 0, y: 0.5, w: 0.5, h: 0.5 }, { x: 0.5, y: 0.5, w: 0.5, h: 0.5 }] },
+      { id: '4-compact', label: 'Detalhes Miúdos (2×2 Compacto)', category: 'editorial', cells: [{ x: 0.16, y: 0.18, w: 0.33, h: 0.31 }, { x: 0.51, y: 0.18, w: 0.33, h: 0.31 }, { x: 0.16, y: 0.51, w: 0.33, h: 0.31 }, { x: 0.51, y: 0.51, w: 0.33, h: 0.31 }] },
+      { id: '4-hero-l', label: 'Herói Esq. + 3', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.62, h: 1 }, { x: 0.62, y: 0, w: 0.38, h: 1 / 3 }, { x: 0.62, y: 1 / 3, w: 0.38, h: 1 / 3 }, { x: 0.62, y: 2 / 3, w: 0.38, h: 1 / 3 }] },
+      { id: '4-hero-r', label: '3 + Herói Dir.', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.38, h: 1 / 3 }, { x: 0, y: 1 / 3, w: 0.38, h: 1 / 3 }, { x: 0, y: 2 / 3, w: 0.38, h: 1 / 3 }, { x: 0.38, y: 0, w: 0.62, h: 1 }] },
+      { id: '4-strip', label: 'Faixa 4 Fotos', category: 'editorial', cells: [{ x: 0, y: 0.28, w: 0.25, h: 0.44 }, { x: 0.25, y: 0.28, w: 0.25, h: 0.44 }, { x: 0.5, y: 0.28, w: 0.25, h: 0.44 }, { x: 0.75, y: 0.28, w: 0.25, h: 0.44 }] },
+      { id: '4-mirror', label: 'Espelhada (Making Of)', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.3, h: 1 }, { x: 0.3, y: 0, w: 0.4, h: 0.5 }, { x: 0.3, y: 0.5, w: 0.4, h: 0.5 }, { x: 0.7, y: 0, w: 0.3, h: 1 }] },
     ];
   }
   if (count === 5) {
     return [
+      { id: '5-strip', label: 'Faixa 5 Fotos', category: 'editorial', cells: [{ x: 0, y: 0.3, w: 0.2, h: 0.4 }, { x: 0.2, y: 0.3, w: 0.2, h: 0.4 }, { x: 0.4, y: 0.3, w: 0.2, h: 0.4 }, { x: 0.6, y: 0.3, w: 0.2, h: 0.4 }, { x: 0.8, y: 0.3, w: 0.2, h: 0.4 }] },
+      { id: '5-hero-c', label: 'Simetria Espelhada', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.28, h: 0.5 }, { x: 0, y: 0.5, w: 0.28, h: 0.5 }, { x: 0.28, y: 0, w: 0.44, h: 1 }, { x: 0.72, y: 0, w: 0.28, h: 0.5 }, { x: 0.72, y: 0.5, w: 0.28, h: 0.5 }] },
       { id: '5-ed-t', label: 'Editorial 2+3', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.62, h: 0.54 }, { x: 0.62, y: 0, w: 0.38, h: 0.54 }, { x: 0, y: 0.54, w: 1 / 3, h: 0.46 }, { x: 1 / 3, y: 0.54, w: 1 / 3, h: 0.46 }, { x: 2 / 3, y: 0.54, w: 1 / 3, h: 0.46 }] },
       { id: '5-ed-b', label: 'Editorial 3+2', category: 'editorial', cells: [{ x: 0, y: 0, w: 1 / 3, h: 0.46 }, { x: 1 / 3, y: 0, w: 1 / 3, h: 0.46 }, { x: 2 / 3, y: 0, w: 1 / 3, h: 0.46 }, { x: 0, y: 0.46, w: 0.38, h: 0.54 }, { x: 0.38, y: 0.46, w: 0.62, h: 0.54 }] },
-      { id: '5-hero-c', label: 'Coluna Central', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.28, h: 0.5 }, { x: 0, y: 0.5, w: 0.28, h: 0.5 }, { x: 0.28, y: 0, w: 0.44, h: 1 }, { x: 0.72, y: 0, w: 0.28, h: 0.5 }, { x: 0.72, y: 0.5, w: 0.28, h: 0.5 }] },
     ];
   }
   if (count === 6) {
     return [
-      { id: '6-3x2', label: 'Grade 3×2', category: 'grid', cells: [{ x: 0, y: 0, w: 1 / 3, h: 0.5 }, { x: 1 / 3, y: 0, w: 1 / 3, h: 0.5 }, { x: 2 / 3, y: 0, w: 1 / 3, h: 0.5 }, { x: 0, y: 0.5, w: 1 / 3, h: 0.5 }, { x: 1 / 3, y: 0.5, w: 1 / 3, h: 0.5 }, { x: 2 / 3, y: 0.5, w: 1 / 3, h: 0.5 }] },
+      { id: '6-3x2', label: 'Detalhes Miúdos (3×2)', category: 'grid', cells: [{ x: 0, y: 0, w: 1 / 3, h: 0.5 }, { x: 1 / 3, y: 0, w: 1 / 3, h: 0.5 }, { x: 2 / 3, y: 0, w: 1 / 3, h: 0.5 }, { x: 0, y: 0.5, w: 1 / 3, h: 0.5 }, { x: 1 / 3, y: 0.5, w: 1 / 3, h: 0.5 }, { x: 2 / 3, y: 0.5, w: 1 / 3, h: 0.5 }] },
+      { id: '6-strip', label: 'Faixa Horizontal 6', category: 'editorial', cells: Array.from({ length: 6 }, (_, i) => ({ x: i / 6, y: 0.32, w: 1 / 6, h: 0.36 })) },
       { id: '6-2x3', label: 'Grade 2×3', category: 'grid', cells: [{ x: 0, y: 0, w: 0.5, h: 1 / 3 }, { x: 0.5, y: 0, w: 0.5, h: 1 / 3 }, { x: 0, y: 1 / 3, w: 0.5, h: 1 / 3 }, { x: 0.5, y: 1 / 3, w: 0.5, h: 1 / 3 }, { x: 0, y: 2 / 3, w: 0.5, h: 1 / 3 }, { x: 0.5, y: 2 / 3, w: 0.5, h: 1 / 3 }] },
-      { id: '6-hero-t', label: 'Hero + 4', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.66, h: 0.58 }, { x: 0.66, y: 0, w: 0.34, h: 0.58 }, { x: 0, y: 0.58, w: 0.25, h: 0.42 }, { x: 0.25, y: 0.58, w: 0.25, h: 0.42 }, { x: 0.5, y: 0.58, w: 0.25, h: 0.42 }, { x: 0.75, y: 0.58, w: 0.25, h: 0.42 }] },
+      { id: '6-hero-t', label: 'Hero + 4 Apoios', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.66, h: 0.58 }, { x: 0.66, y: 0, w: 0.34, h: 0.58 }, { x: 0, y: 0.58, w: 0.25, h: 0.42 }, { x: 0.25, y: 0.58, w: 0.25, h: 0.42 }, { x: 0.5, y: 0.58, w: 0.25, h: 0.42 }, { x: 0.75, y: 0.58, w: 0.25, h: 0.42 }] },
     ];
   }
 

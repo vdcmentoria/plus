@@ -7,6 +7,7 @@ import {
   PhotobookCoverConfig,
   PhotobookPageCaption,
   PhotobookSlotTransform,
+  deriveDefaultMonogram,
   getBorderWidthPx,
   getGapWidthPx,
   getLayoutCells,
@@ -14,8 +15,11 @@ import {
 import {
   drawCircularTextOnCanvas,
   drawEditorialOrnamentOnCanvas,
+  formatCoverTitleForFont,
+  isScriptFontFamily,
   splitEditorialTitle,
   splitVerticalEditorial,
+  toScriptTitleCase,
 } from '../../data/editorialCoverPresets';
 import {
   getClientPreviewCandidateUrls,
@@ -482,14 +486,20 @@ export async function renderCoverFrontToCanvas(
   if (!ctx) return canvas;
 
   const fontPair = COVER_FONT_PAIRINGS[config.fontPairing] || COVER_FONT_PAIRINGS.cormorant_montserrat;
-  const isScriptDisplay = /Great Vibes|Alex Brush|Allura|Pinyon Script|Parisienne|Dancing Script|Sacramento/i.test(
-    fontPair.display
-  );
+  const isScriptDisplay = isScriptFontFamily(fontPair.display);
   const displayWeight = isScriptDisplay ? '400' : '500';
   const displayStyle = fontPair.displayStyle || 'normal';
   const baseUnit = Math.min(width, height);
   const styleDef = COVER_STYLE_DEFS.find((s) => s.id === config.styleId);
   const resolvedOrnament = config.ornamentId ?? styleDef?.defaultOrnament ?? 'none';
+  const scaleMult =
+    config.nameScale === 'giant' ? 1.32 : config.nameScale === 'signature' ? 0.66 : 1;
+  const posYRatio = Math.max(0.15, Math.min(0.85, (config.identityPositionY ?? 50) / 100));
+
+  // Always format calligraphic/script titles in harmonious Title Case (keep "&" & connectors lowercase)
+  const displayTitleText = isScriptDisplay
+    ? toScriptTitleCase(config.title || 'Nossa História')
+    : String(config.title || '');
 
   if (typeof document !== 'undefined' && document.fonts?.load) {
     await Promise.all([
@@ -498,12 +508,45 @@ export async function renderCoverFrontToCanvas(
     ]);
   }
 
-  // Load main & secondary images safely
-  const [mainImg, sec1, sec2] = await Promise.all([
+  // Load main, secondary images & optional custom uploaded wedding logo safely
+  const [mainImg, sec1, sec2, logoImg] = await Promise.all([
     loadCorsSafeImage(config.photoUrl, collection),
     config.secondaryPhotos?.[0] ? loadCorsSafeImage(config.secondaryPhotos[0], collection) : Promise.resolve(null),
     config.secondaryPhotos?.[1] ? loadCorsSafeImage(config.secondaryPhotos[1], collection) : Promise.resolve(null),
+    config.logoUrl ? loadCorsSafeImage(config.logoUrl, collection) : Promise.resolve(null),
   ]);
+
+  // Horizontal & vertical drag offsets applied strictly to text/ornament layers (not photos/scrims)
+  const isDecoupled = Boolean(config.decoupleElements);
+  const dxTitle = ((config.titleX ?? 50) - 50) * (width / 100);
+  const dyTitleFree = ((config.titleY ?? 50) - 50) * (height / 100);
+  const dyIdentityShift = ((config.identityPositionY ?? 50) - 50) * (height / 100) * 0.65;
+  const withTextShift = (fn: () => void, includeVertical = true) => {
+    ctx.save();
+    if (!isDecoupled) {
+      ctx.translate(dxTitle, includeVertical ? dyIdentityShift : 0);
+    }
+    fn();
+    ctx.restore();
+  };
+  const withElShift = (role: 'title' | 'subtitle' | 'date' | 'ornament', fn: () => void, includeVerticalWhenGrouped = false) => {
+    ctx.save();
+    if (isDecoupled) {
+      if (role === 'title') {
+        ctx.translate(dxTitle, dyTitleFree);
+      } else if (role === 'subtitle') {
+        ctx.translate(((config.subtitleX ?? 50) - 50) * (width / 100), ((config.subtitleY ?? 50) - 50) * (height / 100));
+      } else if (role === 'date') {
+        ctx.translate(((config.dateX ?? 50) - 50) * (width / 100), ((config.dateY ?? 50) - 50) * (height / 100));
+      } else if (role === 'ornament') {
+        ctx.translate(((config.ornamentX ?? 50) - 50) * (width / 100), ((config.ornamentY ?? 50) - 50) * (height / 100));
+      }
+    } else if (includeVerticalWhenGrouped) {
+      ctx.translate(0, 0); // Parent withTextShift already applied
+    }
+    fn();
+    ctx.restore();
+  };
 
   // Base textured material
   drawMaterialTexture(ctx, config.material, width, height, config.coverColor);
@@ -567,35 +610,43 @@ export async function renderCoverFrontToCanvas(
       ctx.fillRect(padX, photoY, photoW, photoH);
     }
 
-    // Small foil hairline divider under photo
-    const divY = height * 0.745;
-    ctx.strokeStyle = foilFill;
-    ctx.lineWidth = Math.max(1.2, baseUnit * 0.0022);
-    ctx.beginPath();
-    ctx.moveTo(width * 0.42, divY);
-    ctx.lineTo(width * 0.58, divY);
-    ctx.stroke();
+    withTextShift(() => {
+      // Small foil hairline divider under photo
+      const divY = height * 0.745;
+      ctx.strokeStyle = foilFill;
+      ctx.lineWidth = Math.max(1.2, baseUnit * 0.0022);
+      ctx.beginPath();
+      ctx.moveTo(width * 0.42, divY);
+      ctx.lineTo(width * 0.58, divY);
+      ctx.stroke();
 
-    // Subtitle
-    ctx.fillStyle = rgba(config.textColor, 0.72);
-    ctx.font = `500 ${Math.round(baseUnit * 0.019)}px ${fontPair.body}`;
-    ctx.textBaseline = 'middle';
-    drawSpacedText(ctx, (config.subtitle || '').toUpperCase(), width / 2, height * 0.785, baseUnit * 0.008);
+      // Subtitle
+      withElShift('subtitle', () => {
+        ctx.fillStyle = rgba(config.textColor, 0.72);
+        ctx.font = `500 ${Math.round(baseUnit * 0.019)}px ${fontPair.body}`;
+        ctx.textBaseline = 'middle';
+        drawSpacedText(ctx, (config.subtitle || '').toUpperCase(), width / 2, height * 0.785, baseUnit * 0.008);
+      });
 
-    // Main title
-    ctx.fillStyle = config.textColor;
-    const titleSize = Math.round(baseUnit * (fontPair.display.includes('Great Vibes') ? 0.095 : 0.064));
-    ctx.font = `${displayStyle} ${displayWeight} ${titleSize}px ${fontPair.display}`;
-    const titleLines = wrapTextLines(ctx, config.title, width * 0.78, 2);
-    const startY = titleLines.length > 1 ? height * 0.84 : height * 0.855;
-    titleLines.forEach((line, idx) => {
-      drawSpacedText(ctx, line, width / 2, startY + idx * titleSize * 1.05, titleSize * (fontPair.tracking || 0.04));
+      // Main title
+      withElShift('title', () => {
+        ctx.fillStyle = config.textColor;
+        const titleSize = Math.round(baseUnit * (isScriptDisplay ? 0.095 : 0.064));
+        ctx.font = `${displayStyle} ${displayWeight} ${titleSize}px ${fontPair.display}`;
+        const titleLines = wrapTextLines(ctx, displayTitleText, width * 0.78, 2);
+        const startY = titleLines.length > 1 ? height * 0.84 : height * 0.855;
+        titleLines.forEach((line, idx) => {
+          drawSpacedText(ctx, line, width / 2, startY + idx * titleSize * 1.05, isScriptDisplay ? 0 : titleSize * (fontPair.tracking || 0.04));
+        });
+      });
+
+      // Date footer
+      withElShift('date', () => {
+        ctx.fillStyle = foilFill;
+        ctx.font = `500 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
+        drawSpacedText(ctx, config.dateText || '', width / 2, height * 0.925, baseUnit * 0.007);
+      });
     });
-
-    // Date footer
-    ctx.fillStyle = foilFill;
-    ctx.font = `500 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
-    drawSpacedText(ctx, config.dateText || '', width / 2, height * 0.925, baseUnit * 0.007);
   } else if (style === 'full_bleed_serif' || style === 'panoramic_wrap') {
     if (mainImg) {
       if (style === 'panoramic_wrap') {
@@ -626,23 +677,25 @@ export async function renderCoverFrontToCanvas(
 
     drawOuterFrame(0.045, 0.5);
 
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = foilFill;
-    ctx.font = `500 ${Math.round(baseUnit * 0.02)}px ${fontPair.body}`;
-    drawSpacedText(ctx, (config.subtitle || '').toUpperCase(), width / 2, height * 0.74, baseUnit * 0.009);
+    withTextShift(() => {
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = foilFill;
+      ctx.font = `500 ${Math.round(baseUnit * 0.02)}px ${fontPair.body}`;
+      drawSpacedText(ctx, (config.subtitle || '').toUpperCase(), width / 2, height * 0.74, baseUnit * 0.009);
 
-    ctx.fillStyle = config.textColor;
-    const titleSize = Math.round(baseUnit * (fontPair.display.includes('Great Vibes') ? 0.11 : 0.074));
-    ctx.font = `${displayStyle} ${displayWeight} ${titleSize}px ${fontPair.display}`;
-    const lines = wrapTextLines(ctx, config.title, width * 0.82, 2);
-    const baseY = lines.length > 1 ? height * 0.805 : height * 0.825;
-    lines.forEach((line, idx) => {
-      drawSpacedText(ctx, line, width / 2, baseY + idx * titleSize * 1.04, titleSize * (fontPair.tracking || 0.03));
+      ctx.fillStyle = config.textColor;
+      const titleSize = Math.round(baseUnit * (fontPair.display.includes('Great Vibes') ? 0.11 : 0.074));
+      ctx.font = `${displayStyle} ${displayWeight} ${titleSize}px ${fontPair.display}`;
+      const lines = wrapTextLines(ctx, config.title, width * 0.82, 2);
+      const baseY = lines.length > 1 ? height * 0.805 : height * 0.825;
+      lines.forEach((line, idx) => {
+        drawSpacedText(ctx, line, width / 2, baseY + idx * titleSize * 1.04, titleSize * (fontPair.tracking || 0.03));
+      });
+
+      ctx.fillStyle = rgba(config.textColor, 0.82);
+      ctx.font = `400 ${Math.round(baseUnit * 0.019)}px ${fontPair.body}`;
+      drawSpacedText(ctx, config.dateText || '', width / 2, height * 0.915, baseUnit * 0.008);
     });
-
-    ctx.fillStyle = rgba(config.textColor, 0.82);
-    ctx.font = `400 ${Math.round(baseUnit * 0.019)}px ${fontPair.body}`;
-    drawSpacedText(ctx, config.dateText || '', width / 2, height * 0.915, baseUnit * 0.008);
   } else if (style === 'fine_art_mat') {
     const matX = width * 0.13;
     const matY = height * 0.13;
@@ -667,21 +720,23 @@ export async function renderCoverFrontToCanvas(
 
     drawOuterFrame(0.055, 0.3);
 
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = config.textColor;
-    const titleSize = Math.round(baseUnit * (fontPair.display.includes('Great Vibes') ? 0.088 : 0.052));
-    ctx.font = `${displayStyle} ${displayWeight} ${titleSize}px ${fontPair.display}`;
-    drawSpacedText(ctx, config.title, width / 2, height * 0.835, titleSize * 0.05);
+    withTextShift(() => {
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = config.textColor;
+      const titleSize = Math.round(baseUnit * (fontPair.display.includes('Great Vibes') ? 0.088 : 0.052));
+      ctx.font = `${displayStyle} ${displayWeight} ${titleSize}px ${fontPair.display}`;
+      drawSpacedText(ctx, config.title, width / 2, height * 0.835, titleSize * 0.05);
 
-    ctx.fillStyle = foilFill;
-    ctx.font = `500 ${Math.round(baseUnit * 0.017)}px ${fontPair.body}`;
-    drawSpacedText(
-      ctx,
-      `${(config.subtitle || '').toUpperCase()}${config.dateText ? `   ·   ${config.dateText}` : ''}`,
-      width / 2,
-      height * 0.895,
-      baseUnit * 0.006
-    );
+      ctx.fillStyle = foilFill;
+      ctx.font = `500 ${Math.round(baseUnit * 0.017)}px ${fontPair.body}`;
+      drawSpacedText(
+        ctx,
+        `${(config.subtitle || '').toUpperCase()}${config.dateText ? `   ·   ${config.dateText}` : ''}`,
+        width / 2,
+        height * 0.895,
+        baseUnit * 0.006
+      );
+    });
   } else if (style === 'arch_cameo') {
     drawOuterFrame(0.052, 0.42);
     const aw = width * 0.56;
@@ -725,19 +780,21 @@ export async function renderCoverFrontToCanvas(
     }
     ctx.restore();
 
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = foilFill;
-    ctx.font = `600 ${Math.round(baseUnit * 0.024)}px ${fontPair.display}`;
-    drawSpacedText(ctx, (config.monogram || '').toUpperCase(), width / 2, height * 0.785, baseUnit * 0.012);
+    withTextShift(() => {
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = foilFill;
+      ctx.font = `600 ${Math.round(baseUnit * 0.024)}px ${fontPair.display}`;
+      drawSpacedText(ctx, (config.monogram || '').toUpperCase(), width / 2, height * 0.785, baseUnit * 0.012);
 
-    ctx.fillStyle = config.textColor;
-    const titleSize = Math.round(baseUnit * (fontPair.display.includes('Great Vibes') ? 0.09 : 0.058));
-    ctx.font = `${displayStyle} ${displayWeight} ${titleSize}px ${fontPair.display}`;
-    drawSpacedText(ctx, config.title, width / 2, height * 0.85, titleSize * 0.04);
+      ctx.fillStyle = config.textColor;
+      const titleSize = Math.round(baseUnit * (fontPair.display.includes('Great Vibes') ? 0.09 : 0.058));
+      ctx.font = `${displayStyle} ${displayWeight} ${titleSize}px ${fontPair.display}`;
+      drawSpacedText(ctx, config.title, width / 2, height * 0.85, titleSize * 0.04);
 
-    ctx.fillStyle = rgba(config.textColor, 0.72);
-    ctx.font = `400 ${Math.round(baseUnit * 0.017)}px ${fontPair.body}`;
-    drawSpacedText(ctx, config.dateText || config.subtitle, width / 2, height * 0.912, baseUnit * 0.008);
+      ctx.fillStyle = rgba(config.textColor, 0.72);
+      ctx.font = `400 ${Math.round(baseUnit * 0.017)}px ${fontPair.body}`;
+      drawSpacedText(ctx, config.dateText || config.subtitle, width / 2, height * 0.912, baseUnit * 0.008);
+    });
   } else if (style === 'split_duo') {
     const splitX = width * 0.44;
     if (mainImg) {
@@ -754,40 +811,42 @@ export async function renderCoverFrontToCanvas(
     ctx.fillStyle = foilFill;
     ctx.fillRect(splitX - 2, 0, 4, height);
 
-    ctx.textBaseline = 'middle';
-    const leftCenter = splitX / 2;
-    ctx.fillStyle = foilFill;
-    ctx.font = `600 ${Math.round(baseUnit * 0.042)}px ${fontPair.display}`;
-    drawSpacedText(ctx, (config.monogram || '').toUpperCase(), leftCenter, height * 0.24, baseUnit * 0.01);
+    withTextShift(() => {
+      ctx.textBaseline = 'middle';
+      const leftCenter = splitX / 2;
+      ctx.fillStyle = foilFill;
+      ctx.font = `600 ${Math.round(baseUnit * 0.042)}px ${fontPair.display}`;
+      drawSpacedText(ctx, (config.monogram || '').toUpperCase(), leftCenter, height * 0.24, baseUnit * 0.01);
 
-    ctx.strokeStyle = rgba(config.foilColor, 0.5);
-    ctx.lineWidth = Math.max(1, baseUnit * 0.0018);
-    ctx.beginPath();
-    ctx.moveTo(leftCenter - width * 0.06, height * 0.32);
-    ctx.lineTo(leftCenter + width * 0.06, height * 0.32);
-    ctx.stroke();
+      ctx.strokeStyle = rgba(config.foilColor, 0.5);
+      ctx.lineWidth = Math.max(1, baseUnit * 0.0018);
+      ctx.beginPath();
+      ctx.moveTo(leftCenter - width * 0.06, height * 0.32);
+      ctx.lineTo(leftCenter + width * 0.06, height * 0.32);
+      ctx.stroke();
 
-    ctx.fillStyle = config.textColor;
-    const titleSize = Math.round(baseUnit * (fontPair.display.includes('Great Vibes') ? 0.072 : 0.048));
-    ctx.font = `${displayStyle} ${displayWeight} ${titleSize}px ${fontPair.display}`;
-    const lines = wrapTextLines(ctx, config.title, splitX * 0.82, 3);
-    lines.forEach((line, idx) => {
-      drawSpacedText(
-        ctx,
-        line,
-        leftCenter,
-        height * 0.48 + (idx - (lines.length - 1) / 2) * titleSize * 1.18,
-        titleSize * 0.04
-      );
+      ctx.fillStyle = config.textColor;
+      const titleSize = Math.round(baseUnit * (fontPair.display.includes('Great Vibes') ? 0.072 : 0.048));
+      ctx.font = `${displayStyle} ${displayWeight} ${titleSize}px ${fontPair.display}`;
+      const lines = wrapTextLines(ctx, config.title, splitX * 0.82, 3);
+      lines.forEach((line, idx) => {
+        drawSpacedText(
+          ctx,
+          line,
+          leftCenter,
+          height * 0.48 + (idx - (lines.length - 1) / 2) * titleSize * 1.18,
+          titleSize * 0.04
+        );
+      });
+
+      ctx.fillStyle = rgba(config.textColor, 0.72);
+      ctx.font = `500 ${Math.round(baseUnit * 0.016)}px ${fontPair.body}`;
+      drawSpacedText(ctx, (config.subtitle || '').toUpperCase(), leftCenter, height * 0.76, baseUnit * 0.006);
+
+      ctx.fillStyle = foilFill;
+      ctx.font = `500 ${Math.round(baseUnit * 0.016)}px ${fontPair.body}`;
+      drawSpacedText(ctx, config.dateText || '', leftCenter, height * 0.81, baseUnit * 0.006);
     });
-
-    ctx.fillStyle = rgba(config.textColor, 0.72);
-    ctx.font = `500 ${Math.round(baseUnit * 0.016)}px ${fontPair.body}`;
-    drawSpacedText(ctx, (config.subtitle || '').toUpperCase(), leftCenter, height * 0.76, baseUnit * 0.006);
-
-    ctx.fillStyle = foilFill;
-    ctx.font = `500 ${Math.round(baseUnit * 0.016)}px ${fontPair.body}`;
-    drawSpacedText(ctx, config.dateText || '', leftCenter, height * 0.81, baseUnit * 0.006);
   } else if (style === 'vogue_masthead') {
     if (mainImg) {
       drawImageFitted(ctx, mainImg, 0, 0, width, height, {
@@ -810,33 +869,35 @@ export async function renderCoverFrontToCanvas(
     ctx.fillStyle = botGrad;
     ctx.fillRect(0, height * 0.72, width, height * 0.28);
 
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = config.textColor;
-    const mastSize = Math.round(baseUnit * 0.095);
-    ctx.font = `600 ${mastSize}px ${fontPair.display}`;
-    const mastText = (config.title || 'EDITORIAL').toUpperCase();
-    // Auto-scale so masthead never clips edges
-    let actualMast = mastSize;
-    while (actualMast > 22 && ctx.measureText(mastText).width > width * 0.86) {
-      actualMast -= 2;
-      ctx.font = `600 ${actualMast}px ${fontPair.display}`;
-    }
-    drawSpacedText(ctx, mastText, width / 2, height * 0.145, actualMast * 0.06);
+    withTextShift(() => {
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = config.textColor;
+      const mastSize = Math.round(baseUnit * 0.095);
+      ctx.font = `600 ${mastSize}px ${fontPair.display}`;
+      const mastText = (config.title || 'EDITORIAL').toUpperCase();
+      // Auto-scale so masthead never clips edges
+      let actualMast = mastSize;
+      while (actualMast > 22 && ctx.measureText(mastText).width > width * 0.86) {
+        actualMast -= 2;
+        ctx.font = `600 ${actualMast}px ${fontPair.display}`;
+      }
+      drawSpacedText(ctx, mastText, width / 2, height * 0.145, actualMast * 0.06);
 
-    ctx.strokeStyle = rgba(config.foilColor, 0.7);
-    ctx.lineWidth = Math.max(1, baseUnit * 0.002);
-    ctx.beginPath();
-    ctx.moveTo(width * 0.08, height * 0.21);
-    ctx.lineTo(width * 0.92, height * 0.21);
-    ctx.stroke();
+      ctx.strokeStyle = rgba(config.foilColor, 0.7);
+      ctx.lineWidth = Math.max(1, baseUnit * 0.002);
+      ctx.beginPath();
+      ctx.moveTo(width * 0.08, height * 0.21);
+      ctx.lineTo(width * 0.92, height * 0.21);
+      ctx.stroke();
 
-    ctx.fillStyle = foilFill;
-    ctx.font = `500 ${Math.round(baseUnit * 0.019)}px ${fontPair.body}`;
-    drawSpacedText(ctx, (config.subtitle || 'EDIÇÃO DE COLECIONADOR').toUpperCase(), width / 2, height * 0.88, baseUnit * 0.008);
+      ctx.fillStyle = foilFill;
+      ctx.font = `500 ${Math.round(baseUnit * 0.019)}px ${fontPair.body}`;
+      drawSpacedText(ctx, (config.subtitle || 'EDIÇÃO DE COLECIONADOR').toUpperCase(), width / 2, height * 0.88, baseUnit * 0.008);
 
-    ctx.fillStyle = rgba(config.textColor, 0.86);
-    ctx.font = `400 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
-    drawSpacedText(ctx, config.dateText || '', width / 2, height * 0.925, baseUnit * 0.008);
+      ctx.fillStyle = rgba(config.textColor, 0.86);
+      ctx.font = `400 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
+      drawSpacedText(ctx, config.dateText || '', width / 2, height * 0.925, baseUnit * 0.008);
+    });
   } else if (style === 'linen_monogram') {
     drawOuterFrame(0.06, 0.55);
     drawOuterFrame(0.075, 0.25);
@@ -884,14 +945,16 @@ export async function renderCoverFrontToCanvas(
       drawPhotoPlaceholder(sx, sy, stripW, stripH);
     }
 
-    ctx.fillStyle = foilFill;
-    const titleSize = Math.round(baseUnit * 0.052);
-    ctx.font = `${displayStyle} ${displayWeight} ${titleSize}px ${fontPair.display}`;
-    drawSpacedText(ctx, (config.title || '').toUpperCase(), cx, height * 0.79, titleSize * 0.08);
+    withTextShift(() => {
+      ctx.fillStyle = foilFill;
+      const titleSize = Math.round(baseUnit * 0.052);
+      ctx.font = `${displayStyle} ${displayWeight} ${titleSize}px ${fontPair.display}`;
+      drawSpacedText(ctx, (config.title || '').toUpperCase(), cx, height * 0.79, titleSize * 0.08);
 
-    ctx.fillStyle = rgba(config.textColor, 0.72);
-    ctx.font = `400 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
-    drawSpacedText(ctx, config.dateText || config.subtitle, cx, height * 0.855, baseUnit * 0.009);
+      ctx.fillStyle = rgba(config.textColor, 0.72);
+      ctx.font = `400 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
+      drawSpacedText(ctx, config.dateText || config.subtitle, cx, height * 0.855, baseUnit * 0.009);
+    });
   } else if (style === 'triptych_collage') {
     drawOuterFrame(0.045, 0.42);
     const pad = width * 0.085;
@@ -933,21 +996,23 @@ export async function renderCoverFrontToCanvas(
       drawPhotoPlaceholder(pad + leftW + gap, topY + rightHalfH + gap, rightW, rightHalfH);
     }
 
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = config.textColor;
-    const titleSize = Math.round(baseUnit * 0.062);
-    ctx.font = `${displayStyle} ${displayWeight} ${titleSize}px ${fontPair.display}`;
-    drawSpacedText(ctx, config.title, width / 2, height * 0.79, titleSize * 0.045);
+    withTextShift(() => {
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = config.textColor;
+      const titleSize = Math.round(baseUnit * 0.062);
+      ctx.font = `${displayStyle} ${displayWeight} ${titleSize}px ${fontPair.display}`;
+      drawSpacedText(ctx, config.title, width / 2, height * 0.79, titleSize * 0.045);
 
-    ctx.fillStyle = foilFill;
-    ctx.font = `500 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
-    drawSpacedText(
-      ctx,
-      `${(config.subtitle || '').toUpperCase()}${config.dateText ? `  ·  ${config.dateText}` : ''}`,
-      width / 2,
-      height * 0.87,
-      baseUnit * 0.007
-    );
+      ctx.fillStyle = foilFill;
+      ctx.font = `500 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
+      drawSpacedText(
+        ctx,
+        `${(config.subtitle || '').toUpperCase()}${config.dateText ? `  ·  ${config.dateText}` : ''}`,
+        width / 2,
+        height * 0.87,
+        baseUnit * 0.007
+      );
+    });
   } else if (style === 'assinatura_script') {
     if (mainImg) {
       drawImageFitted(ctx, mainImg, 0, 0, width, height, {
@@ -959,47 +1024,61 @@ export async function renderCoverFrontToCanvas(
       drawPhotoPlaceholder(0, 0, width, height);
     }
 
-    // Subtle soft radial mid-band scrim so handwritten calligraphy pops cleanly
-    const midScrim = ctx.createLinearGradient(0, height * 0.25, 0, height * 0.78);
+    const anchorY = height * posYRatio;
+    const midScrim = ctx.createLinearGradient(0, Math.max(0, anchorY - height * 0.25), 0, Math.min(height, anchorY + height * 0.25));
     midScrim.addColorStop(0, 'rgba(0,0,0,0)');
-    midScrim.addColorStop(0.5, `rgba(0,0,0,${Math.min(0.6, Math.max(0.14, config.overlayOpacity + 0.08))})`);
-    midScrim.addColorStop(1, 'rgba(0,0,0,0.06)');
+    midScrim.addColorStop(0.5, `rgba(0,0,0,${Math.min(0.52, Math.max(0.08, config.overlayOpacity + 0.04))})`);
+    midScrim.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = midScrim;
     ctx.fillRect(0, 0, width, height);
 
-    ctx.textBaseline = 'middle';
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.34)';
-    ctx.shadowBlur = baseUnit * 0.025;
-    ctx.shadowOffsetY = baseUnit * 0.004;
-    ctx.fillStyle = config.textColor || '#FFFFFF';
-    const rawScriptTitle = String(config.title || 'Assinatura');
-    let scriptSize = Math.round(baseUnit * (isScriptDisplay ? 0.145 : 0.095));
-    ctx.font = `${displayStyle} 400 ${scriptSize}px ${fontPair.display}`;
-    while (scriptSize > 26 && ctx.measureText(rawScriptTitle).width > width * 0.88) {
-      scriptSize -= 2;
+    withTextShift(() => {
+      ctx.textBaseline = 'middle';
+      const rawScriptTitle = toScriptTitleCase(config.title || 'Assinatura');
+      let scriptSize = Math.round(baseUnit * (isScriptDisplay ? 0.145 : 0.095) * scaleMult);
       ctx.font = `${displayStyle} 400 ${scriptSize}px ${fontPair.display}`;
-    }
-    ctx.textAlign = 'center';
-    ctx.fillText(rawScriptTitle, width / 2, height * 0.49);
-    ctx.restore();
+      while (scriptSize > 22 && ctx.measureText(rawScriptTitle).width > width * 0.9) {
+        scriptSize -= 2;
+        ctx.font = `${displayStyle} 400 ${scriptSize}px ${fontPair.display}`;
+      }
 
-    const subText = (config.subtitle || 'FOTOGRAFIA ARTÍSTICA').toUpperCase();
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.45)';
-    ctx.shadowBlur = baseUnit * 0.015;
-    ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.92);
-    ctx.font = `400 ${Math.round(baseUnit * 0.02)}px ${fontPair.body}`;
-    drawSpacedText(ctx, subText, width / 2, height * 0.59, baseUnit * 0.012);
+      withElShift('title', () => {
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.34)';
+        ctx.shadowBlur = baseUnit * 0.025;
+        ctx.shadowOffsetY = baseUnit * 0.004;
+        ctx.fillStyle = config.textColor || '#FFFFFF';
+        ctx.font = `${displayStyle} 400 ${scriptSize}px ${fontPair.display}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(rawScriptTitle, width / 2, anchorY);
+        ctx.restore();
+      });
 
-    if (config.dateText) {
-      ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.72);
-      ctx.font = `400 ${Math.round(baseUnit * 0.014)}px ${fontPair.body}`;
-      drawSpacedText(ctx, String(config.dateText).toUpperCase(), width / 2, height * 0.93, baseUnit * 0.008);
-    }
-    ctx.restore();
+      withElShift('subtitle', () => {
+        const subText = (config.subtitle || 'THE WEDDING').toUpperCase();
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.45)';
+        ctx.shadowBlur = baseUnit * 0.015;
+        ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.92);
+        ctx.font = `400 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
+        drawSpacedText(ctx, subText, width / 2, anchorY + Math.max(baseUnit * 0.075, scriptSize * 0.68), baseUnit * 0.013);
+        ctx.restore();
+      });
+
+      if (config.dateText) {
+        withElShift('date', () => {
+          ctx.save();
+          ctx.shadowColor = 'rgba(0,0,0,0.45)';
+          ctx.shadowBlur = baseUnit * 0.015;
+          ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.72);
+          ctx.font = `400 ${Math.round(baseUnit * 0.013)}px ${fontPair.body}`;
+          drawSpacedText(ctx, String(config.dateText).toUpperCase(), width / 2, height * 0.93, baseUnit * 0.009);
+          ctx.restore();
+        });
+      }
+    }, false);
   } else if (style === 'revista_empilhada') {
-    // High-contrast stacked magazine masthead (FRIDA / DAVID)
+    // High-contrast stacked magazine masthead (FRIDA / DAVID) — generous vertical spacing so subtitle never touches title
     if (mainImg) {
       drawImageFitted(ctx, mainImg, 0, 0, width, height, {
         zoom: config.photoZoom,
@@ -1016,38 +1095,58 @@ export async function renderCoverFrontToCanvas(
     ctx.fillRect(0, 0, width, height * 0.56);
 
     const [partA, partB] = splitEditorialTitle(config.title);
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.92);
-    ctx.font = `500 ${Math.round(baseUnit * 0.02)}px ${fontPair.body}`;
-    drawSpacedText(ctx, (config.subtitle || 'THE WEDDING').toUpperCase(), width / 2, height * 0.075, baseUnit * 0.014);
-
-    const longest = (partB && partB.length > partA.length ? partB : partA).toUpperCase();
-    let mastSize = Math.round(baseUnit * 0.22);
+    const displayA = isScriptDisplay ? toScriptTitleCase(partA) : partA.toUpperCase();
+    const displayB = partB ? (isScriptDisplay ? toScriptTitleCase(partB) : partB.toUpperCase()) : '';
+    const longest = displayB && displayB.length > displayA.length ? displayB : displayA;
+    let mastSize = Math.round(baseUnit * (isScriptDisplay ? 0.18 : 0.21) * scaleMult);
     ctx.font = `400 ${mastSize}px ${fontPair.display}`;
-    while (mastSize > 28 && ctx.measureText(longest).width > width * 0.88) {
+    while (mastSize > 26 && ctx.measureText(longest).width > width * 0.88) {
       mastSize -= 3;
       ctx.font = `400 ${mastSize}px ${fontPair.display}`;
     }
 
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.32)';
-    ctx.shadowBlur = baseUnit * 0.03;
-    ctx.fillStyle = config.textColor || '#FFFFFF';
-    if (partB) {
-      ctx.textAlign = 'center';
-      ctx.fillText(partA.toUpperCase(), width / 2, height * 0.195);
-      ctx.fillText(partB.toUpperCase(), width / 2, height * 0.195 + mastSize * 0.92);
-    } else {
-      ctx.textAlign = 'center';
-      ctx.fillText(partA.toUpperCase(), width / 2, height * 0.24);
-    }
-    ctx.restore();
+    const baseAnchorTopY = height * Math.max(0.24, Math.min(0.62, posYRatio - 0.12));
+    const minTopY = Math.max(height * 0.18, mastSize * 0.62 + baseUnit * 0.08);
+    const anchorTopY = Math.max(minTopY, baseAnchorTopY);
+    const subtitleY = Math.max(height * 0.075, anchorTopY - mastSize * 0.62 - baseUnit * 0.025);
 
-    if (config.dateText) {
-      ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.9);
-      ctx.font = `400 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
-      drawSpacedText(ctx, config.dateText.toUpperCase(), width / 2, height * 0.92, baseUnit * 0.008);
-    }
+    withTextShift(() => {
+      ctx.textBaseline = 'middle';
+      withElShift('subtitle', () => {
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.4)';
+        ctx.shadowBlur = baseUnit * 0.014;
+        ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.92);
+        ctx.font = `500 ${Math.round(baseUnit * 0.019)}px ${fontPair.body}`;
+        drawSpacedText(ctx, (config.subtitle || 'THE WEDDING').toUpperCase(), width / 2, subtitleY, baseUnit * 0.014);
+        ctx.restore();
+      });
+
+      withElShift('title', () => {
+        ctx.save();
+        ctx.font = `400 ${mastSize}px ${fontPair.display}`;
+        ctx.shadowColor = 'rgba(0,0,0,0.32)';
+        ctx.shadowBlur = baseUnit * 0.03;
+        ctx.fillStyle = config.textColor || '#FFFFFF';
+        if (displayB) {
+          ctx.textAlign = 'center';
+          ctx.fillText(displayA, width / 2, anchorTopY);
+          ctx.fillText(displayB, width / 2, anchorTopY + mastSize * 0.96);
+        } else {
+          ctx.textAlign = 'center';
+          ctx.fillText(displayA, width / 2, anchorTopY + mastSize * 0.35);
+        }
+        ctx.restore();
+      });
+
+      if (config.dateText) {
+        withElShift('date', () => {
+          ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.9);
+          ctx.font = `400 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
+          drawSpacedText(ctx, config.dateText.toUpperCase(), width / 2, height * 0.92, baseUnit * 0.008);
+        });
+      }
+    }, false);
   } else if (style === 'vertical_monolith') {
     // Stacked centered vertical display (GABI / TEO, DOMENICO)
     if (mainImg) {
@@ -1066,34 +1165,37 @@ export async function renderCoverFrontToCanvas(
     ctx.fillRect(0, 0, width, height);
 
     const lines = splitVerticalEditorial(config.title);
-    const lineH = baseUnit * 0.13;
-    let fontSize = Math.round(baseUnit * (lines.length > 2 ? 0.105 : 0.145));
+    const lineH = baseUnit * 0.125 * scaleMult;
+    let fontSize = Math.round(baseUnit * (lines.length > 2 ? 0.105 : 0.145) * scaleMult);
     ctx.font = `400 ${fontSize}px ${fontPair.display}`;
     const longest = lines.reduce((a, b) => (b.length > a.length ? b : a), '');
-    while (fontSize > 26 && ctx.measureText(longest).width > width * 0.72) {
+    while (fontSize > 22 && ctx.measureText(longest).width > width * 0.78) {
       fontSize -= 2;
       ctx.font = `400 ${fontSize}px ${fontPair.display}`;
     }
-    ctx.textBaseline = 'middle';
-    ctx.save();
-    ctx.shadowColor = 'rgba(0,0,0,0.4)';
-    ctx.shadowBlur = baseUnit * 0.025;
-    ctx.fillStyle = config.textColor || '#FFFFFF';
-    const startY = height * 0.48 - ((lines.length - 1) * lineH) / 2;
-    lines.forEach((ln, i) => {
-      drawSpacedText(ctx, ln, width / 2, startY + i * lineH, fontSize * 0.08);
-    });
-    ctx.restore();
+    const anchorY = height * posYRatio;
+    withTextShift(() => {
+      ctx.textBaseline = 'middle';
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.4)';
+      ctx.shadowBlur = baseUnit * 0.025;
+      ctx.fillStyle = config.textColor || '#FFFFFF';
+      const startY = anchorY - ((lines.length - 1) * lineH) / 2;
+      lines.forEach((ln, i) => {
+        drawSpacedText(ctx, ln, width / 2, startY + i * lineH, fontSize * 0.08);
+      });
+      ctx.restore();
 
-    ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.92);
-    ctx.font = `italic 400 ${Math.round(baseUnit * 0.028)}px ${fontPair.display}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(config.subtitle || 'pré-wedding', width / 2, height * 0.73);
+      ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.92);
+      ctx.font = `italic 400 ${Math.round(baseUnit * 0.026)}px ${fontPair.display}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(config.subtitle || 'pré-wedding', width / 2, Math.min(height * 0.85, anchorY + ((lines.length) * lineH) / 2 + baseUnit * 0.075));
 
-    if (config.dateText) {
-      ctx.font = `400 ${Math.round(baseUnit * 0.017)}px ${fontPair.body}`;
-      drawSpacedText(ctx, config.dateText.toUpperCase(), width / 2, height * 0.9, baseUnit * 0.01);
-    }
+      if (config.dateText) {
+        ctx.font = `400 ${Math.round(baseUnit * 0.017)}px ${fontPair.body}`;
+        drawSpacedText(ctx, config.dateText.toUpperCase(), width / 2, height * 0.9, baseUnit * 0.01);
+      }
+    }, false);
   } else if (style === 'hollow_outline') {
     // Hollow stroke editorial display (CHILE)
     if (mainImg) {
@@ -1108,32 +1210,35 @@ export async function renderCoverFrontToCanvas(
     ctx.fillStyle = `rgba(0,0,0,${Math.min(0.65, config.overlayOpacity)})`;
     ctx.fillRect(0, 0, width, height);
 
+    const anchorY = height * posYRatio;
     const upperTitle = (config.title || 'DESTINO').toUpperCase();
-    let outlineSize = Math.round(baseUnit * 0.19);
+    let outlineSize = Math.round(baseUnit * 0.19 * scaleMult);
     ctx.font = `500 ${outlineSize}px ${fontPair.display}`;
-    while (outlineSize > 30 && ctx.measureText(upperTitle).width > width * 0.88) {
+    while (outlineSize > 26 && ctx.measureText(upperTitle).width > width * 0.9) {
       outlineSize -= 3;
       ctx.font = `500 ${outlineSize}px ${fontPair.display}`;
     }
 
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.9);
-    ctx.font = `500 ${Math.round(baseUnit * 0.02)}px ${fontPair.body}`;
-    drawSpacedText(ctx, (config.subtitle || 'DESTINATION').toUpperCase(), width / 2, height * 0.36, baseUnit * 0.016);
+    withTextShift(() => {
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.9);
+      ctx.font = `500 ${Math.round(baseUnit * 0.019)}px ${fontPair.body}`;
+      drawSpacedText(ctx, (config.subtitle || 'DESTINATION').toUpperCase(), width / 2, anchorY - Math.max(baseUnit * 0.11, outlineSize * 0.72), baseUnit * 0.016);
 
-    ctx.save();
-    ctx.font = `500 ${outlineSize}px ${fontPair.display}`;
-    ctx.textAlign = 'center';
-    ctx.strokeStyle = config.textColor || '#FFFFFF';
-    ctx.lineWidth = Math.max(1.5, baseUnit * 0.0032);
-    ctx.strokeText(upperTitle, width / 2, height * 0.5);
-    ctx.restore();
+      ctx.save();
+      ctx.font = `500 ${outlineSize}px ${fontPair.display}`;
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = config.textColor || '#FFFFFF';
+      ctx.lineWidth = Math.max(1.5, baseUnit * 0.0032);
+      ctx.strokeText(upperTitle, width / 2, anchorY);
+      ctx.restore();
 
-    if (config.dateText) {
-      ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.88);
-      ctx.font = `400 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
-      drawSpacedText(ctx, config.dateText.toUpperCase(), width / 2, height * 0.65, baseUnit * 0.012);
-    }
+      if (config.dateText) {
+        ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.88);
+        ctx.font = `400 ${Math.round(baseUnit * 0.017)}px ${fontPair.body}`;
+        drawSpacedText(ctx, config.dateText.toUpperCase(), width / 2, anchorY + Math.max(baseUnit * 0.11, outlineSize * 0.72), baseUnit * 0.012);
+      }
+    }, false);
   } else if (style === 'vinhedo_botanico') {
     // Warm cream top wash with vineyard/mountain sketch & classic serif (Gabriela & Cesar)
     if (mainImg) {
@@ -1152,34 +1257,36 @@ export async function renderCoverFrontToCanvas(
     ctx.fillStyle = topWash;
     ctx.fillRect(0, 0, width, height * 0.62);
 
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = foilFill;
-    ctx.font = `500 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
-    drawSpacedText(ctx, (config.dateText || '2026').toUpperCase(), width / 2, height * 0.1, baseUnit * 0.009);
+    withTextShift(() => {
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = foilFill;
+      ctx.font = `500 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
+      drawSpacedText(ctx, (config.dateText || '2026').toUpperCase(), width / 2, height * 0.1, baseUnit * 0.009);
 
-    drawEditorialOrnamentOnCanvas(
-      ctx,
-      resolvedOrnament === 'none' ? 'vineyard_sketch' : resolvedOrnament,
-      width / 2,
-      height * 0.2,
-      baseUnit * 0.34,
-      config.foilColor || '#7C6D58'
-    );
+      drawEditorialOrnamentOnCanvas(
+        ctx,
+        resolvedOrnament === 'none' ? 'vineyard_sketch' : resolvedOrnament,
+        width / 2,
+        height * 0.2,
+        baseUnit * 0.34,
+        config.foilColor || '#7C6D58'
+      );
 
-    ctx.fillStyle = config.textColor || '#3A322A';
-    let titleSize = Math.round(baseUnit * 0.056);
-    ctx.font = `400 ${titleSize}px ${fontPair.display}`;
-    const upper = (config.title || 'Nossa História').toUpperCase();
-    while (titleSize > 18 && ctx.measureText(upper).width > width * 0.84) {
-      titleSize -= 2;
+      ctx.fillStyle = config.textColor || '#3A322A';
+      let titleSize = Math.round(baseUnit * 0.056);
       ctx.font = `400 ${titleSize}px ${fontPair.display}`;
-    }
-    drawSpacedText(ctx, upper, width / 2, height * 0.3, titleSize * 0.1);
+      const upper = (config.title || 'Nossa História').toUpperCase();
+      while (titleSize > 18 && ctx.measureText(upper).width > width * 0.84) {
+        titleSize -= 2;
+        ctx.font = `400 ${titleSize}px ${fontPair.display}`;
+      }
+      drawSpacedText(ctx, upper, width / 2, height * 0.3, titleSize * 0.1);
 
-    ctx.fillStyle = rgba(config.textColor || '#3A322A', 0.72);
-    ctx.font = `italic 400 ${Math.round(baseUnit * 0.022)}px ${fontPair.display}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(config.subtitle || 'spa do vinho · edição editorial', width / 2, height * 0.36);
+      ctx.fillStyle = rgba(config.textColor || '#3A322A', 0.72);
+      ctx.font = `italic 400 ${Math.round(baseUnit * 0.022)}px ${fontPair.display}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(config.subtitle || 'spa do vinho · edição editorial', width / 2, height * 0.36);
+    });
   } else if (
     style === 'caligrafia_ramo' ||
     style === 'script_coracao' ||
@@ -1224,48 +1331,72 @@ export async function renderCoverFrontToCanvas(
       ctx.fillRect(0, 0, width, height);
     }
 
-    const anchorY = isLightMat ? height * 0.26 : height * 0.5;
-    const ornY = anchorY - baseUnit * 0.11;
-    const ornColor = isLightMat ? config.foilColor || '#8E6E4E' : config.textColor || '#FFFFFF';
+    const anchorY = isLightMat ? height * Math.min(0.36, Math.max(0.2, posYRatio * 0.65)) : height * posYRatio;
+    const ornY = anchorY - baseUnit * (0.095 * Math.min(1.25, Math.max(0.8, scaleMult)));
+    const ornColor = isLightMat ? config.foilColor || '#B5944E' : config.textColor || '#FFFFFF';
 
-    drawEditorialOrnamentOnCanvas(
-      ctx,
-      resolvedOrnament !== 'none' ? resolvedOrnament : 'botanical_sprig',
-      width / 2,
-      ornY,
-      baseUnit * (style === 'script_coracao' ? 0.32 : 0.26),
-      ornColor
-    );
+    withTextShift(() => {
+      withElShift('ornament', () => {
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'botanical_sprig',
+          width / 2,
+          ornY,
+          baseUnit * (style === 'script_coracao' ? 0.3 : 0.25),
+          ornColor
+        );
+      });
 
-    ctx.textBaseline = 'middle';
-    ctx.save();
-    if (!isLightMat) {
-      ctx.shadowColor = 'rgba(0,0,0,0.38)';
-      ctx.shadowBlur = baseUnit * 0.024;
-    }
-    ctx.fillStyle = config.textColor || (isLightMat ? '#4A3628' : '#FFFFFF');
-    let titleSize = Math.round(baseUnit * (isScriptDisplay ? 0.135 : 0.085));
-    ctx.font = `400 ${titleSize}px ${fontPair.display}`;
-    const raw = String(config.title || 'Nossa História');
-    while (titleSize > 26 && ctx.measureText(raw).width > width * 0.86) {
-      titleSize -= 2;
+      ctx.textBaseline = 'middle';
+      const raw = formatCoverTitleForFont(config.title || 'Nossa História', fontPair.display);
+      let titleSize = Math.round(baseUnit * (isScriptDisplay ? 0.135 : 0.085) * scaleMult);
       ctx.font = `400 ${titleSize}px ${fontPair.display}`;
-    }
-    ctx.textAlign = 'center';
-    ctx.fillText(raw, width / 2, anchorY);
-    ctx.restore();
+      while (titleSize > 22 && ctx.measureText(raw).width > width * 0.88) {
+        titleSize -= 2;
+        ctx.font = `400 ${titleSize}px ${fontPair.display}`;
+      }
 
-    ctx.fillStyle = rgba(config.textColor || (isLightMat ? '#4A3628' : '#FFFFFF'), 0.86);
-    ctx.font = `500 ${Math.round(baseUnit * 0.017)}px ${fontPair.body}`;
-    drawSpacedText(
-      ctx,
-      `${(config.subtitle || 'EDIÇÃO ESPECIAL').toUpperCase()}${config.dateText ? `  ·  ${config.dateText}` : ''}`,
-      width / 2,
-      anchorY + baseUnit * 0.085,
-      baseUnit * 0.008
-    );
+      withElShift('title', () => {
+        ctx.save();
+        if (!isLightMat) {
+          ctx.shadowColor = 'rgba(0,0,0,0.34)';
+          ctx.shadowBlur = baseUnit * 0.024;
+        }
+        ctx.fillStyle = config.textColor || (isLightMat ? '#2B2C2E' : '#FFFFFF');
+        ctx.font = `400 ${titleSize}px ${fontPair.display}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(raw, width / 2, anchorY);
+        ctx.restore();
+      });
+
+      withElShift('subtitle', () => {
+        ctx.fillStyle = rgba(config.textColor || (isLightMat ? '#2B2C2E' : '#FFFFFF'), 0.86);
+        ctx.font = `500 ${Math.round(baseUnit * 0.016)}px ${fontPair.body}`;
+        drawSpacedText(
+          ctx,
+          `${(config.subtitle || 'THE WEDDING').toUpperCase()}${!isDecoupled && config.dateText ? `  ·  ${config.dateText}` : ''}`,
+          width / 2,
+          anchorY + Math.max(baseUnit * 0.075, titleSize * 0.62),
+          baseUnit * 0.01
+        );
+      });
+
+      if (isDecoupled && config.dateText) {
+        withElShift('date', () => {
+          ctx.fillStyle = rgba(config.textColor || (isLightMat ? '#2B2C2E' : '#FFFFFF'), 0.82);
+          ctx.font = `500 ${Math.round(baseUnit * 0.015)}px ${fontPair.body}`;
+          drawSpacedText(
+            ctx,
+            config.dateText.toUpperCase(),
+            width / 2,
+            anchorY + Math.max(baseUnit * 0.115, titleSize * 0.92),
+            baseUnit * 0.01
+          );
+        });
+      }
+    }, false);
   } else if (style === 'etiqueta_editorial') {
-    // Minimal dark label strip "THE WEDDING" + italic serif names (Giorgia & Marcello)
+    // Pure hairline editorial descriptor (zero opaque box per designer.md!) + italic serif names
     if (mainImg) {
       drawImageFitted(ctx, mainImg, 0, 0, width, height, {
         zoom: config.photoZoom,
@@ -1275,39 +1406,65 @@ export async function renderCoverFrontToCanvas(
     } else {
       drawPhotoPlaceholder(0, 0, width, height);
     }
-    const scrim = ctx.createLinearGradient(0, height * 0.45, 0, height);
+    const anchorY = height * (config.identityPositionY !== undefined ? posYRatio : 0.78);
+    const scrim = ctx.createLinearGradient(0, Math.max(0, anchorY - height * 0.35), 0, height);
     scrim.addColorStop(0, 'rgba(0,0,0,0)');
-    scrim.addColorStop(1, `rgba(0,0,0,${Math.min(0.75, config.overlayOpacity + 0.34)})`);
+    scrim.addColorStop(1, `rgba(0,0,0,${Math.min(0.68, config.overlayOpacity + 0.24)})`);
     ctx.fillStyle = scrim;
     ctx.fillRect(0, 0, width, height);
 
-    ctx.textBaseline = 'middle';
-    const kicker = (config.subtitle || 'THE WEDDING').toUpperCase();
-    ctx.font = `500 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
-    const kw = ctx.measureText(kicker).width + kicker.length * baseUnit * 0.008 + baseUnit * 0.07;
-    const kh = baseUnit * 0.046;
-    const ky = height * 0.72;
-    ctx.fillStyle = 'rgba(18,18,18,0.82)';
-    ctx.fillRect(width / 2 - kw / 2, ky - kh / 2, kw, kh);
-    ctx.fillStyle = '#FFFFFF';
-    drawSpacedText(ctx, kicker, width / 2, ky, baseUnit * 0.008);
+    withTextShift(() => {
+      ctx.textBaseline = 'middle';
+      const ink = config.textColor || '#FFFFFF';
+      const kicker = (config.subtitle || 'THE WEDDING').toUpperCase();
+      const ky = Math.max(height * 0.14, anchorY - baseUnit * 0.088);
+      ctx.font = `500 ${Math.round(baseUnit * 0.016)}px ${fontPair.body}`;
+      const lineHalfW = Math.min(width * 0.22, baseUnit * 0.14);
+      ctx.strokeStyle = rgba(ink, 0.55);
+      ctx.lineWidth = Math.max(0.8, baseUnit * 0.0014);
+      ctx.beginPath();
+      ctx.moveTo(width / 2 - lineHalfW, ky - baseUnit * 0.022);
+      ctx.lineTo(width / 2 + lineHalfW, ky - baseUnit * 0.022);
+      ctx.moveTo(width / 2 - lineHalfW, ky + baseUnit * 0.022);
+      ctx.lineTo(width / 2 + lineHalfW, ky + baseUnit * 0.022);
+      ctx.stroke();
 
-    ctx.fillStyle = config.textColor || '#FFFFFF';
-    let titleSize = Math.round(baseUnit * 0.072);
-    ctx.font = `italic 400 ${titleSize}px ${fontPair.display}`;
-    const raw = String(config.title || 'Nossa História');
-    while (titleSize > 22 && ctx.measureText(raw).width > width * 0.86) {
-      titleSize -= 2;
+      withElShift('subtitle', () => {
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.38)';
+        ctx.shadowBlur = baseUnit * 0.016;
+        ctx.fillStyle = rgba(ink, 0.94);
+        drawSpacedText(ctx, kicker, width / 2, ky, baseUnit * 0.012);
+        ctx.restore();
+      });
+
+      const rawEtiqueta = formatCoverTitleForFont(config.title || 'Nossa História', fontPair.display);
+      let titleSize = Math.round(baseUnit * 0.078 * scaleMult);
       ctx.font = `italic 400 ${titleSize}px ${fontPair.display}`;
-    }
-    ctx.textAlign = 'center';
-    ctx.fillText(raw, width / 2, height * 0.82);
+      while (titleSize > 20 && ctx.measureText(rawEtiqueta).width > width * 0.88) {
+        titleSize -= 2;
+        ctx.font = `italic 400 ${titleSize}px ${fontPair.display}`;
+      }
 
-    if (config.dateText) {
-      ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.8);
-      ctx.font = `400 ${Math.round(baseUnit * 0.016)}px ${fontPair.body}`;
-      drawSpacedText(ctx, config.dateText.toUpperCase(), width / 2, height * 0.9, baseUnit * 0.009);
-    }
+      withElShift('title', () => {
+        ctx.save();
+        ctx.shadowColor = 'rgba(0,0,0,0.38)';
+        ctx.shadowBlur = baseUnit * 0.016;
+        ctx.fillStyle = ink;
+        ctx.font = `italic 400 ${titleSize}px ${fontPair.display}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(rawEtiqueta, width / 2, anchorY);
+        ctx.restore();
+      });
+
+      if (config.dateText) {
+        withElShift('date', () => {
+          ctx.fillStyle = rgba(ink, 0.78);
+          ctx.font = `400 ${Math.round(baseUnit * 0.014)}px ${fontPair.body}`;
+          drawSpacedText(ctx, config.dateText.toUpperCase(), width / 2, Math.min(height * 0.94, anchorY + Math.max(baseUnit * 0.068, titleSize * 0.65)), baseUnit * 0.01);
+        });
+      }
+    }, false);
   } else if (style === 'selo_circular') {
     // Circular text-on-path seal around couple names (Grazielli & Gabriel / Laís & Daniel)
     if (mainImg) {
@@ -1326,54 +1483,56 @@ export async function renderCoverFrontToCanvas(
     const cy = height * 0.5;
     const r = baseUnit * 0.24;
 
-    ctx.save();
-    ctx.strokeStyle = rgba(config.foilColor || '#FFFFFF', 0.72);
-    ctx.lineWidth = Math.max(1.2, baseUnit * 0.0022);
-    ctx.beginPath();
-    ctx.arc(cx, cy, r * 0.82, 0, Math.PI * 2);
-    ctx.stroke();
+    withTextShift(() => {
+      ctx.save();
+      ctx.strokeStyle = rgba(config.foilColor || '#FFFFFF', 0.72);
+      ctx.lineWidth = Math.max(1.2, baseUnit * 0.0022);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.82, 0, Math.PI * 2);
+      ctx.stroke();
 
-    ctx.fillStyle = config.textColor || '#FFFFFF';
-    ctx.font = `500 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
-    drawCircularTextOnCanvas(
-      ctx,
-      (config.subtitle || 'NOSSO CASAMENTO').toUpperCase(),
-      cx,
-      cy,
-      r * 0.98,
-      -Math.PI * 0.82,
-      Math.PI * 0.64,
-      true
-    );
-    if (config.dateText) {
+      ctx.fillStyle = config.textColor || '#FFFFFF';
+      ctx.font = `500 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
       drawCircularTextOnCanvas(
         ctx,
-        String(config.dateText).toUpperCase(),
+        (config.subtitle || 'NOSSO CASAMENTO').toUpperCase(),
         cx,
         cy,
         r * 0.98,
-        Math.PI * 0.82,
+        -Math.PI * 0.82,
         Math.PI * 0.64,
-        false
+        true
       );
-    }
-    ctx.restore();
+      if (config.dateText) {
+        drawCircularTextOnCanvas(
+          ctx,
+          String(config.dateText).toUpperCase(),
+          cx,
+          cy,
+          r * 0.98,
+          Math.PI * 0.82,
+          Math.PI * 0.64,
+          false
+        );
+      }
+      ctx.restore();
 
-    const [p1, p2] = splitEditorialTitle(config.title);
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = config.textColor || '#FFFFFF';
-    const ts = Math.round(baseUnit * 0.066);
-    ctx.font = `400 ${ts}px ${fontPair.display}`;
-    if (p2) {
-      ctx.fillText(p1, cx, cy - ts * 0.56);
-      ctx.font = `italic 400 ${Math.round(ts * 0.5)}px ${fontPair.display}`;
-      ctx.fillText('&', cx, cy + ts * 0.02);
+      const [p1, p2] = splitEditorialTitle(config.title);
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = config.textColor || '#FFFFFF';
+      const ts = Math.round(baseUnit * 0.066);
       ctx.font = `400 ${ts}px ${fontPair.display}`;
-      ctx.fillText(p2, cx, cy + ts * 0.62);
-    } else {
-      ctx.fillText(p1, cx, cy);
-    }
+      if (p2) {
+        ctx.fillText(p1, cx, cy - ts * 0.56);
+        ctx.font = `italic 400 ${Math.round(ts * 0.5)}px ${fontPair.display}`;
+        ctx.fillText('&', cx, cy + ts * 0.02);
+        ctx.font = `400 ${ts}px ${fontPair.display}`;
+        ctx.fillText(p2, cx, cy + ts * 0.62);
+      } else {
+        ctx.fillText(p1, cx, cy);
+      }
+    });
   } else if (style === 'brasao_diamante' || style === 'aneis_monograma' || style === 'lotus_minimal') {
     // Refined monogram crest & geometric emblem covers (Julia, Amanda & Fernando, Cecília)
     const isMat = style === 'aneis_monograma' || style === 'lotus_minimal';
@@ -1412,42 +1571,44 @@ export async function renderCoverFrontToCanvas(
         ? 'compass_rings'
         : 'lotus_crest';
 
-    drawEditorialOrnamentOnCanvas(
-      ctx,
-      resolvedOrnament !== 'none' ? resolvedOrnament : ornId,
-      width / 2,
-      cy,
-      baseUnit * (style === 'brasao_diamante' ? 0.36 : 0.3),
-      config.foilColor
-    );
+    withTextShift(() => {
+      drawEditorialOrnamentOnCanvas(
+        ctx,
+        resolvedOrnament !== 'none' ? resolvedOrnament : ornId,
+        width / 2,
+        cy,
+        baseUnit * (style === 'brasao_diamante' ? 0.36 : 0.3),
+        config.foilColor
+      );
 
-    if (style !== 'lotus_minimal') {
+      if (style !== 'lotus_minimal') {
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = foilFill;
+        ctx.font = `500 ${Math.round(baseUnit * 0.056)}px ${fontPair.display}`;
+        drawSpacedText(ctx, (config.monogram || 'FL').toUpperCase(), width / 2, cy, baseUnit * 0.01);
+      }
+
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = foilFill;
-      ctx.font = `500 ${Math.round(baseUnit * 0.056)}px ${fontPair.display}`;
-      drawSpacedText(ctx, (config.monogram || 'FL').toUpperCase(), width / 2, cy, baseUnit * 0.01);
-    }
-
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = config.textColor;
-    let titleSize = Math.round(baseUnit * 0.048);
-    ctx.font = `400 ${titleSize}px ${fontPair.display}`;
-    const upper = (config.title || 'Nossa História').toUpperCase();
-    while (titleSize > 18 && ctx.measureText(upper).width > width * 0.84) {
-      titleSize -= 2;
+      ctx.fillStyle = config.textColor;
+      let titleSize = Math.round(baseUnit * 0.048);
       ctx.font = `400 ${titleSize}px ${fontPair.display}`;
-    }
-    drawSpacedText(ctx, upper, width / 2, isMat ? height * 0.36 : height * 0.68, titleSize * 0.14);
+      const upper = (config.title || 'Nossa História').toUpperCase();
+      while (titleSize > 18 && ctx.measureText(upper).width > width * 0.84) {
+        titleSize -= 2;
+        ctx.font = `400 ${titleSize}px ${fontPair.display}`;
+      }
+      drawSpacedText(ctx, upper, width / 2, isMat ? height * 0.36 : height * 0.68, titleSize * 0.14);
 
-    ctx.fillStyle = rgba(config.textColor, 0.78);
-    ctx.font = `500 ${Math.round(baseUnit * 0.017)}px ${fontPair.body}`;
-    drawSpacedText(
-      ctx,
-      [config.subtitle?.toUpperCase(), config.dateText?.toUpperCase()].filter(Boolean).join('   ·   '),
-      width / 2,
-      isMat ? height * 0.42 : height * 0.75,
-      baseUnit * 0.008
-    );
+      ctx.fillStyle = rgba(config.textColor, 0.78);
+      ctx.font = `500 ${Math.round(baseUnit * 0.017)}px ${fontPair.body}`;
+      drawSpacedText(
+        ctx,
+        [config.subtitle?.toUpperCase(), config.dateText?.toUpperCase()].filter(Boolean).join('   ·   '),
+        width / 2,
+        isMat ? height * 0.42 : height * 0.75,
+        baseUnit * 0.008
+      );
+    });
   } else if (style === 'selo_litoral' || style === 'carimbo_destino') {
     // Destination / Coastal / Travel bold condensed stamps (Mel & Bruno, Itália & Grécia)
     if (mainImg) {
@@ -1459,40 +1620,43 @@ export async function renderCoverFrontToCanvas(
     } else {
       drawPhotoPlaceholder(0, 0, width, height);
     }
-    ctx.fillStyle = `rgba(0,0,0,${Math.min(0.65, config.overlayOpacity + 0.08)})`;
+    ctx.fillStyle = `rgba(0,0,0,${Math.min(0.62, config.overlayOpacity + 0.06)})`;
     ctx.fillRect(0, 0, width, height);
 
-    drawEditorialOrnamentOnCanvas(
-      ctx,
-      style === 'selo_litoral' ? 'wave_rings' : 'hairline_arrow',
-      width / 2,
-      height * (style === 'selo_litoral' ? 0.36 : 0.61),
-      baseUnit * 0.28,
-      config.foilColor || '#FFFFFF'
-    );
+    const anchorY = height * posYRatio;
+    withTextShift(() => {
+      drawEditorialOrnamentOnCanvas(
+        ctx,
+        style === 'selo_litoral' ? 'wave_rings' : 'hairline_arrow',
+        width / 2,
+        anchorY + (style === 'selo_litoral' ? -baseUnit * 0.14 : baseUnit * 0.09),
+        baseUnit * 0.28,
+        config.foilColor || '#FFFFFF'
+      );
 
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = config.textColor || '#FFFFFF';
-    let ts = Math.round(baseUnit * 0.095);
-    ctx.font = `500 ${ts}px ${fontPair.display}`;
-    const upper = (config.title || 'DESTINO').toUpperCase();
-    while (ts > 24 && ctx.measureText(upper).width > width * 0.86) {
-      ts -= 2;
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = config.textColor || '#FFFFFF';
+      let ts = Math.round(baseUnit * 0.095 * scaleMult);
       ctx.font = `500 ${ts}px ${fontPair.display}`;
-    }
-    drawSpacedText(ctx, upper, width / 2, height * 0.52, ts * 0.12);
+      const upper = (config.title || 'DESTINO').toUpperCase();
+      while (ts > 22 && ctx.measureText(upper).width > width * 0.88) {
+        ts -= 2;
+        ctx.font = `500 ${ts}px ${fontPair.display}`;
+      }
+      drawSpacedText(ctx, upper, width / 2, anchorY, ts * 0.12);
 
-    ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.88);
-    ctx.font = `500 ${Math.round(baseUnit * 0.018)}px ${fontPair.body}`;
-    drawSpacedText(
-      ctx,
-      [config.subtitle?.toUpperCase(), config.dateText?.toUpperCase()].filter(Boolean).join('  ·  '),
-      width / 2,
-      height * (style === 'selo_litoral' ? 0.62 : 0.42),
-      baseUnit * 0.009
-    );
+      ctx.fillStyle = rgba(config.textColor || '#FFFFFF', 0.88);
+      ctx.font = `500 ${Math.round(baseUnit * 0.017)}px ${fontPair.body}`;
+      drawSpacedText(
+        ctx,
+        [config.subtitle?.toUpperCase(), config.dateText?.toUpperCase()].filter(Boolean).join('  ·  '),
+        width / 2,
+        anchorY + (style === 'selo_litoral' ? Math.max(baseUnit * 0.085, ts * 0.72) : -Math.max(baseUnit * 0.085, ts * 0.72)),
+        baseUnit * 0.01
+      );
+    }, false);
   } else if (style === 'aquarela_serif') {
-    // Soft translucent watercolor wash strip over photo (Fernanda & Pedro)
+    // Pure photo bleed + ultra-soft translucent halo (zero opaque band per designer.md!)
     if (mainImg) {
       drawImageFitted(ctx, mainImg, 0, 0, width, height, {
         zoom: config.photoZoom,
@@ -1502,45 +1666,644 @@ export async function renderCoverFrontToCanvas(
     } else {
       drawPhotoPlaceholder(0, 0, width, height);
     }
-    const bandY = height * 0.33;
-    const bandH = height * 0.34;
-    const washGrad = ctx.createLinearGradient(0, bandY, 0, bandY + bandH);
-    washGrad.addColorStop(0, rgba(config.coverColor || '#F7F3EE', 0));
-    washGrad.addColorStop(0.22, rgba(config.coverColor || '#F7F3EE', 0.88));
-    washGrad.addColorStop(0.78, rgba(config.coverColor || '#F7F3EE', 0.88));
-    washGrad.addColorStop(1, rgba(config.coverColor || '#F7F3EE', 0));
-    ctx.fillStyle = washGrad;
-    ctx.fillRect(0, bandY, width, bandH);
+    const anchorY = height * posYRatio;
+    const halo = ctx.createRadialGradient(width / 2, anchorY, baseUnit * 0.04, width / 2, anchorY, baseUnit * 0.48);
+    const haloBase = config.coverColor || '#FAF8F5';
+    halo.addColorStop(0, rgba(haloBase, 0.28));
+    halo.addColorStop(0.55, rgba(haloBase, 0.12));
+    halo.addColorStop(1, rgba(haloBase, 0));
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, width, height);
 
-    drawEditorialOrnamentOnCanvas(
-      ctx,
-      resolvedOrnament !== 'none' ? resolvedOrnament : 'botanical_sprig',
-      width / 2,
-      height * 0.41,
-      baseUnit * 0.24,
-      config.foilColor || '#6D655E'
-    );
+    withTextShift(() => {
+      withElShift('ornament', () => {
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'botanical_sprig',
+          width / 2,
+          anchorY - baseUnit * 0.095,
+          baseUnit * 0.24,
+          config.foilColor || '#B5944E'
+        );
+      });
 
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = config.textColor || '#2B2520';
-    let ts = Math.round(baseUnit * 0.068);
-    ctx.font = `400 ${ts}px ${fontPair.display}`;
-    const raw = String(config.title || 'Nossa História');
-    while (ts > 20 && ctx.measureText(raw).width > width * 0.82) {
-      ts -= 2;
+      ctx.textBaseline = 'middle';
+      const rawAqua = formatCoverTitleForFont(config.title || 'Nossa História', fontPair.display);
+      let ts = Math.round(baseUnit * 0.072 * scaleMult);
       ctx.font = `400 ${ts}px ${fontPair.display}`;
-    }
-    drawSpacedText(ctx, raw, width / 2, height * 0.5, ts * 0.06);
+      while (ts > 20 && ctx.measureText(rawAqua).width > width * 0.86) {
+        ts -= 2;
+        ctx.font = `400 ${ts}px ${fontPair.display}`;
+      }
 
-    ctx.fillStyle = rgba(config.textColor || '#2B2520', 0.72);
-    ctx.font = `500 ${Math.round(baseUnit * 0.016)}px ${fontPair.body}`;
-    drawSpacedText(
-      ctx,
-      [config.subtitle?.toUpperCase(), config.dateText?.toUpperCase()].filter(Boolean).join('  ·  '),
-      width / 2,
-      height * 0.57,
-      baseUnit * 0.009
-    );
+      withElShift('title', () => {
+        ctx.fillStyle = config.textColor || '#2B2C2E';
+        ctx.font = `400 ${ts}px ${fontPair.display}`;
+        drawSpacedText(ctx, rawAqua, width / 2, anchorY, isScriptDisplay ? 0 : ts * 0.06);
+      });
+
+      withElShift('subtitle', () => {
+        ctx.fillStyle = rgba(config.textColor || '#2B2C2E', 0.78);
+        ctx.font = `500 ${Math.round(baseUnit * 0.015)}px ${fontPair.body}`;
+        drawSpacedText(
+          ctx,
+          [config.subtitle?.toUpperCase(), !isDecoupled ? config.dateText?.toUpperCase() : ''].filter(Boolean).join('  ·  '),
+          width / 2,
+          anchorY + Math.max(baseUnit * 0.072, ts * 0.65),
+          baseUnit * 0.011
+        );
+      });
+
+      if (isDecoupled && config.dateText) {
+        withElShift('date', () => {
+          ctx.fillStyle = rgba(config.textColor || '#2B2C2E', 0.72);
+          ctx.font = `500 ${Math.round(baseUnit * 0.014)}px ${fontPair.body}`;
+          drawSpacedText(
+            ctx,
+            config.dateText.toUpperCase(),
+            width / 2,
+            anchorY + Math.max(baseUnit * 0.11, ts * 0.96),
+            baseUnit * 0.011
+          );
+        });
+      }
+    }, false);
+  } else if (
+    style === 'mariana_bouquet_cover' ||
+    style === 'nicole_swash' ||
+    style === 'estela_lavender' ||
+    style === 'gabriela_olive' ||
+    style === 'ana_daniel_split' ||
+    style === 'ali_dan_mapa' ||
+    style === 'bernardo_starburst' ||
+    style === 'amanda_palms' ||
+    style === 'teodoro_tree' ||
+    style === 'mary_antonio_rose' ||
+    style === 'beta_samuel_arch' ||
+    style === 'sophia_wheat' ||
+    style === 'joao_balloon' ||
+    style === 'katiuce_lighthouse' ||
+    style === 'barbara_copperplate' ||
+    style === 'fd_chalk_seal' ||
+    style === 'isabella_mountains' ||
+    style === 'laura_yarn_heart' ||
+    style === 'melina_vine' ||
+    style === 'larissa_lotus'
+  ) {
+    // Shared full-bleed photo with subtle sky/linen fade so identities float cleanly
+    const isLightBgStyle = [
+      'mariana_bouquet_cover',
+      'nicole_swash',
+      'estela_lavender',
+      'gabriela_olive',
+      'ana_daniel_split',
+      'amanda_palms',
+      'mary_antonio_rose',
+      'beta_samuel_arch',
+      'sophia_wheat',
+      'joao_balloon',
+      'isabella_mountains',
+      'laura_yarn_heart',
+      'melina_vine',
+    ].includes(style);
+
+    if (mainImg) {
+      drawImageFitted(ctx, mainImg, 0, 0, width, height, {
+        zoom: config.photoZoom,
+        focusX: config.photoFocusX,
+        focusY: config.photoFocusY,
+      });
+    } else {
+      drawPhotoPlaceholder(0, 0, width, height);
+    }
+
+    if (isLightBgStyle) {
+      // Soft atmospheric top/sky wash matching the MARIANA DIOGO mockup look (never an opaque box!)
+      const wash = ctx.createLinearGradient(0, 0, 0, height * 0.62);
+      const base = config.coverColor || '#F4F1EA';
+      const strength = style === 'mariana_bouquet_cover' ? 0.36 : Math.min(0.86, 0.56 + config.overlayOpacity * 0.6);
+      wash.addColorStop(0, rgba(base, Math.min(0.95, strength + 0.14)));
+      wash.addColorStop(0.55, rgba(base, strength * 0.68));
+      wash.addColorStop(1, rgba(base, 0));
+      ctx.fillStyle = wash;
+      ctx.fillRect(0, 0, width, height * 0.65);
+    } else {
+      const scrim = ctx.createLinearGradient(0, 0, 0, height);
+      scrim.addColorStop(0, `rgba(0,0,0,${Math.min(0.6, config.overlayOpacity + 0.08)})`);
+      scrim.addColorStop(0.5, `rgba(0,0,0,${Math.min(0.7, config.overlayOpacity + 0.14)})`);
+      scrim.addColorStop(1, `rgba(0,0,0,${Math.min(0.58, config.overlayOpacity + 0.06)})`);
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    // Helper: warm horizontal metallic/earth gradient fill for luxury typography
+    const makeHorizGrad = (x0: number, x1: number, leftCol: string, midCol: string, rightCol: string) => {
+      const g = ctx.createLinearGradient(x0, 0, x1, 0);
+      g.addColorStop(0, leftCol);
+      g.addColorStop(0.5, midCol);
+      g.addColorStop(1, rightCol);
+      return g;
+    };
+
+    // Helper: renders a word with subtle interlocking overlap for authentic double-O / editorial kerning
+    const drawInterlockedCaps = (text: string, x: number, y: number, fontSize: number, align: 'left' | 'right' | 'center', tracking: number) => {
+      const chars = Array.from(text);
+      const widths = chars.map((ch) => ctx.measureText(ch).width);
+      const kernStep = (i: number) => {
+        if (i >= chars.length - 1) return 0;
+        const pair = `${chars[i]}${chars[i + 1]}`.toUpperCase();
+        // Iconic interlocking overlap on OO, OG, GO, CO, OD like MARIANA DIOGO
+        if (pair === 'OO' || pair === 'OG' || pair === 'IO' || pair === 'OC') return -fontSize * 0.16;
+        return tracking;
+      };
+      let totalW = 0;
+      chars.forEach((_, i) => {
+        totalW += widths[i] + kernStep(i);
+      });
+      let cx = align === 'center' ? x - totalW / 2 : align === 'right' ? x - totalW : x;
+      ctx.textAlign = 'left';
+      chars.forEach((ch, i) => {
+        ctx.fillText(ch, cx, y);
+        cx += widths[i] + kernStep(i);
+      });
+    };
+
+    const anchorY =
+      config.identityPositionY !== undefined
+        ? height * Math.max(0.16, Math.min(0.84, posYRatio))
+        : style === 'mariana_bouquet_cover'
+        ? height * 0.24
+        : height * 0.36;
+
+    const [partA, partB] = splitEditorialTitle(config.title);
+    const ink = config.textColor || (isLightBgStyle ? '#4A3628' : '#FFFFFF');
+    const accent = config.foilColor || '#B5945A';
+
+    withTextShift(() => {
+      ctx.textBaseline = 'middle';
+
+      if (style === 'mariana_bouquet_cover') {
+        // EXACT MARIANA [rich floral bouquet] DIOGO / the wedding aesthetic!
+        const leftName = (partA || 'MARIANA').toUpperCase();
+        const rightName = (partB || 'DIOGO').toUpperCase();
+        const ts = Math.round(baseUnit * 0.068 * scaleMult);
+        ctx.font = `400 ${ts}px "Italiana", "Cormorant Garamond", serif`;
+        const tracking = ts * 0.035;
+        const bouquetSize = baseUnit * 0.195 * Math.min(1.22, Math.max(0.85, scaleMult));
+        const halfGap = bouquetSize * 0.36;
+        const cx = width / 2;
+
+        // Warm champagne-gold horizontal metallic gradient matching the mockup
+        const goldGrad = makeHorizGrad(
+          cx - width * 0.38,
+          cx + width * 0.38,
+          shiftHex(ink, -14),
+          shiftHex(accent, 34),
+          shiftHex(ink, 24)
+        );
+        ctx.fillStyle = goldGrad;
+        drawInterlockedCaps(leftName, cx - halfGap, anchorY, ts, 'right', tracking);
+        drawInterlockedCaps(rightName, cx + halfGap, anchorY, ts, 'left', tracking);
+
+        // Centered rich botanical ivory/burgundy/olive floral bouquet
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'mariana_bouquet',
+          cx,
+          anchorY - ts * 0.06,
+          bouquetSize,
+          accent
+        );
+
+        // Delicate italic serif subtitle directly beneath the bouquet ("the wedding")
+        ctx.fillStyle = makeHorizGrad(cx - width * 0.18, cx + width * 0.18, shiftHex(ink, -10), accent, shiftHex(ink, -4));
+        ctx.font = `italic 500 ${Math.round(ts * 0.56)}px "Cormorant Garamond", serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText((config.subtitle || 'the wedding').toLowerCase(), cx, anchorY + ts * 0.78);
+      } else if (style === 'nicole_swash') {
+        // Tall condensed swash lowercase + tracked header + stacked date
+        const cx = width / 2;
+        ctx.fillStyle = rgba(accent, 0.92);
+        ctx.font = `500 ${Math.round(baseUnit * 0.017)}px "Montserrat", sans-serif`;
+        drawSpacedText(ctx, (config.subtitle || 'NOSSO CASAMENTO').toUpperCase(), cx, anchorY - baseUnit * 0.145, baseUnit * 0.01);
+
+        const ts = Math.round(baseUnit * 0.145 * scaleMult);
+        ctx.font = `700 ${ts}px "Tangerine", cursive`;
+        ctx.fillStyle = makeHorizGrad(width * 0.15, width * 0.85, accent, ink, shiftHex(ink, -24));
+        ctx.textAlign = 'center';
+        ctx.fillText((partA || config.title).toLowerCase(), cx, anchorY - ts * 0.34);
+        if (partB) {
+          ctx.fillText(`e ${partB.toLowerCase()}`, cx, anchorY + ts * 0.32);
+        }
+        if (config.dateText) {
+          ctx.fillStyle = rgba(ink, 0.85);
+          ctx.font = `600 ${Math.round(baseUnit * 0.02)}px "Montserrat", sans-serif`;
+          drawSpacedText(ctx, config.dateText, cx, anchorY + baseUnit * 0.135, baseUnit * 0.008);
+        }
+      } else if (style === 'estela_lavender') {
+        const cx = width / 2;
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'lavender_wildflower',
+          cx,
+          anchorY - baseUnit * 0.14,
+          baseUnit * 0.25,
+          accent
+        );
+        const ts = Math.round(baseUnit * 0.125 * scaleMult);
+        ctx.font = `400 ${ts}px "WindSong", cursive`;
+        ctx.fillStyle = makeHorizGrad(width * 0.12, width * 0.88, ink, shiftHex(accent, 12), accent);
+        ctx.textAlign = 'center';
+        ctx.fillText(toScriptTitleCase(config.title || 'Estela'), cx, anchorY + baseUnit * 0.01);
+        ctx.fillStyle = rgba(ink, 0.82);
+        ctx.font = `500 ${Math.round(baseUnit * 0.022)}px "Tenor Sans", sans-serif`;
+        drawSpacedText(ctx, (config.subtitle || 'doce espera').toLowerCase(), cx, anchorY + baseUnit * 0.115, baseUnit * 0.006);
+      } else if (style === 'gabriela_olive') {
+        const cx = width / 2;
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'olive_branch_sprig',
+          cx + baseUnit * 0.06,
+          anchorY - baseUnit * 0.125,
+          baseUnit * 0.3,
+          accent
+        );
+        const ts = Math.round(baseUnit * 0.066 * scaleMult);
+        ctx.font = `400 ${ts}px "Italiana", serif`;
+        ctx.fillStyle = makeHorizGrad(width * 0.15, width * 0.85, ink, shiftHex(ink, 18), shiftHex(accent, 18));
+        if (partB) {
+          drawSpacedText(ctx, `${partA.toUpperCase()} &`, cx, anchorY - ts * 0.38, ts * 0.08);
+          drawSpacedText(ctx, partB.toUpperCase(), cx, anchorY + ts * 0.56, ts * 0.08);
+        } else {
+          drawSpacedText(ctx, (config.title || '').toUpperCase(), cx, anchorY, ts * 0.1);
+        }
+        ctx.fillStyle = rgba(ink, 0.88);
+        ctx.font = `italic 400 ${Math.round(ts * 0.62)}px "Petit Formal Script", "Cormorant Garamond", serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText(config.subtitle || 'Toscana · Itália', cx, anchorY + ts * 1.48);
+      } else if (style === 'ana_daniel_split') {
+        const cx = width / 2;
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'citrus_center_branch',
+          cx,
+          anchorY - baseUnit * 0.015,
+          baseUnit * 0.25,
+          accent
+        );
+        const ts = Math.round(baseUnit * 0.132 * scaleMult);
+        ctx.font = `400 ${ts}px "Herr Von Muellerhoff", cursive`;
+        ctx.fillStyle = ink;
+        ctx.textAlign = 'right';
+        ctx.fillText(toScriptTitleCase(partA || 'Ana'), cx - baseUnit * 0.065, anchorY);
+        ctx.textAlign = 'left';
+        ctx.fillText(toScriptTitleCase(partB || 'Daniel'), cx + baseUnit * 0.065, anchorY);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = rgba(ink, 0.78);
+        ctx.font = `400 ${Math.round(baseUnit * 0.017)}px "Tenor Sans", sans-serif`;
+        drawSpacedText(ctx, (config.subtitle || 'NOSSO CASAMENTO').toUpperCase(), cx, anchorY + baseUnit * 0.13, baseUnit * 0.011);
+        if (config.dateText) {
+          ctx.font = `400 ${Math.round(baseUnit * 0.014)}px "Tenor Sans", sans-serif`;
+          drawSpacedText(ctx, config.dateText.toUpperCase(), cx, anchorY + baseUnit * 0.165, baseUnit * 0.01);
+        }
+      } else if (style === 'ali_dan_mapa') {
+        const cx = width / 2;
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'world_map_outline',
+          cx,
+          anchorY - baseUnit * 0.01,
+          baseUnit * 0.62,
+          rgba(accent, 0.85)
+        );
+        const ts = Math.round(baseUnit * 0.118 * scaleMult);
+        ctx.font = `400 ${ts}px "Allura", cursive`;
+        ctx.fillStyle = ink;
+        ctx.textAlign = 'center';
+        ctx.fillText(toScriptTitleCase(config.title || 'Ali e Dan'), cx, anchorY);
+        // Tiny double outline hearts
+        ctx.fillStyle = rgba(accent, 0.85);
+        ctx.font = `400 ${Math.round(baseUnit * 0.022)}px sans-serif`;
+        ctx.fillText('♡ ♡', cx, anchorY + baseUnit * 0.11);
+        ctx.fillStyle = rgba(ink, 0.86);
+        ctx.font = `400 ${Math.round(baseUnit * 0.016)}px "Tenor Sans", sans-serif`;
+        drawSpacedText(ctx, (config.subtitle || 'DESTINATION WEDDING').toUpperCase(), cx, anchorY + baseUnit * 0.15, baseUnit * 0.01);
+        if (config.dateText) {
+          drawSpacedText(ctx, config.dateText.toUpperCase(), cx, anchorY + baseUnit * 0.18, baseUnit * 0.01);
+        }
+      } else if (style === 'bernardo_starburst') {
+        const cx = width / 2;
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'starburst_constellation',
+          cx,
+          anchorY - baseUnit * 0.115,
+          baseUnit * 0.34,
+          accent
+        );
+        const ts = Math.round(baseUnit * 0.11 * scaleMult);
+        ctx.font = `600 ${ts}px "Fraunces", Georgia, serif`;
+        ctx.fillStyle = ink;
+        ctx.textAlign = 'center';
+        ctx.fillText((config.title || 'bernardo').toLowerCase(), cx, anchorY + baseUnit * 0.01);
+        // Decorative infinity loop flourish beneath
+        drawEditorialOrnamentOnCanvas(ctx, 'copperplate_flourish', cx, anchorY + baseUnit * 0.085, baseUnit * 0.24, rgba(accent, 0.88));
+        ctx.font = `500 ${Math.round(baseUnit * 0.02)}px "Tenor Sans", sans-serif`;
+        drawSpacedText(ctx, (config.subtitle || 'DOCE ESPERA').toUpperCase(), cx, anchorY + baseUnit * 0.14, baseUnit * 0.012);
+      } else if (style === 'amanda_palms') {
+        const cx = width / 2;
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'palm_seagulls',
+          cx,
+          anchorY - baseUnit * 0.11,
+          baseUnit * 0.38,
+          rgba(accent, 0.85)
+        );
+        const ts = Math.round(baseUnit * 0.082 * scaleMult);
+        ctx.font = `500 ${ts}px "Fraunces", Georgia, serif`;
+        ctx.fillStyle = makeHorizGrad(width * 0.16, width * 0.84, shiftHex(accent, 34), accent, ink);
+        ctx.textAlign = 'center';
+        ctx.fillText((config.title || 'amanda e felipe').toLowerCase(), cx, anchorY + baseUnit * 0.01);
+        ctx.fillStyle = rgba(ink, 0.85);
+        ctx.font = `500 ${Math.round(baseUnit * 0.018)}px "Tenor Sans", sans-serif`;
+        drawSpacedText(ctx, (config.subtitle || 'PRAIA · DESTINATION').toUpperCase(), cx, anchorY + baseUnit * 0.095, baseUnit * 0.008);
+        if (config.dateText) {
+          drawSpacedText(ctx, config.dateText, cx, anchorY + baseUnit * 0.125, baseUnit * 0.008);
+        }
+        ctx.fillText('•  •  •', cx, anchorY + baseUnit * 0.155);
+      } else if (style === 'teodoro_tree') {
+        const cx = width / 2;
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'tree_of_life',
+          cx,
+          anchorY - baseUnit * 0.13,
+          baseUnit * 0.36,
+          accent
+        );
+        const ts = Math.round(baseUnit * 0.084 * scaleMult);
+        ctx.font = `400 ${ts}px "Cinzel Decorative", "Cinzel", serif`;
+        ctx.fillStyle = ink;
+        drawSpacedText(ctx, (config.title || 'TEODORO').toUpperCase(), cx, anchorY + baseUnit * 0.02, ts * 0.08);
+        ctx.font = `400 ${Math.round(baseUnit * 0.019)}px "Tenor Sans", sans-serif`;
+        drawSpacedText(ctx, (config.subtitle || 'DOCE ESPERA').toUpperCase(), cx, anchorY + baseUnit * 0.105, baseUnit * 0.012);
+      } else if (style === 'mary_antonio_rose') {
+        const cx = width / 2;
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'rose_cluster_fine',
+          cx,
+          anchorY - baseUnit * 0.11,
+          baseUnit * 0.28,
+          rgba(accent, 0.85)
+        );
+        const ts = Math.round(baseUnit * 0.068 * scaleMult);
+        ctx.font = `400 ${ts}px "Italiana", serif`;
+        ctx.fillStyle = makeHorizGrad(width * 0.14, width * 0.86, shiftHex(accent, 22), accent, ink);
+        drawSpacedText(ctx, (config.title || 'MARY & ANTONIO').toUpperCase(), cx, anchorY + baseUnit * 0.01, ts * 0.08);
+        ctx.fillStyle = rgba(accent, 0.88);
+        ctx.font = `500 ${Math.round(baseUnit * 0.017)}px "Montserrat", sans-serif`;
+        drawSpacedText(ctx, '— THE —', cx, anchorY + baseUnit * 0.08, baseUnit * 0.01);
+        drawSpacedText(ctx, 'WEDDING', cx, anchorY + baseUnit * 0.112, baseUnit * 0.013);
+      } else if (style === 'beta_samuel_arch') {
+        const cx = width / 2;
+        const r = baseUnit * 0.19;
+        ctx.fillStyle = ink;
+        ctx.font = `500 ${Math.round(baseUnit * 0.044 * scaleMult)}px "Cormorant Garamond", serif`;
+        drawCircularTextOnCanvas(ctx, (config.title || 'BETA E SAMUEL').toUpperCase(), cx, anchorY + baseUnit * 0.02, r, -Math.PI * 0.92, Math.PI * 0.84, true);
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'botanical_vine_bloom',
+          cx,
+          anchorY + baseUnit * 0.01,
+          baseUnit * 0.26,
+          accent
+        );
+        ctx.font = `500 ${Math.round(baseUnit * 0.016)}px "Montserrat", sans-serif`;
+        drawSpacedText(ctx, `—  ${(config.subtitle || 'NOSSO CASAMENTO').toUpperCase()}  —`, cx, anchorY + baseUnit * 0.145, baseUnit * 0.009);
+      } else if (style === 'sophia_wheat') {
+        const cx = width / 2;
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'wheat_sparkles',
+          cx + baseUnit * 0.16,
+          anchorY - baseUnit * 0.02,
+          baseUnit * 0.26,
+          accent
+        );
+        const ts = Math.round(baseUnit * 0.105 * scaleMult);
+        ctx.font = `400 ${ts}px "La Belle Aurore", cursive`;
+        ctx.fillStyle = makeHorizGrad(width * 0.18, width * 0.8, shiftHex(accent, 18), ink, accent);
+        ctx.textAlign = 'center';
+        ctx.fillText(toScriptTitleCase(config.title || 'Sophia'), cx - baseUnit * 0.04, anchorY);
+        ctx.fillStyle = rgba(ink, 0.88);
+        ctx.font = `500 ${Math.round(baseUnit * 0.022)}px "Tenor Sans", sans-serif`;
+        drawSpacedText(ctx, (config.subtitle || 'quinze • anos').toLowerCase(), cx + baseUnit * 0.02, anchorY + baseUnit * 0.095, baseUnit * 0.005);
+      } else if (style === 'joao_balloon') {
+        const cx = width / 2;
+        ctx.fillStyle = rgba(accent, 0.88);
+        ctx.font = `400 ${Math.round(baseUnit * 0.022)}px "Tenor Sans", sans-serif`;
+        drawCircularTextOnCanvas(ctx, (config.subtitle || 'O LAR DO').toUpperCase(), cx, anchorY - baseUnit * 0.02, baseUnit * 0.16, -Math.PI * 0.78, Math.PI * 0.56, true);
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'hot_air_balloon',
+          cx,
+          anchorY,
+          baseUnit * 0.28,
+          accent
+        );
+        const ts = Math.round(baseUnit * 0.064 * scaleMult);
+        ctx.font = `400 ${ts}px "Italiana", serif`;
+        ctx.fillStyle = makeHorizGrad(width * 0.12, width * 0.88, shiftHex(ink, 30), accent, ink);
+        ctx.textAlign = 'right';
+        ctx.fillText((partA || 'JOÃO').toUpperCase(), cx - baseUnit * 0.095, anchorY + baseUnit * 0.055);
+        ctx.textAlign = 'left';
+        ctx.fillText((partB || 'PEDRO').toUpperCase(), cx + baseUnit * 0.095, anchorY + baseUnit * 0.055);
+      } else if (style === 'katiuce_lighthouse') {
+        const cx = width / 2;
+        const r = baseUnit * 0.21;
+        ctx.fillStyle = ink;
+        ctx.font = `400 ${Math.round(baseUnit * 0.03 * scaleMult)}px "Tenor Sans", sans-serif`;
+        drawCircularTextOnCanvas(ctx, (config.title || 'KATIUCE & ADRIAN').toUpperCase(), cx, anchorY, r, -Math.PI * 0.82, Math.PI * 0.64, true);
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'lighthouse_banner',
+          cx,
+          anchorY + baseUnit * 0.01,
+          baseUnit * 0.34,
+          accent
+        );
+        ctx.font = `400 ${Math.round(baseUnit * 0.018)}px "Tenor Sans", sans-serif`;
+        drawCircularTextOnCanvas(ctx, `${(config.subtitle || 'THE WEDDING').toUpperCase()}${config.dateText ? `  |  ${config.dateText}` : ''}`, cx, anchorY, r, Math.PI * 0.82, Math.PI * 0.64, false);
+      } else if (style === 'barbara_copperplate') {
+        const cx = width / 2;
+        if (config.dateText) {
+          ctx.fillStyle = rgba(ink, 0.92);
+          ctx.font = `600 ${Math.round(baseUnit * 0.018)}px "Montserrat", sans-serif`;
+          drawSpacedText(ctx, config.dateText.toUpperCase(), cx, anchorY - baseUnit * 0.115, baseUnit * 0.008);
+        }
+        ctx.fillStyle = rgba(ink, 0.78);
+        ctx.font = `400 ${Math.round(baseUnit * 0.016)}px "Montserrat", sans-serif`;
+        drawSpacedText(ctx, (config.subtitle || 'NOSSO CASAMENTO').toUpperCase(), cx, anchorY - baseUnit * 0.085, baseUnit * 0.009);
+        const ts = Math.round(baseUnit * 0.135 * scaleMult);
+        ctx.font = `400 ${ts}px "Mr De Havilland", cursive`;
+        ctx.fillStyle = ink;
+        ctx.textAlign = 'center';
+        ctx.fillText(toScriptTitleCase(config.title || 'Barbara & Henrique'), cx, anchorY);
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'copperplate_flourish',
+          cx,
+          anchorY + baseUnit * 0.095,
+          baseUnit * 0.34,
+          rgba(accent, 0.92)
+        );
+      } else if (style === 'fd_chalk_seal') {
+        const cx = width / 2;
+        const r = baseUnit * 0.21;
+        ctx.strokeStyle = rgba(accent, 0.82);
+        ctx.lineWidth = Math.max(1.2, baseUnit * 0.0022);
+        ctx.beginPath();
+        ctx.arc(cx, anchorY, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.lineWidth = Math.max(0.8, baseUnit * 0.0014);
+        ctx.beginPath();
+        ctx.arc(cx, anchorY, r * 0.76, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = ink;
+        ctx.font = `400 ${Math.round(baseUnit * 0.02)}px "Cormorant Garamond", serif`;
+        drawCircularTextOnCanvas(ctx, `${(config.subtitle || 'O CASAMENTO DE').toUpperCase()} ${(config.title || '').toUpperCase()}`, cx, anchorY, r * 0.88, -Math.PI * 0.88, Math.PI * 0.76, true);
+        if (config.dateText) {
+          drawCircularTextOnCanvas(ctx, config.dateText.toUpperCase(), cx, anchorY, r * 0.88, Math.PI * 0.75, Math.PI * 0.5, false);
+        }
+        drawEditorialOrnamentOnCanvas(ctx, 'citrus_center_branch', cx, anchorY, baseUnit * 0.22, rgba(accent, 0.88));
+        const mono = (config.monogram || deriveDefaultMonogram(config.title)).padEnd(2, ' ');
+        ctx.font = `500 ${Math.round(baseUnit * 0.11)}px "Cormorant Garamond", serif`;
+        ctx.textAlign = 'right';
+        ctx.fillText(mono[0], cx - baseUnit * 0.042, anchorY + baseUnit * 0.005);
+        ctx.textAlign = 'left';
+        ctx.fillText(mono[1], cx + baseUnit * 0.042, anchorY + baseUnit * 0.005);
+      } else if (style === 'isabella_mountains') {
+        const cx = width / 2;
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'mountain_trio',
+          cx,
+          anchorY - baseUnit * 0.16,
+          baseUnit * 0.28,
+          accent
+        );
+        ctx.fillStyle = rgba(ink, 0.85);
+        ctx.font = `500 ${Math.round(baseUnit * 0.017)}px "Tenor Sans", sans-serif`;
+        drawSpacedText(ctx, (config.subtitle || 'ENSAIO FOTOGRÁFICO').toUpperCase(), cx, anchorY - baseUnit * 0.095, baseUnit * 0.01);
+        const ts = Math.round(baseUnit * 0.112 * scaleMult);
+        ctx.font = `400 ${ts}px "Satisfy", cursive`;
+        ctx.fillStyle = ink;
+        ctx.textAlign = 'center';
+        ctx.fillText(toScriptTitleCase(partA || 'Isabella'), cx, anchorY - ts * 0.1);
+        if (partB) {
+          ctx.fillText(`e ${toScriptTitleCase(partB)}`, cx, anchorY + ts * 0.72);
+        }
+      } else if (style === 'laura_yarn_heart') {
+        const cx = width / 2;
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'yarn_heart',
+          cx,
+          anchorY - baseUnit * 0.11,
+          baseUnit * 0.25,
+          accent
+        );
+        const ts = Math.round(baseUnit * 0.132 * scaleMult);
+        ctx.font = `700 ${ts}px "Amatic SC", sans-serif`;
+        ctx.fillStyle = makeHorizGrad(width * 0.3, width * 0.7, accent, ink, shiftHex(ink, 18));
+        drawSpacedText(ctx, (config.title || 'LAURA').toUpperCase(), cx, anchorY + baseUnit * 0.055, ts * 0.08);
+        ctx.fillStyle = rgba(accent, 0.9);
+        ctx.font = `400 ${Math.round(baseUnit * 0.017)}px "Tenor Sans", sans-serif`;
+        drawSpacedText(ctx, (config.subtitle || 'NEWBORN').toUpperCase(), cx - baseUnit * 0.24, anchorY + baseUnit * 0.055, baseUnit * 0.008, 'right');
+        ctx.fillStyle = rgba(ink, 0.85);
+        drawSpacedText(ctx, (config.dateText || 'DEZ DIAS').toUpperCase(), cx + baseUnit * 0.24, anchorY + baseUnit * 0.055, baseUnit * 0.008, 'left');
+      } else if (style === 'melina_vine') {
+        const cx = width / 2;
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'botanical_vine_bloom',
+          cx,
+          anchorY - baseUnit * 0.12,
+          baseUnit * 0.32,
+          accent
+        );
+        const ts = Math.round(baseUnit * 0.138 * scaleMult);
+        ctx.font = `400 ${ts}px "Beau Rivage", cursive`;
+        ctx.fillStyle = makeHorizGrad(width * 0.14, width * 0.86, shiftHex(ink, -8), shiftHex(accent, 22), ink);
+        ctx.textAlign = 'center';
+        ctx.fillText(toScriptTitleCase(config.title || 'Melina'), cx, anchorY + baseUnit * 0.015);
+        ctx.fillStyle = rgba(ink, 0.85);
+        ctx.font = `400 ${Math.round(baseUnit * 0.018)}px "Tenor Sans", sans-serif`;
+        drawSpacedText(ctx, (config.subtitle || 'DOCE ESPERA E PRIMEIROS DIAS').toUpperCase(), cx, anchorY + baseUnit * 0.125, baseUnit * 0.008);
+      } else if (style === 'larissa_lotus') {
+        const cx = width / 2;
+        drawEditorialOrnamentOnCanvas(
+          ctx,
+          resolvedOrnament !== 'none' ? resolvedOrnament : 'lotus_blossom_color',
+          cx,
+          anchorY - baseUnit * 0.125,
+          baseUnit * 0.28,
+          accent
+        );
+        ctx.fillStyle = rgba(ink, 0.88);
+        ctx.font = `italic 400 ${Math.round(baseUnit * 0.022)}px "Cormorant Garamond", serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText((config.subtitle || 'ensaio newborn').toLowerCase(), cx, anchorY - baseUnit * 0.055);
+        const ts = Math.round(baseUnit * 0.088 * scaleMult);
+        ctx.font = `400 ${ts}px "Petit Formal Script", cursive`;
+        ctx.fillStyle = ink;
+        ctx.fillText(toScriptTitleCase(config.title || 'Larissa'), cx, anchorY + baseUnit * 0.02);
+        if (config.dateText) {
+          ctx.fillStyle = rgba(ink, 0.78);
+          ctx.font = `400 ${Math.round(baseUnit * 0.016)}px "Tenor Sans", sans-serif`;
+          drawSpacedText(ctx, config.dateText, cx, anchorY + baseUnit * 0.11, baseUnit * 0.008);
+        }
+      }
+    }, false);
+  }
+
+  // Optional custom uploaded wedding logo (PNG/WebP/SVG stored lightweight in Cloudflare R2)
+  if (logoImg) {
+    const logoW = Math.max(24, Math.min(width * 0.9, width * (config.logoScale ?? 0.34)));
+    const natW = logoImg.naturalWidth || (logoImg as any).width || 300;
+    const natH = logoImg.naturalHeight || (logoImg as any).height || 300;
+    const logoRatio = natW / Math.max(1, natH);
+    const drawW = logoW;
+    const drawH = logoW / Math.max(0.15, logoRatio);
+    const cx = ((config.logoX ?? 50) / 100) * width;
+    const cy = ((config.logoY ?? 34) / 100) * height;
+    const tint = config.logoTint || 'original';
+
+    ctx.save();
+    if (tint === 'original') {
+      ctx.drawImage(logoImg, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+    } else {
+      const off = document.createElement('canvas');
+      off.width = Math.max(1, Math.round(drawW));
+      off.height = Math.max(1, Math.round(drawH));
+      const octx = off.getContext('2d');
+      if (octx) {
+        octx.drawImage(logoImg, 0, 0, off.width, off.height);
+        octx.globalCompositeOperation = 'source-in';
+        if (tint === 'light') {
+          octx.fillStyle = '#FFFFFF';
+        } else if (tint === 'dark') {
+          octx.fillStyle = '#1F1E1C';
+        } else {
+          octx.fillStyle = createFoilGradient(octx, 0, 0, off.width, off.height, config.foilColor || '#B5944E');
+        }
+        octx.fillRect(0, 0, off.width, off.height);
+        ctx.drawImage(off, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+      }
+    }
+    ctx.restore();
   }
 
   return canvas;
@@ -1710,6 +2473,8 @@ export interface SpreadRenderParams {
   includeCreaseShadow?: boolean;
   bleedRatio?: number; // e.g. 0.01 for ~3mm bleed on 30cm page
   includeCropMarks?: boolean;
+  pageMarginPct?: number; // 0..22, default 11 (~22% total breathing space per designer.md)
+  titleSpreadText?: { title: string; subtitle?: string; dateText?: string; foilColor?: string };
 }
 
 /**
@@ -1734,6 +2499,8 @@ export async function renderSinglePageToCanvas(
     includePageNumbers?: boolean;
     includeCreaseShadow?: boolean;
     isLeftPage: boolean;
+    pageMarginPct?: number;
+    titleSpreadText?: { title: string; subtitle?: string; dateText?: string; foilColor?: string };
   },
   opts?: { width?: number; height?: number }
 ): Promise<HTMLCanvasElement> {
@@ -1749,9 +2516,59 @@ export async function renderSinglePageToCanvas(
   ctx.fillRect(0, 0, width, height);
 
   const scale = width / 600;
-  const pad = Math.round(Math.min(width, height) * 0.055);
+  const marginRatio = Math.max(0, Math.min(0.22, (params.pageMarginPct ?? 11) / 100));
+  const pad = Math.round(Math.min(width, height) * marginRatio);
   const gap = Math.round(getGapWidthPx(params.gapSize) * scale);
   const borderW = Math.round(getBorderWidthPx(params.borderType) * scale);
+
+  // Ritual title page (blank right page on opening spread)
+  if (params.images.length === 0 && params.titleSpreadText) {
+    const baseUnit = Math.min(width, height);
+    const isDark = ['#111111', '#141416', '#18181b', '#27272a', '#000000'].includes(
+      (params.bgColor || '').toLowerCase()
+    );
+    const ink = isDark ? '#F5EFE6' : '#2B2C2E';
+    const accent = params.titleSpreadText.foilColor || '#B5944E';
+    const cy = height * 0.49;
+
+    drawEditorialOrnamentOnCanvas(ctx, 'botanical_sprig', width / 2, cy - baseUnit * 0.1, baseUnit * 0.22, accent);
+
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = ink;
+    let titleSize = Math.round(baseUnit * 0.064);
+    ctx.font = `400 ${titleSize}px "Cormorant Garamond", serif`;
+    const rawTitle = String(params.titleSpreadText.title || 'Nossa História');
+    while (titleSize > 18 && ctx.measureText(rawTitle).width > width * 0.78) {
+      titleSize -= 2;
+      ctx.font = `400 ${titleSize}px "Cormorant Garamond", serif`;
+    }
+    ctx.textAlign = 'center';
+    ctx.fillText(rawTitle, width / 2, cy);
+
+    if (params.titleSpreadText.subtitle) {
+      ctx.fillStyle = rgba(ink, 0.72);
+      ctx.font = `500 ${Math.round(baseUnit * 0.015)}px "Montserrat", sans-serif`;
+      drawSpacedText(
+        ctx,
+        params.titleSpreadText.subtitle.toUpperCase(),
+        width / 2,
+        cy + baseUnit * 0.068,
+        baseUnit * 0.01
+      );
+    }
+    if (params.titleSpreadText.dateText) {
+      ctx.fillStyle = rgba(ink, 0.48);
+      ctx.font = `400 ${Math.round(baseUnit * 0.013)}px "Montserrat", sans-serif`;
+      drawSpacedText(
+        ctx,
+        params.titleSpreadText.dateText.toUpperCase(),
+        width / 2,
+        cy + baseUnit * 0.105,
+        baseUnit * 0.008
+      );
+    }
+    return canvas;
+  }
 
   const contentX = pad;
   const contentY = pad;
@@ -1854,7 +2671,8 @@ export async function renderSpreadToCanvas(
   if (params.isPanoramic) {
     const allImgs = [...params.leftImages, ...params.rightImages];
     const scale = innerW / 1200;
-    const pad = Math.round(innerH * 0.048);
+    const marginRatio = Math.max(0, Math.min(0.22, (params.pageMarginPct ?? 11) / 100));
+    const pad = Math.round(innerH * marginRatio);
     const gap = Math.round(getGapWidthPx(params.gapSize) * scale);
     const borderW = Math.round(getBorderWidthPx(params.borderType) * scale);
 
@@ -1895,68 +2713,176 @@ export async function renderSpreadToCanvas(
 
     drawCaptionOnCanvas(ctx, params.leftCaption, innerW, innerH, pad, params.bgColor);
   } else {
-    const halfW = Math.floor(innerW / 2);
-    const leftCanvas = document.createElement('canvas');
-    const rightCanvas = document.createElement('canvas');
-    await Promise.all([
-      renderSinglePageToCanvas(
-        leftCanvas,
-        {
-          images: params.leftImages,
-          layoutIdx: params.leftLayoutIdx,
-          customCells: params.leftCustomCells,
-          caption: params.leftCaption,
-          pageIndex: params.pageNumberStart - 1,
-          pageNumber: params.pageNumberStart,
-          bgColor: params.bgColor,
-          borderType: params.borderType,
-          borderColor: params.borderColor,
-          gapSize: params.gapSize,
-          slotTransforms: params.slotTransforms,
-          collection: params.collection,
-          includePageNumbers: params.includePageNumbers,
-          includeCreaseShadow: false,
-          isLeftPage: true,
-        },
-        { width: halfW, height: innerH }
-      ),
-      renderSinglePageToCanvas(
-        rightCanvas,
-        {
-          images: params.rightImages,
-          layoutIdx: params.rightLayoutIdx,
-          customCells: params.rightCustomCells,
-          caption: params.rightCaption,
-          pageIndex: params.pageNumberStart,
-          pageNumber: params.pageNumberStart + 1,
-          bgColor: params.bgColor,
-          borderType: params.borderType,
-          borderColor: params.borderColor,
-          gapSize: params.gapSize,
-          slotTransforms: params.slotTransforms,
-          collection: params.collection,
-          includePageNumbers: params.includePageNumbers,
-          includeCreaseShadow: false,
-          isLeftPage: false,
-        },
-        { width: innerW - halfW, height: innerH }
-      ),
+    const halfW = innerW / 2;
+    const scale = halfW / 600;
+    const marginRatio = Math.max(0, Math.min(0.22, (params.pageMarginPct ?? 11) / 100));
+    const pad = Math.round(Math.min(halfW, innerH) * marginRatio);
+    const gap = Math.round(getGapWidthPx(params.gapSize) * scale);
+    const borderW = Math.round(getBorderWidthPx(params.borderType) * scale);
+    const isDark = ['#111111', '#141416', '#18181b', '#27272a', '#000000'].includes(
+      (params.bgColor || '').toLowerCase()
+    );
+
+    const drawPageMetaAndTitle = (
+      side: 'left' | 'right',
+      offsetX: number,
+      images: string[],
+      caption: PhotobookPageCaption | undefined,
+      pageNumber: number
+    ) => {
+      // Opening ritual title page on blank right page
+      if (side === 'right' && images.length === 0 && params.titleSpreadText) {
+        const baseUnit = Math.min(halfW, innerH);
+        const ink = isDark ? '#F5EFE6' : '#2B2C2E';
+        const accent = params.titleSpreadText.foilColor || '#B5944E';
+        const cx = offsetX + halfW / 2;
+        const cy = innerH * 0.49;
+
+        drawEditorialOrnamentOnCanvas(ctx, 'botanical_sprig', cx, cy - baseUnit * 0.1, baseUnit * 0.22, accent);
+
+        ctx.save();
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = ink;
+        let titleSize = Math.round(baseUnit * 0.064);
+        ctx.font = `400 ${titleSize}px "Cormorant Garamond", serif`;
+        const rawTitle = String(params.titleSpreadText.title || 'Nossa História');
+        while (titleSize > 18 && ctx.measureText(rawTitle).width > halfW * 0.78) {
+          titleSize -= 2;
+          ctx.font = `400 ${titleSize}px "Cormorant Garamond", serif`;
+        }
+        ctx.textAlign = 'center';
+        ctx.fillText(rawTitle, cx, cy);
+
+        if (params.titleSpreadText.subtitle) {
+          ctx.fillStyle = rgba(ink, 0.72);
+          ctx.font = `500 ${Math.round(baseUnit * 0.015)}px "Montserrat", sans-serif`;
+          drawSpacedText(
+            ctx,
+            params.titleSpreadText.subtitle.toUpperCase(),
+            cx,
+            cy + baseUnit * 0.068,
+            baseUnit * 0.01
+          );
+        }
+        if (params.titleSpreadText.dateText) {
+          ctx.fillStyle = rgba(ink, 0.48);
+          ctx.font = `400 ${Math.round(baseUnit * 0.013)}px "Montserrat", sans-serif`;
+          drawSpacedText(
+            ctx,
+            params.titleSpreadText.dateText.toUpperCase(),
+            cx,
+            cy + baseUnit * 0.105,
+            baseUnit * 0.008
+          );
+        }
+        ctx.restore();
+      }
+
+      if (caption && (caption.text?.trim() || caption.subtitle?.trim())) {
+        ctx.save();
+        ctx.translate(offsetX, 0);
+        drawCaptionOnCanvas(ctx, caption, halfW, innerH, pad, params.bgColor);
+        ctx.restore();
+      }
+
+      if (params.includePageNumbers && pageNumber) {
+        ctx.save();
+        ctx.fillStyle = isDark ? 'rgba(255,255,255,0.42)' : 'rgba(90,90,90,0.45)';
+        ctx.font = `600 ${Math.round(Math.min(halfW, innerH) * 0.017)}px "Montserrat", sans-serif`;
+        ctx.textBaseline = 'bottom';
+        ctx.textAlign = side === 'left' ? 'left' : 'right';
+        ctx.fillText(
+          String(pageNumber).padStart(2, '0'),
+          side === 'left' ? offsetX + pad : offsetX + halfW - pad,
+          innerH - Math.round(pad * 0.35)
+        );
+        ctx.restore();
+      }
+    };
+
+    // Clip only to the outer spread bounds so images dragged across the center seam stay continuous
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, innerW, innerH);
+    ctx.clip();
+
+    const [loadedLeft, loadedRight] = await Promise.all([
+      Promise.all(params.leftImages.map((u) => loadCorsSafeImage(u, params.collection))),
+      Promise.all(params.rightImages.map((u) => loadCorsSafeImage(u, params.collection))),
     ]);
-    ctx.drawImage(leftCanvas, 0, 0);
-    ctx.drawImage(rightCanvas, halfW, 0);
+
+    const drawPageSlotsUnclipped = (
+      offsetX: number,
+      images: string[],
+      loaded: (HTMLImageElement | null)[],
+      layoutIdx: number,
+      customCells: LayoutCell[] | undefined,
+      pageIndex: number
+    ) => {
+      const contentX = offsetX + pad;
+      const contentY = pad;
+      const contentW = halfW - pad * 2;
+      const contentH = innerH - pad * 2;
+      const cells = getLayoutCells(images.length, layoutIdx || 0, customCells);
+
+      images.forEach((src, idx) => {
+        const cell = cells[idx];
+        if (!cell) return;
+        const rawX = contentX + cell.x * contentW + gap / 2;
+        const rawY = contentY + cell.y * contentH + gap / 2;
+        const rawW = Math.max(4, cell.w * contentW - gap);
+        const rawH = Math.max(4, cell.h * contentH - gap);
+        const slotKey = `${pageIndex}:${idx}`;
+        const transform = params.slotTransforms?.[slotKey] || params.slotTransforms?.[src];
+        const { x, y, w, h } = getScaledSlotRect(rawX, rawY, rawW, rawH, transform?.frameScale ?? 1);
+        const img = loaded[idx];
+
+        if (img) {
+          drawImageFitted(ctx, img, x, y, w, h, transform);
+        }
+        if (borderW > 0) {
+          ctx.strokeStyle = params.borderColor || '#000000';
+          ctx.lineWidth = borderW;
+          ctx.strokeRect(x + borderW / 2, y + borderW / 2, w - borderW, h - borderW);
+        }
+      });
+    };
+
+    drawPageSlotsUnclipped(
+      0,
+      params.leftImages,
+      loadedLeft,
+      params.leftLayoutIdx,
+      params.leftCustomCells,
+      params.pageNumberStart - 1
+    );
+    drawPageSlotsUnclipped(
+      halfW,
+      params.rightImages,
+      loadedRight,
+      params.rightLayoutIdx,
+      params.rightCustomCells,
+      params.pageNumberStart
+    );
+
+    ctx.restore();
+
+    drawPageMetaAndTitle('left', 0, params.leftImages, params.leftCaption, params.pageNumberStart);
+    drawPageMetaAndTitle('right', halfW, params.rightImages, params.rightCaption, params.pageNumberStart + 1);
   }
 
   if (params.includeCreaseShadow) {
+    // Subtle hairline fold line only — no thick dark gutter shadow obscuring cross-page imagery
     const mid = innerW / 2;
-    const sw = innerW * 0.032;
+    const sw = innerW * 0.012;
     const leftG = ctx.createLinearGradient(mid - sw, 0, mid, 0);
     leftG.addColorStop(0, 'rgba(0,0,0,0)');
-    leftG.addColorStop(1, 'rgba(0,0,0,0.18)');
+    leftG.addColorStop(1, 'rgba(0,0,0,0.08)');
     ctx.fillStyle = leftG;
     ctx.fillRect(mid - sw, 0, sw, innerH);
 
     const rightG = ctx.createLinearGradient(mid, 0, mid + sw, 0);
-    rightG.addColorStop(0, 'rgba(0,0,0,0.18)');
+    rightG.addColorStop(0, 'rgba(0,0,0,0.08)');
     rightG.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = rightG;
     ctx.fillRect(mid, 0, sw, innerH);

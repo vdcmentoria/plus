@@ -146,8 +146,10 @@ import {
 import {
   GALLERY_EDITORIAL_PRESETS,
   GALLERY_EDITORIAL_PRESET_MAP,
+  formatCoverTitleForFont,
 } from './data/editorialCoverPresets';
 import {
+  DraggableGalleryText,
   EditorialOrnamentSvg,
   GalleryCoverArtOverlay,
 } from './components/GalleryCoverArtOverlay';
@@ -5793,11 +5795,13 @@ function EditorView({
       if (e.data?.type === 'FRAMEPLUS_PREVIEW_READY') {
         setPreviewIframeReady(true);
         sendLivePreviewPayload();
+      } else if (e.data?.type === 'FRAMEPLUS_PREVIEW_UPDATE' && e.data?.patch && collection?.id) {
+        onUpdateCollection(collection.id, e.data.patch);
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [sendLivePreviewPayload]);
+  }, [sendLivePreviewPayload, collection?.id, onUpdateCollection]);
 
   useEffect(() => {
     if (previewIframeReady) {
@@ -9265,24 +9269,73 @@ function EditorView({
                       </div>
 
                       <div className="pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-2.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
-                            Artes Editoriais & Tipografia Fine Art
-                          </span>
-                          <span className="text-[10px] text-gray-400 dark:text-zinc-500">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <span className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
+                              Estilos de Tipografia & Arte de Texto
+                            </span>
+                            <span className="text-[10px] text-gray-400 dark:text-zinc-500">
+                              Altera apenas o texto dentro do layout atual
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-gray-400 dark:text-zinc-500 shrink-0">
                             {GALLERY_EDITORIAL_PRESETS.length} estilos
                           </span>
                         </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          {(collection?.coverTextArtId || GALLERY_EDITORIAL_PRESET_MAP[collection?.coverLayout || '']) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateCollection(collection.id, {
+                                  coverTextArtId: '',
+                                  ...(GALLERY_EDITORIAL_PRESET_MAP[collection?.coverLayout || '']
+                                    ? { coverLayout: 'centered' }
+                                    : {}),
+                                })
+                              }
+                              className="text-[10px] font-semibold text-gray-500 hover:text-gray-800 dark:text-zinc-400 dark:hover:text-white underline cursor-pointer"
+                            >
+                              Usar texto limpo
+                            </button>
+                          )}
+                          {(typeof collection?.coverTextPosX === 'number' || typeof collection?.coverTextPosY === 'number') && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateCollection(collection.id, {
+                                  coverTextPosX: undefined,
+                                  coverTextPosY: undefined,
+                                })
+                              }
+                              className="text-[10px] font-semibold text-[#D05634] hover:underline ml-auto cursor-pointer"
+                            >
+                              Centralizar texto
+                            </button>
+                          )}
+                        </div>
+
                         <div className="grid grid-cols-2 gap-2">
                           {GALLERY_EDITORIAL_PRESETS.map((preset) => {
-                            const active = collection?.coverLayout === preset.id;
+                            const active =
+                              (collection?.coverTextArtId || collection?.coverLayout) === preset.id;
+                            const isSplitFrame = ['editorial', 'dividida', 'passepartout_duplo'].includes(
+                              collection?.coverLayout || ''
+                            );
                             return (
                               <button
                                 key={preset.id}
                                 type="button"
                                 onClick={() =>
                                   onUpdateCollection(collection.id, {
-                                    coverLayout: preset.id,
+                                    coverTextArtId: preset.id,
+                                    // Preserve structural split/editorial/passe-partout layout when applying typography art!
+                                    ...(isSplitFrame
+                                      ? {}
+                                      : GALLERY_EDITORIAL_PRESET_MAP[collection?.coverLayout || '']
+                                      ? { coverLayout: preset.id }
+                                      : {}),
                                     coverTitleFont: preset.titleFont,
                                     coverDateFont: preset.eyebrowFont,
                                     coverEyebrow: collection?.coverEyebrow?.trim()
@@ -9290,7 +9343,9 @@ function EditorView({
                                       : preset.defaultEyebrow,
                                     coverTitleSizeDesktop: preset.titleDesk,
                                     coverTitleSizeMobile: preset.titleMob,
-                                    coverOverlayOpacity: preset.defaultOverlay,
+                                    coverOverlayOpacity: isSplitFrame
+                                      ? collection?.coverOverlayOpacity ?? 0
+                                      : preset.defaultOverlay,
                                   })
                                 }
                                 title={preset.shortDesc}
@@ -9309,14 +9364,16 @@ function EditorView({
                                       style={{ fontFamily: resolveCoverFontStack(preset.titleFont) }}
                                     >
                                       {preset.id === 'contorno_destino' ? (
-                                        <span className="text-transparent [-webkit-text-stroke:0.7px_currentColor]">Aa</span>
+                                        <span className="font-bold tracking-wider text-transparent [-webkit-text-stroke:1.15px_#27272A] dark:[-webkit-text-stroke:1.15px_#E4E4E7]">
+                                          Aa
+                                        </span>
                                       ) : preset.id === 'revista_empilhada' ? (
                                         <span className="flex flex-col text-[8px] leading-[0.9] tracking-[0.06em]">
                                           <span>AB</span>
                                           <span>CD</span>
                                         </span>
                                       ) : (
-                                        'Aa'
+                                        formatCoverTitleForFont('Aa', preset.titleFont)
                                       )}
                                     </span>
                                   )}
@@ -9331,7 +9388,7 @@ function EditorView({
                       </div>
 
                       {(['moldura_fina', 'atelier_central', 'assinatura_script'].includes(collection?.coverLayout) ||
-                        Boolean(GALLERY_EDITORIAL_PRESET_MAP[collection?.coverLayout])) && (
+                        Boolean(GALLERY_EDITORIAL_PRESET_MAP[collection?.coverTextArtId || collection?.coverLayout || ''])) && (
                         <div className="pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-2.5">
                           <div>
                             <label className="block text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400 mb-1">
@@ -16802,7 +16859,20 @@ function PublicGalleryView({
         const splitBg = collection?.coverBgColor || '#DFCF95';
         const splitText = collection?.coverTextColor || '#3B4728';
         const brandLabel = ownerProfile?.studioName || ownerProfile?.displayName || '';
-        const brandLogoUrl = ownerProfile?.photoURL || ownerProfile?.avatar_url || '';
+        // Only show the uploaded company logo — NEVER fall back to Google's default purple avatar (photoURL)
+        const brandLogoUrl = ownerProfile?.studioLogoUrl || '';
+        const activeTextArtId =
+          (collection?.coverTextArtId && GALLERY_EDITORIAL_PRESET_MAP[collection.coverTextArtId]
+            ? collection.coverTextArtId
+            : '') ||
+          (GALLERY_EDITORIAL_PRESET_MAP[collection?.coverLayout || '']
+            ? collection.coverLayout
+            : '');
+        const handleCoverTextPosChange = (x: number, y: number) => {
+          if (onUpdateCollection && collection?.id) {
+            onUpdateCollection(collection.id, { coverTextPosX: x, coverTextPosY: y });
+          }
+        };
 
         const coverFloatingButtons = !hasEditorialHeader ? (
           <div className="absolute top-3 right-3 sm:top-6 sm:right-6 flex flex-wrap justify-end items-center gap-1.5 sm:gap-2.5 z-40">
@@ -16915,80 +16985,112 @@ function PublicGalleryView({
                   className={`relative flex flex-col justify-center items-start text-left px-8 py-12 sm:px-14 lg:px-20 ${edPhotoRight ? 'md:order-1' : 'md:order-2'}`}
                   style={{ backgroundColor: edBg, color: edText }}
                 >
-                  <div className="max-w-lg w-full">
-                    {collection?.coverEyebrow?.trim() && (
-                      <p
-                        style={{ fontFamily: pubDateFont }}
-                        className="text-[10px] sm:text-[11px] font-normal uppercase tracking-[0.22em] opacity-70 mb-2.5"
-                      >
-                        {collection.coverEyebrow}
-                      </p>
-                    )}
+                  <DraggableGalleryText
+                    enabled={isEditorPreview}
+                    posX={collection?.coverTextPosX}
+                    posY={collection?.coverTextPosY}
+                    onChangePosition={handleCoverTextPosChange}
+                    className="max-w-lg w-full"
+                  >
+                    {activeTextArtId ? (
+                      <GalleryCoverArtOverlay
+                        layoutId={activeTextArtId}
+                        inlineMode={true}
+                        title={(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
+                        eyebrow={collection?.coverEyebrow}
+                        dateText={(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
+                        showTitle={collection.showTitleOnCover !== false}
+                        showDate={collection.showDateOnCover !== false}
+                        titleFont={pubTitleFont}
+                        dateFont={pubDateFont}
+                        titleMob={pubTitleMob}
+                        titleDesk={pubTitleDesk}
+                        dateMob={pubDateMob}
+                        dateDesk={pubDateDesk}
+                        titleTracking={pubTitleTracking}
+                        customTextColor={edText}
+                        brandLabel={brandLabel}
+                      />
+                    ) : (
+                      <>
+                        {collection?.coverEyebrow?.trim() && (
+                          <p
+                            style={{ fontFamily: pubDateFont }}
+                            className="text-[10px] sm:text-[11px] font-normal uppercase tracking-[0.22em] opacity-70 mb-2.5"
+                          >
+                            {collection.coverEyebrow}
+                          </p>
+                        )}
 
-                    {collection.showTitleOnCover !== false && (
-                      <h1
-                        style={{
-                          fontFamily: pubTitleFont,
-                          letterSpacing: pubTitleTracking,
-                          ['--fs-mob' as any]: `${pubTitleMob}px`,
-                          ['--fs-desk' as any]: `${pubTitleDesk}px`,
-                        }}
-                        className="font-light leading-[1.08] break-words [text-wrap:balance] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
-                      >
-                        {(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
-                      </h1>
-                    )}
+                        {collection.showTitleOnCover !== false && (
+                          <h1
+                            style={{
+                              fontFamily: pubTitleFont,
+                              letterSpacing: pubTitleTracking,
+                              ['--fs-mob' as any]: `${pubTitleMob}px`,
+                              ['--fs-desk' as any]: `${pubTitleDesk}px`,
+                            }}
+                            className="font-light leading-[1.08] break-words [text-wrap:balance] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                          >
+                            {formatCoverTitleForFont(
+                              (collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title,
+                              pubTitleFont
+                            )}
+                          </h1>
+                        )}
 
-                    {collection.showDateOnCover !== false && ((collection.coverDateText && collection.coverDateText.trim()) || collection.date) && (
-                      <p
-                        style={{
-                          fontFamily: pubDateFont,
-                          ['--fs-mob' as any]: `${pubDateMob}px`,
-                          ['--fs-desk' as any]: `${pubDateDesk}px`,
-                        }}
-                        className="mt-4 sm:mt-5 font-normal uppercase tracking-[0.2em] opacity-65 text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
-                      >
-                        {(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
-                      </p>
-                    )}
+                        {collection.showDateOnCover !== false && ((collection.coverDateText && collection.coverDateText.trim()) || collection.date) && (
+                          <p
+                            style={{
+                              fontFamily: pubDateFont,
+                              ['--fs-mob' as any]: `${pubDateMob}px`,
+                              ['--fs-desk' as any]: `${pubDateDesk}px`,
+                            }}
+                            className="mt-4 sm:mt-5 font-normal uppercase tracking-[0.2em] opacity-65 text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                          >
+                            {(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
+                          </p>
+                        )}
 
-                    {pubExtraTexts.map((extra) =>
-                      extra.text?.trim() ? (
-                        <p
-                          key={extra.id}
-                          style={{
-                            fontFamily: resolveCoverFontStack(extra.fontFamily || pubBaseFont),
-                            ['--fs-mob' as any]: `${extra.sizeMobile}px`,
-                            ['--fs-desk' as any]: `${extra.sizeDesktop}px`,
-                          }}
-                          className={`mt-3 opacity-80 leading-snug break-words text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
-                            extra.weight === 'bold'
-                              ? 'font-bold'
-                              : extra.weight === 'semibold'
-                              ? 'font-semibold'
-                              : extra.weight === 'light'
-                              ? 'font-light'
-                              : 'font-normal'
-                          } ${extra.uppercase ? 'uppercase tracking-wider' : ''} ${extra.italic ? 'italic' : ''}`}
-                        >
-                          {extra.text}
-                        </p>
-                      ) : null
-                    )}
+                        {pubExtraTexts.map((extra) =>
+                          extra.text?.trim() ? (
+                            <p
+                              key={extra.id}
+                              style={{
+                                fontFamily: resolveCoverFontStack(extra.fontFamily || pubBaseFont),
+                                ['--fs-mob' as any]: `${extra.sizeMobile}px`,
+                                ['--fs-desk' as any]: `${extra.sizeDesktop}px`,
+                              }}
+                              className={`mt-3 opacity-80 leading-snug break-words text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)] ${
+                                extra.weight === 'bold'
+                                  ? 'font-bold'
+                                  : extra.weight === 'semibold'
+                                  ? 'font-semibold'
+                                  : extra.weight === 'light'
+                                  ? 'font-light'
+                                  : 'font-normal'
+                              } ${extra.uppercase ? 'uppercase tracking-wider' : ''} ${extra.italic ? 'italic' : ''}`}
+                            >
+                              {extra.text}
+                            </p>
+                          ) : null
+                        )}
 
-                    {isPublicFullScreen && collection?.coverFullScreenShowScrollCue !== false && (
-                      <div className="pt-8">
-                        <button
-                          type="button"
-                          onClick={() => galleryContentStartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                          className="inline-flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.2em] border-b border-current/40 pb-1 opacity-70 hover:opacity-100 transition-opacity cursor-pointer"
-                        >
-                          <span>{collection?.coverFullScreenCueLabel ?? 'Ver Galeria'}</span>
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
+                        {isPublicFullScreen && collection?.coverFullScreenShowScrollCue !== false && (
+                          <div className="pt-8">
+                            <button
+                              type="button"
+                              onClick={() => galleryContentStartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                              className="inline-flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.2em] border-b border-current/40 pb-1 opacity-70 hover:opacity-100 transition-opacity cursor-pointer"
+                            >
+                              <span>{collection?.coverFullScreenCueLabel ?? 'Ver Galeria'}</span>
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )}
-                  </div>
+                  </DraggableGalleryText>
                 </div>
               </div>
             </div>
@@ -17134,7 +17236,8 @@ function PublicGalleryView({
         if (collection?.coverLayout === 'passepartout_duplo') {
           const ppBg = collection?.coverBgColor || '#FAF8F4';
           const ppText = collection?.coverTextColor || '#24221F';
-          const studioAvatar = brandLogoUrl || heroCoverCandidates[0] || collection.image;
+          // Show ONLY uploaded company logo — render nothing if empty (no purple Google avatar or fallback photo)
+          const studioAvatar = brandLogoUrl || '';
           return (
             <div
               className={`w-full transition-all ${
@@ -17148,12 +17251,12 @@ function PublicGalleryView({
               <div className="relative w-full h-full grid grid-cols-1 md:grid-cols-2 overflow-hidden" style={{ backgroundColor: ppBg, color: ppText }}>
                 {coverFloatingButtons}
                 <div className="p-6 sm:p-10 lg:p-14 flex items-center justify-center min-h-[320px]">
-                  <div className="w-full h-full border border-black/10 flex flex-col items-center justify-center text-center px-6 py-10 sm:px-10">
+                  <div className="relative w-full h-full border border-black/10 flex flex-col items-center justify-center text-center px-6 py-10 sm:px-10">
                     {studioAvatar && (
                       <img
                         src={studioAvatar}
                         alt={brandLabel || collection.title}
-                        className="w-11 h-11 rounded-xs object-cover border border-black/10 shadow-xs mb-4"
+                        className="h-11 sm:h-12 w-auto max-w-[160px] object-contain mb-4"
                         referrerPolicy="no-referrer"
                       />
                     )}
@@ -17354,45 +17457,67 @@ function PublicGalleryView({
               </div>
             ) : collection.coverLayout === 'assinatura_script' ? (
               <div className="absolute inset-0 z-20 p-6 sm:p-12 flex flex-col items-center justify-center text-center text-white">
-                {collection.showTitleOnCover !== false && (
-                  <h1
-                    style={{
-                      fontFamily: collection?.coverTitleFont ? pubTitleFont : "'Alex Brush', cursive",
-                      letterSpacing: '0em',
-                      ...(customHeroTextColor ? { color: customHeroTextColor } : {}),
-                      ['--fs-mob' as any]: `${Math.max(pubTitleMob, 44)}px`,
-                      ['--fs-desk' as any]: `${Math.max(pubTitleDesk, 78)}px`,
-                    }}
-                    className="font-normal leading-[0.98] break-words drop-shadow-[0_3px_18px_rgba(0,0,0,0.45)] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
-                  >
-                    {(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
-                  </h1>
-                )}
-                <p
-                  style={{ fontFamily: pubDateFont, ...(customHeroTextColor ? { color: customHeroTextColor } : {}) }}
-                  className="mt-2 sm:mt-3 text-[11px] sm:text-xs font-normal uppercase tracking-[0.32em] opacity-95 drop-shadow-[0_2px_8px_rgba(0,0,0,0.55)]"
+                <DraggableGalleryText
+                  enabled={isEditorPreview}
+                  posX={collection?.coverTextPosX}
+                  posY={collection?.coverTextPosY}
+                  onChangePosition={handleCoverTextPosChange}
+                  className="flex flex-col items-center text-center"
                 >
-                  {collection?.coverEyebrow?.trim() || 'FOTOGRAFIA ARTÍSTICA'}
-                </p>
+                  {collection.showTitleOnCover !== false && (
+                    <h1
+                      style={{
+                        fontFamily: collection?.coverTitleFont ? pubTitleFont : "'Alex Brush', cursive",
+                        letterSpacing: '0em',
+                        ...(customHeroTextColor ? { color: customHeroTextColor } : {}),
+                        ['--fs-mob' as any]: `${Math.max(pubTitleMob, 44)}px`,
+                        ['--fs-desk' as any]: `${Math.max(pubTitleDesk, 78)}px`,
+                      }}
+                      className="font-normal leading-[0.98] break-words drop-shadow-[0_3px_18px_rgba(0,0,0,0.45)] text-[length:var(--fs-mob)] md:text-[length:var(--fs-desk)]"
+                    >
+                      {formatCoverTitleForFont(
+                        (collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title,
+                        collection?.coverTitleFont ? pubTitleFont : "'Alex Brush', cursive"
+                      )}
+                    </h1>
+                  )}
+                  <p
+                    style={{ fontFamily: pubDateFont, ...(customHeroTextColor ? { color: customHeroTextColor } : {}) }}
+                    className="mt-2 sm:mt-3 text-[11px] sm:text-xs font-normal uppercase tracking-[0.32em] opacity-95 drop-shadow-[0_2px_8px_rgba(0,0,0,0.55)]"
+                  >
+                    {collection?.coverEyebrow?.trim() || 'FOTOGRAFIA ARTÍSTICA'}
+                  </p>
+                </DraggableGalleryText>
               </div>
-            ) : GALLERY_EDITORIAL_PRESET_MAP[collection.coverLayout || ''] ? (
-              <GalleryCoverArtOverlay
-                layoutId={collection.coverLayout}
-                title={(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
-                eyebrow={collection?.coverEyebrow}
-                dateText={(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
-                showTitle={collection.showTitleOnCover !== false}
-                showDate={collection.showDateOnCover !== false}
-                titleFont={pubTitleFont}
-                dateFont={pubDateFont}
-                titleMob={pubTitleMob}
-                titleDesk={pubTitleDesk}
-                dateMob={pubDateMob}
-                dateDesk={pubDateDesk}
-                titleTracking={pubTitleTracking}
-                customTextColor={customHeroTextColor || undefined}
-                brandLabel={brandLabel}
-              />
+            ) : activeTextArtId ? (
+              <div className="absolute inset-0 z-20 flex items-center justify-center">
+                <DraggableGalleryText
+                  enabled={isEditorPreview}
+                  posX={collection?.coverTextPosX}
+                  posY={collection?.coverTextPosY}
+                  onChangePosition={handleCoverTextPosChange}
+                  className="w-full h-full flex items-center justify-center"
+                >
+                  <GalleryCoverArtOverlay
+                    layoutId={activeTextArtId}
+                    inlineMode={typeof collection?.coverTextPosX === 'number' || typeof collection?.coverTextPosY === 'number'}
+                    title={(collection.coverTitle && collection.coverTitle.trim()) ? collection.coverTitle : collection.title}
+                    eyebrow={collection?.coverEyebrow}
+                    dateText={(collection.coverDateText && collection.coverDateText.trim()) ? collection.coverDateText : collection.date}
+                    showTitle={collection.showTitleOnCover !== false}
+                    showDate={collection.showDateOnCover !== false}
+                    titleFont={pubTitleFont}
+                    dateFont={pubDateFont}
+                    titleMob={pubTitleMob}
+                    titleDesk={pubTitleDesk}
+                    dateMob={pubDateMob}
+                    dateDesk={pubDateDesk}
+                    titleTracking={pubTitleTracking}
+                    customTextColor={customHeroTextColor || undefined}
+                    brandLabel={brandLabel}
+                  />
+                </DraggableGalleryText>
+              </div>
             ) : (
             <div className={`absolute inset-0 z-20 flex flex-col ${
               collection.coverLayout === 'left-aligned' ? 'items-start justify-center px-6 sm:px-16 lg:px-32' :
@@ -20270,6 +20395,10 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
 
   const [studioName, setStudioName] = useState(userProfile?.studioName || '');
+  const [studioLogoUrl, setStudioLogoUrl] = useState(userProfile?.studioLogoUrl || '');
+  const [isUploadingStudioLogo, setIsUploadingStudioLogo] = useState(false);
+  const [studioLogoError, setStudioLogoError] = useState<string | null>(null);
+  const studioLogoInputRef = useRef<HTMLInputElement>(null);
   const [studioPhone, setStudioPhone] = useState(userProfile?.studioPhone || '');
   const [studioEmail, setStudioEmail] = useState(userProfile?.studioEmail || '');
   const [defaultPhotoPrice, setDefaultPhotoPrice] = useState(userProfile?.defaultPhotoPrice ?? 10);
@@ -20310,6 +20439,7 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
       setPhotoURL(cleanUrl);
       setAvatarPreviewError(false);
       if (userProfile.studioName !== undefined) setStudioName(userProfile.studioName || '');
+      if (userProfile.studioLogoUrl !== undefined) setStudioLogoUrl(userProfile.studioLogoUrl || '');
       if (userProfile.studioPhone !== undefined) setStudioPhone(userProfile.studioPhone || '');
       if (userProfile.studioEmail !== undefined) setStudioEmail(userProfile.studioEmail || '');
       if (userProfile.defaultPhotoPrice !== undefined) setDefaultPhotoPrice(userProfile.defaultPhotoPrice ?? 10);
@@ -20365,6 +20495,56 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
     .charAt(0)
     .toUpperCase() || 'U';
 
+  const handleStudioLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setStudioLogoError(null);
+    const nameLower = (file.name || '').toLowerCase();
+    const isAllowed =
+      file.type === 'image/png' ||
+      file.type === 'image/svg+xml' ||
+      nameLower.endsWith('.png') ||
+      nameLower.endsWith('.svg');
+    if (!isAllowed) {
+      setStudioLogoError('Envie apenas arquivo PNG (fundo transparente) ou SVG.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setStudioLogoError('O arquivo ultrapassa o limite máximo de 5 MB.');
+      e.target.value = '';
+      return;
+    }
+    setIsUploadingStudioLogo(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('collectionId', `studio_${user?.uid || 'company'}`);
+      if (studioLogoUrl) formData.append('previousLogoUrl', studioLogoUrl);
+      const resp = await fetch('/api/photobook/upload-logo', {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data?.url) {
+        throw new Error(data?.error || 'Falha ao enviar o logo.');
+      }
+      setStudioLogoUrl(data.url);
+      await onUpdateProfile({ studioLogoUrl: data.url });
+    } catch (err: any) {
+      setStudioLogoError(err?.message || 'Erro ao enviar o logo da empresa.');
+    } finally {
+      setIsUploadingStudioLogo(false);
+      if (e.target) e.target.value = '';
+    }
+  };
+
+  const handleRemoveStudioLogo = async () => {
+    setStudioLogoUrl('');
+    setStudioLogoError(null);
+    await onUpdateProfile({ studioLogoUrl: '' });
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
@@ -20374,6 +20554,7 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
         displayName,
         photoURL: photoURL.includes('1472099645785-5658abf4ff4e') ? '' : photoURL,
         studioName,
+        studioLogoUrl,
         studioPhone,
         studioEmail,
         defaultPhotoPrice: Number(defaultPhotoPrice),
@@ -20531,6 +20712,65 @@ function ConfiguracoesView({ user, userProfile, onUpdateProfile }: Configuracoes
                    <Database className="w-5 h-5 text-[#D05634]" /> Dados do Estúdio
                 </h3>
                 <p className="text-xs text-gray-400 mt-1">Essas informações aparecem no cabeçalho das suas lojas e faturas de álbuns.</p>
+              </div>
+
+              {/* Logo da Empresa (PNG ou SVG · máx 5 MB) */}
+              <div className="rounded-2xl border border-gray-100 bg-gray-50/70 p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                <div className="w-24 h-16 rounded-xl border border-dashed border-gray-300 bg-white flex items-center justify-center overflow-hidden shrink-0 p-2">
+                  {studioLogoUrl ? (
+                    <img
+                      src={studioLogoUrl}
+                      alt="Logo da empresa"
+                      className="max-w-full max-h-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 text-center leading-tight">
+                      Sem logo
+                    </span>
+                  )}
+                </div>
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <div className="text-xs font-bold text-gray-900">
+                    Logo da Empresa (PNG ou SVG · máx. 5 MB)
+                  </div>
+                  <p className="text-[11px] text-gray-500 leading-snug">
+                    Exibido nas capas das suas galerias. Se nenhum logo for enviado, nada aparecerá no lugar.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <input
+                      ref={studioLogoInputRef}
+                      type="file"
+                      accept="image/png,image/svg+xml,.png,.svg"
+                      onChange={handleStudioLogoUpload}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      disabled={isUploadingStudioLogo}
+                      onClick={() => studioLogoInputRef.current?.click()}
+                      className="px-3.5 py-2 bg-gray-900 hover:bg-gray-800 text-white rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      {isUploadingStudioLogo
+                        ? 'Enviando logo...'
+                        : studioLogoUrl
+                        ? 'Trocar Logo'
+                        : 'Enviar Logo (PNG/SVG)'}
+                    </button>
+                    {studioLogoUrl && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveStudioLogo}
+                        className="px-3 py-2 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl text-[11px] font-bold transition-colors cursor-pointer"
+                      >
+                        Remover Logo
+                      </button>
+                    )}
+                  </div>
+                  {studioLogoError && (
+                    <p className="text-[11px] font-medium text-red-600 pt-1">{studioLogoError}</p>
+                  )}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -21019,6 +21259,22 @@ function EditorLiveGalleryPreviewShell() {
       ownerProfile={payload.ownerProfile}
       isEditorPreview={true}
       previewFaceIndex={payload.faceIndexOverride}
+      onUpdateCollection={(_id: string, patch: any) => {
+        setPayload((prev) =>
+          prev
+            ? {
+                ...prev,
+                collection: { ...prev.collection, ...patch },
+              }
+            : prev
+        );
+        try {
+          window.parent?.postMessage(
+            { type: 'FRAMEPLUS_PREVIEW_UPDATE', patch },
+            window.location.origin
+          );
+        } catch {}
+      }}
     />
   );
 }

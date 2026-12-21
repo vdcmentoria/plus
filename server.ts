@@ -1823,6 +1823,171 @@ async function startServer() {
     });
   });
 
+  // Dedicated Photobook Cover Wedding Logo Upload (PNG / SVG only, max 5MB)
+  // Always compresses & sanitizes in memory and discards the raw client file before saving to Cloudflare R2
+  const photobookLogoUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 5 * 1024 * 1024 },
+  });
+
+  function sanitizeAndMinifySvg(rawSvg: string): string | null {
+    const trimmed = rawSvg.trim();
+    if (!/<svg[\s>]/i.test(trimmed)) return null;
+    const cleaned = trimmed
+      // Strip XML declarations, doctypes, processing instructions, comments, metadata
+      .replace(/<\?xml[\s\S]*?\?>/gi, '')
+      .replace(/<!DOCTYPE[\s\S]*?>/gi, '')
+      .replace(/<!--[\s\S]*?-->/g, '')
+      .replace(/<metadata[\s\S]*?<\/metadata>/gi, '')
+      // Strip dangerous active elements
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+      .replace(/<iframe[\s\S]*?<\/iframe>/gi, '')
+      .replace(/<object[\s\S]*?<\/object>/gi, '')
+      .replace(/<embed[\s\S]*?\/?>/gi, '')
+      .replace(/<link[\s\S]*?\/?>/gi, '')
+      // Strip CSS @import and inline event handlers
+      .replace(/@import[^;]*;/gi, '')
+      .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+      // Strip javascript:/vbscript:/data:text/html URLs in href/xlink:href/src
+      .replace(/\s+(?:xlink:)?(?:href|src)\s*=\s*(["'])\s*(?:javascript:|vbscript:|data:text\/html)[^"']*\1/gi, '')
+      // Minify inter-tag whitespace & redundant spaces
+      .replace(/>\s+</g, '><')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+
+    if (!/<svg[\s>]/i.test(cleaned)) return null;
+    return cleaned;
+  }
+
+  app.post('/api/photobook/upload-logo', (req, res) => {
+    photobookLogoUpload.single('file')(req, res, async (multerErr: any) => {
+      if (multerErr) {
+        const isTooLarge = multerErr?.code === 'LIMIT_FILE_SIZE';
+        return res.status(400).json({
+          error: isTooLarge
+            ? 'O logo ultrapassa o limite máximo de 5 MB.'
+            : multerErr.message || 'Falha ao enviar o arquivo de logo.',
+        });
+      }
+
+      const file = req.file;
+      if (!file || !file.buffer || file.buffer.length === 0) {
+        return res.status(400).json({ error: 'Nenhum arquivo de logo enviado.' });
+      }
+      if (file.buffer.length > 5 * 1024 * 1024) {
+        return res.status(400).json({ error: 'O logo ultrapassa o limite máximo de 5 MB.' });
+      }
+
+      const ext = path.extname(file.originalname || '').toLowerCase();
+      const mime = (file.mimetype || '').toLowerCase();
+      const isPngMagic =
+        file.buffer.length >= 8 &&
+        file.buffer[0] === 0x89 &&
+        file.buffer[1] === 0x50 &&
+        file.buffer[2] === 0x4e &&
+        file.buffer[3] === 0x47;
+      const isSvgCandidate = mime === 'image/svg+xml' || ext === '.svg';
+      const isPngCandidate = (mime === 'image/png' || ext === '.png') && isPngMagic;
+
+      if (!isSvgCandidate && !isPngCandidate) {
+        return res.status(400).json({
+          error: 'Formato inválido. Envie apenas um logo em PNG (com fundo transparente) ou SVG.',
+        });
+      }
+
+      try {
+        const rawSize = file.buffer.length;
+        const safeCollectionId = String(req.body?.collectionId || 'cover')
+          .replace(/[^a-zA-Z0-9_-]/g, '')
+          .slice(0, 40) || 'cover';
+        const uniqueSuffix = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+
+        let finalBuffer: Buffer;
+        let finalExt: string;
+        let finalContentType: string;
+
+        if (isSvgCandidate) {
+          const sanitized = sanitizeAndMinifySvg(file.buffer.toString('utf8'));
+          if (!sanitized) {
+            return res.status(400).json({ error: 'Arquivo SVG inválido ou corrompido.' });
+          }
+          finalBuffer = Buffer.from(sanitized, 'utf8');
+          finalExt = '.svg';
+          finalContentType = 'image/svg+xml';
+        } else {
+          // Compress PNG cleanly while preserving razor-sharp edges & alpha transparency
+          const webpBuf = await sharp(file.buffer, { limitInputPixels: 40_000_000 })
+            .rotate()
+            .resize({ width: 1100, height: 1100, fit: 'inside', withoutEnlargement: true })
+            .webp({ quality: 92, alphaQuality: 98, nearLossless: true, effort: 6 })
+            .toBuffer();
+          const pngBuf = await sharp(file.buffer, { limitInputPixels: 40_000_000 })
+            .rotate()
+            .resize({ width: 1100, height: 1100, fit: 'inside', withoutEnlargement: true })
+            .png({ compressionLevel: 9, effort: 8 })
+            .toBuffer();
+
+          if (webpBuf.length <= pngBuf.length) {
+            finalBuffer = webpBuf;
+            finalExt = '.webp';
+            finalContentType = 'image/webp';
+          } else {
+            finalBuffer = pngBuf;
+            finalExt = '.png';
+            finalContentType = 'image/png';
+          }
+        }
+
+        // Discard original client buffer immediately after processing
+        const key = `uploads/photobook-logos/${safeCollectionId}-${uniqueSuffix}${finalExt}`;
+        let fileUrl = '';
+        let storage: 'r2' | 'local' = 'local';
+
+        if (isR2Configured()) {
+          const client = getS3Client();
+          const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
+          const publicPrefix = (process.env.R2_PUBLIC_URL_PREFIX || 'https://cdn.plus.framepro.click').replace(/\/+$/, '');
+          await client.send(
+            new PutObjectCommand({
+              Bucket: bucketName,
+              Key: key,
+              Body: finalBuffer,
+              ContentLength: finalBuffer.length,
+              ContentType: finalContentType,
+              CacheControl: 'public, max-age=31536000, immutable',
+            })
+          );
+          fileUrl = `${publicPrefix}/${key}`;
+          storage = 'r2';
+        } else {
+          const localDir = path.join(publicUploadsDir, 'photobook-logos');
+          fs.mkdirSync(localDir, { recursive: true });
+          const localName = `${safeCollectionId}-${uniqueSuffix}${finalExt}`;
+          await fs.promises.writeFile(path.join(localDir, localName), finalBuffer);
+          fileUrl = `/uploads/photobook-logos/${localName}`;
+        }
+
+        // Optionally clean up replaced previous logo from R2/local
+        const prevUrl = typeof req.body?.previousLogoUrl === 'string' ? req.body.previousLogoUrl.trim() : '';
+        if (prevUrl && prevUrl.includes('/photobook-logos/') && prevUrl !== fileUrl) {
+          deleteUrlsFromR2AndLocal([prevUrl], { reason: 'photobook-logo-replaced' }).catch(() => {});
+        }
+
+        return res.json({
+          url: fileUrl,
+          size: finalBuffer.length,
+          originalSize: rawSize,
+          mimetype: finalContentType,
+          storage,
+        });
+      } catch (err: any) {
+        console.error('[Photobook Logo Upload] Erro ao otimizar/salvar logo:', err?.message || err);
+        return res.status(500).json({ error: 'Não foi possível processar e salvar o logo enviado.' });
+      }
+    });
+  });
+
   // Chunked upload endpoints (prevents proxy 32MB body limit rejections on large videos)
   const chunkSessionsDir = path.join(os.tmpdir(), 'frameplus-upload-chunks');
   try {

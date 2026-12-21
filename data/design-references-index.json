@@ -1,0 +1,373 @@
+[
+  {
+    "index": 1,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.40.15_77d0f6e8.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.40.15_77d0f6e8.png",
+    "storagePath": "/uploads/design-references/01_22.40.15_77d0f6e8.webp",
+    "sizeBytes": 3352
+  },
+  {
+    "index": 2,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.41.17_a6aa2b3c.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.41.17_a6aa2b3c.png",
+    "storagePath": "/uploads/design-references/02_22.41.17_a6aa2b3c.webp",
+    "sizeBytes": 7528
+  },
+  {
+    "index": 3,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.41.56_9670a204.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.41.56_9670a204.png",
+    "storagePath": "/uploads/design-references/03_22.41.56_9670a204.webp",
+    "sizeBytes": 3264
+  },
+  {
+    "index": 4,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.42.41_8885beaa.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.42.41_8885beaa.png",
+    "storagePath": "/uploads/design-references/04_22.42.41_8885beaa.webp",
+    "sizeBytes": 5276
+  },
+  {
+    "index": 5,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.43.11_6baade9d.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.43.11_6baade9d.png",
+    "storagePath": "/uploads/design-references/05_22.43.11_6baade9d.webp",
+    "sizeBytes": 7880
+  },
+  {
+    "index": 6,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.44.28_7aa11954.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.44.28_7aa11954.png",
+    "storagePath": "/uploads/design-references/06_22.44.28_7aa11954.webp",
+    "sizeBytes": 3246
+  },
+  {
+    "index": 7,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.44.42_a75986a2.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.44.42_a75986a2.png",
+    "storagePath": "/uploads/design-references/07_22.44.42_a75986a2.webp",
+    "sizeBytes": 54548
+  },
+  {
+    "index": 8,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.46.20_c910b99f.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.46.20_c910b99f.png",
+    "storagePath": "/uploads/design-references/08_22.46.20_c910b99f.webp",
+    "sizeBytes": 4142
+  },
+  {
+    "index": 9,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.46.31_aa7835c6.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.46.31_aa7835c6.png",
+    "storagePath": "/uploads/design-references/09_22.46.31_aa7835c6.webp",
+    "sizeBytes": 4168
+  },
+  {
+    "index": 10,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.46.45_79c8901c.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.46.45_79c8901c.png",
+    "storagePath": "/uploads/design-references/10_22.46.45_79c8901c.webp",
+    "sizeBytes": 3386
+  },
+  {
+    "index": 11,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.46.52_7f675b88.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.46.52_7f675b88.png",
+    "storagePath": "/uploads/design-references/11_22.46.52_7f675b88.webp",
+    "sizeBytes": 3432
+  },
+  {
+    "index": 12,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.47.10_c7f4438c.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.47.10_c7f4438c.png",
+    "storagePath": "/uploads/design-references/12_22.47.10_c7f4438c.webp",
+    "sizeBytes": 4762
+  },
+  {
+    "index": 13,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.47.29_c199d704.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.47.29_c199d704.png",
+    "storagePath": "/uploads/design-references/13_22.47.29_c199d704.webp",
+    "sizeBytes": 4038
+  },
+  {
+    "index": 14,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.47.43_dbc30a1e.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.47.43_dbc30a1e.png",
+    "storagePath": "/uploads/design-references/14_22.47.43_dbc30a1e.webp",
+    "sizeBytes": 5282
+  },
+  {
+    "index": 15,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.47.55_e0d0bf69.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.47.55_e0d0bf69.png",
+    "storagePath": "/uploads/design-references/15_22.47.55_e0d0bf69.webp",
+    "sizeBytes": 14874
+  },
+  {
+    "index": 16,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.48.12_08c4ede2.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.48.12_08c4ede2.png",
+    "storagePath": "/uploads/design-references/16_22.48.12_08c4ede2.webp",
+    "sizeBytes": 5306
+  },
+  {
+    "index": 17,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.48.24_c324a2cf.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.48.24_c324a2cf.png",
+    "storagePath": "/uploads/design-references/17_22.48.24_c324a2cf.webp",
+    "sizeBytes": 6636
+  },
+  {
+    "index": 18,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.48.34_2f962f6f.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.48.34_2f962f6f.png",
+    "storagePath": "/uploads/design-references/18_22.48.34_2f962f6f.webp",
+    "sizeBytes": 7250
+  },
+  {
+    "index": 19,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.48.43_1f302dfc.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.48.43_1f302dfc.png",
+    "storagePath": "/uploads/design-references/19_22.48.43_1f302dfc.webp",
+    "sizeBytes": 3246
+  },
+  {
+    "index": 20,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.48.53_73b65515.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.48.53_73b65515.png",
+    "storagePath": "/uploads/design-references/20_22.48.53_73b65515.webp",
+    "sizeBytes": 5514
+  },
+  {
+    "index": 21,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.49.09_fafe84cf.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.49.09_fafe84cf.png",
+    "storagePath": "/uploads/design-references/21_22.49.09_fafe84cf.webp",
+    "sizeBytes": 8126
+  },
+  {
+    "index": 22,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.49.20_094cb69d.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.49.20_094cb69d.png",
+    "storagePath": "/uploads/design-references/22_22.49.20_094cb69d.webp",
+    "sizeBytes": 6194
+  },
+  {
+    "index": 23,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.49.32_ef79f688.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.49.32_ef79f688.png",
+    "storagePath": "/uploads/design-references/23_22.49.32_ef79f688.webp",
+    "sizeBytes": 11128
+  },
+  {
+    "index": 24,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.49.42_793a7abb.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.49.42_793a7abb.png",
+    "storagePath": "/uploads/design-references/24_22.49.42_793a7abb.webp",
+    "sizeBytes": 4144
+  },
+  {
+    "index": 25,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.49.51_33dc3811.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.49.51_33dc3811.png",
+    "storagePath": "/uploads/design-references/25_22.49.51_33dc3811.webp",
+    "sizeBytes": 5258
+  },
+  {
+    "index": 26,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.50.06_b8f2ee09.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.50.06_b8f2ee09.png",
+    "storagePath": "/uploads/design-references/26_22.50.06_b8f2ee09.webp",
+    "sizeBytes": 9396
+  },
+  {
+    "index": 27,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.50.17_18576e85.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.50.17_18576e85.png",
+    "storagePath": "/uploads/design-references/27_22.50.17_18576e85.webp",
+    "sizeBytes": 6480
+  },
+  {
+    "index": 28,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.50.28_578e20c5.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.50.28_578e20c5.png",
+    "storagePath": "/uploads/design-references/28_22.50.28_578e20c5.webp",
+    "sizeBytes": 7198
+  },
+  {
+    "index": 29,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.50.36_4163d129.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.50.36_4163d129.png",
+    "storagePath": "/uploads/design-references/29_22.50.36_4163d129.webp",
+    "sizeBytes": 7762
+  },
+  {
+    "index": 30,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.50.47_9a1a51c5.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.50.47_9a1a51c5.png",
+    "storagePath": "/uploads/design-references/30_22.50.47_9a1a51c5.webp",
+    "sizeBytes": 10970
+  },
+  {
+    "index": 31,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.51.01_95511f6d.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.51.01_95511f6d.png",
+    "storagePath": "/uploads/design-references/31_22.51.01_95511f6d.webp",
+    "sizeBytes": 16750
+  },
+  {
+    "index": 32,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.51.24_8b43603c.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.51.24_8b43603c.png",
+    "storagePath": "/uploads/design-references/32_22.51.24_8b43603c.webp",
+    "sizeBytes": 3694
+  },
+  {
+    "index": 33,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.52.02_18a7d177.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.52.02_18a7d177.png",
+    "storagePath": "/uploads/design-references/33_22.52.02_18a7d177.webp",
+    "sizeBytes": 4448
+  },
+  {
+    "index": 34,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.52.14_df50c972.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.52.14_df50c972.png",
+    "storagePath": "/uploads/design-references/34_22.52.14_df50c972.webp",
+    "sizeBytes": 4924
+  },
+  {
+    "index": 35,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.52.26_d40e0acf.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.52.26_d40e0acf.png",
+    "storagePath": "/uploads/design-references/35_22.52.26_d40e0acf.webp",
+    "sizeBytes": 10554
+  },
+  {
+    "index": 36,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.52.41_0f913131.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.52.41_0f913131.png",
+    "storagePath": "/uploads/design-references/36_22.52.41_0f913131.webp",
+    "sizeBytes": 5646
+  },
+  {
+    "index": 37,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.52.52_66c6e076.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.52.52_66c6e076.png",
+    "storagePath": "/uploads/design-references/37_22.52.52_66c6e076.webp",
+    "sizeBytes": 11106
+  },
+  {
+    "index": 38,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.53.08_b071d354.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.53.08_b071d354.png",
+    "storagePath": "/uploads/design-references/38_22.53.08_b071d354.webp",
+    "sizeBytes": 10550
+  },
+  {
+    "index": 39,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.53.17_f1eebe84.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.53.17_f1eebe84.png",
+    "storagePath": "/uploads/design-references/39_22.53.17_f1eebe84.webp",
+    "sizeBytes": 4526
+  },
+  {
+    "index": 40,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.53.30_cc3df298.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.53.30_cc3df298.png",
+    "storagePath": "/uploads/design-references/40_22.53.30_cc3df298.webp",
+    "sizeBytes": 19770
+  },
+  {
+    "index": 41,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.53.38_be000d62.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.53.38_be000d62.png",
+    "storagePath": "/uploads/design-references/41_22.53.38_be000d62.webp",
+    "sizeBytes": 5532
+  },
+  {
+    "index": 42,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.53.49_37c886b5.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.53.49_37c886b5.png",
+    "storagePath": "/uploads/design-references/42_22.53.49_37c886b5.webp",
+    "sizeBytes": 2554
+  },
+  {
+    "index": 43,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.54.58_8f5abd16.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.54.58_8f5abd16.png",
+    "storagePath": "/uploads/design-references/43_22.54.58_8f5abd16.webp",
+    "sizeBytes": 6130
+  },
+  {
+    "index": 44,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.55.05_2c7b9fbe.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.55.05_2c7b9fbe.png",
+    "storagePath": "/uploads/design-references/44_22.55.05_2c7b9fbe.webp",
+    "sizeBytes": 4812
+  },
+  {
+    "index": 45,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.55.12_d1fdf4ac.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.55.12_d1fdf4ac.png",
+    "storagePath": "/uploads/design-references/45_22.55.12_d1fdf4ac.webp",
+    "sizeBytes": 12624
+  },
+  {
+    "index": 46,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.55.21_779a2d3c.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.55.21_779a2d3c.png",
+    "storagePath": "/uploads/design-references/46_22.55.21_779a2d3c.webp",
+    "sizeBytes": 12496
+  },
+  {
+    "index": 47,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.55.34_0d3ae0fd.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.55.34_0d3ae0fd.png",
+    "storagePath": "/uploads/design-references/47_22.55.34_0d3ae0fd.webp",
+    "sizeBytes": 4504
+  },
+  {
+    "index": 48,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.55.44_0a1f2a9f.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.55.44_0a1f2a9f.png",
+    "storagePath": "/uploads/design-references/48_22.55.44_0a1f2a9f.webp",
+    "sizeBytes": 7630
+  },
+  {
+    "index": 49,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.55.57_83c882d8.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.55.57_83c882d8.png",
+    "storagePath": "/uploads/design-references/49_22.55.57_83c882d8.webp",
+    "sizeBytes": 8452
+  },
+  {
+    "index": 50,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.56.05_b3bde16d.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.56.05_b3bde16d.png",
+    "storagePath": "/uploads/design-references/50_22.56.05_b3bde16d.webp",
+    "sizeBytes": 6314
+  },
+  {
+    "index": 51,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.56.18_40d4cded.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.56.18_40d4cded.png",
+    "storagePath": "/uploads/design-references/51_22.56.18_40d4cded.webp",
+    "sizeBytes": 4372
+  },
+  {
+    "index": 52,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.56.28_7a5f28c4.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.56.28_7a5f28c4.png",
+    "storagePath": "/uploads/design-references/52_22.56.28_7a5f28c4.webp",
+    "sizeBytes": 5124
+  },
+  {
+    "index": 53,
+    "originalFile": "Captura_de_Tela_2026-12-20_a_s_22.56.47_4c03070f.png",
+    "originalPath": "/assets/aistudio/Captura_de_Tela_2026-12-20_a_s_22.56.47_4c03070f.png",
+    "storagePath": "/uploads/design-references/53_22.56.47_4c03070f.webp",
+    "sizeBytes": 3724
+  }
+]
