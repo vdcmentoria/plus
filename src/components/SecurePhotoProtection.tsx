@@ -1147,16 +1147,22 @@ export function VaultSafeThumb({
   url,
   alt = '',
   className = 'w-full h-full object-cover',
+  style,
   collection,
   isPurchased = false,
+  onNaturalSize,
 }: {
   url: string;
   alt?: string;
   className?: string;
+  style?: React.CSSProperties;
   collection?: any;
   isPurchased?: boolean;
+  onNaturalSize?: (w: number, h: number) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const onNaturalSizeRef = useRef(onNaturalSize);
+  onNaturalSizeRef.current = onNaturalSize;
   const [failed, setFailed] = useState(false);
   const isVault = typeof url === 'string' && url.startsWith('/api/media-vault/');
 
@@ -1184,14 +1190,19 @@ export function VaultSafeThumb({
             objUrl = null;
           }
           if (cancelled) return;
+          const w = img.naturalWidth || 0;
+          const h = img.naturalHeight || 0;
+          if (w > 0 && h > 0) {
+            onNaturalSizeRef.current?.(w, h);
+          }
           const canvas = canvasRef.current;
           if (!canvas) return;
           const ctx = canvas.getContext('2d');
           if (!ctx) return;
-          const w = img.naturalWidth || 1;
-          const h = img.naturalHeight || 1;
-          const targetW = Math.min(w, 420);
-          const targetH = Math.max(1, Math.round((h / w) * targetW));
+          const safeW = w || 1;
+          const safeH = h || 1;
+          const targetW = Math.min(safeW, 900);
+          const targetH = Math.max(1, Math.round((safeH / safeW) * targetW));
           canvas.width = targetW;
           canvas.height = targetH;
           ctx.clearRect(0, 0, targetW, targetH);
@@ -1231,8 +1242,14 @@ export function VaultSafeThumb({
         src={url}
         alt={alt}
         className={className}
+        style={style}
         referrerPolicy="no-referrer"
         draggable={false}
+        onLoad={(e) => {
+          const w = e.currentTarget.naturalWidth;
+          const h = e.currentTarget.naturalHeight;
+          if (w > 0 && h > 0) onNaturalSizeRef.current?.(w, h);
+        }}
       />
     );
   }
@@ -1245,6 +1262,7 @@ export function VaultSafeThumb({
     <canvas
       ref={canvasRef}
       aria-label={alt}
+      style={style}
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();

@@ -1268,60 +1268,103 @@ export function getLayoutPresetsForCount(count: number): PageLayoutPreset[] {
   if (count === 1) {
     return [
       { id: '1-full', label: 'Full Bleed Hero', category: 'clean', cells: [{ x: 0, y: 0, w: 1, h: 1 }] },
-      { id: '1-matte-close', label: 'Respiro Fechamento', category: 'editorial', cells: [{ x: 0.2, y: 0.16, w: 0.6, h: 0.68 }] },
-      { id: '1-center', label: 'Bloco Central Limpo', category: 'editorial', cells: [{ x: 0.12, y: 0.12, w: 0.76, h: 0.76 }] },
-      { id: '1-wide', label: 'Faixa Panorâmica', category: 'editorial', cells: [{ x: 0, y: 0.22, w: 1, h: 0.56 }] },
-      { id: '1-tall', label: 'Coluna Vertical', category: 'editorial', cells: [{ x: 0.2, y: 0.04, w: 0.6, h: 0.92 }] },
+      { id: '1-matte-close', label: 'Respiro Fechamento', category: 'editorial', cells: [{ x: 0.18, y: 0.14, w: 0.64, h: 0.72 }] },
+      { id: '1-center', label: 'Bloco Central Limpo', category: 'editorial', cells: [{ x: 0.1, y: 0.1, w: 0.8, h: 0.8 }] },
+      { id: '1-fine-art', label: 'Moldura Fine Art', category: 'editorial', cells: [{ x: 0.22, y: 0.12, w: 0.56, h: 0.76 }] },
+      { id: '1-wide', label: 'Faixa Panorâmica', category: 'editorial', cells: [{ x: 0, y: 0.2, w: 1, h: 0.6 }] },
+      { id: '1-tall', label: 'Coluna Vertical', category: 'editorial', cells: [{ x: 0.18, y: 0.04, w: 0.64, h: 0.92 }] },
+      { id: '1-left', label: 'Retrato à Esquerda', category: 'editorial', cells: [{ x: 0, y: 0.06, w: 0.62, h: 0.88 }] },
+      { id: '1-right', label: 'Retrato à Direita', category: 'editorial', cells: [{ x: 0.38, y: 0.06, w: 0.62, h: 0.88 }] },
     ];
   }
   if (count === 2) {
     return [
-      { id: '2-dialogue', label: 'Duas em Diálogo', category: 'editorial', cells: [{ x: 0.04, y: 0.12, w: 0.44, h: 0.76 }, { x: 0.52, y: 0.12, w: 0.44, h: 0.76 }] },
-      { id: '2-side', label: 'Lado a Lado', category: 'clean', cells: [{ x: 0, y: 0, w: 0.5, h: 1 }, { x: 0.5, y: 0, w: 0.5, h: 1 }] },
-      { id: '2-hero-mini', label: 'Herói + Miniatura', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.66, h: 1 }, { x: 0.74, y: 0.3, w: 0.24, h: 0.4 }] },
-      { id: '2-70-30', label: 'Alinhado 70/30', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.68, h: 1 }, { x: 0.68, y: 0, w: 0.32, h: 1 }] },
-      { id: '2-30-70', label: 'Alinhado 30/70', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.32, h: 1 }, { x: 0.32, y: 0, w: 0.68, h: 1 }] },
-      { id: '2-stack', label: 'Empilhadas', category: 'clean', cells: [{ x: 0, y: 0, w: 1, h: 0.5 }, { x: 0, y: 0.5, w: 1, h: 0.5 }] },
+      { id: '2-dialogue', label: 'Duas em Diálogo', category: 'editorial', cells: [{ x: 0.02, y: 0.1, w: 0.47, h: 0.8 }, { x: 0.51, y: 0.1, w: 0.47, h: 0.8 }] },
+      { id: '2-side', label: 'Lado a Lado 50/50', category: 'clean', cells: [{ x: 0, y: 0, w: 0.5, h: 1 }, { x: 0.5, y: 0, w: 0.5, h: 1 }] },
+      { id: '2-70-30', label: 'Alinhado 70/30', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.66, h: 1 }, { x: 0.66, y: 0, w: 0.34, h: 1 }] },
+      { id: '2-30-70', label: 'Alinhado 30/70', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.34, h: 1 }, { x: 0.34, y: 0, w: 0.66, h: 1 }] },
+      { id: '2-hero-mini', label: 'Herói + Detalhe Dir.', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.64, h: 1 }, { x: 0.68, y: 0.22, w: 0.32, h: 0.56 }] },
+      { id: '2-mini-hero', label: 'Detalhe Esq. + Herói', category: 'editorial', cells: [{ x: 0, y: 0.22, w: 0.32, h: 0.56 }, { x: 0.36, y: 0, w: 0.64, h: 1 }] },
+      { id: '2-stack', label: 'Empilhadas 50/50', category: 'clean', cells: [{ x: 0, y: 0, w: 1, h: 0.5 }, { x: 0, y: 0.5, w: 1, h: 0.5 }] },
+      { id: '2-top-hero', label: 'Topo Largo + Base', category: 'editorial', cells: [{ x: 0, y: 0, w: 1, h: 0.64 }, { x: 0, y: 0.64, w: 1, h: 0.36 }] },
+      { id: '2-bot-hero', label: 'Topo + Base Larga', category: 'editorial', cells: [{ x: 0, y: 0, w: 1, h: 0.36 }, { x: 0, y: 0.36, w: 1, h: 0.64 }] },
+      { id: '2-asym-offset', label: 'Diálogo Assimétrico', category: 'editorial', cells: [{ x: 0, y: 0.04, w: 0.52, h: 0.72 }, { x: 0.54, y: 0.24, w: 0.46, h: 0.72 }] },
     ];
   }
   if (count === 3) {
     return [
-      { id: '3-hero-l', label: 'Herói Esq. + 2', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.6, h: 1 }, { x: 0.6, y: 0, w: 0.4, h: 0.5 }, { x: 0.6, y: 0.5, w: 0.4, h: 0.5 }] },
-      { id: '3-hero-r', label: '2 + Herói Dir.', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.4, h: 0.5 }, { x: 0, y: 0.5, w: 0.4, h: 0.5 }, { x: 0.4, y: 0, w: 0.6, h: 1 }] },
-      { id: '3-asym', label: 'Bloco Assimétrico Alinhado', category: 'editorial', cells: [{ x: 0.04, y: 0.08, w: 0.54, h: 0.84 }, { x: 0.6, y: 0.08, w: 0.36, h: 0.41 }, { x: 0.6, y: 0.51, w: 0.36, h: 0.41 }] },
-      { id: '3-strip', label: 'Faixa Horizontal', category: 'editorial', cells: [{ x: 0, y: 0.24, w: 1 / 3, h: 0.52 }, { x: 1 / 3, y: 0.24, w: 1 / 3, h: 0.52 }, { x: 2 / 3, y: 0.24, w: 1 / 3, h: 0.52 }] },
+      { id: '3-hero-l', label: 'Herói Esq. + 2', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.58, h: 1 }, { x: 0.58, y: 0, w: 0.42, h: 0.5 }, { x: 0.58, y: 0.5, w: 0.42, h: 0.5 }] },
+      { id: '3-hero-r', label: '2 + Herói Dir.', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.42, h: 0.5 }, { x: 0, y: 0.5, w: 0.42, h: 0.5 }, { x: 0.42, y: 0, w: 0.58, h: 1 }] },
       { id: '3-cols', label: 'Tríptico Alinhado', category: 'clean', cells: [{ x: 0, y: 0, w: 1 / 3, h: 1 }, { x: 1 / 3, y: 0, w: 1 / 3, h: 1 }, { x: 2 / 3, y: 0, w: 1 / 3, h: 1 }] },
-      { id: '3-hero-t', label: 'Herói Topo + 2', category: 'editorial', cells: [{ x: 0, y: 0, w: 1, h: 0.6 }, { x: 0, y: 0.6, w: 0.5, h: 0.4 }, { x: 0.5, y: 0.6, w: 0.5, h: 0.4 }] },
+      { id: '3-strip', label: 'Faixa Horizontal', category: 'editorial', cells: [{ x: 0, y: 0.2, w: 1 / 3, h: 0.6 }, { x: 1 / 3, y: 0.2, w: 1 / 3, h: 0.6 }, { x: 2 / 3, y: 0.2, w: 1 / 3, h: 0.6 }] },
+      { id: '3-hero-t', label: 'Herói Topo + 2', category: 'editorial', cells: [{ x: 0, y: 0, w: 1, h: 0.58 }, { x: 0, y: 0.58, w: 0.5, h: 0.42 }, { x: 0.5, y: 0.58, w: 0.5, h: 0.42 }] },
+      { id: '3-hero-b', label: '2 + Herói Base', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.5, h: 0.42 }, { x: 0.5, y: 0, w: 0.5, h: 0.42 }, { x: 0, y: 0.42, w: 1, h: 0.58 }] },
+      { id: '3-asym', label: 'Bloco Assimétrico', category: 'editorial', cells: [{ x: 0, y: 0.06, w: 0.56, h: 0.88 }, { x: 0.58, y: 0.06, w: 0.42, h: 0.43 }, { x: 0.58, y: 0.51, w: 0.42, h: 0.43 }] },
+      { id: '3-rows', label: '3 Faixas Horizontais', category: 'clean', cells: [{ x: 0, y: 0, w: 1, h: 1 / 3 }, { x: 0, y: 1 / 3, w: 1, h: 1 / 3 }, { x: 0, y: 2 / 3, w: 1, h: 1 / 3 }] },
+      { id: '3-l-left', label: 'Coluna Hero + Duo Base', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.46, h: 1 }, { x: 0.46, y: 0, w: 0.54, h: 0.58 }, { x: 0.46, y: 0.58, w: 0.54, h: 0.42 }] },
+      { id: '3-l-right', label: 'Duo + Coluna Hero Dir.', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.54, h: 0.42 }, { x: 0, y: 0.42, w: 0.54, h: 0.58 }, { x: 0.54, y: 0, w: 0.46, h: 1 }] },
     ];
   }
   if (count === 4) {
     return [
       { id: '4-grid', label: 'Grade 2×2 Simétrica', category: 'grid', cells: [{ x: 0, y: 0, w: 0.5, h: 0.5 }, { x: 0.5, y: 0, w: 0.5, h: 0.5 }, { x: 0, y: 0.5, w: 0.5, h: 0.5 }, { x: 0.5, y: 0.5, w: 0.5, h: 0.5 }] },
-      { id: '4-compact', label: 'Detalhes Miúdos (2×2 Compacto)', category: 'editorial', cells: [{ x: 0.16, y: 0.18, w: 0.33, h: 0.31 }, { x: 0.51, y: 0.18, w: 0.33, h: 0.31 }, { x: 0.16, y: 0.51, w: 0.33, h: 0.31 }, { x: 0.51, y: 0.51, w: 0.33, h: 0.31 }] },
-      { id: '4-hero-l', label: 'Herói Esq. + 3', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.62, h: 1 }, { x: 0.62, y: 0, w: 0.38, h: 1 / 3 }, { x: 0.62, y: 1 / 3, w: 0.38, h: 1 / 3 }, { x: 0.62, y: 2 / 3, w: 0.38, h: 1 / 3 }] },
-      { id: '4-hero-r', label: '3 + Herói Dir.', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.38, h: 1 / 3 }, { x: 0, y: 1 / 3, w: 0.38, h: 1 / 3 }, { x: 0, y: 2 / 3, w: 0.38, h: 1 / 3 }, { x: 0.38, y: 0, w: 0.62, h: 1 }] },
-      { id: '4-strip', label: 'Faixa 4 Fotos', category: 'editorial', cells: [{ x: 0, y: 0.28, w: 0.25, h: 0.44 }, { x: 0.25, y: 0.28, w: 0.25, h: 0.44 }, { x: 0.5, y: 0.28, w: 0.25, h: 0.44 }, { x: 0.75, y: 0.28, w: 0.25, h: 0.44 }] },
+      { id: '4-hero-l', label: 'Herói Esq. + 3', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.6, h: 1 }, { x: 0.6, y: 0, w: 0.4, h: 1 / 3 }, { x: 0.6, y: 1 / 3, w: 0.4, h: 1 / 3 }, { x: 0.6, y: 2 / 3, w: 0.4, h: 1 / 3 }] },
+      { id: '4-hero-r', label: '3 + Herói Dir.', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.4, h: 1 / 3 }, { x: 0, y: 1 / 3, w: 0.4, h: 1 / 3 }, { x: 0, y: 2 / 3, w: 0.4, h: 1 / 3 }, { x: 0.4, y: 0, w: 0.6, h: 1 }] },
+      { id: '4-hero-t', label: 'Herói Topo + 3', category: 'editorial', cells: [{ x: 0, y: 0, w: 1, h: 0.58 }, { x: 0, y: 0.58, w: 1 / 3, h: 0.42 }, { x: 1 / 3, y: 0.58, w: 1 / 3, h: 0.42 }, { x: 2 / 3, y: 0.58, w: 1 / 3, h: 0.42 }] },
+      { id: '4-hero-b', label: '3 + Herói Base', category: 'editorial', cells: [{ x: 0, y: 0, w: 1 / 3, h: 0.42 }, { x: 1 / 3, y: 0, w: 1 / 3, h: 0.42 }, { x: 2 / 3, y: 0, w: 1 / 3, h: 0.42 }, { x: 0, y: 0.42, w: 1, h: 0.58 }] },
       { id: '4-mirror', label: 'Espelhada (Making Of)', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.3, h: 1 }, { x: 0.3, y: 0, w: 0.4, h: 0.5 }, { x: 0.3, y: 0.5, w: 0.4, h: 0.5 }, { x: 0.7, y: 0, w: 0.3, h: 1 }] },
+      { id: '4-compact', label: 'Detalhes 2×2 Compacto', category: 'editorial', cells: [{ x: 0.12, y: 0.12, w: 0.37, h: 0.37 }, { x: 0.51, y: 0.12, w: 0.37, h: 0.37 }, { x: 0.12, y: 0.51, w: 0.37, h: 0.37 }, { x: 0.51, y: 0.51, w: 0.37, h: 0.37 }] },
+      { id: '4-strip', label: 'Faixa 4 Fotos', category: 'editorial', cells: [{ x: 0, y: 0.24, w: 0.25, h: 0.52 }, { x: 0.25, y: 0.24, w: 0.25, h: 0.52 }, { x: 0.5, y: 0.24, w: 0.25, h: 0.52 }, { x: 0.75, y: 0.24, w: 0.25, h: 0.52 }] },
+      { id: '4-mag-l', label: 'Revista Esq. + 2+1', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.48, h: 1 }, { x: 0.48, y: 0, w: 0.52, h: 0.54 }, { x: 0.48, y: 0.54, w: 0.26, h: 0.46 }, { x: 0.74, y: 0.54, w: 0.26, h: 0.46 }] },
+      { id: '4-cols', label: '4 Colunas Verticais', category: 'grid', cells: [{ x: 0, y: 0, w: 0.25, h: 1 }, { x: 0.25, y: 0, w: 0.25, h: 1 }, { x: 0.5, y: 0, w: 0.25, h: 1 }, { x: 0.75, y: 0, w: 0.25, h: 1 }] },
     ];
   }
   if (count === 5) {
     return [
-      { id: '5-strip', label: 'Faixa 5 Fotos', category: 'editorial', cells: [{ x: 0, y: 0.3, w: 0.2, h: 0.4 }, { x: 0.2, y: 0.3, w: 0.2, h: 0.4 }, { x: 0.4, y: 0.3, w: 0.2, h: 0.4 }, { x: 0.6, y: 0.3, w: 0.2, h: 0.4 }, { x: 0.8, y: 0.3, w: 0.2, h: 0.4 }] },
+      { id: '5-hero-l4', label: 'Hero Esq. + Grade 4', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.5, h: 1 }, { x: 0.5, y: 0, w: 0.25, h: 0.5 }, { x: 0.75, y: 0, w: 0.25, h: 0.5 }, { x: 0.5, y: 0.5, w: 0.25, h: 0.5 }, { x: 0.75, y: 0.5, w: 0.25, h: 0.5 }] },
+      { id: '5-4-hero-r', label: 'Grade 4 + Hero Dir.', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.25, h: 0.5 }, { x: 0.25, y: 0, w: 0.25, h: 0.5 }, { x: 0, y: 0.5, w: 0.25, h: 0.5 }, { x: 0.25, y: 0.5, w: 0.25, h: 0.5 }, { x: 0.5, y: 0, w: 0.5, h: 1 }] },
       { id: '5-hero-c', label: 'Simetria Espelhada', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.28, h: 0.5 }, { x: 0, y: 0.5, w: 0.28, h: 0.5 }, { x: 0.28, y: 0, w: 0.44, h: 1 }, { x: 0.72, y: 0, w: 0.28, h: 0.5 }, { x: 0.72, y: 0.5, w: 0.28, h: 0.5 }] },
-      { id: '5-ed-t', label: 'Editorial 2+3', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.62, h: 0.54 }, { x: 0.62, y: 0, w: 0.38, h: 0.54 }, { x: 0, y: 0.54, w: 1 / 3, h: 0.46 }, { x: 1 / 3, y: 0.54, w: 1 / 3, h: 0.46 }, { x: 2 / 3, y: 0.54, w: 1 / 3, h: 0.46 }] },
-      { id: '5-ed-b', label: 'Editorial 3+2', category: 'editorial', cells: [{ x: 0, y: 0, w: 1 / 3, h: 0.46 }, { x: 1 / 3, y: 0, w: 1 / 3, h: 0.46 }, { x: 2 / 3, y: 0, w: 1 / 3, h: 0.46 }, { x: 0, y: 0.46, w: 0.38, h: 0.54 }, { x: 0.38, y: 0.46, w: 0.62, h: 0.54 }] },
+      { id: '5-ed-t', label: 'Editorial 2+3', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.58, h: 0.54 }, { x: 0.58, y: 0, w: 0.42, h: 0.54 }, { x: 0, y: 0.54, w: 1 / 3, h: 0.46 }, { x: 1 / 3, y: 0.54, w: 1 / 3, h: 0.46 }, { x: 2 / 3, y: 0.54, w: 1 / 3, h: 0.46 }] },
+      { id: '5-ed-b', label: 'Editorial 3+2', category: 'editorial', cells: [{ x: 0, y: 0, w: 1 / 3, h: 0.46 }, { x: 1 / 3, y: 0, w: 1 / 3, h: 0.46 }, { x: 2 / 3, y: 0, w: 1 / 3, h: 0.46 }, { x: 0, y: 0.46, w: 0.42, h: 0.54 }, { x: 0.42, y: 0.46, w: 0.58, h: 0.54 }] },
+      { id: '5-cols-32', label: 'Colunas 3 + 2', category: 'grid', cells: [{ x: 0, y: 0, w: 0.46, h: 1 / 3 }, { x: 0, y: 1 / 3, w: 0.46, h: 1 / 3 }, { x: 0, y: 2 / 3, w: 0.46, h: 1 / 3 }, { x: 0.46, y: 0, w: 0.54, h: 0.5 }, { x: 0.46, y: 0.5, w: 0.54, h: 0.5 }] },
+      { id: '5-cols-23', label: 'Colunas 2 + 3', category: 'grid', cells: [{ x: 0, y: 0, w: 0.54, h: 0.5 }, { x: 0, y: 0.5, w: 0.54, h: 0.5 }, { x: 0.54, y: 0, w: 0.46, h: 1 / 3 }, { x: 0.54, y: 1 / 3, w: 0.46, h: 1 / 3 }, { x: 0.54, y: 2 / 3, w: 0.46, h: 1 / 3 }] },
+      { id: '5-strip', label: 'Faixa 5 Fotos', category: 'editorial', cells: [{ x: 0, y: 0.26, w: 0.2, h: 0.48 }, { x: 0.2, y: 0.26, w: 0.2, h: 0.48 }, { x: 0.4, y: 0.26, w: 0.2, h: 0.48 }, { x: 0.6, y: 0.26, w: 0.2, h: 0.48 }, { x: 0.8, y: 0.26, w: 0.2, h: 0.48 }] },
+      { id: '5-hero-t4', label: 'Hero Topo + Faixa 4', category: 'editorial', cells: [{ x: 0, y: 0, w: 1, h: 0.56 }, { x: 0, y: 0.56, w: 0.25, h: 0.44 }, { x: 0.25, y: 0.56, w: 0.25, h: 0.44 }, { x: 0.5, y: 0.56, w: 0.25, h: 0.44 }, { x: 0.75, y: 0.56, w: 0.25, h: 0.44 }] },
     ];
   }
   if (count === 6) {
     return [
       { id: '6-3x2', label: 'Detalhes Miúdos (3×2)', category: 'grid', cells: [{ x: 0, y: 0, w: 1 / 3, h: 0.5 }, { x: 1 / 3, y: 0, w: 1 / 3, h: 0.5 }, { x: 2 / 3, y: 0, w: 1 / 3, h: 0.5 }, { x: 0, y: 0.5, w: 1 / 3, h: 0.5 }, { x: 1 / 3, y: 0.5, w: 1 / 3, h: 0.5 }, { x: 2 / 3, y: 0.5, w: 1 / 3, h: 0.5 }] },
-      { id: '6-strip', label: 'Faixa Horizontal 6', category: 'editorial', cells: Array.from({ length: 6 }, (_, i) => ({ x: i / 6, y: 0.32, w: 1 / 6, h: 0.36 })) },
       { id: '6-2x3', label: 'Grade 2×3', category: 'grid', cells: [{ x: 0, y: 0, w: 0.5, h: 1 / 3 }, { x: 0.5, y: 0, w: 0.5, h: 1 / 3 }, { x: 0, y: 1 / 3, w: 0.5, h: 1 / 3 }, { x: 0.5, y: 1 / 3, w: 0.5, h: 1 / 3 }, { x: 0, y: 2 / 3, w: 0.5, h: 1 / 3 }, { x: 0.5, y: 2 / 3, w: 0.5, h: 1 / 3 }] },
-      { id: '6-hero-t', label: 'Hero + 4 Apoios', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.66, h: 0.58 }, { x: 0.66, y: 0, w: 0.34, h: 0.58 }, { x: 0, y: 0.58, w: 0.25, h: 0.42 }, { x: 0.25, y: 0.58, w: 0.25, h: 0.42 }, { x: 0.5, y: 0.58, w: 0.25, h: 0.42 }, { x: 0.75, y: 0.58, w: 0.25, h: 0.42 }] },
+      { id: '6-diptych-quad', label: 'Díptico + Quad', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.28, h: 1 }, { x: 0.28, y: 0, w: 0.22, h: 0.5 }, { x: 0.5, y: 0, w: 0.22, h: 0.5 }, { x: 0.28, y: 0.5, w: 0.22, h: 0.5 }, { x: 0.5, y: 0.5, w: 0.22, h: 0.5 }, { x: 0.72, y: 0, w: 0.28, h: 1 }] },
+      { id: '6-hero-t', label: 'Hero + 4 Apoios', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.64, h: 0.56 }, { x: 0.64, y: 0, w: 0.36, h: 0.56 }, { x: 0, y: 0.56, w: 0.25, h: 0.44 }, { x: 0.25, y: 0.56, w: 0.25, h: 0.44 }, { x: 0.5, y: 0.56, w: 0.25, h: 0.44 }, { x: 0.75, y: 0.56, w: 0.25, h: 0.44 }] },
+      { id: '6-ed-24', label: 'Editorial 2+4', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.5, h: 0.56 }, { x: 0.5, y: 0, w: 0.5, h: 0.56 }, { x: 0, y: 0.56, w: 0.25, h: 0.44 }, { x: 0.25, y: 0.56, w: 0.25, h: 0.44 }, { x: 0.5, y: 0.56, w: 0.25, h: 0.44 }, { x: 0.75, y: 0.56, w: 0.25, h: 0.44 }] },
+      { id: '6-ed-42', label: 'Editorial 4+2', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.25, h: 0.44 }, { x: 0.25, y: 0, w: 0.25, h: 0.44 }, { x: 0.5, y: 0, w: 0.25, h: 0.44 }, { x: 0.75, y: 0, w: 0.25, h: 0.44 }, { x: 0, y: 0.44, w: 0.5, h: 0.56 }, { x: 0.5, y: 0.44, w: 0.5, h: 0.56 }] },
+      { id: '6-quad-duo', label: 'Quad Esq. + Duo Dir.', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.26, h: 0.5 }, { x: 0.26, y: 0, w: 0.26, h: 0.5 }, { x: 0, y: 0.5, w: 0.26, h: 0.5 }, { x: 0.26, y: 0.5, w: 0.26, h: 0.5 }, { x: 0.52, y: 0, w: 0.48, h: 0.5 }, { x: 0.52, y: 0.5, w: 0.48, h: 0.5 }] },
+      { id: '6-strip', label: 'Faixa Horizontal 6', category: 'editorial', cells: Array.from({ length: 6 }, (_, i) => ({ x: i / 6, y: 0.28, w: 1 / 6, h: 0.44 })) },
+    ];
+  }
+  if (count === 7) {
+    return [
+      { id: '7-mag-l', label: 'Magazine Hero + 6', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.46, h: 1 }, { x: 0.46, y: 0, w: 0.18, h: 0.5 }, { x: 0.64, y: 0, w: 0.18, h: 0.5 }, { x: 0.82, y: 0, w: 0.18, h: 0.5 }, { x: 0.46, y: 0.5, w: 0.18, h: 0.5 }, { x: 0.64, y: 0.5, w: 0.18, h: 0.5 }, { x: 0.82, y: 0.5, w: 0.18, h: 0.5 }] },
+      { id: '7-mag-r', label: '6 Mosaico + Hero Dir.', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.18, h: 0.5 }, { x: 0.18, y: 0, w: 0.18, h: 0.5 }, { x: 0.36, y: 0, w: 0.18, h: 0.5 }, { x: 0, y: 0.5, w: 0.18, h: 0.5 }, { x: 0.18, y: 0.5, w: 0.18, h: 0.5 }, { x: 0.36, y: 0.5, w: 0.18, h: 0.5 }, { x: 0.54, y: 0, w: 0.46, h: 1 }] },
+      { id: '7-asym-43', label: 'Assimetria 4 + 3', category: 'grid', cells: [{ x: 0, y: 0, w: 0.27, h: 0.5 }, { x: 0.27, y: 0, w: 0.27, h: 0.5 }, { x: 0, y: 0.5, w: 0.27, h: 0.5 }, { x: 0.27, y: 0.5, w: 0.27, h: 0.5 }, { x: 0.54, y: 0, w: 0.46, h: 1 / 3 }, { x: 0.54, y: 1 / 3, w: 0.46, h: 1 / 3 }, { x: 0.54, y: 2 / 3, w: 0.46, h: 1 / 3 }] },
+      { id: '7-row-34', label: 'Faixas 3 + 4', category: 'editorial', cells: [{ x: 0, y: 0, w: 1 / 3, h: 0.52 }, { x: 1 / 3, y: 0, w: 1 / 3, h: 0.52 }, { x: 2 / 3, y: 0, w: 1 / 3, h: 0.52 }, { x: 0, y: 0.52, w: 0.25, h: 0.48 }, { x: 0.25, y: 0.52, w: 0.25, h: 0.48 }, { x: 0.5, y: 0.52, w: 0.25, h: 0.48 }, { x: 0.75, y: 0.52, w: 0.25, h: 0.48 }] },
+      { id: '7-row-43', label: 'Faixas 4 + 3', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.25, h: 0.48 }, { x: 0.25, y: 0, w: 0.25, h: 0.48 }, { x: 0.5, y: 0, w: 0.25, h: 0.48 }, { x: 0.75, y: 0, w: 0.25, h: 0.48 }, { x: 0, y: 0.48, w: 1 / 3, h: 0.52 }, { x: 1 / 3, y: 0.48, w: 1 / 3, h: 0.52 }, { x: 2 / 3, y: 0.48, w: 1 / 3, h: 0.52 }] },
+      { id: '7-center', label: 'Hero Central + 6', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.28, h: 1 / 3 }, { x: 0, y: 1 / 3, w: 0.28, h: 1 / 3 }, { x: 0, y: 2 / 3, w: 0.28, h: 1 / 3 }, { x: 0.28, y: 0, w: 0.44, h: 1 }, { x: 0.72, y: 0, w: 0.28, h: 1 / 3 }, { x: 0.72, y: 1 / 3, w: 0.28, h: 1 / 3 }, { x: 0.72, y: 2 / 3, w: 0.28, h: 1 / 3 }] },
+    ];
+  }
+  if (count === 8) {
+    return [
+      { id: '8-4x2', label: 'Galeria 4×2 Uniforme', category: 'grid', cells: [...Array.from({ length: 4 }, (_, i) => ({ x: i * 0.25, y: 0, w: 0.25, h: 0.5 })), ...Array.from({ length: 4 }, (_, i) => ({ x: i * 0.25, y: 0.5, w: 0.25, h: 0.5 }))] },
+      { id: '8-2x4', label: 'Galeria 2×4', category: 'grid', cells: [...Array.from({ length: 4 }, (_, i) => ({ x: 0, y: i * 0.25, w: 0.5, h: 0.25 })), ...Array.from({ length: 4 }, (_, i) => ({ x: 0.5, y: i * 0.25, w: 0.5, h: 0.25 }))] },
+      { id: '8-dual-quad', label: 'Dual 4-Block (2×2 | 2×2)', category: 'editorial', cells: [{ x: 0, y: 0.08, w: 0.23, h: 0.42 }, { x: 0.23, y: 0.08, w: 0.23, h: 0.42 }, { x: 0, y: 0.5, w: 0.23, h: 0.42 }, { x: 0.23, y: 0.5, w: 0.23, h: 0.42 }, { x: 0.54, y: 0.08, w: 0.23, h: 0.42 }, { x: 0.77, y: 0.08, w: 0.23, h: 0.42 }, { x: 0.54, y: 0.5, w: 0.23, h: 0.42 }, { x: 0.77, y: 0.5, w: 0.23, h: 0.42 }] },
+      { id: '8-rows-323', label: 'Faixas 3 + 2 + 3', category: 'editorial', cells: [{ x: 0, y: 0, w: 1 / 3, h: 0.3 }, { x: 1 / 3, y: 0, w: 1 / 3, h: 0.3 }, { x: 2 / 3, y: 0, w: 1 / 3, h: 0.3 }, { x: 0, y: 0.3, w: 0.5, h: 0.4 }, { x: 0.5, y: 0.3, w: 0.5, h: 0.4 }, { x: 0, y: 0.7, w: 1 / 3, h: 0.3 }, { x: 1 / 3, y: 0.7, w: 1 / 3, h: 0.3 }, { x: 2 / 3, y: 0.7, w: 1 / 3, h: 0.3 }] },
+      { id: '8-hero-7', label: 'Mural Hero + 7', category: 'editorial', cells: [{ x: 0, y: 0, w: 0.46, h: 0.64 }, { x: 0.46, y: 0, w: 0.27, h: 0.32 }, { x: 0.73, y: 0, w: 0.27, h: 0.32 }, { x: 0.46, y: 0.32, w: 0.27, h: 0.32 }, { x: 0.73, y: 0.32, w: 0.27, h: 0.32 }, { x: 0, y: 0.64, w: 1 / 3, h: 0.36 }, { x: 1 / 3, y: 0.64, w: 1 / 3, h: 0.36 }, { x: 2 / 3, y: 0.64, w: 1 / 3, h: 0.36 }] },
     ];
   }
 
-  // Dynamic balanced grid for 7+ photos so zero cells ever overflow
+  // Dynamic balanced grid for 9+ photos so zero cells ever overflow
   const cols = Math.ceil(Math.sqrt(count));
   const rows = Math.ceil(count / cols);
   const cells: LayoutCell[] = [];

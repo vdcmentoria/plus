@@ -11,6 +11,7 @@ interface PhotobookThumbProps {
   className?: string;
   style?: React.CSSProperties;
   draggable?: boolean;
+  onNaturalSize?: (w: number, h: number) => void;
 }
 
 /**
@@ -26,6 +27,7 @@ export const PhotobookThumb: React.FC<PhotobookThumbProps> = ({
   className = 'w-full h-full object-cover',
   style,
   draggable = false,
+  onNaturalSize,
 }) => {
   const isVault = typeof src === 'string' && src.startsWith('/api/media-vault/');
   const candidates = useMemo(
@@ -51,8 +53,10 @@ export const PhotobookThumb: React.FC<PhotobookThumbProps> = ({
         url={src}
         alt={alt}
         className={className}
+        style={style}
         collection={collection}
         isPurchased
+        onNaturalSize={onNaturalSize}
       />
     );
   }
@@ -80,6 +84,11 @@ export const PhotobookThumb: React.FC<PhotobookThumbProps> = ({
       draggable={draggable}
       decoding="async"
       referrerPolicy={isSameOrigin ? 'same-origin' : 'no-referrer'}
+      onLoad={(e) => {
+        const w = e.currentTarget.naturalWidth;
+        const h = e.currentTarget.naturalHeight;
+        if (w > 0 && h > 0) onNaturalSize?.(w, h);
+      }}
       onError={() => {
         if (attemptIdx + 1 < candidates.length) {
           setAttemptIdx((prev) => prev + 1);

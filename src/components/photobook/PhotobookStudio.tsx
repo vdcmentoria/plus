@@ -444,6 +444,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     includeTitleSpread: collection?.albumAppearance?.includeTitleSpread ?? true,
   }));
   const [templateFilter, setTemplateFilter] = useState<'all' | 'selected' | 'editorial' | 'clean' | 'grid'>('all');
+  const [presetCategoryFilter, setPresetCategoryFilter] = useState<'all' | 'editorial' | 'clean' | 'grid'>('all');
 
   const [bookPages, setBookPages] = useState<string[][]>(initialPages);
   const [pageLayouts, setPageLayouts] = useState<Record<number, number>>(
@@ -572,7 +573,8 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     cellsKey: number;
     vCenter: boolean;
     hCenter: boolean;
-    spreadCenter?: boolean;
+    leftPageCenter?: boolean;
+    rightPageCenter?: boolean;
   } | null>(null);
   const activePanRef = useRef<{
     pageIndex: number;
@@ -641,7 +643,16 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     [onUpdateCollection, collection?.id]
   );
 
-  // Probe natural image sizes silently for DP aspect-ratio solver & DPI validation
+  const reportNaturalSize = useCallback((url: string, w: number, h: number) => {
+    if (!url || !Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
+    setNaturalSizes((prev) => {
+      const existing = prev[url];
+      if (existing && existing.w === w && existing.h === h) return prev;
+      return { ...prev, [url]: { w, h } };
+    });
+  }, []);
+
+  // Probe natural image sizes silently for exact-aspect SmartAlbums layout solver & DPI validation
   useEffect(() => {
     const allUrls = Array.from(new Set([...images, ...bookPages.flat()].filter(Boolean)));
     const pending = allUrls.filter((u) => !naturalSizes[u] && !probingRef.current.has(u));
@@ -650,25 +661,28 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     let cancelled = false;
     pending.slice(0, 60).forEach((url) => {
       probingRef.current.add(url);
+      const resolved = resolvePhotobookDisplayUrl(url, collection);
+      // Vault-protected images report exact natural dimensions via VaultSafeThumb's onNaturalSize callback
+      if (!resolved || url.includes('/api/media-vault/') || resolved.includes('/api/media-vault/')) {
+        return;
+      }
       const probe = new Image();
-      probe.crossOrigin = 'anonymous';
       probe.onload = () => {
         if (cancelled) return;
-        const w = probe.naturalWidth || 2400;
-        const h = probe.naturalHeight || 1600;
-        setNaturalSizes((prev) => (prev[url] ? prev : { ...prev, [url]: { w, h } }));
+        const w = probe.naturalWidth;
+        const h = probe.naturalHeight;
+        if (w > 0 && h > 0) {
+          reportNaturalSize(url, w, h);
+        }
       };
-      probe.onerror = () => {
-        // Fallback so we don't spin forever
-        if (cancelled) return;
-        setNaturalSizes((prev) => (prev[url] ? prev : { ...prev, [url]: { w: 2400, h: 1600 } }));
-      };
-      probe.src = resolvePhotobookDisplayUrl(url, collection);
+      // Do NOT poison naturalSizes with a fake landscape fallback on error;
+      // PhotobookThumb's onLoad / VaultSafeThumb will report the real dimensions once loaded.
+      probe.src = resolved;
     });
     return () => {
       cancelled = true;
     };
-  }, [images, bookPages, naturalSizes, collection]);
+  }, [images, bookPages, naturalSizes, collection, reportNaturalSize]);
 
   // Unified photo metadata map combining probed ratios + star weights
   const photoMetaMap = useMemo<Record<string, PhotoMeta>>(() => {
@@ -792,25 +806,44 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
         const SNAP_EDGE = 0.016;
         let snapV = false;
         let snapH = false;
-        let snapSpreadCenter = false;
+        let snapLeftCenter = false;
+        let snapRightCenter = false;
 
-        // Calculate where the spread center fold lies in this page's normalized coordinate space
-        const marginRatio = Math.max(0, Math.min(0.2, appearance.pageMarginPct ?? 11)) / 100;
+        // Calculate exact left-page (25% of spread) and right-page (75% of spread) vertical center lines
+        const marginRatio = Math.max(0, Math.min(0.2, (appearance.pageMarginPct ?? 11) / 100));
         const contentSpan = Math.max(0.2, 1 - 2 * marginRatio);
-        const foldOffset = marginRatio / contentSpan;
-        const spreadCenterX = r.isPano ? 0.5 : r.isRightPage ? -foldOffset : 1 + foldOffset;
+        const panoLeftCenterX = (0.25 - marginRatio) / contentSpan;
+        const panoRightCenterX = (0.75 - marginRatio) / contentSpan;
+
+        const snapXTargets: Array<{ target: number; side: 'left' | 'right' }> = r.isPano
+          ? [
+              { target: panoLeftCenterX, side: 'left' },
+              { target: panoRightCenterX, side: 'right' },
+            ]
+          : [{ target: 0.5, side: r.isRightPage ? 'right' : 'left' }];
+
+        const matchSnapX = (val: number, tol: number) => {
+          for (const entry of snapXTargets) {
+            if (Math.abs(val - entry.target) <= tol) return entry;
+          }
+          return null;
+        };
+
+        const markSnapX = (side: 'left' | 'right') => {
+          snapV = true;
+          if (side === 'left') snapLeftCenter = true;
+          else snapRightCenter = true;
+        };
 
         if (r.handle === 'move') {
           x = Math.max(minCoordX, Math.min(maxCoordX - w, s.x + dx));
           y = Math.max(minCoordY, Math.min(maxCoordY - h, s.y + dy));
           const cx = x + w / 2;
           const cy = y + h / 2;
-          if (Math.abs(cx - 0.5) <= SNAP_MOVE) {
-            x = 0.5 - w / 2;
-            snapV = true;
-          } else if (!r.isPano && Math.abs(cx - spreadCenterX) <= SNAP_MOVE) {
-            x = spreadCenterX - w / 2;
-            snapSpreadCenter = true;
+          const hitX = matchSnapX(cx, SNAP_MOVE);
+          if (hitX) {
+            x = hitX.target - w / 2;
+            markSnapX(hitX.side);
           }
           if (Math.abs(cy - 0.5) <= SNAP_MOVE) {
             y = 0.5 - h / 2;
@@ -829,12 +862,10 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
             const cxLeft = s.x;
             const cy = s.y + s.h / 2;
             w = Math.max(minW, Math.min(maxCoordX - cxLeft, maxWByBounds, s.w + dx));
-            if (Math.abs(cxLeft + w - 0.5) <= SNAP_EDGE) {
-              w = Math.max(minW, 0.5 - cxLeft);
-              snapV = true;
-            } else if (!r.isPano && Math.abs(cxLeft + w - spreadCenterX) <= SNAP_EDGE) {
-              w = Math.max(minW, spreadCenterX - cxLeft);
-              snapSpreadCenter = true;
+            const hitX = matchSnapX(cxLeft + w, SNAP_EDGE);
+            if (hitX) {
+              w = Math.max(minW, hitX.target - cxLeft);
+              markSnapX(hitX.side);
             }
             h = w / ratio;
             y = Math.max(minCoordY, Math.min(maxCoordY - h, cy - h / 2));
@@ -843,14 +874,11 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
             const cy = s.y + s.h / 2;
             w = Math.max(minW, Math.min(right - minCoordX, maxWByBounds, s.w - dx));
             let nextX = right - w;
-            if (Math.abs(nextX - 0.5) <= SNAP_EDGE) {
-              nextX = 0.5;
+            const hitX = matchSnapX(nextX, SNAP_EDGE);
+            if (hitX) {
+              nextX = hitX.target;
               w = Math.max(minW, right - nextX);
-              snapV = true;
-            } else if (!r.isPano && Math.abs(nextX - spreadCenterX) <= SNAP_EDGE) {
-              nextX = spreadCenterX;
-              w = Math.max(minW, right - nextX);
-              snapSpreadCenter = true;
+              markSnapX(hitX.side);
             }
             x = right - w;
             h = w / ratio;
@@ -898,24 +926,20 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
         } else {
           if (r.handle.includes('w')) {
             let nextX = Math.max(minCoordX, Math.min(s.x + s.w - minDim, s.x + dx));
-            if (Math.abs(nextX - 0.5) <= SNAP_EDGE) {
-              nextX = 0.5;
-              snapV = true;
-            } else if (!r.isPano && Math.abs(nextX - spreadCenterX) <= SNAP_EDGE) {
-              nextX = spreadCenterX;
-              snapSpreadCenter = true;
+            const hitX = matchSnapX(nextX, SNAP_EDGE);
+            if (hitX) {
+              nextX = hitX.target;
+              markSnapX(hitX.side);
             }
             w = s.x + s.w - nextX;
             x = nextX;
           }
           if (r.handle.includes('e')) {
             w = Math.max(minDim, Math.min(maxCoordX - s.x, s.w + dx));
-            if (Math.abs(x + w - 0.5) <= SNAP_EDGE) {
-              w = Math.max(minDim, 0.5 - x);
-              snapV = true;
-            } else if (!r.isPano && Math.abs(x + w - spreadCenterX) <= SNAP_EDGE) {
-              w = Math.max(minDim, spreadCenterX - x);
-              snapSpreadCenter = true;
+            const hitX = matchSnapX(x + w, SNAP_EDGE);
+            if (hitX) {
+              w = Math.max(minDim, hitX.target - x);
+              markSnapX(hitX.side);
             }
           }
           if (r.handle.includes('n')) {
@@ -936,12 +960,13 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
           }
         }
 
-        if (snapV || snapH || snapSpreadCenter) {
+        if (snapV || snapH || snapLeftCenter || snapRightCenter) {
           setSnapGuides({
             cellsKey: r.cellsKey,
             vCenter: snapV,
             hCenter: snapH,
-            spreadCenter: snapSpreadCenter,
+            leftPageCenter: snapLeftCenter,
+            rightPageCenter: snapRightCenter,
           });
         } else {
           setSnapGuides((prev) => (prev ? null : prev));
@@ -2179,11 +2204,13 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
     const slotH = cell.h * (dims.height * innerFrac);
     const liveDpi = meta ? estimateSlotDpi(meta.width, meta.height, slotW, slotH, transform) : 300;
 
-    // Fit selection outline & handles strictly to the visible image contour when 'contain' (e.g., vertical portrait inside horizontal slot)
+    // Fit selection outline & handles strictly to the visible image contour when 'contain'
+    // using ONLY real measured dimensions (never a fake landscape fallback)
+    const realSize = naturalSizes[src];
     let tightW = 1;
     let tightH = 1;
-    if (transform.fit === 'contain' && meta && meta.width > 0 && meta.height > 0) {
-      const imgAspect = meta.width / Math.max(1, meta.height);
+    if (transform.fit === 'contain' && realSize && realSize.w > 0 && realSize.h > 0) {
+      const imgAspect = realSize.w / Math.max(1, realSize.h);
       const slotAspect = slotW / Math.max(0.01, slotH);
       if (slotAspect > imgAspect * 1.005) {
         tightW = Math.max(0.08, Math.min(1, imgAspect / slotAspect));
@@ -2355,11 +2382,15 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
               preferredWidth={1600}
               alt=""
               draggable={false}
+              onNaturalSize={(w, h) => reportNaturalSize(src, w, h)}
               className={`w-full h-full pointer-events-none select-none transition-transform duration-150 ${
                 transform.fit === 'contain' ? 'object-contain' : 'object-cover'
               }`}
               style={{
-                objectPosition: `${transform.focusX ?? 50}% ${transform.focusY ?? 50}%`,
+                objectPosition:
+                  transform.fit === 'contain'
+                    ? '50% 50%'
+                    : `${transform.focusX ?? 50}% ${transform.focusY ?? 50}%`,
                 transform: transform.zoom && transform.zoom > 1 ? `scale(${transform.zoom})` : undefined,
               }}
             />
@@ -2562,10 +2593,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
 
         {renderPageCaptionOverlay(pageIndex)}
 
-        {/* Invisible magnetic center snap guides for individual page — appear ONLY while snapped during drag */}
-        {snapGuides && snapGuides.cellsKey === pageIndex && snapGuides.vCenter && (
-          <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-px bg-[#B5944E] pointer-events-none z-40" />
-        )}
+        {/* Invisible magnetic horizontal center guide — vertical page centers sit permanently on the spread overlay */}
         {snapGuides && snapGuides.cellsKey === pageIndex && snapGuides.hCenter && (
           <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-[#B5944E] pointer-events-none z-40" />
         )}
@@ -3434,36 +3462,70 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
 
                   {selectedPresets.length > 0 ? (
                     <div>
-                      <div className={`text-[10px] tracking-[0.08em] uppercase mb-2.5 ${isLight ? 'text-[#878177]' : 'text-neutral-500'}`}>
-                        Modelos · {selectedPgImgs.length} foto(s)
+                      <div className="flex items-center justify-between mb-2">
+                        <div className={`text-[10px] tracking-[0.08em] uppercase ${isLight ? 'text-[#878177]' : 'text-neutral-500'}`}>
+                          Modelos · {selectedPgImgs.length} foto(s)
+                        </div>
+                        <span className={`text-[9px] tabular-nums ${isLight ? 'text-[#9A9389]' : 'text-neutral-500'}`}>
+                          {selectedPresets.length}
+                        </span>
                       </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        {selectedPresets.map((preset, idx) => {
-                          const isActive =
-                            !customCells[selectedPageIndex] &&
-                            (pageLayouts[selectedPageIndex] || 0) === idx;
+                      <div className="flex items-center gap-1 mb-2.5">
+                        {([
+                          { id: 'all', label: 'Todos' },
+                          { id: 'editorial', label: 'Editorial' },
+                          { id: 'clean', label: 'Clean' },
+                          { id: 'grid', label: 'Grade' },
+                        ] as const).map((tab) => {
+                          const active = presetCategoryFilter === tab.id;
                           return (
                             <button
-                              key={preset.id}
+                              key={tab.id}
                               type="button"
-                              onClick={() => applyPresetToSelectedPage(idx)}
-                              className={`p-1.5 rounded-md border text-left transition-all cursor-pointer ${
-                                isActive
-                                  ? 'border-[#B5944E] bg-[#B5944E]/[0.08]'
+                              onClick={() => setPresetCategoryFilter(tab.id)}
+                              className={`flex-1 py-1 rounded text-[9px] font-medium transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[#B5944E]/15 text-[#8C6D2F] border border-[#B5944E]/40'
                                   : isLight
-                                  ? 'border-[#1E1D1B]/[0.08] hover:border-[#1E1D1B]/25 text-[#1E1D1B]'
-                                  : 'border-white/[0.08] hover:border-white/25 text-[#F4F1EB]'
+                                  ? 'text-[#6E6A63] hover:bg-black/[0.04] border border-transparent'
+                                  : 'text-neutral-400 hover:bg-white/[0.06] border border-transparent'
                               }`}
                             >
-                              <div className="aspect-[3/2] mb-1">
-                                <MiniCellsThumb cells={preset.cells} active={isActive} />
-                              </div>
-                              <div className={`text-[9px] truncate ${isLight ? 'text-[#5B564F]' : 'text-neutral-400'}`}>
-                                {preset.label}
-                              </div>
+                              {tab.label}
                             </button>
                           );
                         })}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {selectedPresets
+                          .map((preset, idx) => ({ preset, idx }))
+                          .filter(({ preset }) => presetCategoryFilter === 'all' || preset.category === presetCategoryFilter)
+                          .map(({ preset, idx }) => {
+                            const isActive =
+                              !customCells[selectedPageIndex] &&
+                              (pageLayouts[selectedPageIndex] || 0) === idx;
+                            return (
+                              <button
+                                key={preset.id}
+                                type="button"
+                                onClick={() => applyPresetToSelectedPage(idx)}
+                                className={`p-1.5 rounded-md border text-left transition-all cursor-pointer ${
+                                  isActive
+                                    ? 'border-[#B5944E] bg-[#B5944E]/[0.08]'
+                                    : isLight
+                                    ? 'border-[#1E1D1B]/[0.08] hover:border-[#1E1D1B]/25 text-[#1E1D1B]'
+                                    : 'border-white/[0.08] hover:border-white/25 text-[#F4F1EB]'
+                                }`}
+                              >
+                                <div className="aspect-[3/2] mb-1">
+                                  <MiniCellsThumb cells={preset.cells} active={isActive} />
+                                </div>
+                                <div className={`text-[9px] truncate ${isLight ? 'text-[#5B564F]' : 'text-neutral-400'}`}>
+                                  {preset.label}
+                                </div>
+                              </button>
+                            );
+                          })}
                       </div>
                     </div>
                   ) : (
@@ -4112,10 +4174,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                         })()}
                       </div>
                       {renderPageCaptionOverlay(leftPgIdx)}
-                      {/* Invisible magnetic center snap guides for panoramic spreads */}
-                      {snapGuides && snapGuides.cellsKey === leftPgIdx && snapGuides.vCenter && (
-                        <div className="absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-px bg-[#B5944E] pointer-events-none z-40" />
-                      )}
+                      {/* Invisible magnetic horizontal center snap guide for panoramic spreads */}
                       {snapGuides && snapGuides.cellsKey === leftPgIdx && snapGuides.hCenter && (
                         <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-px bg-[#B5944E] pointer-events-none z-40" />
                       )}
@@ -4152,18 +4211,13 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                 />
               )}
 
-              {/* Single razor-thin center fold hairline — pages sit completely flush */}
-              <div
-                className="absolute left-1/2 -translate-x-1/2 top-0 bottom-0 w-px pointer-events-none z-30"
-                style={{
-                  backgroundColor:
-                    snapGuides?.spreadCenter
-                      ? '#B5944E'
-                      : isDarkBg
-                      ? 'rgba(255,255,255,0.12)'
-                      : 'rgba(30,29,27,0.10)',
-                }}
-              />
+              {/* Invisible magnetic vertical center guide lines — appear ONLY when dragging/resizing snaps to the center of the left or right page */}
+              {snapGuides?.leftPageCenter && (
+                <div className="absolute left-[25%] -translate-x-1/2 top-0 bottom-0 w-px bg-[#B5944E] pointer-events-none z-40" />
+              )}
+              {snapGuides?.rightPageCenter && (
+                <div className="absolute left-[75%] -translate-x-1/2 top-0 bottom-0 w-px bg-[#B5944E] pointer-events-none z-40" />
+              )}
             </div>
           </div>
 
@@ -4511,6 +4565,7 @@ export const PhotobookStudio: React.FC<PhotobookStudioProps> = ({
                     src={img}
                     collection={collection}
                     preferredWidth={400}
+                    onNaturalSize={(w, h) => reportNaturalSize(img, w, h)}
                     className="w-full h-full object-cover pointer-events-none"
                     alt=""
                   />
