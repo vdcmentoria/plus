@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useLanguage } from './LanguageSelector';
 import { 
   Globe, 
   Instagram, 
@@ -343,6 +344,12 @@ export function PublicWebsiteView({
   const [blogPosts, setBlogPosts] = useState<BlogPost[]>([]);
   const [selectedPost, setSelectedPost] = useState<BlogPost | null>(null);
   const [internalCollections, setInternalCollections] = useState<any[]>(collections || []);
+  const { setForcedLanguage } = useLanguage();
+
+  useEffect(() => {
+    if (isEditorPreview) return;
+    setForcedLanguage(null);
+  }, [isEditorPreview, setForcedLanguage]);
 
   // Apply custom favicon to browser tab when available
   useEffect(() => {

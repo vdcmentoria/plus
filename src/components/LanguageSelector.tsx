@@ -19,10 +19,20 @@ interface LanguageContextValue {
   isManualSelection: boolean;
   isTranslating: boolean;
   setLanguage: (code: string) => void;
+  setForcedLanguage: (code: string | null) => void;
   resetToAutoDetect: () => Promise<void>;
 }
 
 const LanguageContext = createContext<LanguageContextValue | null>(null);
+
+function isInitialGalleryRoute(): boolean {
+  try {
+    const sp = new URLSearchParams(window.location.search);
+    return Boolean(sp.get('gallery'));
+  } catch {
+    return false;
+  }
+}
 
 function getInitialManualLanguage(): string | null {
   try {
@@ -44,6 +54,9 @@ function getInitialManualLanguage(): string | null {
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [manualLang, setManualLang] = useState<string | null>(() => getInitialManualLanguage());
   const [language, setLanguageState] = useState<string>(() => getInitialManualLanguage() || SOURCE_LANG);
+  const [forcedLanguage, setForcedLanguageState] = useState<string | null>(() =>
+    isInitialGalleryRoute() ? SOURCE_LANG : null
+  );
   const [detectedGeo, setDetectedGeo] = useState<DetectedGeoLanguage | null>(null);
   const [isTranslating, setIsTranslating] = useState(false);
 
@@ -54,26 +67,31 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const manualLangRef = useRef<string | null>(manualLang);
   manualLangRef.current = manualLang;
+  const forcedLangRef = useRef<string | null>(forcedLanguage);
+  forcedLangRef.current = forcedLanguage;
 
-  // Detect visitor country/language via IP once on mount
+  // Detect visitor country/language via IP once on mount (skipped while locked to a gallery language)
   useEffect(() => {
+    if (forcedLanguage !== null) return;
     let cancelled = false;
     detectLanguageByIp().then((geo) => {
       if (cancelled) return;
       setDetectedGeo(geo);
-      if (!manualLangRef.current && geo.language && LANGUAGE_MAP.has(geo.language)) {
+      if (!forcedLangRef.current && !manualLangRef.current && geo.language && LANGUAGE_MAP.has(geo.language)) {
         setLanguageState(geo.language);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [forcedLanguage]);
+
+  const effectiveLanguage = forcedLanguage ?? language;
 
   // Apply active language across the entire DOM whenever it changes
   useEffect(() => {
-    translationController.applyLanguage(language);
-  }, [language]);
+    translationController.applyLanguage(effectiveLanguage);
+  }, [effectiveLanguage]);
 
   const setLanguage = useCallback((code: string) => {
     if (!LANGUAGE_MAP.has(code)) return;
@@ -82,6 +100,15 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } catch {}
     setManualLang(code);
     setLanguageState(code);
+  }, []);
+
+  const setForcedLanguage = useCallback((code: string | null) => {
+    if (code === null) {
+      setForcedLanguageState(null);
+      return;
+    }
+    const validCode = LANGUAGE_MAP.has(code) ? code : SOURCE_LANG;
+    setForcedLanguageState(validCode);
   }, []);
 
   const resetToAutoDetect = useCallback(async () => {
@@ -96,21 +123,22 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const currentLanguage = useMemo(
-    () => LANGUAGE_MAP.get(language) || SUPPORTED_LANGUAGES[0],
-    [language]
+    () => LANGUAGE_MAP.get(effectiveLanguage) || SUPPORTED_LANGUAGES[0],
+    [effectiveLanguage]
   );
 
   const value = useMemo<LanguageContextValue>(
     () => ({
-      language,
+      language: effectiveLanguage,
       currentLanguage,
       detectedGeo,
       isManualSelection: Boolean(manualLang),
       isTranslating,
       setLanguage,
+      setForcedLanguage,
       resetToAutoDetect,
     }),
-    [language, currentLanguage, detectedGeo, manualLang, isTranslating, setLanguage, resetToAutoDetect]
+    [effectiveLanguage, currentLanguage, detectedGeo, manualLang, isTranslating, setLanguage, setForcedLanguage, resetToAutoDetect]
   );
 
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
@@ -126,6 +154,7 @@ export function useLanguage(): LanguageContextValue {
       isManualSelection: false,
       isTranslating: false,
       setLanguage: () => {},
+      setForcedLanguage: () => {},
       resetToAutoDetect: async () => {},
     };
   }

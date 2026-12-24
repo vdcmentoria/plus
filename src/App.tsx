@@ -203,7 +203,8 @@ import { EditorMediaThumb, EditorLightboxImage } from './components/EditorThumbT
 import { GalleryEditorialHeader } from './components/GalleryEditorialHeader';
 import { GallerySlideshow } from './components/GallerySlideshow';
 import { NotificationsBell } from './components/NotificationsBell';
-import { LanguageSelector } from './components/LanguageSelector';
+import { LanguageSelector, useLanguage } from './components/LanguageSelector';
+import { LANGUAGE_MAP, SOURCE_LANG } from './lib/i18nEngine';
 
 async function dispatchGalleryNotification(payload: {
   type: 'download_all' | 'download_single' | 'purchase';
@@ -2736,6 +2737,7 @@ function CollectionsView({
   onSyncFramePro?: () => void,
   isSyncingFramePro?: boolean
 }) {
+  const { language: appLanguage } = useLanguage();
   const [openMenuId, setOpenMenuId] = useState<number | null>(null);
   const [folderCoverModalOpen, setFolderCoverModalOpen] = useState(false);
   const [selectedFolderForCover, setSelectedFolderForCover] = useState<any>(null);
@@ -3127,6 +3129,7 @@ function CollectionsView({
       image: null,
       media: [],
       type: 'collection',
+      language: appLanguage || SOURCE_LANG,
       slug: fullLinkSlug,
       linkPrefix: normPrefix,
       linkName: normLinkName,
@@ -3390,6 +3393,7 @@ function CollectionsView({
       tags: ["Pasta"],
       image: null,
       type: 'folder',
+      language: appLanguage || SOURCE_LANG,
       slug,
       parentId: currentFolderId,
       ownerId: user?.uid,
@@ -13964,6 +13968,16 @@ function PublicFolderView({
 }) {
   const [copiedLink, setCopiedLink] = useState(false);
   const folderContentRef = useRef<HTMLDivElement | null>(null);
+  const { setForcedLanguage } = useLanguage();
+
+  useEffect(() => {
+    const folderLang =
+      folder?.language && LANGUAGE_MAP.has(folder.language)
+        ? String(folder.language)
+        : SOURCE_LANG;
+    setForcedLanguage(folderLang);
+    return () => setForcedLanguage(null);
+  }, [folder?.language, setForcedLanguage]);
 
   useEffect(() => {
     const prevTitle = document.title;
@@ -15033,6 +15047,17 @@ function PublicGalleryView({
   previewFaceIndex?: GalleryFaceIndex | null;
 }) {
   const [photobookSelection, setPhotobookSelection] = useState<string[]>([]);
+  const { setForcedLanguage } = useLanguage();
+
+  useEffect(() => {
+    if (isEditorPreview) return;
+    const galleryLang =
+      collection?.language && LANGUAGE_MAP.has(collection.language)
+        ? String(collection.language)
+        : SOURCE_LANG;
+    setForcedLanguage(galleryLang);
+    return () => setForcedLanguage(null);
+  }, [isEditorPreview, collection?.language, setForcedLanguage]);
   const [showPhotobook, setShowPhotobook] = useState(false);
   const [showCart, setShowCart] = useState(false);
   const [cartIsAlbum, setCartIsAlbum] = useState(false);
@@ -23761,15 +23786,12 @@ function MainApp() {
             )
           : null;
         return (
-          <>
-            <PublicFolderView
-              folder={folder}
-              collections={directChildren}
-              allCollections={collectionsState || []}
-              parentFolder={parentFolder}
-            />
-            <LanguageSelector variant="floating" />
-          </>
+          <PublicFolderView
+            folder={folder}
+            collections={directChildren}
+            allCollections={collectionsState || []}
+            parentFolder={parentFolder}
+          />
         );
       }
       return (
@@ -23824,10 +23846,7 @@ function MainApp() {
           (c: any) => c.type === 'folder' && c.id?.toString() === gallery.parentId?.toString()
         );
         return (
-          <>
-            <PublicGalleryView collection={gallery} parentFolder={parentFolder} onUpdateCollection={updateCollection} ownerProfile={userProfile} />
-            <LanguageSelector variant="floating" />
-          </>
+          <PublicGalleryView collection={gallery} parentFolder={parentFolder} onUpdateCollection={updateCollection} ownerProfile={userProfile} />
         );
       }
 
@@ -23843,15 +23862,12 @@ function MainApp() {
             )
           : null;
         return (
-          <>
-            <PublicFolderView
-              folder={matchedFolder}
-              collections={directChildren}
-              allCollections={collectionsState || []}
-              parentFolder={parentFolder}
-            />
-            <LanguageSelector variant="floating" />
-          </>
+          <PublicFolderView
+            folder={matchedFolder}
+            collections={directChildren}
+            allCollections={collectionsState || []}
+            parentFolder={parentFolder}
+          />
         );
       }
     }
