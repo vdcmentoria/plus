@@ -56,6 +56,7 @@ export interface ClientSelectionTabProps {
   onOpenLightbox: (mediaIndex: number) => void;
   ownerId?: string;
   ownerEmail?: string;
+  onOpenAccessTab?: () => void;
 }
 
 interface ResolvedFavoritePhoto {
@@ -230,6 +231,7 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
   onOpenLightbox,
   ownerId,
   ownerEmail,
+  onOpenAccessTab,
 }) => {
   const media: string[] = Array.isArray(collection?.media) ? collection.media : [];
   const metaList: any[] = Array.isArray(collection?.mediaMetadata) ? collection.mediaMetadata : [];
@@ -1041,212 +1043,56 @@ export const ClientSelectionTab: React.FC<ClientSelectionTabProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800">
+          <button
+            type="button"
+            onClick={() => onOpenAccessTab?.()}
+            className="flex items-center justify-between gap-4 px-4 py-3 rounded-xl bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 hover:border-[#D05634]/40 text-left transition-colors cursor-pointer group"
+          >
             <div className="min-w-0 flex items-start gap-3">
-              <div className="w-8 h-8 rounded-lg bg-gray-100 dark:bg-zinc-800 flex items-center justify-center shrink-0 mt-0.5">
-                <ShieldCheck className="w-4 h-4 text-[#D05634]" />
+              <div className="w-8 h-8 rounded-lg bg-[#FFF0EB] dark:bg-[#D05634]/15 flex items-center justify-center shrink-0 mt-0.5">
+                <KeyRound className="w-4 h-4 text-[#D05634]" />
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-semibold text-gray-900 dark:text-white">
-                  Exigir usuário para salvar seleção
+                <div className="text-sm font-semibold text-gray-900 dark:text-white group-hover:text-[#D05634] transition-colors">
+                  Login e usuários de seleção
                 </div>
                 <p className="text-xs text-gray-500 dark:text-zinc-400 leading-snug mt-0.5">
-                  Cliente entra com login e senha criados por você antes de favoritar.
+                  {requireSelectionUser
+                    ? `Login obrigatório ativo · ${selectionUsers.length} ${selectionUsers.length === 1 ? 'usuário' : 'usuários'}`
+                    : `${selectionUsers.length} ${selectionUsers.length === 1 ? 'usuário criado' : 'usuários criados'} · gerencie tudo em Acesso do Cliente`}
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleToggleRequireUser}
-              aria-pressed={requireSelectionUser}
-              aria-label="Exigir usuário para salvar seleção"
-              className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer flex items-center shrink-0 ${
-                requireSelectionUser ? 'bg-[#D05634] justify-end' : 'bg-gray-200 dark:bg-zinc-700 justify-start'
-              }`}
-            >
-              <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
-            </button>
-          </div>
+            <span className="text-xs font-bold text-[#D05634] shrink-0 whitespace-nowrap">
+              Configurar →
+            </span>
+          </button>
         </div>
 
-        {/* Selection Users Panel */}
-        <div className="rounded-xl bg-white dark:bg-zinc-900 border border-gray-200 dark:border-zinc-800 p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-[#D05634]" />
-              <h3 className="text-xs font-bold uppercase tracking-wider text-gray-800 dark:text-zinc-100">
-                Usuários de Seleção ({selectionUsers.length})
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={openCreateUserForm}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FFF0EB] hover:bg-[#ffe1d7] dark:bg-[#D05634]/20 text-[#D05634] text-xs font-bold transition-colors cursor-pointer"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Criar usuário</span>
-            </button>
-          </div>
-
-          {selectionUsers.length === 0 && !showUserForm && (
-            <p className="text-xs text-gray-500 dark:text-zinc-400">
-              Crie um usuário (nome, login e senha) para enviar ao cliente. Assim, toda foto favoritada fica salva com segurança nessa conta em qualquer celular ou computador.
-            </p>
-          )}
-
-          {selectionUsers.length > 0 && (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
-              {selectionUsers.map((user) => {
-                const count = clientGroups.find((g) => g.key === user.id)?.count || 0;
-                const active = clientFilter === user.id;
-                return (
-                  <div
-                    key={user.id}
-                    className={`flex items-center justify-between gap-2 p-3 rounded-lg border transition-colors ${
-                      active
-                        ? 'border-[#D05634] bg-[#FFF0EB]/50 dark:bg-[#D05634]/15'
-                        : 'border-gray-200 dark:border-zinc-700 bg-gray-50/60 dark:bg-zinc-800/40'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setClientFilter(active ? 'all' : user.id)}
-                      className="min-w-0 flex-1 text-left cursor-pointer"
-                    >
-                      <div className="text-xs font-bold text-gray-900 dark:text-white truncate">
-                        {user.name}
-                      </div>
-                      <div className="text-[11px] text-gray-500 dark:text-zinc-400 truncate">
-                        {user.login} · <span className="font-semibold text-[#D05634]">{count} {count === 1 ? 'foto' : 'fotos'}</span>
-                      </div>
-                    </button>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleCopyUserAccess(user)}
-                        title="Copiar link e login"
-                        className="p-1.5 rounded-md text-gray-500 hover:text-gray-900 hover:bg-white dark:hover:bg-zinc-700 cursor-pointer"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openEditUserForm(user)}
-                        title="Editar usuário / senha"
-                        className="p-1.5 rounded-md text-gray-500 hover:text-gray-900 hover:bg-white dark:hover:bg-zinc-700 cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteUser(user)}
-                        title="Remover usuário"
-                        className="p-1.5 rounded-md text-gray-500 hover:text-red-600 hover:bg-white dark:hover:bg-zinc-700 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Create / Edit User Inline Form */}
-          {showUserForm && (
-            <form onSubmit={handleSaveUser} className="pt-3 border-t border-gray-100 dark:border-zinc-800 space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <input
-                  type="text"
-                  value={userNameInput}
-                  onChange={(e) => setUserNameInput(e.target.value)}
-                  placeholder="Nome (ex: Rafaela)"
-                  className="px-3 py-2 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-gray-900 dark:text-white focus:outline-none focus:border-[#D05634]"
-                />
-                <input
-                  type="text"
-                  value={userLoginInput}
-                  onChange={(e) => setUserLoginInput(e.target.value)}
-                  placeholder="Login ou e-mail"
-                  autoComplete="off"
-                  className="px-3 py-2 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-gray-900 dark:text-white focus:outline-none focus:border-[#D05634]"
-                />
-                <div className="relative">
-                  <input
-                    type={showUserPass ? 'text' : 'password'}
-                    value={userPassInput}
-                    onChange={(e) => setUserPassInput(e.target.value)}
-                    placeholder={editingUser ? 'Nova senha (opcional)' : 'Senha (mín. 3 caract.)'}
-                    autoComplete="new-password"
-                    className="w-full pl-3 pr-9 py-2 rounded-lg border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-xs text-gray-900 dark:text-white focus:outline-none focus:border-[#D05634]"
-                  />
-                  <button
-                    type="button"
-                    tabIndex={-1}
-                    onClick={() => setShowUserPass((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
-                  >
-                    {showUserPass ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
-              </div>
-
-              {userFormError && (
-                <div className="text-[11px] text-red-600 dark:text-red-400 flex items-center gap-1.5">
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span>{userFormError}</span>
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowUserForm(false);
-                    setEditingUser(null);
-                    setUserFormError(null);
+        {/* Legacy anonymous selections link helper (only shown when needed) */}
+        {legacyGroups.length > 0 && selectionUsers.length > 0 && (
+          <div className="rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 px-4 py-3 flex flex-wrap items-center gap-2 text-[11px] text-amber-800 dark:text-amber-300">
+            <Link2 className="w-3.5 h-3.5 shrink-0" />
+            <span>Há seleção salva anteriormente sem usuário vinculado:</span>
+            {legacyGroups.map((lg) => (
+              <div key={lg.key} className="inline-flex items-center gap-1.5 bg-white dark:bg-zinc-900 border border-amber-200 dark:border-amber-800/50 rounded-md px-2 py-1">
+                <span className="font-semibold">{lg.label} ({lg.count})</span>
+                <select
+                  defaultValue=""
+                  onChange={(e) => {
+                    if (e.target.value) handleAssignLegacyToUser(lg.key, e.target.value);
                   }}
-                  className="px-3 py-1.5 rounded-lg border border-gray-200 dark:border-zinc-700 text-xs font-semibold text-gray-600 dark:text-zinc-300 hover:bg-gray-50 dark:hover:bg-zinc-800 cursor-pointer"
+                  className="bg-white dark:bg-zinc-900 border border-amber-300 dark:border-amber-700 rounded px-1.5 py-0.5 text-[11px] text-gray-800 dark:text-zinc-100 cursor-pointer"
                 >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingUser}
-                  className="px-4 py-1.5 rounded-lg bg-[#D05634] hover:bg-[#b84a2b] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  {savingUser && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>{editingUser ? 'Salvar alterações' : 'Salvar usuário'}</span>
-                </button>
+                  <option value="">Vincular a...</option>
+                  {selectionUsers.map((u) => (
+                    <option key={u.id} value={u.id}>{u.name}</option>
+                  ))}
+                </select>
               </div>
-            </form>
-          )}
-
-          {/* Legacy anonymous selections link helper */}
-          {legacyGroups.length > 0 && selectionUsers.length > 0 && (
-            <div className="pt-2.5 border-t border-gray-100 dark:border-zinc-800 flex flex-wrap items-center gap-2 text-[11px] text-amber-800 dark:text-amber-300">
-              <Link2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Há seleção salva anteriormente sem usuário vinculado:</span>
-              {legacyGroups.map((lg) => (
-                <div key={lg.key} className="inline-flex items-center gap-1.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/50 rounded-md px-2 py-1">
-                  <span className="font-semibold">{lg.label} ({lg.count})</span>
-                  <select
-                    defaultValue=""
-                    onChange={(e) => {
-                      if (e.target.value) handleAssignLegacyToUser(lg.key, e.target.value);
-                    }}
-                    className="bg-white dark:bg-zinc-900 border border-amber-300 dark:border-amber-700 rounded px-1.5 py-0.5 text-[11px] text-gray-800 dark:text-zinc-100 cursor-pointer"
-                  >
-                    <option value="">Vincular a...</option>
-                    {selectionUsers.map((u) => (
-                      <option key={u.id} value={u.id}>{u.name}</option>
-                    ))}
-                  </select>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+            ))}
+          </div>
+        )}
 
         {/* Selection Toolbar */}
         {allPhotos.length > 0 && (

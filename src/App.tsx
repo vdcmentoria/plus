@@ -136,6 +136,8 @@ import {
 import { auth, db, checkConnection } from './lib/firebase';
 import { LojaSidebar } from './components/LojaSidebar';
 import { EditorAccordionSection } from './components/EditorAccordionSection';
+import { ClientAccessUsersSection } from './components/ClientAccessUsersSection';
+import { getGalleryThemeVars, getReadableTextOn } from './lib/galleryTheme';
 import { TrashBinPage } from './components/TrashBinPage';
 import { MacTrashIcon } from './components/MacTrashIcon';
 import {
@@ -201,6 +203,7 @@ import { EditorMediaThumb, EditorLightboxImage } from './components/EditorThumbT
 import { GalleryEditorialHeader } from './components/GalleryEditorialHeader';
 import { GallerySlideshow } from './components/GallerySlideshow';
 import { NotificationsBell } from './components/NotificationsBell';
+import { LanguageSelector } from './components/LanguageSelector';
 
 async function dispatchGalleryNotification(payload: {
   type: 'download_all' | 'download_single' | 'purchase';
@@ -1053,6 +1056,9 @@ function Navbar({
             onOpenCollection={onOpenCollectionFromNotification}
           />
         )}
+
+        {/* Language Selector (IP auto-detect + full page translation) */}
+        <LanguageSelector variant="header" />
 
         {/* Global Dark / Light Mode Toggle */}
         <button
@@ -5657,21 +5663,7 @@ function EditorView({
   onStartLowResJob?: (col: any) => Promise<void>;
   onCancelLowResJob?: (collectionId: string) => Promise<void>;
 }) {
-  const getThemeVars = (themeId?: string) => {
-    const theme = themeId || collection?.theme || 'light';
-    switch (theme) {
-      case 'gold': return { bg: '#FCF8F2', text: '#242424', primary: '#C5A059', isDark: false };
-      case 'rose': return { bg: '#FFF5F5', text: '#4A3131', primary: '#B06D6D', isDark: false };
-      case 'terracotta': return { bg: '#FFF2EE', text: '#3E2723', primary: '#D05634', isDark: false };
-      case 'sand': return { bg: '#F8F5F0', text: '#4A4A4A', primary: '#C2B280', isDark: false };
-      case 'olive': return { bg: '#F2F4F0', text: '#2F3E2F', primary: '#708238', isDark: false };
-      case 'agave': return { bg: '#F0F4F4', text: '#2C3E50', primary: '#82A3A1', isDark: false };
-      case 'sea': return { bg: '#F0F4F8', text: '#1E3A5F', primary: '#4682B4', isDark: false };
-      case 'dark': return { bg: '#121212', text: '#FFFFFF', primary: '#FFFFFF', isDark: true };
-      case 'light':
-      default: return { bg: '#FFFFFF', text: '#111827', primary: '#111827', isDark: false };
-    }
-  };
+  const getThemeVars = (themeId?: string) => getGalleryThemeVars(themeId || collection?.theme || 'light');
 
   const previewTheme = getThemeVars();
   const [media, setMedia] = useState<string[]>(collection?.media || []);
@@ -7720,10 +7712,10 @@ function EditorView({
                 <button 
                   onClick={() => setEditorTab('privacidade')}
                   className={`w-full flex items-center ${isSidebarCollapsed ? 'justify-center p-3' : 'gap-3 px-3 py-2'} font-medium text-sm rounded transition-colors ${editorTab === 'privacidade' ? 'bg-[#D05634] text-white' : 'text-gray-600 hover:bg-gray-50'}`}
-                  title={isSidebarCollapsed ? "Privacidade" : undefined}
+                  title={isSidebarCollapsed ? "Acesso do Cliente" : undefined}
                 >
-                  <Lock className="w-4 h-4 shrink-0" />
-                  {!isSidebarCollapsed && <span>Privacidade</span>}
+                  <Key className="w-4 h-4 shrink-0" />
+                  {!isSidebarCollapsed && <span>Acesso do Cliente</span>}
                 </button>
                 <button 
                   onClick={() => setEditorTab('download')}
@@ -8235,6 +8227,7 @@ function EditorView({
             onOpenLightbox={(idx) => setEditorLightboxIndex(idx)}
             ownerId={userProfile?.uid || user?.uid || collection?.ownerId}
             ownerEmail={userProfile?.email || user?.email || collection?.ownerEmail}
+            onOpenAccessTab={() => setEditorTab('privacidade')}
           />
         ) : editorTab === 'videos' || editorTab === 'design' || editorTab === 'layout' || editorTab === 'privacidade' || editorTab === 'download' || editorTab === 'aparencia' || editorTab === 'loja' || editorTab === 'album' || editorTab === 'slideshow' || editorTab === 'rostos' ? (
           <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#fafafa] dark:bg-zinc-950">
@@ -10133,10 +10126,10 @@ function EditorView({
             <div className="space-y-3">
               <div className="pb-2 border-b border-gray-100 dark:border-zinc-800">
                 <h3 className="text-base font-bold text-gray-900 dark:text-white mb-0.5 flex items-center gap-2">
-                  <Lock className="w-4 h-4 text-[#D05634]" />
-                  Privacidade e Acesso
+                  <Key className="w-4 h-4 text-[#D05634]" />
+                  Acesso do Cliente
                 </h3>
-                <p className="text-xs text-gray-500">Controle quem pode ver e acessar sua galeria.</p>
+                <p className="text-xs text-gray-500">Tudo sobre login, senha, e-mail, PIN e proteção em um único lugar.</p>
               </div>
 
               <div>
@@ -10344,40 +10337,145 @@ function EditorView({
                 </EditorAccordionSection>
 
                 <EditorAccordionSection
-                  title="Senha de Acesso"
+                  title="Senha Geral da Galeria"
                   icon={<Lock className="w-4 h-4" />}
-                  summary={collection.passwordEnabled && collection.storeEnabled ? 'Ativa' : 'Desativada'}
+                  summary={collection.passwordEnabled && collection.password ? 'Ativa' : collection.passwordEnabled ? 'Defina a senha' : 'Desativada'}
                   isOpen={Boolean(openPrivacySections['password'])}
                   onToggle={() => togglePrivacySection('password')}
                 >
-                  <div className={`space-y-3 transition-opacity ${!collection.storeEnabled ? 'opacity-50 grayscale' : ''}`}>
+                  <div className="space-y-3">
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="text-xs font-semibold text-gray-900 dark:text-zinc-100">
-                          Proteção por Senha
+                          Proteger galeria com senha
                         </div>
                         <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
-                          {collection.storeEnabled ? 'Exija uma senha para ver as fotos.' : 'Ative a Loja para usar proteção por senha.'}
+                          Exige uma única senha para abrir e visualizar qualquer foto desta galeria (com ou sem loja).
                         </p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (!collection.storeEnabled) return;
-                          onUpdateCollection(collection.id, { passwordEnabled: !collection.passwordEnabled });
-                        }}
-                        className={`w-10 h-5 rounded-full flex items-center p-0.5 shrink-0 cursor-pointer transition-colors ${collection.passwordEnabled && collection.storeEnabled ? 'bg-[#D05634]' : 'bg-gray-200 dark:bg-zinc-700'}`}
+                        onClick={() => onUpdateCollection(collection.id, { passwordEnabled: !collection.passwordEnabled })}
+                        className={`w-10 h-5 rounded-full flex items-center p-0.5 shrink-0 cursor-pointer transition-colors ${collection.passwordEnabled ? 'bg-[#D05634]' : 'bg-gray-200 dark:bg-zinc-700'}`}
                       >
-                        <div className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${collection.passwordEnabled && collection.storeEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+                        <div className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${collection.passwordEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
                       </button>
                     </div>
-                    {collection.passwordEnabled && collection.storeEnabled && (
+                    {collection.passwordEnabled && (
                       <input
                         type="text"
-                        className="w-full border border-gray-200 dark:border-zinc-700 bg-transparent rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#D05634]"
-                        placeholder="Digite a senha..."
+                        className="w-full border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-gray-900 dark:text-white rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#D05634]"
+                        placeholder="Digite a senha da galeria..."
                         value={collection.password || ''}
                         onChange={(e) => onUpdateCollection(collection.id, { password: e.target.value })}
+                      />
+                    )}
+                  </div>
+                </EditorAccordionSection>
+
+                <EditorAccordionSection
+                  title="Login da Loja (Compra de Fotos)"
+                  icon={<Store className="w-4 h-4" />}
+                  summary={collection.storeEnabled ? (collection.storeLogin ? `Ativo · ${collection.storeLogin}` : 'Ativo') : 'Loja desativada'}
+                  isOpen={Boolean(openPrivacySections['storeLogin'])}
+                  onToggle={() => togglePrivacySection('storeLogin')}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-gray-900 dark:text-zinc-100">
+                          Acesso à Loja
+                        </div>
+                        <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                          {collection.storeEnabled
+                            ? 'Login e senha exigidos quando a loja de compra de fotos está ativa.'
+                            : 'Ative a Loja para exigir este login na entrada da compra de fotos.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCollection(collection.id, { storeEnabled: !collection.storeEnabled })}
+                        className={`w-10 h-5 rounded-full flex items-center p-0.5 shrink-0 cursor-pointer transition-colors ${collection.storeEnabled ? 'bg-[#D05634]' : 'bg-gray-200 dark:bg-zinc-700'}`}
+                      >
+                        <div className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${collection.storeEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+                      </button>
+                    </div>
+                    <div className={`grid grid-cols-2 gap-2 ${!collection.storeEnabled ? 'opacity-60' : ''}`}>
+                      <div>
+                        <label className="text-[10px] font-medium text-gray-500 block mb-1">Login</label>
+                        <input
+                          type="text"
+                          value={collection.storeLogin || ''}
+                          onChange={(e) => onUpdateCollection(collection.id, { storeLogin: e.target.value })}
+                          placeholder="cliente01"
+                          className="w-full text-xs px-2.5 py-2 border border-gray-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-950 text-gray-900 dark:text-white focus:outline-none focus:border-[#D05634]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] font-medium text-gray-500 block mb-1">Senha</label>
+                        <input
+                          type="text"
+                          value={collection.storePassword || ''}
+                          onChange={(e) => onUpdateCollection(collection.id, { storePassword: e.target.value })}
+                          placeholder="Defina uma senha"
+                          className="w-full text-xs px-2.5 py-2 border border-gray-200 dark:border-zinc-700 rounded-lg bg-white dark:bg-zinc-950 text-gray-900 dark:text-white focus:outline-none focus:border-[#D05634]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </EditorAccordionSection>
+
+                <EditorAccordionSection
+                  title="Login de Seleção e Álbum (Usuários)"
+                  icon={<Users className="w-4 h-4" />}
+                  summary={
+                    Array.isArray(collection?.selectionUsers) && collection.selectionUsers.length > 0
+                      ? `${collection.selectionUsers.length} ${collection.selectionUsers.length === 1 ? 'conta' : 'contas'}${collection.requireSelectionUser !== false ? ' · Obrigatório' : ''}`
+                      : 'Nenhuma conta'
+                  }
+                  isOpen={Boolean(openPrivacySections['selectionUsers'])}
+                  onToggle={() => togglePrivacySection('selectionUsers')}
+                >
+                  <ClientAccessUsersSection
+                    collection={collection}
+                    ownerId={userProfile?.uid || user?.uid || collection?.ownerId}
+                    ownerEmail={userProfile?.email || user?.email || collection?.ownerEmail}
+                  />
+                </EditorAccordionSection>
+
+                <EditorAccordionSection
+                  title="PIN de Download"
+                  icon={<Key className="w-4 h-4" />}
+                  summary={collection.downloadPinEnabled ? (collection.downloadPin ? `Ativo (${collection.downloadPin})` : 'Ativo') : 'Desativado'}
+                  isOpen={Boolean(openPrivacySections['pin'])}
+                  onToggle={() => togglePrivacySection('pin')}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-gray-900 dark:text-zinc-100">
+                          Exigir PIN para baixar
+                        </div>
+                        <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                          Solicita um PIN de 4 dígitos antes de baixar fotos desta galeria.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onUpdateCollection(collection.id, { downloadPinEnabled: !collection.downloadPinEnabled })}
+                        className={`w-10 h-5 rounded-full flex items-center p-0.5 shrink-0 cursor-pointer transition-colors ${collection.downloadPinEnabled ? 'bg-[#D05634]' : 'bg-gray-200 dark:bg-zinc-700'}`}
+                      >
+                        <div className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${collection.downloadPinEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+                      </button>
+                    </div>
+                    {collection.downloadPinEnabled && (
+                      <input
+                        type="text"
+                        maxLength={4}
+                        className="w-full border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 text-gray-900 dark:text-white rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#D05634] tracking-widest text-center"
+                        placeholder="PIN (4 dígitos)"
+                        value={collection.downloadPin || ''}
+                        onChange={(e) => onUpdateCollection(collection.id, { downloadPin: e.target.value.replace(/[^0-9]/g, '').slice(0, 4) })}
                       />
                     )}
                   </div>
@@ -10471,43 +10569,29 @@ function EditorView({
                   </div>
                 </EditorAccordionSection>
 
-                <EditorAccordionSection
-                  title="Proteção por PIN"
-                  icon={<Key className="w-4 h-4" />}
-                  summary={collection.downloadPinEnabled ? 'Ativa' : 'Desativada'}
-                  isOpen={Boolean(openDownloadSections['pin'])}
-                  onToggle={() => toggleDownloadSection('pin')}
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-semibold text-gray-900 dark:text-zinc-100">
-                          Proteção por PIN
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenPrivacySections((prev) => ({ ...prev, pin: true }));
+                      setEditorTab('privacidade');
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-gray-50 dark:bg-zinc-800/60 hover:bg-[#FFF0EB] border border-gray-200 dark:border-zinc-700 hover:border-[#D05634]/30 text-left transition-colors cursor-pointer group"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Key className="w-3.5 h-3.5 text-[#D05634] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-bold text-gray-900 dark:text-white group-hover:text-[#D05634] truncate">
+                          PIN de Download
                         </div>
-                        <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
-                          Exija um PIN de 4 dígitos para baixar fotos.
-                        </p>
+                        <div className="text-[10px] text-gray-500 truncate">
+                          {collection.downloadPinEnabled ? 'Ativo · Gerenciar em Acesso do Cliente' : 'Gerenciar em Acesso do Cliente'}
+                        </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => onUpdateCollection(collection.id, { downloadPinEnabled: !collection.downloadPinEnabled })}
-                        className={`w-10 h-5 rounded-full flex items-center p-0.5 shrink-0 cursor-pointer transition-colors ${collection.downloadPinEnabled ? 'bg-[#D05634]' : 'bg-gray-200 dark:bg-zinc-700'}`}
-                      >
-                        <div className={`w-4 h-4 bg-white rounded-full shadow-xs transition-transform ${collection.downloadPinEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
-                      </button>
                     </div>
-                    {collection.downloadPinEnabled && (
-                      <input
-                        type="text"
-                        maxLength={4}
-                        className="w-full border border-gray-200 dark:border-zinc-700 bg-transparent rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-[#D05634] tracking-widest text-center"
-                        placeholder="PIN (4 dígitos)"
-                        value={collection.downloadPin || ''}
-                        onChange={(e) => onUpdateCollection(collection.id, { downloadPin: e.target.value.replace(/[^0-9]/g, '').slice(0, 4) })}
-                      />
-                    )}
-                  </div>
-                </EditorAccordionSection>
+                    <span className="text-[10px] font-bold text-[#D05634] shrink-0">Abrir →</span>
+                  </button>
+                </div>
 
                 {onStartLowResJob && onCancelLowResJob && (
                   <EditorAccordionSection
@@ -10652,6 +10736,30 @@ function EditorView({
                     </div>
                   )}
                 </EditorAccordionSection>
+
+                <div className="pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenPrivacySections((prev) => ({ ...prev, selectionUsers: true }));
+                      setEditorTab('privacidade');
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-gray-50 dark:bg-zinc-800/60 hover:bg-[#FFF0EB] border border-gray-200 dark:border-zinc-700 hover:border-[#D05634]/30 text-left transition-colors cursor-pointer group"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Key className="w-3.5 h-3.5 text-[#D05634] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-bold text-gray-900 dark:text-white group-hover:text-[#D05634] truncate">
+                          Login e senha do álbum
+                        </div>
+                        <div className="text-[10px] text-gray-500 truncate">
+                          Gerenciar em Acesso do Cliente
+                        </div>
+                      </div>
+                    </div>
+                    <span className="text-[10px] font-bold text-[#D05634] shrink-0">Abrir →</span>
+                  </button>
+                </div>
               </div>
             </div>
           ) : editorTab === 'aparencia' ? (
@@ -10806,7 +10914,16 @@ function EditorView({
               </div>
             </div>
           ) : editorTab === 'loja' ? (
-            <LojaSidebar collection={collection} onUpdateCollection={onUpdateCollection} userProfile={userProfile} requestedTab={requestedLojaTab} />
+            <LojaSidebar
+              collection={collection}
+              onUpdateCollection={onUpdateCollection}
+              userProfile={userProfile}
+              requestedTab={requestedLojaTab}
+              onOpenAccessTab={() => {
+                setOpenPrivacySections((prev) => ({ ...prev, storeLogin: true }));
+                setEditorTab('privacidade');
+              }}
+            />
           ) : editorTab === 'slideshow' ? (
             <SlideshowSettingsPanel
               collection={collection}
@@ -12609,7 +12726,7 @@ function StoreCartModal({
 
   return (
     <div className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-300">
-      <div className="bg-white rounded-[2rem] w-full max-w-4xl max-h-[92vh] overflow-hidden flex flex-col shadow-2xl">
+      <div className="bg-white text-gray-900 rounded-[2rem] w-full max-w-4xl max-h-[92vh] overflow-hidden flex flex-col shadow-2xl">
         {/* Header */}
         <div className="p-5 sm:p-6 border-b border-gray-100 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div className="flex flex-col gap-3">
@@ -13345,7 +13462,7 @@ function StoreCartModal({
                       type="text" 
                       value={albumDetails.nome}
                       onChange={(e) => setAlbumDetails({ ...albumDetails, nome: e.target.value })}
-                      className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium"
+                      className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white text-gray-900 placeholder:text-gray-400 rounded-2xl transition-all outline-none text-sm font-medium"
                       placeholder="Seu nome completo"
                     />
                   </div>
@@ -13357,7 +13474,7 @@ function StoreCartModal({
                         type="email" 
                         value={localEmail}
                         onChange={(e) => setLocalEmail(e.target.value)}
-                        className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium"
+                        className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white text-gray-900 placeholder:text-gray-400 rounded-2xl transition-all outline-none text-sm font-medium"
                         placeholder="seu@e-mail.com"
                       />
                     </div>
@@ -13369,7 +13486,7 @@ function StoreCartModal({
                       type="tel" 
                       value={albumDetails.whatsapp}
                       onChange={(e) => setAlbumDetails({ ...albumDetails, whatsapp: e.target.value })}
-                      className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium"
+                      className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white text-gray-900 placeholder:text-gray-400 rounded-2xl transition-all outline-none text-sm font-medium"
                       placeholder="(00) 90000-0000"
                     />
                   </div>
@@ -13381,7 +13498,7 @@ function StoreCartModal({
                         <textarea 
                           value={albumDetails.endereco}
                           onChange={(e) => setAlbumDetails({ ...albumDetails, endereco: e.target.value })}
-                          className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium h-28 resize-none"
+                          className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white text-gray-900 placeholder:text-gray-400 rounded-2xl transition-all outline-none text-sm font-medium h-28 resize-none"
                           placeholder="Rua, Número, Bairro, Cidade, CEP..."
                         />
                       </div>
@@ -13391,7 +13508,7 @@ function StoreCartModal({
                         <select 
                           value={albumDetails.tamanho}
                           onChange={(e) => setAlbumDetails({ ...albumDetails, tamanho: e.target.value })}
-                          className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium appearance-none"
+                          className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white text-gray-900 rounded-2xl transition-all outline-none text-sm font-medium appearance-none"
                         >
                           <option value="20x20">20x20 cm</option>
                           <option value="25x25">25x25 cm</option>
@@ -15886,8 +16003,9 @@ function PublicGalleryView({
   const restoredScrollRef = useRef<string | null>(null);
   const canViewGalleryBody =
     isEditorPreview ||
-    ((!collection.storeEnabled || (isClientAuthenticated && (!collection.passwordEnabled || isAuthenticated))) &&
-    (!effectiveAntiPrint || Boolean(clientEmail)));
+    ((!collection.storeEnabled || isClientAuthenticated) &&
+      (!collection.passwordEnabled || !collection.password || isAuthenticated) &&
+      (!effectiveAntiPrint || Boolean(clientEmail)));
 
   useEffect(() => {
     if (isEditorPreview || !collection?.id || !canViewGalleryBody) return;
@@ -16284,21 +16402,7 @@ function PublicGalleryView({
     );
   }
 
-  const getThemeVars = (themeId?: string) => {
-    const theme = themeId || collection?.theme || 'light';
-    switch (theme) {
-      case 'gold': return { bg: '#FCF8F2', text: '#242424', primary: '#C5A059', isDark: false };
-      case 'rose': return { bg: '#FFF5F5', text: '#4A3131', primary: '#B06D6D', isDark: false };
-      case 'terracotta': return { bg: '#FFF2EE', text: '#3E2723', primary: '#D05634', isDark: false };
-      case 'sand': return { bg: '#F8F5F0', text: '#4A4A4A', primary: '#C2B280', isDark: false };
-      case 'olive': return { bg: '#F2F4F0', text: '#2F3E2F', primary: '#708238', isDark: false };
-      case 'agave': return { bg: '#F0F4F4', text: '#2C3E50', primary: '#82A3A1', isDark: false };
-      case 'sea': return { bg: '#F0F4F8', text: '#1E3A5F', primary: '#4682B4', isDark: false };
-      case 'dark': return { bg: '#121212', text: '#FFFFFF', primary: '#FFFFFF', isDark: true };
-      case 'light':
-      default: return { bg: '#FFFFFF', text: '#111827', primary: '#111827', isDark: false };
-    }
-  };
+  const getThemeVars = (themeId?: string) => getGalleryThemeVars(themeId || collection?.theme || 'light');
 
   const themeVars = getThemeVars();
 
@@ -16817,7 +16921,7 @@ function PublicGalleryView({
       <div className="min-h-screen flex flex-col bg-gray-50" style={{ backgroundColor: themeVars.bg, color: themeVars.text }}>
         {QuotaWarning}
         <div className="flex-1 flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-white p-8 rounded-[2rem] shadow-2xl border border-red-100 text-center animate-in zoom-in-95 duration-300 space-y-5">
+          <div className="max-w-md w-full bg-white text-gray-900 p-8 rounded-[2rem] shadow-2xl border border-red-100 text-center animate-in zoom-in-95 duration-300 space-y-5">
             <div className="w-20 h-20 rounded-3xl bg-red-50 flex items-center justify-center mx-auto text-red-600">
               <AlertTriangle className="w-10 h-10" />
             </div>
@@ -16844,12 +16948,12 @@ function PublicGalleryView({
         <div className="min-h-screen flex flex-col bg-gray-50" style={{ backgroundColor: themeVars.bg, color: themeVars.text }}>
           {QuotaWarning}
           <div className="flex-1 flex items-center justify-center p-6">
-            <div className="max-w-md w-full bg-white p-8 rounded-[2rem] shadow-2xl border border-gray-100 text-center animate-in zoom-in-95 duration-300">
-            <div className="w-20 h-20 rounded-3xl bg-[#FFF0EB] flex items-center justify-center mx-auto mb-6 text-[#D05634]">
+            <div className={`max-w-md w-full p-8 rounded-[2rem] shadow-2xl border text-center animate-in zoom-in-95 duration-300 ${themeVars.isDark ? 'bg-zinc-900 border-white/10 text-white' : 'bg-white border-gray-100 text-gray-900'}`}>
+            <div className={`w-20 h-20 rounded-3xl flex items-center justify-center mx-auto mb-6 ${themeVars.isDark ? 'bg-[#D05634]/20 text-[#FF8A65]' : 'bg-[#FFF0EB] text-[#D05634]'}`}>
               <Store className="w-10 h-10" />
             </div>
             <h2 className="text-3xl font-bold mb-2 tracking-tight">Escolha de Fotos</h2>
-            <p className="text-gray-500 mb-8 max-w-[280px] mx-auto text-sm leading-relaxed">
+            <p className={`mb-8 max-w-[280px] mx-auto text-sm leading-relaxed ${themeVars.isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
               Identifique-se para acessar a galeria e salvar suas escolhas de compra.
             </p>
             
@@ -16882,7 +16986,7 @@ function PublicGalleryView({
               return (
                 <div className="space-y-4">
                   <div className="text-left">
-                    <label className="block text-[10px] font-black uppercase tracking-widest text-[#D05634] mb-1.5 ml-1">Login / Identificação</label>
+                    <label className={`block text-[10px] font-black uppercase tracking-widest mb-1.5 ml-1 ${themeVars.isDark ? 'text-[#FF8A65]' : 'text-[#D05634]'}`}>Login / Identificação</label>
                     <input
                       type="text"
                       name="vip_gallery_client_id"
@@ -16902,11 +17006,17 @@ function PublicGalleryView({
                           handleStoreLoginSubmit();
                         }
                       }}
-                      className={`w-full px-5 py-4 rounded-xl border focus:outline-none transition-all ${clientError ? 'border-red-500 bg-red-50' : 'border-gray-200 focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]'}`}
+                      className={`w-full px-5 py-4 rounded-xl border focus:outline-none transition-all ${
+                        clientError
+                          ? 'border-red-500 bg-red-50 text-red-900 placeholder:text-red-400'
+                          : themeVars.isDark
+                            ? 'bg-zinc-800 border-white/15 text-white placeholder:text-zinc-400 focus:ring-2 focus:ring-[#D05634]/30 focus:border-[#D05634]'
+                            : 'bg-white border-gray-200 text-gray-900 placeholder:text-gray-400 focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]'
+                      }`}
                     />
                   </div>
                   <div className="text-left">
-                    <label className="block text-[10px] font-black uppercase tracking-widest text-[#D05634] mb-1.5 ml-1">Código / Senha de Acesso</label>
+                    <label className={`block text-[10px] font-black uppercase tracking-widest mb-1.5 ml-1 ${themeVars.isDark ? 'text-[#FF8A65]' : 'text-[#D05634]'}`}>Código / Senha de Acesso</label>
                     <div className="relative">
                       <input
                         type="text"
@@ -16928,13 +17038,19 @@ function PublicGalleryView({
                             handleStoreLoginSubmit();
                           }
                         }}
-                        className={`w-full pl-5 pr-12 py-4 rounded-xl border focus:outline-none transition-all ${!showStorePass ? 'masked-access-input' : ''} ${clientError ? 'border-red-500 bg-red-50' : 'border-gray-200 focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]'}`}
+                        className={`w-full pl-5 pr-12 py-4 rounded-xl border focus:outline-none transition-all ${!showStorePass ? 'masked-access-input' : ''} ${
+                          clientError
+                            ? 'border-red-500 bg-red-50 text-red-900 placeholder:text-red-400'
+                            : themeVars.isDark
+                              ? 'bg-zinc-800 border-white/15 text-white placeholder:text-zinc-400 focus:ring-2 focus:ring-[#D05634]/30 focus:border-[#D05634]'
+                              : 'bg-white border-gray-200 text-gray-900 placeholder:text-gray-400 focus:ring-2 focus:ring-[#D05634]/20 focus:border-[#D05634]'
+                        }`}
                       />
                       <button
                         type="button"
                         tabIndex={-1}
                         onClick={() => setShowStorePass(v => !v)}
-                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1 cursor-pointer"
+                        className={`absolute right-3.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer ${themeVars.isDark ? 'text-zinc-400 hover:text-white' : 'text-gray-400 hover:text-gray-600'}`}
                         title={showStorePass ? 'Ocultar' : 'Mostrar'}
                       >
                         {showStorePass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -16950,7 +17066,7 @@ function PublicGalleryView({
                       onChange={e => setRememberStoreAccess(e.target.checked)}
                       className="w-4 h-4 rounded border-gray-300 accent-[#D05634] cursor-pointer"
                     />
-                    <span className="text-xs font-medium text-gray-600">
+                    <span className={`text-xs font-medium ${themeVars.isDark ? 'text-zinc-300' : 'text-gray-600'}`}>
                       Lembrar do meu acesso neste dispositivo
                     </span>
                   </label>
@@ -16958,8 +17074,11 @@ function PublicGalleryView({
                   <button
                     type="button"
                     onClick={handleStoreLoginSubmit}
-                    className="w-full py-4 rounded-xl font-bold text-white transition-all hover:scale-[1.02] active:scale-95 shadow-lg shadow-[#D05634]/20 cursor-pointer"
-                    style={{ backgroundColor: themeVars.primary }}
+                    className="w-full py-4 rounded-xl font-bold transition-all hover:scale-[1.02] active:scale-95 shadow-lg cursor-pointer"
+                    style={{
+                      backgroundColor: themeVars.isDark ? themeVars.primaryOnDark : themeVars.primaryOnLight,
+                      color: getReadableTextOn(themeVars.isDark ? themeVars.primaryOnDark : themeVars.primaryOnLight),
+                    }}
                   >
                     Entrar na Loja
                   </button>
@@ -16967,137 +17086,157 @@ function PublicGalleryView({
               );
             })()}
             
-            <p className="mt-8 text-[10px] text-gray-400 font-medium">Acesso exclusivo para visualização e escolha das suas fotos.</p>
+            <p className={`mt-8 text-[10px] font-medium ${themeVars.isDark ? 'text-zinc-500' : 'text-gray-400'}`}>Acesso exclusivo para visualização e escolha das suas fotos.</p>
           </div>
         </div>
       </div>
       );
     }
+  }
 
-    // 2. Secondary Password Lock (Optional for Store)
-    if (collection.passwordEnabled && !isAuthenticated) {
-      const handleGalleryPassSubmit = () => {
-        if (passwordInput === collection.password) {
-          const payload = JSON.stringify({ pass: passwordInput, ts: Date.now() });
-          try {
-            sessionStorage.setItem(`gallery_pass_access_${collection.id}`, payload);
-            if (rememberGalleryAccess) {
-              localStorage.setItem(`gallery_pass_access_${collection.id}`, payload);
-            } else {
-              localStorage.removeItem(`gallery_pass_access_${collection.id}`);
-            }
-          } catch {}
-          setIsAuthenticated(true);
-          setErrorInput(false);
-        } else {
-          setErrorInput(true);
-        }
-      };
+  // General Gallery Password Lock (works both with and without Store)
+  if (!isEditorPreview && collection.passwordEnabled && collection.password && !isAuthenticated) {
+    const handleGalleryPassSubmit = () => {
+      if (passwordInput === collection.password) {
+        const payload = JSON.stringify({ pass: passwordInput, ts: Date.now() });
+        try {
+          sessionStorage.setItem(`gallery_pass_access_${collection.id}`, payload);
+          if (rememberGalleryAccess) {
+            localStorage.setItem(`gallery_pass_access_${collection.id}`, payload);
+          } else {
+            localStorage.removeItem(`gallery_pass_access_${collection.id}`);
+          }
+        } catch {}
+        setIsAuthenticated(true);
+        setErrorInput(false);
+      } else {
+        setErrorInput(true);
+      }
+    };
 
-      return (
-        <div className="min-h-screen flex items-center justify-center p-6" style={{ backgroundColor: themeVars.bg, color: themeVars.text }}>
-          <div className="max-w-md w-full bg-white/50 backdrop-blur-md p-8 rounded-2xl shadow-xl border border-gray-200/50 text-center">
-            <div className="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-6" style={{ backgroundColor: `${themeVars.primary}20`, color: themeVars.primary }}>
-              <Lock className="w-8 h-8" />
-            </div>
-            <h2 className="text-2xl font-bold mb-2">{collection.title}</h2>
-            <p className="opacity-70 mb-8 max-w-[280px] mx-auto text-sm">Esta galeria é protegida por senha. Insira a senha para visualizar.</p>
-            
-            <div>
-              <div className="relative mb-3">
-                <input 
-                  type="text"
-                  name="gallery_unlock_pin"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  data-lpignore="true"
-                  data-1p-ignore="true"
-                  data-bwignore="true"
-                  data-form-type="other"
-                  placeholder="Senha de acesso"
-                  value={passwordInput}
-                  onChange={e => setPasswordInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleGalleryPassSubmit();
-                    }
-                  }}
-                  className={`w-full pl-4 pr-11 py-3 rounded-lg border focus:outline-none ${!showGalleryPass ? 'masked-access-input' : ''} ${errorInput ? 'border-red-500 bg-red-50' : 'border-gray-300'}`}
-                />
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  onClick={() => setShowGalleryPass(v => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-1 cursor-pointer"
-                  title={showGalleryPass ? 'Ocultar' : 'Mostrar'}
-                >
-                  {showGalleryPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-              {errorInput && <p className="text-red-500 text-xs mb-3">Senha incorreta</p>}
-              <label className="flex items-center gap-2 text-left cursor-pointer select-none mb-4">
-                <input
-                  type="checkbox"
-                  checked={rememberGalleryAccess}
-                  onChange={e => setRememberGalleryAccess(e.target.checked)}
-                  className="w-4 h-4 rounded border-gray-300 accent-[#D05634] cursor-pointer"
-                />
-                <span className="text-xs opacity-80">Lembrar do meu acesso neste dispositivo</span>
-              </label>
-              <button 
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6" style={{ backgroundColor: themeVars.bg, color: themeVars.text }}>
+        <div className={`max-w-md w-full p-8 rounded-[2rem] shadow-2xl border text-center ${themeVars.isDark ? 'bg-zinc-900 border-white/10 text-white' : 'bg-white border-gray-200 text-gray-900'}`}>
+          <div
+            className="w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-6"
+            style={{ backgroundColor: themeVars.primarySoftBg, color: themeVars.isDark ? themeVars.primaryOnDark : themeVars.primaryOnLight }}
+          >
+            <Lock className="w-8 h-8" />
+          </div>
+          <h2 className="text-2xl font-bold mb-2">{collection.title}</h2>
+          <p className={`mb-8 max-w-[280px] mx-auto text-sm ${themeVars.isDark ? 'text-zinc-400' : 'text-gray-500'}`}>Esta galeria é protegida por senha. Insira a senha para visualizar.</p>
+          
+          <div>
+            <div className="relative mb-3">
+              <input 
+                type="text"
+                name="gallery_unlock_pin"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-bwignore="true"
+                data-form-type="other"
+                placeholder="Senha de acesso"
+                value={passwordInput}
+                onChange={e => setPasswordInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleGalleryPassSubmit();
+                  }
+                }}
+                className={`w-full pl-4 pr-11 py-3 rounded-xl border focus:outline-none ${!showGalleryPass ? 'masked-access-input' : ''} ${
+                  errorInput
+                    ? 'border-red-500 bg-red-50 text-red-900 placeholder:text-red-400'
+                    : themeVars.isDark
+                      ? 'bg-zinc-800 border-white/15 text-white placeholder:text-zinc-400 focus:border-[#D05634]'
+                      : 'bg-white border-gray-300 text-gray-900 placeholder:text-gray-400 focus:border-[#D05634]'
+                }`}
+              />
+              <button
                 type="button"
-                onClick={handleGalleryPassSubmit}
-                className="w-full py-3 rounded-lg font-bold text-white transition-opacity hover:opacity-90 shadow-md cursor-pointer"
-                style={{ backgroundColor: themeVars.primary }}
+                tabIndex={-1}
+                onClick={() => setShowGalleryPass(v => !v)}
+                className={`absolute right-3 top-1/2 -translate-y-1/2 p-1 cursor-pointer ${themeVars.isDark ? 'text-zinc-400 hover:text-white' : 'text-gray-400 hover:text-gray-600'}`}
+                title={showGalleryPass ? 'Ocultar' : 'Mostrar'}
               >
-                Acessar Galeria
+                {showGalleryPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
+            {errorInput && <p className="text-red-500 text-xs mb-3">Senha incorreta</p>}
+            <label className="flex items-center gap-2 text-left cursor-pointer select-none mb-4">
+              <input
+                type="checkbox"
+                checked={rememberGalleryAccess}
+                onChange={e => setRememberGalleryAccess(e.target.checked)}
+                className="w-4 h-4 rounded border-gray-300 accent-[#D05634] cursor-pointer"
+              />
+              <span className={`text-xs ${themeVars.isDark ? 'text-zinc-300' : 'text-gray-600'}`}>Lembrar do meu acesso neste dispositivo</span>
+            </label>
+            <button 
+              type="button"
+              onClick={handleGalleryPassSubmit}
+              className="w-full py-3.5 rounded-xl font-bold transition-opacity hover:opacity-90 shadow-md cursor-pointer"
+              style={{
+                backgroundColor: themeVars.isDark ? themeVars.primaryOnDark : themeVars.primaryOnLight,
+                color: getReadableTextOn(themeVars.isDark ? themeVars.primaryOnDark : themeVars.primaryOnLight),
+              }}
+            >
+              Acessar Galeria
+            </button>
           </div>
         </div>
-      );
-    }
+      </div>
+    );
   }
 
   if (!isEditorPreview && effectiveAntiPrint && !clientEmail) {
     return (
-      <div className="min-h-screen flex flex-col bg-gray-50 dark:bg-neutral-950" style={{ backgroundColor: themeVars.bg, color: themeVars.text }}>
+      <div className="min-h-screen flex flex-col" style={{ backgroundColor: themeVars.bg, color: themeVars.text }}>
         {QuotaWarning}
         <div className="flex-1 flex items-center justify-center p-6 bg-cover bg-center bg-no-repeat" style={{ backgroundImage: collection.image ? `linear-gradient(to bottom, rgba(18,18,18,0.85), rgba(18,18,18,0.92)), url(${collection.image})` : 'none' }}>
-          <div className="max-w-md w-full bg-white dark:bg-neutral-900 p-8 rounded-[2rem] shadow-2xl border border-gray-100 dark:border-neutral-800 text-center animate-in zoom-in-95 duration-300">
-            <div className="w-16 h-16 rounded-3xl bg-amber-500/10 text-amber-500 flex items-center justify-center mx-auto mb-6">
+          <div className={`max-w-md w-full p-8 rounded-[2rem] shadow-2xl border text-center animate-in zoom-in-95 duration-300 ${themeVars.isDark ? 'bg-zinc-900 border-white/10 text-white' : 'bg-white border-gray-100 text-gray-900'}`}>
+            <div className="w-16 h-16 rounded-3xl bg-amber-500/15 text-amber-500 flex items-center justify-center mx-auto mb-6">
               <Shield className="w-8 h-8 text-amber-500" />
             </div>
-            <h2 className="text-2xl font-black mb-2 tracking-tight text-gray-900 dark:text-white">Galeria Privada Protegida</h2>
-            <p className="text-gray-500 dark:text-gray-400 mb-8 max-w-[320px] mx-auto text-xs leading-relaxed text-center">
+            <h2 className="text-2xl font-black mb-2 tracking-tight">Galeria Privada Protegida</h2>
+            <p className={`mb-8 max-w-[320px] mx-auto text-xs leading-relaxed text-center ${themeVars.isDark ? 'text-zinc-400' : 'text-gray-500'}`}>
               Para ver as fotografias, por favor preencha sua identificação rápida. Isso gera marcas d&apos;água personalizadas e assegura os direitos de imagem.
             </p>
             
             <form onSubmit={handleIdentifySubmit} className="space-y-4 text-left">
               <div>
-                <label className="block text-[10px] font-black uppercase tracking-widest text-[#D05634] mb-1.5 ml-1">Seu Nome Completo</label>
+                <label className={`block text-[10px] font-black uppercase tracking-widest mb-1.5 ml-1 ${themeVars.isDark ? 'text-[#FF8A65]' : 'text-[#D05634]'}`}>Seu Nome Completo</label>
                 <input 
                   type="text" 
                   required
                   placeholder="Nome completo para registro"
                   value={localInputName}
                   onChange={e => setLocalInputName(e.target.value)}
-                  className="w-full px-5 py-4 border border-gray-200 dark:border-neutral-800 focus:border-[#D05634] focus:bg-white dark:bg-neutral-800 dark:text-white rounded-xl focus:outline-none transition-all text-sm font-medium"
+                  className={`w-full px-5 py-4 border rounded-xl focus:outline-none focus:border-[#D05634] transition-all text-sm font-medium ${
+                    themeVars.isDark
+                      ? 'bg-zinc-800 border-white/15 text-white placeholder:text-zinc-400 focus:bg-zinc-800'
+                      : 'bg-white border-gray-200 text-gray-900 placeholder:text-gray-400 focus:bg-white'
+                  }`}
                 />
               </div>
 
               <div>
-                <label className="block text-[10px] font-black uppercase tracking-widest text-[#D05634] mb-1.5 ml-1">Seu E-mail</label>
+                <label className={`block text-[10px] font-black uppercase tracking-widest mb-1.5 ml-1 ${themeVars.isDark ? 'text-[#FF8A65]' : 'text-[#D05634]'}`}>Seu E-mail</label>
                 <input 
                   type="email" 
                   required
                   placeholder="exemplo@seuemail.com"
                   value={localInputEmail}
                   onChange={e => setLocalInputEmail(e.target.value)}
-                  className="w-full px-5 py-4 border border-gray-200 dark:border-neutral-800 focus:border-[#D05634] focus:bg-white dark:bg-neutral-800 dark:text-white rounded-xl focus:outline-none transition-all text-sm font-medium"
+                  className={`w-full px-5 py-4 border rounded-xl focus:outline-none focus:border-[#D05634] transition-all text-sm font-medium ${
+                    themeVars.isDark
+                      ? 'bg-zinc-800 border-white/15 text-white placeholder:text-zinc-400 focus:bg-zinc-800'
+                      : 'bg-white border-gray-200 text-gray-900 placeholder:text-gray-400 focus:bg-white'
+                  }`}
                 />
               </div>
 
@@ -17107,14 +17246,17 @@ function PublicGalleryView({
 
               <button 
                 type="submit"
-                className="w-full py-4 rounded-xl font-bold text-white transition-all hover:scale-[1.02] active:scale-95 shadow-lg shadow-[#D05634]/20 mt-2"
-                style={{ backgroundColor: themeVars.primary }}
+                className="w-full py-4 rounded-xl font-bold transition-all hover:scale-[1.02] active:scale-95 shadow-lg mt-2 cursor-pointer"
+                style={{
+                  backgroundColor: themeVars.isDark ? themeVars.primaryOnDark : themeVars.primaryOnLight,
+                  color: getReadableTextOn(themeVars.isDark ? themeVars.primaryOnDark : themeVars.primaryOnLight),
+                }}
               >
                 Prosseguir com Segurança
               </button>
             </form>
             
-            <p className="mt-8 text-[10px] text-zinc-400 dark:text-zinc-500 font-medium leading-relaxed">
+            <p className={`mt-8 text-[10px] font-medium leading-relaxed ${themeVars.isDark ? 'text-zinc-500' : 'text-gray-400'}`}>
               Protegido por rastreabilidade de sessão. Capturas e downloads são restritos ao titular.
             </p>
           </div>
@@ -17274,7 +17416,7 @@ function PublicGalleryView({
                   value={selectionLoginInput}
                   onChange={(e) => setSelectionLoginInput(e.target.value)}
                   placeholder="Seu login enviado pelo fotógrafo"
-                  className="w-full px-4 py-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#D05634]"
+                  className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-white text-gray-900 placeholder:text-gray-400 text-sm focus:outline-none focus:border-[#D05634]"
                 />
               </div>
 
@@ -17289,7 +17431,7 @@ function PublicGalleryView({
                     value={selectionPassInput}
                     onChange={(e) => setSelectionPassInput(e.target.value)}
                     placeholder="Sua senha"
-                    className="w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-[#D05634]"
+                    className="w-full pl-4 pr-10 py-3 rounded-xl border border-gray-200 bg-white text-gray-900 placeholder:text-gray-400 text-sm focus:outline-none focus:border-[#D05634]"
                   />
                   <button
                     type="button"
@@ -18291,7 +18433,9 @@ function PublicGalleryView({
                     className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider border transition-all cursor-pointer ${
                       activeGalleryTab === 'album' 
                         ? 'bg-[#D05634] text-white border-[#D05634] shadow-md' 
-                        : 'bg-transparent border-gray-300 dark:border-neutral-700 hover:bg-gray-50'
+                        : themeVars.isDark
+                          ? 'bg-transparent border-white/25 hover:bg-white/10'
+                          : 'bg-transparent border-gray-300 hover:bg-black/5'
                     }`}
                   >
                     <BookOpen className="w-4 h-4" />
@@ -18303,7 +18447,7 @@ function PublicGalleryView({
                 {collection.allowDownload !== false && !collection.storeEnabled && collection?.videoGalleryMode !== 'videos_only' && (
                   <button 
                     onClick={handleDownloadAllClick}
-                    className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider border border-gray-300 dark:border-neutral-700 bg-transparent hover:bg-gray-50 transition-all cursor-pointer"
+                    className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider border bg-transparent transition-all cursor-pointer ${themeVars.isDark ? 'border-white/25 hover:bg-white/10' : 'border-gray-300 hover:bg-black/5'}`}
                   >
                     <Download className="w-4 h-4" />
                     <span>Baixar todas as fotos</span>
@@ -18313,7 +18457,7 @@ function PublicGalleryView({
                 {/* Compartilhar */}
                 <button 
                   onClick={handleShareClick}
-                  className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider border border-gray-300 dark:border-neutral-700 bg-transparent hover:bg-gray-50 transition-all cursor-pointer"
+                  className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider border bg-transparent transition-all cursor-pointer ${themeVars.isDark ? 'border-white/25 hover:bg-white/10' : 'border-gray-300 hover:bg-black/5'}`}
                 >
                   <Share2 className="w-4 h-4" />
                   <span>{copied ? 'Copiado!' : 'Compartilhar'}</span>
@@ -18334,7 +18478,7 @@ function PublicGalleryView({
                       setSlideshowInitialIndex(0);
                       setIsSlideshowOpen(true);
                     }}
-                    className="flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider border border-gray-300 dark:border-neutral-700 bg-transparent hover:bg-gray-50 transition-all cursor-pointer"
+                    className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider border bg-transparent transition-all cursor-pointer ${themeVars.isDark ? 'border-white/25 hover:bg-white/10' : 'border-gray-300 hover:bg-black/5'}`}
                   >
                     <Play className="w-4 h-4" />
                     <span>Slideshow</span>
@@ -18348,7 +18492,9 @@ function PublicGalleryView({
                     className={`flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold uppercase tracking-wider border transition-all cursor-pointer ${
                       activeGalleryTab === 'favorites'
                         ? 'bg-[#D05634] text-white border-[#D05634] shadow-md'
-                        : 'border-gray-300 dark:border-neutral-700 bg-transparent hover:bg-gray-50'
+                        : themeVars.isDark
+                          ? 'border-white/25 bg-transparent hover:bg-white/10'
+                          : 'border-gray-300 bg-transparent hover:bg-black/5'
                     }`}
                   >
                     <Heart className={`w-4 h-4 ${activeGalleryTab === 'favorites' ? 'fill-white' : ''}`} />
@@ -18473,7 +18619,7 @@ function PublicGalleryView({
                   <p className="text-sm opacity-70">Você selecionou {photobookSelection.length} fotos para seu álbum impresso.</p>
                   {((collection.albumPhotoPrice ?? 20) > 0) && (
                     <div className="flex items-center gap-2 mt-2">
-                       <span className="text-[10px] bg-white/20 px-2 py-0.5 rounded font-black uppercase tracking-widest">Preço por foto: R${(collection.albumPhotoPrice ?? 20).toFixed(2).replace('.', ',')}</span>
+                       <span className={`text-[10px] px-2 py-0.5 rounded font-black uppercase tracking-widest ${themeVars.isDark ? 'bg-white/15 text-white' : 'bg-black/5 text-gray-800'}`}>Preço por foto: R${(collection.albumPhotoPrice ?? 20).toFixed(2).replace('.', ',')}</span>
                        <span className="text-sm font-bold">Total: R${(photobookSelection.length * (collection.albumPhotoPrice ?? 20)).toFixed(2).replace('.', ',')}</span>
                     </div>
                   )}
@@ -18512,7 +18658,7 @@ function PublicGalleryView({
                   onClick={() => setShowPhotobook(true)}
                   disabled={photobookSelection.length === 0}
                   className={`px-8 py-3 rounded-xl text-xs font-bold uppercase tracking-wider shadow-lg transition-all active:scale-95 flex items-center gap-2 cursor-pointer ${photobookSelection.length === 0 ? 'opacity-50 grayscale' : 'hover:scale-105'}`}
-                  style={{ backgroundColor: themeVars.primary, color: '#FFFFFF' }}
+                  style={{ backgroundColor: themeVars.primary, color: themeVars.primaryText }}
                 >
                   <BookOpen className="w-4 h-4" />
                   Montar Álbum e Pagar
@@ -19328,15 +19474,21 @@ function PublicGalleryView({
       )}
 
       {photobookSelection.length > 0 && (Boolean(collection.storeEnabled) || Boolean(collection.albumEnabled)) && (
-        <div className="fixed bottom-0 left-0 right-0 bg-white/90 backdrop-blur-md border-t border-gray-200 p-4 flex justify-center z-40 shadow-[0_-10px_20px_-10px_rgba(0,0,0,0.1)]">
+        <div className={`fixed bottom-0 left-0 right-0 backdrop-blur-md border-t p-4 flex justify-center z-40 shadow-[0_-10px_20px_-10px_rgba(0,0,0,0.25)] ${themeVars.isDark ? 'bg-zinc-900/95 border-white/15 text-white' : 'bg-white/95 border-gray-200 text-gray-900'}`}>
            <div className="max-w-7xl w-full px-4 flex flex-col md:flex-row justify-between items-center gap-4">
              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full flex items-center justify-center font-bold" style={{ backgroundColor: `${themeVars.primary}20`, color: themeVars.primary }}>
+                <div
+                  className="w-10 h-10 rounded-full flex items-center justify-center font-bold"
+                  style={{
+                    backgroundColor: themeVars.primarySoftBg,
+                    color: themeVars.isDark ? themeVars.primaryOnDark : themeVars.primaryOnLight,
+                  }}
+                >
                  {photobookSelection.length}
                </div>
                <div>
-                  <p className="font-medium" style={{ color: themeVars.text }}>{photobookSelection.length === 1 ? 'imagem selecionada' : 'imagens selecionadas'}</p>
-                   <p className="text-sm opacity-60" style={{ color: themeVars.text }}>
+                  <p className="font-medium">{photobookSelection.length === 1 ? 'imagem selecionada' : 'imagens selecionadas'}</p>
+                   <p className="text-sm opacity-65">
                     {collection.storeEnabled 
                       ? 'Selecione imagens para comprar.' 
                       : 'Selecione imagens para o fotolivro.'}
@@ -19355,8 +19507,8 @@ function PublicGalleryView({
                    setShowPhotobook(true);
                  }
                }}
-               className="text-white px-8 py-3 rounded-md font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors w-full md:w-auto"
-               style={{ backgroundColor: themeVars.primary }}
+               className="px-8 py-3 rounded-md font-bold disabled:opacity-50 disabled:cursor-not-allowed transition-opacity hover:opacity-90 w-full md:w-auto cursor-pointer"
+               style={{ backgroundColor: themeVars.primary, color: themeVars.primaryText }}
              >
                {activeGalleryTab === 'album' ? 'Ver Álbum' : collection.storeEnabled ? 'Ver Carrinho' : 'Ver fotolivro'}
              </button>
@@ -19394,36 +19546,36 @@ function PublicGalleryView({
 
       {showIdentityModal && (
         <div className="fixed inset-0 bg-black/60 z-[2000] flex items-center justify-center p-4 backdrop-blur-sm">
-          <div className="bg-white rounded-3xl w-full max-w-md overflow-hidden shadow-2xl p-8 border border-gray-100 text-center animate-in zoom-in-95 duration-200" onClick={e => e.stopPropagation()}>
+          <div className="bg-white text-gray-900 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl p-8 border border-gray-100 text-center animate-in zoom-in-95 duration-200" onClick={e => e.stopPropagation()}>
             <div className="w-14 h-14 bg-[#FFF0EB] text-[#D05634] rounded-2xl flex items-center justify-center mx-auto mb-6">
               <BookOpen className="w-7 h-7" />
             </div>
             <h2 className="text-xl font-bold text-gray-900 mb-2">Identifique-se para Continuar</h2>
-            <p className="text-xs text-gray-400 mb-6 max-w-xs mx-auto leading-relaxed">
+            <p className="text-xs text-gray-500 mb-6 max-w-xs mx-auto leading-relaxed">
               Para salvar suas fotos selecionadas e enviá-las ao fotógrafo, por favor informe seu e-mail.
             </p>
             
             <form onSubmit={handleIdentifySubmit} className="space-y-4 text-left">
               <div>
-                <label className="block text-[9px] font-black uppercase tracking-widest text-gray-400 mb-2 ml-1">E-mail</label>
+                <label className="block text-[9px] font-black uppercase tracking-widest text-gray-500 mb-2 ml-1">E-mail</label>
                 <input 
                   type="email" 
                   required
                   placeholder="seu@e-mail.com"
                   value={localInputEmail}
                   onChange={e => setLocalInputEmail(e.target.value)}
-                  className="w-full px-5 py-4 bg-gray-50 border border-gray-100 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium"
+                  className="w-full px-5 py-4 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white text-gray-900 placeholder:text-gray-400 rounded-2xl transition-all outline-none text-sm font-medium"
                 />
               </div>
 
               <div>
-                <label className="block text-[9px] font-black uppercase tracking-widest text-gray-400 mb-2 ml-1">Nome Completo (Opcional)</label>
+                <label className="block text-[9px] font-black uppercase tracking-widest text-gray-500 mb-2 ml-1">Nome Completo (Opcional)</label>
                 <input 
                   type="text" 
                   placeholder="Seu nome"
                   value={localInputName}
                   onChange={e => setLocalInputName(e.target.value)}
-                  className="w-full px-5 py-4 bg-gray-50 border border-gray-100 focus:border-[#D05634] focus:bg-white rounded-2xl transition-all outline-none text-sm font-medium"
+                  className="w-full px-5 py-4 bg-gray-50 border border-gray-200 focus:border-[#D05634] focus:bg-white text-gray-900 placeholder:text-gray-400 rounded-2xl transition-all outline-none text-sm font-medium"
                 />
               </div>
 
@@ -19438,14 +19590,17 @@ function PublicGalleryView({
                     setShowIdentityModal(false);
                     setPendingSelectionUrl(null);
                   }}
-                  className="flex-1 py-4 bg-gray-50 hover:bg-gray-100 text-gray-500 rounded-2xl text-xs font-bold uppercase tracking-wider transition-all"
+                  className="flex-1 py-4 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-2xl text-xs font-bold uppercase tracking-wider transition-all cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button 
                   type="submit" 
-                  className="flex-1 py-4 text-white rounded-2xl text-xs font-bold uppercase tracking-wider transition-all hover:scale-[1.02] shadow-md hover:brightness-110"
-                  style={{ backgroundColor: themeVars.primary }}
+                  className="flex-1 py-4 rounded-2xl text-xs font-bold uppercase tracking-wider transition-all hover:scale-[1.02] shadow-md hover:brightness-110 cursor-pointer"
+                  style={{
+                    backgroundColor: themeVars.primaryOnLight,
+                    color: getReadableTextOn(themeVars.primaryOnLight),
+                  }}
                 >
                   Confirmar
                 </button>
@@ -23559,7 +23714,12 @@ function MainApp() {
 
   // Handle Link na Bio public route immediately (no need to wait for collections)
   if (bioSlug) {
-    return <PublicBioView bioSlug={bioSlug} />;
+    return (
+      <>
+        <PublicBioView bioSlug={bioSlug} />
+        <LanguageSelector variant="floating" />
+      </>
+    );
   }
 
   if (collectionsState === null) {
@@ -23580,7 +23740,12 @@ function MainApp() {
 
   // Handle routing
   if (siteSlug || isCustomDomainHost) {
-    return <PublicWebsiteView siteSlug={siteSlug} collections={collectionsState || []} />;
+    return (
+      <>
+        <PublicWebsiteView siteSlug={siteSlug} collections={collectionsState || []} />
+        <LanguageSelector variant="floating" />
+      </>
+    );
   }
 
   if (gallerySlug) {
@@ -23596,12 +23761,15 @@ function MainApp() {
             )
           : null;
         return (
-          <PublicFolderView
-            folder={folder}
-            collections={directChildren}
-            allCollections={collectionsState || []}
-            parentFolder={parentFolder}
-          />
+          <>
+            <PublicFolderView
+              folder={folder}
+              collections={directChildren}
+              allCollections={collectionsState || []}
+              parentFolder={parentFolder}
+            />
+            <LanguageSelector variant="floating" />
+          </>
         );
       }
       return (
@@ -23655,7 +23823,12 @@ function MainApp() {
         const parentFolder = (collectionsState || []).find(
           (c: any) => c.type === 'folder' && c.id?.toString() === gallery.parentId?.toString()
         );
-        return <PublicGalleryView collection={gallery} parentFolder={parentFolder} onUpdateCollection={updateCollection} ownerProfile={userProfile} />;
+        return (
+          <>
+            <PublicGalleryView collection={gallery} parentFolder={parentFolder} onUpdateCollection={updateCollection} ownerProfile={userProfile} />
+            <LanguageSelector variant="floating" />
+          </>
+        );
       }
 
       // Also resolve legacy/short public folder links like ?gallery=<folder-slug>
@@ -23670,19 +23843,27 @@ function MainApp() {
             )
           : null;
         return (
-          <PublicFolderView
-            folder={matchedFolder}
-            collections={directChildren}
-            allCollections={collectionsState || []}
-            parentFolder={parentFolder}
-          />
+          <>
+            <PublicFolderView
+              folder={matchedFolder}
+              collections={directChildren}
+              allCollections={collectionsState || []}
+              parentFolder={parentFolder}
+            />
+            <LanguageSelector variant="floating" />
+          </>
         );
       }
     }
     
     // If not found in collectionsState, route to PublicWebsiteView!
     // This allows links like ?gallery=mariaisabelsocial to load the photographer's published website seamlessly
-    return <PublicWebsiteView siteSlug={gallerySlug} collections={collectionsState || []} />;
+    return (
+      <>
+        <PublicWebsiteView siteSlug={gallerySlug} collections={collectionsState || []} />
+        <LanguageSelector variant="floating" />
+      </>
+    );
   }
 
   return (

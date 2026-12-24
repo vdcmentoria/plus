@@ -77,7 +77,7 @@ const mapRequestedTabToSection = (tab?: string): string | null => {
   return null;
 };
 
-export function LojaSidebar({ collection, onUpdateCollection, userProfile, requestedTab }: any) {
+export function LojaSidebar({ collection, onUpdateCollection, userProfile, requestedTab, onOpenAccessTab }: any) {
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
   const toggleSection = (key: string) =>
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -1055,7 +1055,7 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile, reque
         </EditorAccordionSection>
 
         <EditorAccordionSection
-          title="Pagamentos e Acesso"
+          title="Pagamentos"
           icon={<QrCode className="w-4 h-4" />}
           summary={`${hasPixKeyConfigured ? 'PIX' : 'Pendente'}${activeGatewayLabels.length > 0 ? ` + ${activeGatewayLabels.length}` : ''}`}
           isOpen={Boolean(openSections.pix)}
@@ -1188,40 +1188,28 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile, reque
             )}
           </div>
 
-          {/* Acesso à Loja */}
-          <div className="space-y-3">
-            <div className="flex justify-between items-start gap-2">
-              <div className="flex items-start gap-2">
-                <Lock className="w-3.5 h-3.5 text-[#D05634] shrink-0 mt-0.5" />
-                <div>
-                  <div className="text-xs font-bold text-gray-900">Acesso à Loja</div>
-                  <div className="text-[11px] text-gray-500">Login e senha para o cliente entrar</div>
+          {/* Login e senha unificados em Acesso do Cliente */}
+          <div className="pt-2 border-t border-gray-100">
+            <button
+              type="button"
+              onClick={() => onOpenAccessTab?.()}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-gray-50 hover:bg-[#FFF0EB] border border-gray-200 hover:border-[#D05634]/30 text-left transition-colors cursor-pointer group"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Lock className="w-3.5 h-3.5 text-[#D05634] shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[11px] font-bold text-gray-900 group-hover:text-[#D05634] truncate">
+                    Login e senha da loja
+                  </div>
+                  <div className="text-[10px] text-gray-500 truncate">
+                    {collection?.storeLogin
+                      ? `Login: ${collection.storeLogin}`
+                      : 'Gerenciar em Acesso do Cliente'}
+                  </div>
                 </div>
               </div>
-              <span className="text-[9px] font-bold uppercase text-emerald-600">Ativo</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="text-[10px] text-gray-500 block mb-1">Login</label>
-                <input
-                  type="text"
-                  value={collection.storeLogin || ''}
-                  onChange={(e) => onUpdateCollection(collection.id, { storeLogin: e.target.value })}
-                  placeholder="cliente01"
-                  className="w-full text-xs px-2.5 py-2 border border-gray-200 rounded-lg bg-white focus:outline-none focus:border-[#D05634]"
-                />
-              </div>
-              <div>
-                <label className="text-[10px] text-gray-500 block mb-1">Senha</label>
-                <input
-                  type="text"
-                  value={collection.storePassword || ''}
-                  onChange={(e) => onUpdateCollection(collection.id, { storePassword: e.target.value })}
-                  placeholder="Defina uma senha"
-                  className="w-full text-xs px-2.5 py-2 border border-gray-200 rounded-lg bg-white focus:outline-none focus:border-[#D05634]"
-                />
-              </div>
-            </div>
+              <span className="text-[10px] font-bold text-[#D05634] shrink-0">Abrir →</span>
+            </button>
           </div>
 
           <button
@@ -1232,12 +1220,12 @@ export function LojaSidebar({ collection, onUpdateCollection, userProfile, reque
           >
             {savedConfigMsg ? (
               <>
-                <Check className="w-4 h-4" /> Configurações PIX e Acesso Salvas!
+                <Check className="w-4 h-4" /> Configurações PIX Salvas!
               </>
             ) : isSavingConfig ? (
               'Salvando...'
             ) : (
-              'Salvar PIX e Acesso'
+              'Salvar PIX'
             )}
           </button>
 

@@ -44,7 +44,7 @@ async function startServer() {
     const origin = req.headers.origin || '*';
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, PATCH, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization, x-user-email, x-user-id');
+    res.setHeader('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Authorization, x-user-email, x-user-id, X-Device-Fingerprint');
     res.setHeader('Access-Control-Allow-Credentials', 'true');
     if (req.method === 'OPTIONS') {
       return res.sendStatus(204);
@@ -6602,6 +6602,532 @@ async function startServer() {
     const rawIp = req.ip || req.socket?.remoteAddress || '';
     return rawIp.replace(/^::ffff:/, '').trim();
   }
+
+  // ===== Automatic IP Language Detection & Full-Page Translation Proxy =====
+  const ALLOWED_LANG_CODES = new Set<string>([
+    'pt', 'en', 'es', 'fr', 'it', 'de', 'nl', 'ja', 'ko', 'zh-CN', 'zh-TW',
+    'ru', 'pl', 'tr', 'ar', 'he', 'sv', 'no', 'da', 'fi', 'el', 'ro',
+    'cs', 'hu', 'uk', 'id', 'th', 'vi', 'hi',
+  ]);
+
+  const COUNTRY_TO_LANG: Record<string, string> = {
+    BR: 'pt', PT: 'pt', AO: 'pt', MZ: 'pt', CV: 'pt', GW: 'pt', ST: 'pt', TL: 'pt',
+    US: 'en', GB: 'en', AU: 'en', NZ: 'en', IE: 'en', ZA: 'en', SG: 'en', PH: 'en', NG: 'en', KE: 'en', CA: 'en',
+    ES: 'es', MX: 'es', AR: 'es', CO: 'es', CL: 'es', PE: 'es', UY: 'es', PY: 'es', BO: 'es', EC: 'es',
+    VE: 'es', CR: 'es', PA: 'es', DO: 'es', GT: 'es', HN: 'es', SV: 'es', NI: 'es', CU: 'es', PR: 'es',
+    FR: 'fr', BE: 'fr', MC: 'fr', LU: 'fr', SN: 'fr', CI: 'fr', CM: 'fr', CD: 'fr', MG: 'fr',
+    IT: 'it', SM: 'it', VA: 'it',
+    DE: 'de', AT: 'de', CH: 'de', LI: 'de',
+    NL: 'nl', SR: 'nl',
+    JP: 'ja',
+    KR: 'ko',
+    CN: 'zh-CN', HK: 'zh-TW', TW: 'zh-TW', MO: 'zh-TW',
+    RU: 'ru', BY: 'ru', KZ: 'ru',
+    PL: 'pl',
+    TR: 'tr',
+    SA: 'ar', AE: 'ar', EG: 'ar', MA: 'ar', DZ: 'ar', TN: 'ar', JO: 'ar', LB: 'ar', KW: 'ar', QA: 'ar', BH: 'ar', OM: 'ar', IQ: 'ar',
+    IL: 'he',
+    SE: 'sv',
+    NO: 'no',
+    DK: 'da',
+    FI: 'fi',
+    GR: 'el', CY: 'el',
+    RO: 'ro', MD: 'ro',
+    CZ: 'cs', SK: 'cs',
+    HU: 'hu',
+    UA: 'uk',
+    ID: 'id',
+    TH: 'th',
+    VN: 'vi',
+    IN: 'hi',
+  };
+
+  function isValidPublicIpSyntax(ip: string): boolean {
+    if (!ip || ip.length > 64) return false;
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+      return ip.split('.').every((part) => {
+        const n = Number(part);
+        return Number.isInteger(n) && n >= 0 && n <= 255;
+      });
+    }
+    if (/^[0-9a-fA-F:]+$/.test(ip) && ip.includes(':')) {
+      return true;
+    }
+    return false;
+  }
+
+  function mapAcceptLanguageToSupported(headerVal: string | undefined): string | null {
+    if (!headerVal) return null;
+    const parts = headerVal.split(',').map((p) => p.split(';')[0]?.trim().toLowerCase()).filter(Boolean);
+    for (const tag of parts) {
+      if (tag === 'zh-tw' || tag === 'zh-hk' || tag === 'zh-hant') return 'zh-TW';
+      if (tag.startsWith('zh')) return 'zh-CN';
+      const base = tag.split('-')[0];
+      if (base && ALLOWED_LANG_CODES.has(base)) return base;
+    }
+    return null;
+  }
+
+  const ipGeoCache = new Map<string, { expiresAt: number; payload: { countryCode: string; countryName: string; language: string } }>();
+  const translationsCacheFile = path.join(dataDir, 'translations_cache.json');
+  const translationCache = new Map<string, string>();
+  const MAX_TRANSLATION_CACHE = 25000;
+  let translationCacheLoaded = false;
+  let translationCacheSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function ensureTranslationCacheLoaded() {
+    if (translationCacheLoaded) return;
+    translationCacheLoaded = true;
+    try {
+      const parsed = safeReadJson<Record<string, string>>(translationsCacheFile, {});
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === 'string' && v.trim()) {
+            translationCache.set(k, v);
+          }
+        }
+      }
+    } catch {}
+  }
+
+  function schedulePersistTranslationCache() {
+    if (translationCacheSaveTimer) return;
+    translationCacheSaveTimer = setTimeout(() => {
+      translationCacheSaveTimer = null;
+      try {
+        const entries = Array.from(translationCache.entries()).slice(-MAX_TRANSLATION_CACHE);
+        atomicWriteJson(translationsCacheFile, Object.fromEntries(entries));
+      } catch {}
+    }, 3000);
+    if (typeof (translationCacheSaveTimer as any)?.unref === 'function') {
+      (translationCacheSaveTimer as any).unref();
+    }
+  }
+
+  function setTranslationCache(key: string, value: string) {
+    if (translationCache.size >= MAX_TRANSLATION_CACHE) {
+      const firstKey = translationCache.keys().next().value;
+      if (firstKey !== undefined) translationCache.delete(firstKey);
+    }
+    translationCache.set(key, value);
+    schedulePersistTranslationCache();
+  }
+
+  // Upstream circuit-breakers & concurrency semaphore (prevents 429 storms and hangs)
+  let clients5BlockedUntil = 0;
+  let gtxBlockedUntil = 0;
+  let myMemoryBlockedUntil = 0;
+  const MAX_UPSTREAM_CONCURRENCY = 2;
+  let activeUpstreamCalls = 0;
+  const upstreamWaitQueue: Array<() => void> = [];
+
+  async function withUpstreamSlot<T>(fn: () => Promise<T>): Promise<T> {
+    if (activeUpstreamCalls >= MAX_UPSTREAM_CONCURRENCY) {
+      await new Promise<void>((resolve) => upstreamWaitQueue.push(resolve));
+    }
+    activeUpstreamCalls++;
+    try {
+      return await fn();
+    } finally {
+      activeUpstreamCalls--;
+      const next = upstreamWaitQueue.shift();
+      if (next) next();
+    }
+  }
+
+  const TR_USER_AGENT =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+
+  // Primary engine: clients5 multi-q POST (exact 1:1 array alignment, handles multiline/emojis natively)
+  async function translateWithClients5(
+    items: string[],
+    sourceLang: string,
+    targetLang: string
+  ): Promise<Array<{ value: string; ok: boolean }> | null> {
+    if (Date.now() < clients5BlockedUntil || items.length === 0) return null;
+    return withUpstreamSlot(async () => {
+      if (Date.now() < clients5BlockedUntil) return null;
+      try {
+        const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${encodeURIComponent(sourceLang)}&tl=${encodeURIComponent(targetLang)}`;
+        const body = items.map((s) => `q=${encodeURIComponent(s)}`).join('&');
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            'User-Agent': TR_USER_AGENT,
+          },
+          body,
+          signal: AbortSignal.timeout(7000),
+        });
+        if (resp.status === 429 || resp.status === 403) {
+          clients5BlockedUntil = Date.now() + 60_000;
+          return null;
+        }
+        if (!resp.ok) return null;
+        const data = await resp.json();
+        if (!Array.isArray(data) || data.length !== items.length) return null;
+        const out = new Array<{ value: string; ok: boolean }>(items.length);
+        for (let i = 0; i < items.length; i++) {
+          const entry = data[i];
+          let translated = '';
+          if (typeof entry === 'string') {
+            translated = entry;
+          } else if (Array.isArray(entry) && typeof entry[0] === 'string') {
+            translated = entry[0];
+          }
+          if (translated.trim()) {
+            const cleanVal = translated.replace(/^\s+|\s+$/g, '');
+            setTranslationCache(`${sourceLang}|${targetLang}|${items[i]}`, cleanVal);
+            out[i] = { value: cleanVal, ok: true };
+          } else {
+            out[i] = { value: items[i], ok: false };
+          }
+        }
+        return out;
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  // Secondary engine: translate.googleapis.com gtx POST (newline batch or single)
+  async function translateSingleWithGtx(
+    text: string,
+    sourceLang: string,
+    targetLang: string
+  ): Promise<{ value: string; ok: boolean } | null> {
+    if (Date.now() < gtxBlockedUntil) return null;
+    return withUpstreamSlot(async () => {
+      if (Date.now() < gtxBlockedUntil) return null;
+      try {
+        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sourceLang)}&tl=${encodeURIComponent(targetLang)}&dt=t`;
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            'User-Agent': TR_USER_AGENT,
+          },
+          body: `q=${encodeURIComponent(text)}`,
+          signal: AbortSignal.timeout(5500),
+        });
+        if (resp.status === 429 || resp.status === 403) {
+          gtxBlockedUntil = Date.now() + 60_000;
+          return null;
+        }
+        if (!resp.ok) return null;
+        const data = await resp.json();
+        if (Array.isArray(data?.[0])) {
+          const translated = data[0]
+            .map((seg: any) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+            .join('');
+          if (translated.trim()) {
+            setTranslationCache(`${sourceLang}|${targetLang}|${text}`, translated);
+            return { value: translated, ok: true };
+          }
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  async function translateBatchWithGtx(
+    items: string[],
+    sourceLang: string,
+    targetLang: string
+  ): Promise<Array<{ value: string; ok: boolean }> | null> {
+    if (Date.now() < gtxBlockedUntil || items.length === 0) return null;
+    if (items.length === 1) {
+      const r = await translateSingleWithGtx(items[0], sourceLang, targetLang);
+      return r ? [r] : null;
+    }
+    if (items.some((s) => s.includes('\n') || s.includes('\r'))) return null;
+    return withUpstreamSlot(async () => {
+      if (Date.now() < gtxBlockedUntil) return null;
+      try {
+        const joined = items.join('\n');
+        const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sourceLang)}&tl=${encodeURIComponent(targetLang)}&dt=t`;
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            'User-Agent': TR_USER_AGENT,
+          },
+          body: `q=${encodeURIComponent(joined)}`,
+          signal: AbortSignal.timeout(6500),
+        });
+        if (resp.status === 429 || resp.status === 403) {
+          gtxBlockedUntil = Date.now() + 60_000;
+          return null;
+        }
+        if (!resp.ok) return null;
+        const data = await resp.json();
+        if (Array.isArray(data?.[0])) {
+          const full = data[0]
+            .map((seg: any) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+            .join('');
+          const lines = full.split('\n');
+          if (lines.length === items.length) {
+            return lines.map((line, i) => {
+              const cleaned = line.trim() ? line.replace(/^\s+|\s+$/g, '') : items[i];
+              setTranslationCache(`${sourceLang}|${targetLang}|${items[i]}`, cleaned);
+              return { value: cleaned, ok: true };
+            });
+          }
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  // Tertiary fallback: MyMemory (single-item rescue if Google endpoints are cooling down)
+  async function translateSingleWithMyMemory(
+    text: string,
+    sourceLang: string,
+    targetLang: string
+  ): Promise<{ value: string; ok: boolean } | null> {
+    if (Date.now() < myMemoryBlockedUntil || text.length > 480) return null;
+    const srcCode = sourceLang === 'auto' ? 'pt' : sourceLang;
+    return withUpstreamSlot(async () => {
+      if (Date.now() < myMemoryBlockedUntil) return null;
+      try {
+        const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${encodeURIComponent(`${srcCode}|${targetLang}`)}`;
+        const resp = await fetch(url, { signal: AbortSignal.timeout(4500) });
+        if (resp.status === 429 || resp.status === 403) {
+          myMemoryBlockedUntil = Date.now() + 120_000;
+          return null;
+        }
+        if (!resp.ok) return null;
+        const data = await resp.json();
+        if (data?.quotaFinished) {
+          myMemoryBlockedUntil = Date.now() + 300_000;
+          return null;
+        }
+        const translated = String(data?.responseData?.translatedText || '').trim();
+        if (translated && !translated.toUpperCase().includes('MYMEMORY WARNING')) {
+          setTranslationCache(`${sourceLang}|${targetLang}|${text}`, translated);
+          return { value: translated, ok: true };
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  async function translateChunkWithFallback(
+    items: string[],
+    sourceLang: string,
+    targetLang: string
+  ): Promise<Array<{ value: string; ok: boolean }>> {
+    if (items.length === 0) return [];
+
+    // 1. Primary: clients5 multi-q POST
+    const c5Res = await translateWithClients5(items, sourceLang, targetLang);
+    if (c5Res) return c5Res;
+
+    // 2. Secondary: gtx POST batch (if not rate-limited)
+    const gtxRes = await translateBatchWithGtx(items, sourceLang, targetLang);
+    if (gtxRes) return gtxRes;
+
+    // 3. If batch failed and large, split once to rescue any items that can succeed individually
+    if (items.length > 1 && Date.now() >= Math.min(clients5BlockedUntil, gtxBlockedUntil)) {
+      const mid = Math.ceil(items.length / 2);
+      const left = await translateChunkWithFallback(items.slice(0, mid), sourceLang, targetLang);
+      const right = await translateChunkWithFallback(items.slice(mid), sourceLang, targetLang);
+      return [...left, ...right];
+    }
+
+    // 4. Tertiary: MyMemory single-item rescue (only for small chunks to avoid overloading)
+    if (items.length <= 8 && Date.now() >= myMemoryBlockedUntil) {
+      const out = new Array<{ value: string; ok: boolean }>(items.length);
+      for (let i = 0; i < items.length; i++) {
+        const mm = await translateSingleWithMyMemory(items[i], sourceLang, targetLang);
+        out[i] = mm || { value: items[i], ok: false };
+      }
+      return out;
+    }
+
+    return items.map((s) => ({ value: s, ok: false }));
+  }
+
+  app.get('/api/geo/detect-language', async (req, res) => {
+    try {
+      const clientIp = getClientIp(req);
+      const acceptLang = typeof req.headers['accept-language'] === 'string' ? req.headers['accept-language'] : '';
+
+      // Honor Cloudflare country header instantly if available
+      const cfCountry = String(req.headers['cf-ipcountry'] || '').trim().toUpperCase();
+      if (cfCountry && cfCountry !== 'XX' && cfCountry !== 'T1' && /^[A-Z]{2}$/.test(cfCountry)) {
+        const lang = COUNTRY_TO_LANG[cfCountry] || mapAcceptLanguageToSupported(acceptLang) || 'en';
+        return res.json({
+          countryCode: cfCountry,
+          countryName: cfCountry,
+          language: ALLOWED_LANG_CODES.has(lang) ? lang : 'en',
+          source: 'ip',
+        });
+      }
+
+      if (clientIp && !isLocalOrPrivateIp(clientIp) && isValidPublicIpSyntax(clientIp)) {
+        const cached = ipGeoCache.get(clientIp);
+        if (cached && cached.expiresAt > Date.now()) {
+          return res.json({ ...cached.payload, source: 'ip' });
+        }
+
+        let countryCode = '';
+        let countryName = '';
+
+        try {
+          const r1 = await fetch(`https://ipwho.is/${encodeURIComponent(clientIp)}`, {
+            signal: AbortSignal.timeout(2500),
+          });
+          if (r1.ok) {
+            const j1 = await r1.json();
+            if (j1 && j1.success !== false && typeof j1.country_code === 'string') {
+              countryCode = j1.country_code.trim().toUpperCase();
+              countryName = typeof j1.country === 'string' ? j1.country.trim() : countryCode;
+            }
+          }
+        } catch {}
+
+        if (!countryCode) {
+          try {
+            const r2 = await fetch(`https://get.geojs.io/v1/ip/geo/${encodeURIComponent(clientIp)}.json`, {
+              signal: AbortSignal.timeout(2500),
+            });
+            if (r2.ok) {
+              const j2 = await r2.json();
+              if (j2 && typeof j2.country_code === 'string') {
+                countryCode = j2.country_code.trim().toUpperCase();
+                countryName = typeof j2.country === 'string' ? j2.country.trim() : countryCode;
+              }
+            }
+          } catch {}
+        }
+
+        if (countryCode && /^[A-Z]{2}$/.test(countryCode)) {
+          const mappedLang = COUNTRY_TO_LANG[countryCode] || 'en';
+          const payload = {
+            countryCode,
+            countryName: countryName || countryCode,
+            language: ALLOWED_LANG_CODES.has(mappedLang) ? mappedLang : 'en',
+          };
+          if (ipGeoCache.size > 5000) {
+            const first = ipGeoCache.keys().next().value;
+            if (first !== undefined) ipGeoCache.delete(first);
+          }
+          ipGeoCache.set(clientIp, { expiresAt: Date.now() + 24 * 60 * 60 * 1000, payload });
+          return res.json({ ...payload, source: 'ip' });
+        }
+      }
+
+      // Fallback when running on local/private network or geo APIs are unavailable
+      const fallbackLang = mapAcceptLanguageToSupported(acceptLang) || 'pt';
+      return res.json({
+        countryCode: '',
+        countryName: '',
+        language: fallbackLang,
+        source: acceptLang ? 'accept-language' : 'default',
+      });
+    } catch {
+      return res.json({ countryCode: '', countryName: '', language: 'pt', source: 'default' });
+    }
+  });
+
+  app.post('/api/translate', async (req, res) => {
+    try {
+      ensureTranslationCacheLoaded();
+      const targetLangRaw = String(req.body?.targetLang || '').trim();
+      const sourceLangRaw = String(req.body?.sourceLang || 'pt').trim();
+      const rawTexts = req.body?.texts;
+
+      if (!ALLOWED_LANG_CODES.has(targetLangRaw)) {
+        return res.status(400).json({ error: 'Idioma de destino não suportado.' });
+      }
+      const sourceLang =
+        sourceLangRaw === 'auto' || ALLOWED_LANG_CODES.has(sourceLangRaw) ? sourceLangRaw : 'pt';
+      if (!Array.isArray(rawTexts) || rawTexts.length === 0) {
+        return res.json({ translations: [], failed: [] });
+      }
+      if (targetLangRaw === sourceLang) {
+        return res.json({
+          translations: rawTexts.map((t) => String(t ?? '')),
+          failed: rawTexts.map(() => false),
+        });
+      }
+
+      const texts = rawTexts.slice(0, 120).map((t) => String(t ?? '').slice(0, 1400));
+      let totalChars = 0;
+      const results = new Array<string>(texts.length);
+      const failed = new Array<boolean>(texts.length).fill(false);
+      const missingIndices: number[] = [];
+
+      for (let i = 0; i < texts.length; i++) {
+        const str = texts[i];
+        totalChars += str.length;
+        if (totalChars > 36000) {
+          results[i] = str;
+          failed[i] = true;
+          continue;
+        }
+        if (!str.trim()) {
+          results[i] = str;
+          continue;
+        }
+        const cached = translationCache.get(`${sourceLang}|${targetLangRaw}|${str}`);
+        if (cached !== undefined) {
+          results[i] = cached;
+        } else {
+          missingIndices.push(i);
+        }
+      }
+
+      if (missingIndices.length > 0) {
+        const BATCH_CHAR_LIMIT = 7000;
+        const BATCH_ITEM_LIMIT = 60;
+        const chunks: number[][] = [];
+        let current: number[] = [];
+        let currentLen = 0;
+        for (const idx of missingIndices) {
+          const itemLen = encodeURIComponent(texts[idx]).length + 4;
+          if (
+            current.length > 0 &&
+            (currentLen + itemLen > BATCH_CHAR_LIMIT || current.length >= BATCH_ITEM_LIMIT)
+          ) {
+            chunks.push(current);
+            current = [];
+            currentLen = 0;
+          }
+          current.push(idx);
+          currentLen += itemLen;
+        }
+        if (current.length > 0) chunks.push(current);
+
+        // Process chunks sequentially (upstream semaphore caps total concurrency safely)
+        for (const indices of chunks) {
+          const items = indices.map((i) => texts[i]);
+          const translatedList = await translateChunkWithFallback(items, sourceLang, targetLangRaw);
+          indices.forEach((origIdx, k) => {
+            const entry = translatedList[k];
+            if (entry && entry.ok) {
+              results[origIdx] = entry.value;
+              failed[origIdx] = false;
+            } else {
+              results[origIdx] = texts[origIdx];
+              failed[origIdx] = true;
+            }
+          });
+        }
+      }
+
+      return res.json({ translations: results, failed });
+    } catch {
+      return res.status(500).json({ error: 'Erro ao traduzir conteúdo.' });
+    }
+  });
 
   function readBannedIps(): Record<string, BannedIpRecord> {
     if (!bannedIpsCache) {
