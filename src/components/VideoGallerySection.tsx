@@ -1,8 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
+  Download,
+  ExternalLink,
   Film,
+  Loader2,
   Play,
 } from 'lucide-react';
 import { X } from 'lucide-react';
@@ -14,7 +18,9 @@ import {
   VideoPlayerStyleId,
   VideoPlayingHudConfig,
   getVideoButtonInk,
+  getVideoThumbnailCandidates,
   parseVideoUrl,
+  triggerMaxQualityVideoDownload,
 } from '../lib/videoGallery';
 import { WhiteLabelVideoStage } from './WhiteLabelVideoStage';
 
@@ -30,6 +36,7 @@ export interface VideoGallerySectionProps {
   fullWidthGrid?: boolean;
   mode?: 'integrated' | 'videos_only';
   hudConfig?: Partial<VideoPlayingHudConfig>;
+  allowDownload?: boolean;
 }
 
 function resolveCardOrientation(
@@ -67,15 +74,10 @@ function VideoPosterSurface({
   className?: string;
 }) {
   const parsed = useMemo(() => parseVideoUrl(item.url), [item.url]);
-  const candidates = useMemo(() => {
-    const arr: string[] = [];
-    if (item.posterUrl) arr.push(item.posterUrl);
-    if (parsed.defaultPosterUrl && parsed.defaultPosterUrl !== item.posterUrl) {
-      arr.push(parsed.defaultPosterUrl);
-    }
-    if (parsed.fallbackPosterUrl) arr.push(parsed.fallbackPosterUrl);
-    return arr;
-  }, [item.posterUrl, parsed.defaultPosterUrl, parsed.fallbackPosterUrl]);
+  const candidates = useMemo(
+    () => getVideoThumbnailCandidates(item.url, item.posterUrl),
+    [item.url, item.posterUrl]
+  );
 
   const [candidateIdx, setCandidateIdx] = useState(0);
   const [videoReadyError, setVideoReadyError] = useState(false);
@@ -304,6 +306,7 @@ export function VideoFullscreenModal({
   buttonColor = DEFAULT_VIDEO_BUTTON_COLOR,
   globalOrientation = 'horizontal',
   hudConfig,
+  allowDownload = false,
 }: {
   videos: GalleryVideoItem[];
   activeIndex: number;
@@ -313,8 +316,45 @@ export function VideoFullscreenModal({
   buttonColor?: string;
   globalOrientation?: VideoOrientation;
   hudConfig?: Partial<VideoPlayingHudConfig>;
+  allowDownload?: boolean;
 }) {
   const item = videos[activeIndex];
+  const [downloadState, setDownloadState] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
+  const [downloadFeedback, setDownloadFeedback] = useState<string | null>(null);
+  const [downloadFallbackUrl, setDownloadFallbackUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDownloadState('idle');
+    setDownloadFeedback(null);
+    setDownloadFallbackUrl(null);
+  }, [activeIndex, item?.url]);
+
+  const handleDownloadCurrentVideo = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!item?.url || downloadState === 'loading') return;
+    setDownloadState('loading');
+    setDownloadFeedback('Preparando vídeo na qualidade máxima...');
+    setDownloadFallbackUrl(null);
+    const result = await triggerMaxQualityVideoDownload(item.url, item.title);
+    if (result.ok) {
+      setDownloadState('done');
+      setDownloadFeedback(
+        result.qualityLabel
+          ? `Download iniciado (${result.qualityLabel})`
+          : 'Download iniciado em qualidade máxima'
+      );
+      window.setTimeout(() => {
+        setDownloadState('idle');
+        setDownloadFeedback(null);
+      }, 3200);
+    } else {
+      setDownloadState('error');
+      setDownloadFeedback(
+        result.error || 'Não foi possível baixar este vídeo automaticamente.'
+      );
+      if (result.fallbackUrl) setDownloadFallbackUrl(result.fallbackUrl);
+    }
+  };
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -363,15 +403,69 @@ export function VideoFullscreenModal({
       aria-modal="true"
       aria-label={item.title || 'Reprodutor de vídeo'}
     >
-      {/* Floating top-right circular crisp close button */}
-      <button
-        type="button"
-        onClick={onClose}
-        aria-label="Fechar vídeo"
-        className="fixed top-4 right-4 sm:top-6 sm:right-6 z-[220] w-11 h-11 rounded-full bg-white text-zinc-900 shadow-2xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+      {/* Floating top-right circular action bar (Max-quality Download + Close) */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="fixed top-4 right-4 sm:top-6 sm:right-6 z-[220] flex items-center gap-2.5"
       >
-        <X className="w-5 h-5" />
-      </button>
+        {allowDownload && (
+          <button
+            type="button"
+            disabled={downloadState === 'loading'}
+            onClick={handleDownloadCurrentVideo}
+            aria-label="Baixar vídeo em qualidade máxima"
+            title="Baixar vídeo em qualidade máxima"
+            className="h-11 px-4 rounded-full bg-white/15 hover:bg-white/25 text-white backdrop-blur-md border border-white/20 shadow-2xl flex items-center gap-2 text-xs font-semibold transition-all active:scale-95 cursor-pointer disabled:opacity-60"
+          >
+            {downloadState === 'loading' ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : downloadState === 'done' ? (
+              <Check className="w-4 h-4 text-emerald-400" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            <span className="hidden sm:inline">
+              {downloadState === 'loading'
+                ? 'Preparando...'
+                : downloadState === 'done'
+                  ? 'Baixado'
+                  : 'Baixar'}
+            </span>
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar vídeo"
+          className="w-11 h-11 rounded-full bg-white text-zinc-900 shadow-2xl flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      {downloadFeedback && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`fixed top-18 sm:top-20 right-4 sm:right-6 z-[225] max-w-xs px-4 py-2.5 rounded-2xl text-xs font-medium shadow-2xl backdrop-blur-md border flex flex-col gap-1.5 ${
+            downloadState === 'error'
+              ? 'bg-zinc-900/95 border-amber-400/40 text-amber-100'
+              : 'bg-zinc-900/95 border-white/15 text-white'
+          }`}
+        >
+          <span>{downloadFeedback}</span>
+          {downloadState === 'error' && downloadFallbackUrl && (
+            <a
+              href={downloadFallbackUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300 hover:underline w-fit"
+            >
+              <ExternalLink className="w-3 h-3" />
+              Abrir vídeo original
+            </a>
+          )}
+        </div>
+      )}
 
       {/* Prev / Next arrows for multi-video playlists */}
       {videos.length > 1 && (
@@ -467,6 +561,7 @@ export function VideoGallerySection({
   isDarkTheme = false,
   mode = 'integrated',
   hudConfig,
+  allowDownload = false,
 }: VideoGallerySectionProps) {
   const [modalIndex, setModalIndex] = useState<number | null>(null);
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
@@ -1233,6 +1328,321 @@ export function VideoGallerySection({
         );
       }
 
+      /* 11. Sala de Cinema + Playlist — Dark screening room stage + thumbnail queue */
+      case 'theater-playlist': {
+        const current = validVideos[activeSlideIdx] || validVideos[0];
+        const ori = resolveCardOrientation(current, orientation);
+        return (
+          <div className="rounded-2xl sm:rounded-3xl bg-zinc-950 text-white p-4 sm:p-6 shadow-[0_28px_70px_rgba(0,0,0,0.28)] border border-white/10">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+              <div className="lg:col-span-8 flex flex-col justify-between gap-4">
+                <button
+                  type="button"
+                  onClick={() => openVideo(activeSlideIdx)}
+                  className={`group relative overflow-hidden rounded-2xl bg-black w-full text-left cursor-pointer focus:outline-none ring-1 ring-white/10 ${getAspectClass(
+                    ori,
+                    'hero'
+                  )}`}
+                >
+                  <VideoPosterSurface item={current} />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent" />
+                  <VideoCardPlayOverlay
+                    styleId={playerStyle}
+                    buttonColor={resolvedButtonColor}
+                    item={current}
+                  />
+                  <div className="absolute inset-x-0 bottom-0 p-5 sm:p-7">
+                    <span className="inline-block text-[10px] font-semibold uppercase tracking-[0.22em] text-white/70 mb-1">
+                      Em exibição · {String(activeSlideIdx + 1).padStart(2, '0')} / {String(validVideos.length).padStart(2, '0')}
+                    </span>
+                    <h3 className="text-lg sm:text-2xl font-semibold tracking-tight leading-snug text-white">
+                      {current.title || `Filme ${activeSlideIdx + 1}`}
+                    </h3>
+                    {current.subtitle && (
+                      <p className="text-xs sm:text-sm text-white/75 mt-1 line-clamp-2 max-w-xl">
+                        {current.subtitle}
+                      </p>
+                    )}
+                  </div>
+                </button>
+              </div>
+
+              <div className="lg:col-span-4 flex flex-col gap-2 max-h-[440px] overflow-y-auto pr-1">
+                <div className="flex items-center justify-between px-1 pb-1.5 border-b border-white/10 text-[10px] font-semibold uppercase tracking-[0.2em] text-white/55">
+                  <span>Playlist</span>
+                  <span>{validVideos.length} {validVideos.length === 1 ? 'vídeo' : 'vídeos'}</span>
+                </div>
+                {validVideos.map((item, idx) => {
+                  const isSelected = idx === activeSlideIdx;
+                  const itemOri = resolveCardOrientation(item, orientation);
+                  return (
+                    <button
+                      key={item.id || idx}
+                      type="button"
+                      onClick={() => {
+                        if (isSelected) openVideo(idx);
+                        else setActiveSlideIdx(idx);
+                      }}
+                      className={`group w-full flex items-center gap-3 p-2 rounded-xl text-left transition-all cursor-pointer ${
+                        isSelected
+                          ? 'bg-white/12 ring-1 ring-white/25'
+                          : 'hover:bg-white/6 opacity-75 hover:opacity-100'
+                      }`}
+                    >
+                      <div
+                        className={`relative shrink-0 overflow-hidden rounded-lg bg-zinc-900 ${
+                          itemOri === 'vertical' ? 'w-12 aspect-[9/16]' : 'w-24 aspect-[16/10]'
+                        }`}
+                      >
+                        <VideoPosterSurface item={item} />
+                        {isSelected && (
+                          <div className="absolute inset-0 bg-black/35 flex items-center justify-center">
+                            <Play className="w-3.5 h-3.5 fill-white text-white" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-white truncate">
+                          {item.title || `Filme ${idx + 1}`}
+                        </p>
+                        {item.subtitle && (
+                          <p className="text-[11px] text-white/60 truncate mt-0.5">
+                            {item.subtitle}
+                          </p>
+                        )}
+                        {item.durationLabel && (
+                          <span className="inline-block text-[10px] text-white/45 tabular-nums mt-1">
+                            {item.durationLabel}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      /* 12. Bento Assimétrico — Architectural bento grid with 2x2 hero cell */
+      case 'bento-gallery':
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 auto-rows-[210px] sm:auto-rows-[220px] gap-4 sm:gap-5">
+            {validVideos.map((item, idx) => {
+              const spanCls =
+                idx === 0
+                  ? 'sm:col-span-2 lg:col-span-2 sm:row-span-2'
+                  : idx % 5 === 3
+                    ? 'lg:col-span-2'
+                    : '';
+              return (
+                <button
+                  key={item.id || idx}
+                  type="button"
+                  onClick={() => openVideo(idx)}
+                  className={`group relative overflow-hidden rounded-2xl bg-zinc-100 shadow-[0_10px_30px_rgba(15,23,42,0.08)] cursor-pointer text-left focus:outline-none ${spanCls}`}
+                >
+                  <VideoPosterSurface item={item} />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-black/10 to-transparent opacity-85 group-hover:opacity-95 transition-opacity" />
+                  <VideoCardPlayOverlay
+                    styleId={playerStyle}
+                    buttonColor={resolvedButtonColor}
+                    item={item}
+                  />
+                  <div className="absolute inset-x-0 bottom-0 p-4 sm:p-5 text-white flex items-end justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[9.5px] font-semibold uppercase tracking-[0.2em] text-white/70 block mb-0.5 tabular-nums">
+                        {String(idx + 1).padStart(2, '0')}
+                      </span>
+                      <p className={`${idx === 0 ? 'text-lg sm:text-2xl' : 'text-sm'} font-semibold tracking-tight truncate`}>
+                        {item.title || `Filme ${idx + 1}`}
+                      </p>
+                    </div>
+                    {item.durationLabel && (
+                      <span className="text-[11px] font-medium text-white/85 tabular-nums shrink-0">
+                        {item.durationLabel}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        );
+
+      /* 13. Moldura Editorial (Polaroid / Passe-partout Gallery Frames) */
+      case 'polaroid-scatter': {
+        const frameBg =
+          isDarkTheme && mode !== 'videos_only'
+            ? 'bg-zinc-900 border-white/12 text-white'
+            : 'bg-white border-zinc-200/90 text-zinc-900';
+        return (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-7 sm:gap-9 py-2">
+            {validVideos.map((item, idx) => {
+              const cardOri = resolveCardOrientation(item, orientation);
+              const tiltClass =
+                idx % 3 === 0
+                  ? 'sm:-rotate-[0.8deg] hover:rotate-0'
+                  : idx % 3 === 2
+                    ? 'sm:rotate-[0.9deg] hover:rotate-0'
+                    : 'hover:scale-[1.01]';
+              return (
+                <button
+                  key={item.id || idx}
+                  type="button"
+                  onClick={() => openVideo(idx)}
+                  className={`group p-3.5 sm:p-4 pb-6 rounded-xl border shadow-[0_18px_45px_rgba(15,23,42,0.1)] transition-all duration-300 text-left cursor-pointer focus:outline-none ${frameBg} ${tiltClass}`}
+                >
+                  <div
+                    className={`relative w-full overflow-hidden rounded-lg bg-zinc-100 ${getAspectClass(
+                      cardOri
+                    )}`}
+                  >
+                    <VideoPosterSurface item={item} />
+                    <VideoCardPlayOverlay
+                      styleId={playerStyle}
+                      buttonColor={resolvedButtonColor}
+                      item={item}
+                    />
+                  </div>
+                  <div className="mt-4 px-1 flex items-baseline justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className={`text-sm font-semibold tracking-tight truncate ${ink}`}>
+                        {item.title || `Filme ${idx + 1}`}
+                      </p>
+                      {item.subtitle && (
+                        <p className={`text-[11px] truncate mt-0.5 ${subInk}`}>
+                          {item.subtitle}
+                        </p>
+                      )}
+                    </div>
+                    <span className="text-[11px] font-medium tracking-[0.18em] text-zinc-400 tabular-nums shrink-0">
+                      {item.durationLabel || String(idx + 1).padStart(2, '0')}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        );
+      }
+
+      /* 14. Linha do Tempo — Alternating vertical editorial chronology */
+      case 'timeline-reel':
+        return (
+          <div className="relative py-2">
+            <div className="hidden md:block absolute left-1/2 -translate-x-px top-0 bottom-0 w-px bg-zinc-200/80 dark:bg-white/15" />
+            <div className="space-y-10 sm:space-y-14">
+              {validVideos.map((item, idx) => {
+                const isRight = idx % 2 === 1;
+                const cardOri = resolveCardOrientation(item, orientation);
+                return (
+                  <div
+                    key={item.id || idx}
+                    className="relative grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-12 items-center"
+                  >
+                    <div
+                      className={`hidden md:flex absolute left-1/2 -translate-x-1/2 w-8 h-8 rounded-full items-center justify-center text-[10px] font-bold tabular-nums shadow-sm z-10 border ${
+                        isDarkTheme && mode !== 'videos_only'
+                          ? 'bg-zinc-900 border-white/20 text-white'
+                          : 'bg-white border-zinc-300 text-zinc-800'
+                      }`}
+                    >
+                      {String(idx + 1).padStart(2, '0')}
+                    </div>
+
+                    <div className={isRight ? 'md:order-2' : 'md:order-1'}>
+                      <button
+                        type="button"
+                        onClick={() => openVideo(idx)}
+                        className={`group relative overflow-hidden rounded-2xl bg-zinc-100 shadow-[0_16px_42px_rgba(15,23,42,0.12)] cursor-pointer block w-full focus:outline-none ${
+                          cardOri === 'vertical'
+                            ? 'max-w-[300px] mx-auto aspect-[9/16]'
+                            : 'aspect-[16/10]'
+                        }`}
+                      >
+                        <VideoPosterSurface item={item} />
+                        <VideoCardPlayOverlay
+                          styleId={playerStyle}
+                          buttonColor={resolvedButtonColor}
+                          item={item}
+                        />
+                      </button>
+                    </div>
+
+                    <div
+                      className={`space-y-2 ${
+                        isRight ? 'md:order-1 md:text-right' : 'md:order-2 md:text-left'
+                      }`}
+                    >
+                      <span className="text-[10px] font-bold uppercase tracking-[0.26em] text-zinc-400 tabular-nums">
+                        Capítulo {String(idx + 1).padStart(2, '0')}
+                        {item.durationLabel ? ` · ${item.durationLabel}` : ''}
+                      </span>
+                      <h3 className={`text-xl sm:text-2xl font-semibold tracking-tight ${ink}`}>
+                        {item.title || `Capítulo ${idx + 1}`}
+                      </h3>
+                      {item.subtitle && (
+                        <p className={`text-sm leading-relaxed ${subInk}`}>
+                          {item.subtitle}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+
+      /* 15. Revista 2 Colunas — Oversized editorial magazine duo */
+      case 'duo-editorial':
+        return (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 sm:gap-12">
+            {validVideos.map((item, idx) => {
+              const cardOri = resolveCardOrientation(item, orientation);
+              return (
+                <button
+                  key={item.id || idx}
+                  type="button"
+                  onClick={() => openVideo(idx)}
+                  className="group text-left cursor-pointer focus:outline-none block w-full"
+                >
+                  <div
+                    className={`relative overflow-hidden rounded-2xl bg-zinc-100 shadow-[0_18px_48px_rgba(15,23,42,0.1)] ${getAspectClass(
+                      cardOri
+                    )}`}
+                  >
+                    <VideoPosterSurface item={item} />
+                    <VideoCardPlayOverlay
+                      styleId={playerStyle}
+                      buttonColor={resolvedButtonColor}
+                      item={item}
+                    />
+                  </div>
+                  <div className="mt-4 pt-3 border-t border-zinc-200/80 dark:border-white/15 flex items-start justify-between gap-4">
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.22em] text-zinc-400 block mb-1 tabular-nums">
+                        {String(idx + 1).padStart(2, '0')}
+                        {item.subtitle ? ` · ${item.subtitle}` : ''}
+                      </span>
+                      <h3 className={`text-lg sm:text-xl font-semibold tracking-tight truncate ${ink}`}>
+                        {item.title || `Filme ${idx + 1}`}
+                      </h3>
+                    </div>
+                    {item.durationLabel && (
+                      <span className="text-xs font-medium text-zinc-400 tabular-nums shrink-0 mt-1">
+                        {item.durationLabel}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        );
+
       /* 10. Lookbook Stack — Full-breath architectural frames */
       case 'lookbook-stack':
       default:
@@ -1306,6 +1716,7 @@ export function VideoGallerySection({
           buttonColor={resolvedButtonColor}
           globalOrientation={orientation}
           hudConfig={hudConfig}
+          allowDownload={allowDownload}
         />
       )}
     </>

@@ -3,6 +3,8 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  Download,
+  ExternalLink,
   Film,
   ImagePlus,
   Link2,
@@ -12,6 +14,7 @@ import {
   Monitor,
   PlayCircle,
   Plus,
+  Share2,
   Sliders,
   Smartphone,
   Sparkles,
@@ -38,9 +41,11 @@ import {
   extractGoogleDriveFileId,
   fetchVideoLinkMetadata,
   formatVideoDurationSec,
+  getVideoThumbnailCandidates,
   parseVideoUrl,
   resolveVideoEffectivePlacement,
   resolveVideoPlayingHudConfig,
+  triggerMaxQualityVideoDownload,
 } from '../lib/videoGallery';
 import {
   extractVideoThumbnail,
@@ -168,6 +173,69 @@ function LayoutMiniSchematic({ id, active }: { id: VideoLayoutStyleId; active: b
           </div>
         </div>
       );
+    case 'theater-playlist':
+      return (
+        <div className="w-full h-8 grid grid-cols-12 gap-1 p-0.5 rounded bg-zinc-900/90">
+          <div className="col-span-8 rounded-sm border border-white/25 bg-white/15" />
+          <div className="col-span-4 flex flex-col gap-0.5">
+            <div className={`flex-1 rounded-sm ${accentCls}`} />
+            <div className="flex-1 rounded-sm bg-white/20" />
+            <div className="flex-1 rounded-sm bg-white/15" />
+          </div>
+        </div>
+      );
+    case 'bento-gallery':
+      return (
+        <div className="w-full h-8 grid grid-cols-4 grid-rows-2 gap-0.5 px-0.5 py-0.5">
+          <div className={`col-span-2 row-span-2 rounded-sm border ${blockCls}`} />
+          <div className="rounded-sm bg-gray-200" />
+          <div className="rounded-sm bg-gray-200" />
+          <div className="col-span-2 rounded-sm bg-gray-200" />
+        </div>
+      );
+    case 'polaroid-scatter':
+      return (
+        <div className="w-full h-8 grid grid-cols-3 gap-1 px-0.5 py-0.5">
+          <div className="rounded-sm bg-white border border-gray-300 p-0.5 pb-1.5 -rotate-2">
+            <div className={`w-full h-full rounded-[1px] ${blockCls}`} />
+          </div>
+          <div className="rounded-sm bg-white border border-gray-300 p-0.5 pb-1.5">
+            <div className={`w-full h-full rounded-[1px] ${blockCls}`} />
+          </div>
+          <div className="rounded-sm bg-white border border-gray-300 p-0.5 pb-1.5 rotate-2">
+            <div className={`w-full h-full rounded-[1px] ${blockCls}`} />
+          </div>
+        </div>
+      );
+    case 'timeline-reel':
+      return (
+        <div className="w-full h-8 relative flex flex-col justify-between py-0.5 px-1">
+          <div className="absolute left-1/2 top-0.5 bottom-0.5 w-px bg-gray-300" />
+          <div className="flex items-center justify-between gap-2">
+            <div className={`w-5/12 h-2.5 rounded-sm border ${blockCls}`} />
+            <div className={`w-1.5 h-1.5 rounded-full ${accentCls}`} />
+            <div className="w-5/12 h-1 rounded bg-gray-200" />
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="w-5/12 h-1 rounded bg-gray-200" />
+            <div className={`w-1.5 h-1.5 rounded-full ${accentCls}`} />
+            <div className={`w-5/12 h-2.5 rounded-sm border ${blockCls}`} />
+          </div>
+        </div>
+      );
+    case 'duo-editorial':
+      return (
+        <div className="w-full h-8 grid grid-cols-2 gap-1.5 px-0.5 py-0.5">
+          <div className="flex flex-col gap-0.5">
+            <div className={`flex-1 rounded-sm border ${blockCls}`} />
+            <div className={`h-1 w-2/3 rounded ${accentCls}`} />
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <div className={`flex-1 rounded-sm border ${blockCls}`} />
+            <div className="h-1 w-2/3 rounded bg-gray-200" />
+          </div>
+        </div>
+      );
     case 'lookbook-stack':
     default:
       return (
@@ -217,6 +285,8 @@ export function VideoGallerySettingsPanel({
   const [unlockingVideoId, setUnlockingVideoId] = useState<string | null>(null);
   const [expandedVideoId, setExpandedVideoId] = useState<string | null>(null);
   const [uploadingPosterForId, setUploadingPosterForId] = useState<string | null>(null);
+  const [downloadingVideoId, setDownloadingVideoId] = useState<string | null>(null);
+  const [videoActionNotice, setVideoActionNotice] = useState<{ text: string; url?: string } | null>(null);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
   const toggleSection = (key: string) =>
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -429,7 +499,12 @@ export function VideoGallerySettingsPanel({
       fd.append('file', file);
       const res = await uploadFileWithProgress('/api/upload', fd);
       if (res?.url) {
-        updateVideos(videos.map((v) => (v.id === targetId ? { ...v, posterUrl: res.url } : v)));
+        if (targetId === '__gallery_cover__') {
+          onUpdateCollection(collection.id, { image: res.url, videoCoverUrl: res.url });
+          setVideoActionNotice({ text: 'Capa de preview e WhatsApp atualizada!' });
+        } else {
+          updateVideos(videos.map((v) => (v.id === targetId ? { ...v, posterUrl: res.url } : v)));
+        }
       }
     } catch {
     } finally {
@@ -438,6 +513,48 @@ export function VideoGallerySettingsPanel({
       if (posterInputRef.current) posterInputRef.current.value = '';
     }
   };
+
+  const handleSetVideoAsGalleryCover = (vid: GalleryVideoItem) => {
+    const thumb = getVideoThumbnailCandidates(vid.url, vid.posterUrl)[0];
+    if (!thumb) {
+      setVideoActionNotice({ text: 'Envie uma imagem de capa para este vídeo primeiro.' });
+      return;
+    }
+    onUpdateCollection(collection.id, { image: thumb, videoCoverUrl: thumb });
+    setVideoActionNotice({ text: 'Capa da galeria e miniatura do WhatsApp atualizadas!' });
+    window.setTimeout(() => setVideoActionNotice(null), 3500);
+  };
+
+  const handleDownloadVideoItem = async (vid: GalleryVideoItem) => {
+    if (!vid.url || downloadingVideoId) return;
+    setDownloadingVideoId(vid.id);
+    setVideoActionNotice({ text: 'Preparando download em qualidade máxima...' });
+    const res = await triggerMaxQualityVideoDownload(vid.url, vid.title);
+    setDownloadingVideoId(null);
+    if (res.ok) {
+      setVideoActionNotice({
+        text: res.qualityLabel
+          ? `Download iniciado (${res.qualityLabel})`
+          : 'Download iniciado em qualidade máxima!',
+      });
+      window.setTimeout(() => setVideoActionNotice(null), 3800);
+    } else {
+      setVideoActionNotice({
+        text: res.error || 'Não foi possível baixar este vídeo automaticamente.',
+        url: res.fallbackUrl,
+      });
+    }
+  };
+
+  const allowVideoDownload =
+    collection?.videoAllowDownload !== undefined
+      ? Boolean(collection.videoAllowDownload)
+      : collection?.allowDownload !== false;
+
+  const activePreviewCoverUrl =
+    String(collection?.image || '').trim() ||
+    String(collection?.videoCoverUrl || '').trim() ||
+    (videos[0] ? getVideoThumbnailCandidates(videos[0].url, videos[0].posterUrl)[0] || '' : '');
 
   const moveVideo = (idx: number, delta: -1 | 1) => {
     const target = idx + delta;
@@ -847,15 +964,18 @@ export function VideoGallerySettingsPanel({
                       onClick={() => setExpandedVideoId(isOpen ? null : vid.id)}
                       className="w-12 h-9 rounded-lg bg-zinc-100 overflow-hidden shrink-0 flex items-center justify-center cursor-pointer"
                     >
-                      {vid.posterUrl ? (
-                        <img
-                          src={vid.posterUrl}
-                          alt={vid.title}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <Film className="w-4 h-4 text-zinc-400" />
-                      )}
+                      {(() => {
+                        const thumb = getVideoThumbnailCandidates(vid.url, vid.posterUrl)[0];
+                        return thumb ? (
+                          <img
+                            src={thumb}
+                            alt={vid.title}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Film className="w-4 h-4 text-zinc-400" />
+                        );
+                      })()}
                     </div>
                     <button
                       type="button"
@@ -904,6 +1024,19 @@ export function VideoGallerySettingsPanel({
                           )}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        disabled={downloadingVideoId === vid.id}
+                        onClick={() => handleDownloadVideoItem(vid)}
+                        className="p-1 text-gray-400 hover:text-[#D05634] disabled:opacity-40 cursor-pointer"
+                        title="Baixar vídeo na qualidade máxima (inclui YouTube)"
+                      >
+                        {downloadingVideoId === vid.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                       <button
                         type="button"
                         disabled={idx === 0}
@@ -1135,6 +1268,14 @@ export function VideoGallerySettingsPanel({
                           <span>Capa</span>
                         </button>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSetVideoAsGalleryCover(vid)}
+                        className="w-full py-1.5 px-2.5 rounded-lg bg-[#FFF0EB] hover:bg-[#FFE3D9] text-[#b84a2b] text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Share2 className="w-3 h-3" />
+                        <span>Usar como capa da galeria / WhatsApp</span>
+                      </button>
                     </div>
                   )}
                 </div>
@@ -1194,7 +1335,7 @@ export function VideoGallerySettingsPanel({
 
             <div className="space-y-2">
               <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
-                Layout da Galeria (10 Estilos)
+                Layout da Galeria ({VIDEO_LAYOUT_OPTIONS.length} Estilos)
               </label>
               <div className="grid grid-cols-2 gap-x-3 gap-y-3">
                 {VIDEO_LAYOUT_OPTIONS.map((opt) => {
@@ -1525,6 +1666,112 @@ export function VideoGallerySettingsPanel({
               placeholder="Subtítulo minimalista (opcional)"
               className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-zinc-700 bg-transparent focus:outline-none focus:border-[#D05634]"
             />
+          </div>
+        </EditorAccordionSection>
+
+        {/* 8. Download & Capa de Link (WhatsApp / Redes) */}
+        <EditorAccordionSection
+          title="Download e Capa (WhatsApp)"
+          icon={<Download className="w-4 h-4" />}
+          summary={allowVideoDownload ? 'Download ativo' : 'Bloqueado'}
+          isOpen={Boolean(openSections['download_cover'])}
+          onToggle={() => toggleSection('download_cover')}
+        >
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between gap-3 py-1">
+              <div>
+                <p className="text-xs font-semibold text-gray-800 dark:text-zinc-100">
+                  Permitir download dos vídeos
+                </p>
+                <p className="text-[10.5px] text-gray-500">
+                  Qualidade máxima original (incluindo YouTube, Vimeo e Drive).
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-pressed={allowVideoDownload}
+                onClick={() =>
+                  onUpdateCollection(collection.id, { videoAllowDownload: !allowVideoDownload })
+                }
+                className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer flex items-center shrink-0 ${
+                  allowVideoDownload
+                    ? 'bg-[#D05634] justify-end'
+                    : 'bg-gray-200 dark:bg-zinc-700 justify-start'
+                }`}
+              >
+                <span className="w-4 h-4 rounded-full bg-white shadow-xs block" />
+              </button>
+            </div>
+
+            {videoActionNotice && (
+              <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-200 space-y-1">
+                <p>{videoActionNotice.text}</p>
+                {videoActionNotice.url && (
+                  <a
+                    href={videoActionNotice.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold underline"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    Abrir link original
+                  </a>
+                )}
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-gray-100 dark:border-zinc-800 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-zinc-400">
+                  Preview do Link / WhatsApp
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    posterTargetIdRef.current = '__gallery_cover__';
+                    posterInputRef.current?.click();
+                  }}
+                  className="text-[11px] font-semibold text-[#D05634] hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  {uploadingPosterForId === '__gallery_cover__' ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <ImagePlus className="w-3 h-3" />
+                  )}
+                  <span>Trocar capa</span>
+                </button>
+              </div>
+
+              {/* WhatsApp-style preview card */}
+              <div className="rounded-xl overflow-hidden border border-gray-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-xs">
+                <div className="aspect-[16/9] bg-zinc-100 dark:bg-zinc-800 overflow-hidden relative flex items-center justify-center">
+                  {activePreviewCoverUrl ? (
+                    <img
+                      src={activePreviewCoverUrl}
+                      alt={collection?.title || 'Capa do link'}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Film className="w-7 h-7 text-zinc-400 opacity-60" />
+                  )}
+                  {videos.length > 0 && (
+                    <div className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/65 backdrop-blur-sm text-white text-[9.5px] font-semibold uppercase tracking-wider">
+                      {mode === 'videos_only' ? 'Galeria de Vídeos' : 'Fotos + Vídeos'}
+                    </div>
+                  )}
+                </div>
+                <div className="p-2.5">
+                  <p className="text-xs font-bold text-gray-900 dark:text-white truncate">
+                    {collection?.title || 'Galeria de Vídeos'}
+                  </p>
+                  <p className="text-[10px] text-gray-500 truncate mt-0.5">
+                    {mode === 'videos_only'
+                      ? `Galeria de vídeos · ${videos.length} ${videos.length === 1 ? 'filme' : 'filmes'}`
+                      : collection?.date || 'Miniatura gerada automaticamente para WhatsApp e redes'}
+                  </p>
+                </div>
+              </div>
+            </div>
           </div>
         </EditorAccordionSection>
       </div>

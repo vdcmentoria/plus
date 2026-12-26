@@ -103,6 +103,40 @@ export function getFilenameFromUrl(url: string, fallbackPrefix = 'midia', index 
   return `${fallbackPrefix}-${index + 1}.jpg`;
 }
 
+function deriveQuickVideoPosterUrl(rawUrl?: string | null): string | null {
+  const clean = String(rawUrl || '').trim();
+  if (!clean) return null;
+  const ytMatch = clean.match(
+    /(?:youtube(?:-nocookie)?\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{6,20})/i
+  );
+  if (ytMatch?.[1]) {
+    return `https://i.ytimg.com/vi/${ytMatch[1]}/hqdefault.jpg`;
+  }
+  const vimeoMatch = clean.match(
+    /(?:vimeo\.com\/(?:video\/|manage\/videos\/|channels\/[^/]+\/|groups\/[^/]+\/videos\/|showcase\/[^/]+\/video\/)?|player\.vimeo\.com\/video\/)(\d{5,15})/i
+  );
+  if (vimeoMatch?.[1]) {
+    return `https://vumbnail.com/${vimeoMatch[1]}.jpg`;
+  }
+  const driveApi = clean.match(/\/api\/drive-media\/([a-zA-Z0-9_-]{10,120})/);
+  if (driveApi?.[1]) {
+    return `https://lh3.googleusercontent.com/d/${encodeURIComponent(driveApi[1])}=w1200`;
+  }
+  if (/drive\.google\.com|docs\.google\.com|googleusercontent\.com/i.test(clean)) {
+    const driveM =
+      clean.match(/\/file\/d\/([a-zA-Z0-9_-]{10,120})/) ||
+      clean.match(/\/d\/([a-zA-Z0-9_-]{10,120})/) ||
+      clean.match(/[?&]id=([a-zA-Z0-9_-]{10,120})/);
+    if (driveM?.[1]) {
+      return `https://lh3.googleusercontent.com/d/${encodeURIComponent(driveM[1])}=w1200`;
+    }
+  }
+  if (/^https?:\/\//i.test(clean) || clean.startsWith('/api/r2/') || clean.startsWith('/uploads/')) {
+    return `/api/video-poster?url=${encodeURIComponent(clean)}`;
+  }
+  return null;
+}
+
 export function getSafeImageCoverUrl(collection?: any): string | null {
   if (!collection) return null;
   const meta = collection.mediaMetadata;
@@ -115,6 +149,10 @@ export function getSafeImageCoverUrl(collection?: any): string | null {
     if (thumbForCover) return thumbForCover;
   }
 
+  if (collection.videoCoverUrl && typeof collection.videoCoverUrl === 'string' && collection.videoCoverUrl.trim()) {
+    return collection.videoCoverUrl.trim();
+  }
+
   if (Array.isArray(collection.media)) {
     const firstPhoto = collection.media.find((u: string) => u && !isVideoUrl(u, meta));
     if (firstPhoto) return firstPhoto;
@@ -122,6 +160,37 @@ export function getSafeImageCoverUrl(collection?: any): string | null {
     for (const u of collection.media) {
       const thumb = getMediaThumbnailUrl(u, collection);
       if (thumb) return thumb;
+    }
+  }
+
+  // Fallback to galleryVideos thumbnails (YouTube, Vimeo, Drive, custom poster, or direct frame)
+  if (Array.isArray(collection.galleryVideos)) {
+    for (const v of collection.galleryVideos) {
+      if (!v) continue;
+      if (v.posterUrl && typeof v.posterUrl === 'string' && v.posterUrl.trim()) {
+        return v.posterUrl.trim();
+      }
+      const derived = deriveQuickVideoPosterUrl(v.url);
+      if (derived) return derived;
+    }
+  }
+
+  if (collection.coverMediaType === 'video' && collection.coverVideoUrl) {
+    const derivedHero = deriveQuickVideoPosterUrl(collection.coverVideoUrl);
+    if (derivedHero) return derivedHero;
+  }
+
+  if (collection.image && isVideoUrl(collection.image, meta)) {
+    const derivedDirect = deriveQuickVideoPosterUrl(collection.image);
+    if (derivedDirect) return derivedDirect;
+  }
+
+  if (Array.isArray(collection.media)) {
+    for (const u of collection.media) {
+      if (u && isVideoUrl(u, meta)) {
+        const derivedMedia = deriveQuickVideoPosterUrl(u);
+        if (derivedMedia) return derivedMedia;
+      }
     }
   }
 

@@ -25,7 +25,12 @@ export type VideoLayoutStyleId =
   | 'filmstrip-horizontal'
   | 'masonry-editorial'
   | 'showcase-chapters'
-  | 'lookbook-stack';
+  | 'lookbook-stack'
+  | 'theater-playlist'
+  | 'bento-gallery'
+  | 'polaroid-scatter'
+  | 'timeline-reel'
+  | 'duo-editorial';
 
 export type VideoHudStyleId = 'cinema' | 'minimal' | 'bar' | 'editorial' | 'none';
 
@@ -91,6 +96,8 @@ export interface VideoGalleryConfig {
   videoShowFullscreen?: boolean;
   videoLoop?: boolean;
   videoWatermarkText?: string;
+  videoAllowDownload?: boolean;
+  videoCoverUrl?: string;
 }
 
 export const DEFAULT_VIDEO_BUTTON_COLOR = '#D4D4D8'; // Cinza claro inicial
@@ -138,6 +145,11 @@ export const VIDEO_LAYOUT_OPTIONS: {
   { id: 'masonry-editorial', label: 'Mosaico Assimétrico', description: 'Destaque maior ao lado dos demais' },
   { id: 'showcase-chapters', label: 'Capítulos Numerados', description: 'Palco principal + índice editorial' },
   { id: 'lookbook-stack', label: 'Lookbook Vertical', description: 'Frames amplos empilhados com respiro' },
+  { id: 'theater-playlist', label: 'Sala de Cinema', description: 'Tela principal + fila lateral de miniaturas' },
+  { id: 'bento-gallery', label: 'Bento Assimétrico', description: 'Grade moderna com destaque 2x2 e ritmo' },
+  { id: 'polaroid-scatter', label: 'Moldura Editorial', description: 'Quadros com passe-partout e numeração' },
+  { id: 'timeline-reel', label: 'Linha do Tempo', description: 'Cronologia vertical alternada por capítulos' },
+  { id: 'duo-editorial', label: 'Revista 2 Colunas', description: 'Cards amplos em dupla estilo magazine' },
 ];
 
 export const VIDEO_PLAYER_STYLE_OPTIONS: {
@@ -621,3 +633,122 @@ export function isColorLightHex(hex?: string): boolean {
 export function getVideoButtonInk(buttonColor?: string): string {
   return isColorLightHex(buttonColor) ? '#18181B' : '#FFFFFF';
 }
+
+export function extractYoutubeVideoId(rawUrl?: string | null): string | null {
+  const clean = sanitizeVideoSourceUrl(rawUrl);
+  if (!clean) return null;
+  const m = clean.match(
+    /(?:youtube(?:-nocookie)?\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{6,20})/i
+  );
+  return m?.[1] || null;
+}
+
+export function extractVimeoVideoId(rawUrl?: string | null): string | null {
+  const clean = sanitizeVideoSourceUrl(rawUrl);
+  if (!clean) return null;
+  const m = clean.match(
+    /(?:vimeo\.com\/(?:video\/|manage\/videos\/|channels\/[^/]+\/|groups\/[^/]+\/videos\/|showcase\/[^/]+\/video\/)?|player\.vimeo\.com\/video\/)(\d{5,15})/i
+  );
+  return m?.[1] || null;
+}
+
+export function getVideoThumbnailCandidates(rawUrl?: string | null, customPosterUrl?: string | null): string[] {
+  const out: string[] = [];
+  const pushUnique = (u?: string | null) => {
+    const clean = String(u || '').trim();
+    if (clean && !out.includes(clean)) out.push(clean);
+  };
+  pushUnique(customPosterUrl);
+  const ytId = extractYoutubeVideoId(rawUrl);
+  if (ytId) {
+    pushUnique(`https://i.ytimg.com/vi/${ytId}/maxresdefault.jpg`);
+    pushUnique(`https://i.ytimg.com/vi/${ytId}/sddefault.jpg`);
+    pushUnique(`https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`);
+    pushUnique(`https://i.ytimg.com/vi/${ytId}/mqdefault.jpg`);
+    return out;
+  }
+  const vimeoId = extractVimeoVideoId(rawUrl);
+  if (vimeoId) {
+    pushUnique(`https://vumbnail.com/${vimeoId}.jpg`);
+    return out;
+  }
+  const driveId = extractGoogleDriveFileId(String(rawUrl || ''));
+  if (driveId) {
+    pushUnique(`https://lh3.googleusercontent.com/d/${encodeURIComponent(driveId)}=w1200`);
+    pushUnique(`https://drive.google.com/thumbnail?id=${encodeURIComponent(driveId)}&sz=w1200`);
+    return out;
+  }
+  const parsed = parseVideoUrl(rawUrl);
+  pushUnique(parsed.defaultPosterUrl);
+  pushUnique(parsed.fallbackPosterUrl);
+  if (out.length === 0 && rawUrl) {
+    pushUnique(`/api/video-poster?url=${encodeURIComponent(sanitizeVideoSourceUrl(rawUrl))}`);
+  }
+  return out;
+}
+
+export function buildVideoDownloadEndpoint(rawUrl?: string | null, title?: string | null): string {
+  const clean = sanitizeVideoSourceUrl(rawUrl);
+  if (!clean) return '';
+  const qs = new URLSearchParams({ url: clean });
+  if (title && title.trim()) qs.set('title', title.trim());
+  return `/api/video-download?${qs.toString()}`;
+}
+
+export async function triggerMaxQualityVideoDownload(
+  rawUrl?: string | null,
+  title?: string | null
+): Promise<{ ok: boolean; error?: string; fallbackUrl?: string; qualityLabel?: string }> {
+  const endpoint = buildVideoDownloadEndpoint(rawUrl, title);
+  if (!endpoint) {
+    return { ok: false, error: 'URL de vídeo inválida.' };
+  }
+  try {
+    const resp = await fetch(endpoint, { method: 'GET' });
+    const ct = (resp.headers.get('content-type') || '').toLowerCase();
+    if (!resp.ok || ct.includes('application/json')) {
+      const payload = await resp.json().catch(() => ({} as any));
+      return {
+        ok: false,
+        error:
+          payload?.error ||
+          'Não foi possível baixar este vídeo automaticamente no momento.',
+        fallbackUrl: payload?.fallbackUrl || sanitizeVideoSourceUrl(rawUrl),
+      };
+    }
+
+    const qualityLabel = resp.headers.get('x-video-quality') || undefined;
+    const disp = resp.headers.get('content-disposition') || '';
+    const utf8M = disp.match(/filename\*=UTF-8''([^;\r\n]+)/i);
+    const basicM = disp.match(/filename="?([^";\r\n]+)"?/i);
+    let filename = utf8M?.[1] ? decodeURIComponent(utf8M[1]) : basicM?.[1] || '';
+    if (!filename) {
+      const safeBase = String(title || 'video')
+        .replace(/[\\/:*?"<>|]+/g, ' ')
+        .trim()
+        .slice(0, 80);
+      filename = `${safeBase || 'video'}.mp4`;
+    }
+
+    const blob = await resp.blob();
+    if (!blob || blob.size === 0) {
+      return { ok: false, error: 'O arquivo de vídeo retornou vazio.' };
+    }
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+    return { ok: true, qualityLabel };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || 'Erro de conexão ao preparar o download do vídeo.',
+      fallbackUrl: sanitizeVideoSourceUrl(rawUrl),
+    };
+  }
+}
+

@@ -8,6 +8,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import { Readable } from 'stream';
+import { spawn } from 'child_process';
 import dns from 'dns/promises';
 import net from 'net';
 import JSZip from 'jszip';
@@ -14665,10 +14666,69 @@ ${urls.map(u => `  <url>
     return galleryMatches[0] || findFolder(decoded);
   };
 
+  const extractYoutubeIdServer = (rawUrl: string): string | null => {
+    const clean = String(rawUrl || '').trim();
+    const m = clean.match(
+      /(?:youtube(?:-nocookie)?\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{6,20})/i
+    );
+    return m?.[1] || null;
+  };
+
+  const extractVimeoIdServer = (rawUrl: string): string | null => {
+    const clean = String(rawUrl || '').trim();
+    const m = clean.match(
+      /(?:vimeo\.com\/(?:video\/|manage\/videos\/|channels\/[^/]+\/|groups\/[^/]+\/videos\/|showcase\/[^/]+\/video\/)?|player\.vimeo\.com\/video\/)(\d{5,15})/i
+    );
+    return m?.[1] || null;
+  };
+
+  const deriveVideoPosterCandidatesServer = (rawUrl: string, customPosterUrl?: string): string[] => {
+    const out: string[] = [];
+    const push = (u?: string) => {
+      const clean = String(u || '').trim();
+      if (clean && !out.includes(clean)) out.push(clean);
+    };
+    push(customPosterUrl);
+    const ytId = extractYoutubeIdServer(rawUrl);
+    if (ytId) {
+      push(`https://i.ytimg.com/vi/${ytId}/maxresdefault.jpg`);
+      push(`https://i.ytimg.com/vi/${ytId}/sddefault.jpg`);
+      push(`https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`);
+      push(`https://i.ytimg.com/vi/${ytId}/mqdefault.jpg`);
+      return out;
+    }
+    const vimeoId = extractVimeoIdServer(rawUrl);
+    if (vimeoId) {
+      push(`https://vumbnail.com/${vimeoId}.jpg`);
+      return out;
+    }
+    const driveId = extractDriveIdServer(rawUrl);
+    if (driveId) {
+      push(`https://lh3.googleusercontent.com/d/${encodeURIComponent(driveId)}=w1200`);
+      push(`https://drive.google.com/thumbnail?id=${encodeURIComponent(driveId)}&sz=w1200`);
+      return out;
+    }
+    return out;
+  };
+
+  const isCollectionVideoCover = (col: any): boolean => {
+    if (!col) return false;
+    if (col.videoGalleryMode === 'videos_only') return true;
+    const directCover = String(col.image || '').trim();
+    if (directCover && !isLikelyVideoMedia(directCover)) return false;
+    if (col.coverMediaType === 'video' && col.coverVideoUrl) return true;
+    if (Array.isArray(col.galleryVideos) && col.galleryVideos.length > 0) return true;
+    return false;
+  };
+
   const resolveCollectionCoverUrl = (col: any): string => {
     if (!col) return '';
     const directCover = String(col.image || '').trim();
     if (directCover && !isLikelyVideoMedia(directCover)) return directCover;
+
+    const explicitVideoCover = String(col.videoCoverUrl || '').trim();
+    if (explicitVideoCover && !isLikelyVideoMedia(explicitVideoCover)) return explicitVideoCover;
+
     const mediaArr = Array.isArray(col.media) ? col.media : [];
     const metaArr = Array.isArray(col.mediaMetadata) ? col.mediaMetadata : [];
     for (let i = 0; i < mediaArr.length; i++) {
@@ -14677,7 +14737,95 @@ ${urls.map(u => `  <url>
       const meta = metaArr.find((m: any) => m?.url === u) || metaArr[i];
       if (!isLikelyVideoMedia(u, meta)) return u;
     }
+
+    // Video thumbnail fallbacks (mediaThumbnails / mediaMetadata.posterUrl)
+    if (col.mediaThumbnails && typeof col.mediaThumbnails === 'object') {
+      if (directCover && col.mediaThumbnails[directCover]) {
+        return String(col.mediaThumbnails[directCover]).trim();
+      }
+      for (const u of mediaArr) {
+        if (u && col.mediaThumbnails[u]) return String(col.mediaThumbnails[u]).trim();
+      }
+    }
+    for (const m of metaArr) {
+      if (m?.posterUrl) return String(m.posterUrl).trim();
+      if (m?.thumbnailUrl) return String(m.thumbnailUrl).trim();
+    }
+
+    // galleryVideos thumbnails (YouTube, Vimeo, Drive, custom poster, or direct frame)
+    if (Array.isArray(col.galleryVideos)) {
+      for (const v of col.galleryVideos) {
+        if (!v) continue;
+        const cands = deriveVideoPosterCandidatesServer(String(v.url || ''), v.posterUrl);
+        if (cands[0]) return cands[0];
+        if (v.url) return String(v.url).trim();
+      }
+    }
+
+    if (col.coverMediaType === 'video' && col.coverVideoUrl) {
+      const cands = deriveVideoPosterCandidatesServer(String(col.coverVideoUrl));
+      if (cands[0]) return cands[0];
+      return String(col.coverVideoUrl).trim();
+    }
+
+    if (directCover) return directCover;
+    for (const u of mediaArr) {
+      if (u) return String(u).trim();
+    }
     return '';
+  };
+
+  const extractFrameWithFfmpeg = (inputSource: string, seekSec = '0.5'): Promise<Buffer | null> => {
+    return new Promise((resolve) => {
+      let settled = false;
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      const maxBytes = 8 * 1024 * 1024;
+      const proc = spawn('ffmpeg', [
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-ss',
+        seekSec,
+        '-i',
+        inputSource,
+        '-frames:v',
+        '1',
+        '-q:v',
+        '3',
+        '-f',
+        'image2pipe',
+        '-vcodec',
+        'mjpeg',
+        'pipe:1',
+      ]);
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try { proc.kill('SIGKILL'); } catch {}
+        resolve(null);
+      }, 9000);
+      proc.stdout.on('data', (chunk: Buffer) => {
+        totalBytes += chunk.length;
+        if (totalBytes <= maxBytes) chunks.push(chunk);
+      });
+      proc.on('error', () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(null);
+      });
+      proc.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (code === 0 && chunks.length > 0) {
+          resolve(Buffer.concat(chunks));
+        } else {
+          resolve(null);
+        }
+      });
+    });
   };
 
   const fetchRawCoverBytes = async (coverUrl: string): Promise<Buffer | null> => {
@@ -14693,28 +14841,86 @@ ${urls.map(u => `  <url>
       return null;
     }
 
-    // 2. Local /uploads/... file (path-traversal safe)
+    // 1b. YouTube image or video URL with quality fallback chain (maxres -> sd -> hq -> mq)
+    const ytThumbMatch = cleanUrl.match(/i\.ytimg\.com\/vi\/([a-zA-Z0-9_-]{6,20})\//i);
+    const ytId = ytThumbMatch?.[1] || extractYoutubeIdServer(cleanUrl);
+    if (ytId) {
+      const ytCandidates = [
+        ...(cleanUrl.includes('i.ytimg.com/') ? [cleanUrl] : []),
+        `https://i.ytimg.com/vi/${ytId}/maxresdefault.jpg`,
+        `https://i.ytimg.com/vi/${ytId}/sddefault.jpg`,
+        `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+        `https://i.ytimg.com/vi/${ytId}/mqdefault.jpg`,
+      ];
+      const seen = new Set<string>();
+      for (const candidateUrl of ytCandidates) {
+        if (seen.has(candidateUrl)) continue;
+        seen.add(candidateUrl);
+        try {
+          const resp = await fetch(candidateUrl, {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (compatible; FramePlusOG/1.0)',
+              Accept: 'image/jpeg,image/png,image/webp,image/*,*/*;q=0.8',
+            },
+            redirect: 'follow',
+            signal: AbortSignal.timeout(6000),
+          });
+          const ct = (resp.headers.get('content-type') || '').toLowerCase();
+          if (resp.ok && ct.startsWith('image/')) {
+            const arrBuf = await resp.arrayBuffer();
+            if (arrBuf.byteLength > 1000) return Buffer.from(arrBuf);
+          }
+        } catch {}
+      }
+      return null;
+    }
+
+    // 1c. Vimeo video URL -> vumbnail thumbnail
+    const vimeoVideoId = extractVimeoIdServer(cleanUrl);
+    if (vimeoVideoId && !cleanUrl.includes('vumbnail.com')) {
+      try {
+        const resp = await fetch(`https://vumbnail.com/${vimeoVideoId}.jpg`, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FramePlusOG/1.0)' },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(6000),
+        });
+        if (resp.ok) {
+          const arrBuf = await resp.arrayBuffer();
+          if (arrBuf.byteLength > 500) return Buffer.from(arrBuf);
+        }
+      } catch {}
+    }
+
+    // 2. Local /uploads/... file (path-traversal safe, supports video frame extraction)
     if (cleanUrl.startsWith('/uploads/')) {
       const rel = decodeURIComponent(cleanUrl.slice('/uploads/'.length).split('?')[0]);
       const resolved = path.resolve(publicUploadsDir, rel);
       if (resolved.startsWith(publicUploadsDir) && fs.existsSync(resolved)) {
+        if (isLikelyVideoMedia(resolved)) {
+          return extractFrameWithFfmpeg(resolved);
+        }
         return fs.promises.readFile(resolved);
       }
     }
 
-    // 3. Cloudflare R2 fast internal read
+    // 3. Cloudflare R2 fast internal read (video frame extraction when needed)
     const r2Prefix = String(process.env.R2_PUBLIC_URL_PREFIX || 'https://cdn.plus.framepro.click').replace(/\/+$/, '');
     if (cleanUrl.startsWith(r2Prefix + '/') && checkR2CredsAvailable()) {
-      try {
-        const parsedR2 = new URL(cleanUrl);
-        const r2Key = decodeURIComponent(parsedR2.pathname.replace(/^\/+/, ''));
-        const client = getS3Client();
-        const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
-        const r2Res = await client.send(new GetObjectCommand({ Bucket: bucketName, Key: r2Key }));
-        if (r2Res.Body) {
-          return Buffer.from(await (r2Res.Body as any).transformToByteArray());
-        }
-      } catch {}
+      if (isLikelyVideoMedia(cleanUrl)) {
+        const frame = await extractFrameWithFfmpeg(cleanUrl);
+        if (frame) return frame;
+      } else {
+        try {
+          const parsedR2 = new URL(cleanUrl);
+          const r2Key = decodeURIComponent(parsedR2.pathname.replace(/^\/+/, ''));
+          const client = getS3Client();
+          const bucketName = process.env.R2_BUCKET_NAME || 'frameplus-uploads';
+          const r2Res = await client.send(new GetObjectCommand({ Bucket: bucketName, Key: r2Key }));
+          if (r2Res.Body) {
+            return Buffer.from(await (r2Res.Body as any).transformToByteArray());
+          }
+        } catch {}
+      }
     }
 
     // 4. Google Drive cover URL (/api/drive-media/:fileId or drive.google.com / lh3)
@@ -14734,9 +14940,10 @@ ${urls.map(u => `  <url>
               Accept: 'image/jpeg,image/png,image/webp,image/*,*/*;q=0.8',
             },
             redirect: 'follow',
+            signal: AbortSignal.timeout(7000),
           });
           const ct = (resp.headers.get('content-type') || '').toLowerCase();
-          if (resp.ok && !ct.includes('text/html')) {
+          if (resp.ok && !ct.includes('text/html') && !ct.startsWith('video/')) {
             const arrBuf = await resp.arrayBuffer();
             if (arrBuf.byteLength > 0) return Buffer.from(arrBuf);
           }
@@ -14745,7 +14952,7 @@ ${urls.map(u => `  <url>
       return null;
     }
 
-    // 5. External HTTP/HTTPS cover URL (SSRF-protected)
+    // 5. External HTTP/HTTPS cover or direct video URL (SSRF-protected)
     let parsedTarget: URL;
     try {
       parsedTarget = new URL(cleanUrl);
@@ -14765,14 +14972,23 @@ ${urls.map(u => `  <url>
     try {
       const resolvedIps = await dns.lookup(hostLower, { all: true });
       if (resolvedIps.some((entry) => isPrivateOrLoopbackIp(entry.address))) return null;
+      if (isLikelyVideoMedia(cleanUrl)) {
+        const frame = await extractFrameWithFfmpeg(parsedTarget.toString());
+        if (frame) return frame;
+      }
       const resp = await fetch(parsedTarget.toString(), {
         headers: {
           'User-Agent': 'Mozilla/5.0 (compatible; FramePlusOG/1.0)',
           Accept: 'image/jpeg,image/png,image/webp,image/*,*/*;q=0.8',
         },
         redirect: 'follow',
+        signal: AbortSignal.timeout(7000),
       });
       if (!resp.ok) return null;
+      const ct = (resp.headers.get('content-type') || '').toLowerCase();
+      if (ct.startsWith('video/')) {
+        return extractFrameWithFfmpeg(parsedTarget.toString());
+      }
       const arrBuf = await resp.arrayBuffer();
       return arrBuf.byteLength > 0 ? Buffer.from(arrBuf) : null;
     } catch {
@@ -15228,6 +15444,489 @@ ${urls.map(u => `  <url>
     }
   });
 
+  const videoPosterCache = new Map<string, { buf: Buffer; expiresAt: number }>();
+
+  app.get('/api/video-poster', async (req, res) => {
+    try {
+      const rawUrl = String(req.query.url || '').trim();
+      if (!rawUrl) return res.status(400).end();
+      const cacheKey = crypto.createHash('md5').update(rawUrl).digest('hex');
+      const hit = videoPosterCache.get(cacheKey);
+      if (hit && hit.expiresAt > Date.now()) {
+        res.status(200);
+        res.setHeader('Content-Type', 'image/jpeg');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        return res.send(hit.buf);
+      }
+
+      const rawBytes = await fetchRawCoverBytes(rawUrl);
+      if (!rawBytes || rawBytes.length === 0) {
+        return res.status(404).end();
+      }
+      const jpg = await sharp(rawBytes)
+        .rotate()
+        .resize({ width: 1200, height: 675, fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 86 })
+        .toBuffer();
+
+      videoPosterCache.set(cacheKey, { buf: jpg, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
+      while (videoPosterCache.size > 120) {
+        const oldest = videoPosterCache.keys().next().value;
+        if (!oldest) break;
+        videoPosterCache.delete(oldest);
+      }
+      res.status(200);
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      return res.send(jpg);
+    } catch {
+      return res.status(404).end();
+    }
+  });
+
+  const sanitizeDownloadFilename = (rawTitle: string, ext = 'mp4'): string => {
+    const cleanBase = String(rawTitle || 'video')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9\s._-]+/g, ' ')
+      .trim()
+      .replace(/\s+/g, '-')
+      .slice(0, 80);
+    const base = cleanBase || 'video';
+    return base.toLowerCase().endsWith(`.${ext}`) ? base : `${base}.${ext}`;
+  };
+
+  const runProcessSafe = (cmd: string, args: string[], timeoutMs = 180000): Promise<{ code: number; stderr: string }> => {
+    return new Promise((resolve) => {
+      let stderr = '';
+      let done = false;
+      let proc: ReturnType<typeof spawn>;
+      try {
+        proc = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+      } catch (err: any) {
+        return resolve({ code: -1, stderr: err?.message || 'spawn_failed' });
+      }
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        try { proc.kill('SIGKILL'); } catch {}
+        resolve({ code: -2, stderr: 'timeout' });
+      }, timeoutMs);
+      proc.stderr?.on('data', (d) => {
+        if (stderr.length < 4000) stderr += String(d);
+      });
+      proc.on('error', (err) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve({ code: -1, stderr: err?.message || 'error' });
+      });
+      proc.on('close', (code) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        resolve({ code: code ?? -1, stderr });
+      });
+    });
+  };
+
+  const isValidSafeHttpUrl = async (rawUrl: string): Promise<URL | null> => {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return null;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const hostLower = parsed.hostname.toLowerCase();
+    if (
+      hostLower === 'localhost' ||
+      hostLower.endsWith('.local') ||
+      hostLower.endsWith('.internal') ||
+      isPrivateOrLoopbackIp(hostLower)
+    ) {
+      return null;
+    }
+    try {
+      const resolvedIps = await dns.lookup(hostLower, { all: true });
+      if (resolvedIps.some((entry) => isPrivateOrLoopbackIp(entry.address))) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  };
+
+  const downloadUrlToFile = async (targetUrl: string, outPath: string, headers: Record<string, string> = {}): Promise<boolean> => {
+    const safeUrl = await isValidSafeHttpUrl(targetUrl);
+    if (!safeUrl) return false;
+    const resp = await fetch(safeUrl.toString(), {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        ...headers,
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(180000),
+    });
+    if (!resp.ok || !resp.body) return false;
+    const nodeStream = Readable.fromWeb(resp.body as any);
+    const writer = fs.createWriteStream(outPath);
+    await new Promise<void>((resolve, reject) => {
+      nodeStream.pipe(writer);
+      writer.on('finish', () => resolve());
+      writer.on('error', reject);
+      nodeStream.on('error', reject);
+    });
+    return fs.existsSync(outPath) && fs.statSync(outPath).size > 0;
+  };
+
+  app.get('/api/video-download', async (req, res) => {
+    const rawUrl = String(req.query.url || '').trim();
+    const rawTitle = String(req.query.title || '').trim();
+    if (!rawUrl) {
+      return res.status(400).json({ error: 'URL do vídeo não informada.' });
+    }
+
+    const tmpSessionDir = path.join(
+      os.tmpdir(),
+      `frameplus-vid-dl-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`
+    );
+    const cleanupTempDir = () => {
+      try {
+        if (fs.existsSync(tmpSessionDir)) {
+          fs.rmSync(tmpSessionDir, { recursive: true, force: true });
+        }
+      } catch {}
+    };
+
+    try {
+      // 1. YouTube max uploaded quality download (4K/1440p/1080p/720p)
+      const ytId = extractYoutubeIdServer(rawUrl);
+      if (ytId) {
+        const canonicalYtUrl = `https://www.youtube.com/watch?v=${ytId}`;
+        const safeFilename = sanitizeDownloadFilename(rawTitle || `youtube-${ytId}`, 'mp4');
+        fs.mkdirSync(tmpSessionDir, { recursive: true });
+
+        // Strategy A: yt-dlp binary (highest reliability, pulls absolute maximum upload quality + ffmpeg mux)
+        const ytdlpBin = String(process.env.YTDLP_PATH || 'yt-dlp').trim() || 'yt-dlp';
+        const cookiesFile = String(process.env.YOUTUBE_COOKIES_FILE || '').trim();
+        const ytdlpOutTemplate = path.join(tmpSessionDir, 'video.%(ext)s');
+        const ytdlpArgs = [
+          '--no-playlist',
+          '--no-warnings',
+          '-f',
+          'bv*+ba/b',
+          '--merge-output-format',
+          'mp4',
+          '-o',
+          ytdlpOutTemplate,
+          ...(cookiesFile && fs.existsSync(cookiesFile) ? ['--cookies', cookiesFile] : []),
+          canonicalYtUrl,
+        ];
+        const ytdlpRes = await runProcessSafe(ytdlpBin, ytdlpArgs, 240000);
+        if (ytdlpRes.code === 0) {
+          const producedFiles = fs.readdirSync(tmpSessionDir).filter((f) => !f.endsWith('.part'));
+          const bestFile = producedFiles[0] ? path.join(tmpSessionDir, producedFiles[0]) : '';
+          if (bestFile && fs.existsSync(bestFile) && fs.statSync(bestFile).size > 0) {
+            const stat = fs.statSync(bestFile);
+            res.setHeader('Content-Type', 'video/mp4');
+            res.setHeader('Content-Length', String(stat.size));
+            res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
+            res.setHeader('X-Video-Quality', 'Máxima (Original YouTube)');
+            const rs = fs.createReadStream(bestFile);
+            rs.on('close', cleanupTempDir);
+            rs.on('error', cleanupTempDir);
+            res.on('close', cleanupTempDir);
+            return rs.pipe(res);
+          }
+        }
+
+        // Strategy B: youtubei.js adaptive max-resolution video + best audio muxed losslessly with ffmpeg
+        try {
+          const ytMod: any = await import('youtubei.js');
+          const InnertubeCls = ytMod.Innertube || ytMod.default?.Innertube || ytMod.default;
+          const yt = await InnertubeCls.create({
+            retrieve_player: true,
+            generate_session_locally: true,
+          });
+          const clientsToTry = ['ANDROID', 'IOS', 'TV', 'WEB', 'MWEB'];
+          let info: any = null;
+          for (const client of clientsToTry) {
+            try {
+              const candidate = await yt.getBasicInfo(ytId, { client });
+              const hasFormats =
+                (Array.isArray(candidate?.streaming_data?.adaptive_formats) &&
+                  candidate.streaming_data.adaptive_formats.length > 0) ||
+                (Array.isArray(candidate?.streaming_data?.formats) &&
+                  candidate.streaming_data.formats.length > 0);
+              if (hasFormats) {
+                info = candidate;
+                break;
+              }
+            } catch {}
+          }
+
+          if (info?.streaming_data) {
+            const adaptive: any[] = Array.isArray(info.streaming_data.adaptive_formats)
+              ? info.streaming_data.adaptive_formats
+              : [];
+            const combined: any[] = Array.isArray(info.streaming_data.formats)
+              ? info.streaming_data.formats
+              : [];
+
+            const scoreVideo = (f: any) =>
+              (Number(f?.height || 0) * Number(f?.width || 0)) * 1000 +
+              Number(f?.fps || 30) * 10 +
+              Number(f?.bitrate || 0) / 1000;
+
+            const bestVideo = adaptive
+              .filter((f) => f?.has_video && !f?.has_audio && f?.url)
+              .sort((a, b) => scoreVideo(b) - scoreVideo(a))[0];
+
+            const bestAudio = adaptive
+              .filter((f) => !f?.has_video && f?.has_audio && f?.url)
+              .sort((a, b) => Number(b?.bitrate || 0) - Number(a?.bitrate || 0))[0];
+
+            const videoTitle = rawTitle || String(info.basic_info?.title || `youtube-${ytId}`);
+            const finalFilename = sanitizeDownloadFilename(videoTitle, 'mp4');
+
+            if (bestVideo?.url && bestAudio?.url) {
+              const vPath = path.join(tmpSessionDir, 'v_stream.bin');
+              const aPath = path.join(tmpSessionDir, 'a_stream.bin');
+              const outPath = path.join(tmpSessionDir, 'merged.mp4');
+              const [vOk, aOk] = await Promise.all([
+                downloadUrlToFile(String(bestVideo.url), vPath),
+                downloadUrlToFile(String(bestAudio.url), aPath),
+              ]);
+              if (vOk && aOk) {
+                const muxRes = await runProcessSafe('ffmpeg', [
+                  '-hide_banner',
+                  '-loglevel',
+                  'error',
+                  '-y',
+                  '-i',
+                  vPath,
+                  '-i',
+                  aPath,
+                  '-c',
+                  'copy',
+                  '-movflags',
+                  '+faststart',
+                  outPath,
+                ]);
+                if (muxRes.code === 0 && fs.existsSync(outPath) && fs.statSync(outPath).size > 0) {
+                  const stat = fs.statSync(outPath);
+                  const qLabel = String(bestVideo.quality_label || `${bestVideo.height || ''}p`).trim();
+                  res.setHeader('Content-Type', 'video/mp4');
+                  res.setHeader('Content-Length', String(stat.size));
+                  res.setHeader('Content-Disposition', `attachment; filename="${finalFilename}"`);
+                  res.setHeader('X-Video-Quality', qLabel || 'Máxima');
+                  const rs = fs.createReadStream(outPath);
+                  rs.on('close', cleanupTempDir);
+                  rs.on('error', cleanupTempDir);
+                  res.on('close', cleanupTempDir);
+                  return rs.pipe(res);
+                }
+              }
+            }
+
+            const bestCombined = combined
+              .filter((f) => f?.url)
+              .sort((a, b) => scoreVideo(b) - scoreVideo(a))[0];
+            if (bestCombined?.url) {
+              const outPath = path.join(tmpSessionDir, 'combined.mp4');
+              const ok = await downloadUrlToFile(String(bestCombined.url), outPath);
+              if (ok) {
+                const stat = fs.statSync(outPath);
+                const qLabel = String(bestCombined.quality_label || `${bestCombined.height || ''}p`).trim();
+                res.setHeader('Content-Type', 'video/mp4');
+                res.setHeader('Content-Length', String(stat.size));
+                res.setHeader('Content-Disposition', `attachment; filename="${finalFilename}"`);
+                res.setHeader('X-Video-Quality', qLabel || 'Original');
+                const rs = fs.createReadStream(outPath);
+                rs.on('close', cleanupTempDir);
+                rs.on('error', cleanupTempDir);
+                res.on('close', cleanupTempDir);
+                return rs.pipe(res);
+              }
+            }
+          }
+        } catch (ytErr: any) {
+          console.warn('[VideoDownload] youtubei.js fallback error:', ytErr?.message || ytErr);
+        }
+
+        // Strategy C: Optional Cobalt API URL (if configured in env)
+        const cobaltApiUrl = String(process.env.COBALT_API_URL || '').trim().replace(/\/+$/, '');
+        if (cobaltApiUrl) {
+          try {
+            const cResp = await fetch(cobaltApiUrl, {
+              method: 'POST',
+              headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                url: canonicalYtUrl,
+                videoQuality: 'max',
+                downloadMode: 'auto',
+              }),
+              signal: AbortSignal.timeout(20000),
+            });
+            if (cResp.ok) {
+              const cData: any = await cResp.json();
+              const resolvedUrl = String(cData?.url || '').trim();
+              if (resolvedUrl && (await isValidSafeHttpUrl(resolvedUrl))) {
+                const outPath = path.join(tmpSessionDir, 'cobalt.mp4');
+                const ok = await downloadUrlToFile(resolvedUrl, outPath);
+                if (ok) {
+                  const stat = fs.statSync(outPath);
+                  res.setHeader('Content-Type', 'video/mp4');
+                  res.setHeader('Content-Length', String(stat.size));
+                  res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
+                  res.setHeader('X-Video-Quality', 'Máxima (YouTube)');
+                  const rs = fs.createReadStream(outPath);
+                  rs.on('close', cleanupTempDir);
+                  rs.on('error', cleanupTempDir);
+                  res.on('close', cleanupTempDir);
+                  return rs.pipe(res);
+                }
+              }
+            }
+          } catch {}
+        }
+
+        cleanupTempDir();
+        return res.status(503).json({
+          error:
+            'O YouTube bloqueou temporariamente o download direto neste servidor (exige verificação/cookies ou yt-dlp). Abra o link original para baixar.',
+          reason: 'youtube_bot_guard',
+          fallbackUrl: canonicalYtUrl,
+        });
+      }
+
+      // 2. Vimeo max-quality progressive stream
+      const vimeoId = extractVimeoIdServer(rawUrl);
+      if (vimeoId) {
+        try {
+          const cfgResp = await fetch(`https://player.vimeo.com/video/${vimeoId}/config`, {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (compatible; FramePlusGallery/1.0)',
+              Referer: 'https://vimeo.com/',
+            },
+            signal: AbortSignal.timeout(12000),
+          });
+          if (cfgResp.ok) {
+            const cfg: any = await cfgResp.json();
+            const progressive: any[] = Array.isArray(cfg?.request?.files?.progressive)
+              ? cfg.request.files.progressive
+              : [];
+            const best = progressive
+              .filter((p) => p?.url)
+              .sort((a, b) => Number(b?.height || 0) * Number(b?.width || 0) - Number(a?.height || 0) * Number(a?.width || 0))[0];
+            if (best?.url && (await isValidSafeHttpUrl(String(best.url)))) {
+              const vResp = await fetch(String(best.url), { redirect: 'follow' });
+              if (vResp.ok && vResp.body) {
+                const fname = sanitizeDownloadFilename(rawTitle || cfg?.video?.title || `vimeo-${vimeoId}`, 'mp4');
+                res.setHeader('Content-Type', vResp.headers.get('content-type') || 'video/mp4');
+                if (vResp.headers.get('content-length')) {
+                  res.setHeader('Content-Length', String(vResp.headers.get('content-length')));
+                }
+                res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+                res.setHeader('X-Video-Quality', best.quality || `${best.height || ''}p`);
+                return Readable.fromWeb(vResp.body as any).pipe(res);
+              }
+            }
+          }
+        } catch {}
+        return res.status(502).json({
+          error: 'Não foi possível obter o arquivo direto deste vídeo do Vimeo.',
+          fallbackUrl: rawUrl,
+        });
+      }
+
+      // 3. Google Drive full-resolution download
+      const driveId = extractDriveIdServer(rawUrl);
+      if (driveId) {
+        const directUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveId)}&export=download&confirm=t`;
+        let upstream = await fetch(directUrl, {
+          headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FramePlusGallery/1.0)' },
+          redirect: 'follow',
+        });
+        const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+        if (ct.includes('text/html')) {
+          const html = await upstream.text();
+          const confirmMatch = html.match(/name=["']confirm["']\s+value=["']([^"']+)["']/i);
+          const uuidMatch = html.match(/name=["']uuid["']\s+value=["']([^"']+)["']/i);
+          if (confirmMatch?.[1]) {
+            const qs = new URLSearchParams({
+              id: driveId,
+              export: 'download',
+              confirm: confirmMatch[1],
+              ...(uuidMatch?.[1] ? { uuid: uuidMatch[1] } : {}),
+            });
+            upstream = await fetch(`https://drive.usercontent.google.com/download?${qs.toString()}`, {
+              headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FramePlusGallery/1.0)' },
+              redirect: 'follow',
+            });
+          }
+        }
+        if (upstream.ok && upstream.body && !(upstream.headers.get('content-type') || '').includes('text/html')) {
+          const fname = sanitizeDownloadFilename(rawTitle || `drive-${driveId}`, 'mp4');
+          res.setHeader('Content-Type', upstream.headers.get('content-type') || 'video/mp4');
+          if (upstream.headers.get('content-length')) {
+            res.setHeader('Content-Length', String(upstream.headers.get('content-length')));
+          }
+          res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+          res.setHeader('X-Video-Quality', 'Original (Drive)');
+          return Readable.fromWeb(upstream.body as any).pipe(res);
+        }
+        return res.status(502).json({
+          error: 'Verifique se o vídeo no Google Drive está liberado para qualquer pessoa com o link.',
+          fallbackUrl: rawUrl,
+        });
+      }
+
+      // 4. Local /uploads/... file
+      if (rawUrl.startsWith('/uploads/')) {
+        const rel = decodeURIComponent(rawUrl.slice('/uploads/'.length).split('?')[0]);
+        const resolved = path.resolve(publicUploadsDir, rel);
+        if (resolved.startsWith(publicUploadsDir) && fs.existsSync(resolved)) {
+          const ext = path.extname(resolved).replace('.', '') || 'mp4';
+          const fname = sanitizeDownloadFilename(rawTitle || path.basename(resolved, path.extname(resolved)), ext);
+          return res.download(resolved, fname);
+        }
+      }
+
+      // 5. Direct HTTP/HTTPS video stream (SSRF-safe)
+      const safeTarget = await isValidSafeHttpUrl(rawUrl);
+      if (!safeTarget) {
+        return res.status(400).json({ error: 'URL de vídeo inválida ou não permitida.' });
+      }
+      const directResp = await fetch(safeTarget.toString(), { redirect: 'follow' });
+      if (!directResp.ok || !directResp.body) {
+        return res.status(502).json({ error: 'Não foi possível baixar o vídeo original.', fallbackUrl: rawUrl });
+      }
+      const extMatch = safeTarget.pathname.match(/\.(mp4|mov|webm|m4v|mkv|avi)$/i);
+      const fname = sanitizeDownloadFilename(rawTitle || 'video', extMatch?.[1]?.toLowerCase() || 'mp4');
+      res.setHeader('Content-Type', directResp.headers.get('content-type') || 'video/mp4');
+      if (directResp.headers.get('content-length')) {
+        res.setHeader('Content-Length', String(directResp.headers.get('content-length')));
+      }
+      res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+      res.setHeader('X-Video-Quality', 'Original');
+      return Readable.fromWeb(directResp.body as any).pipe(res);
+    } catch (err: any) {
+      cleanupTempDir();
+      console.error('[VideoDownload] error:', err);
+      if (!res.headersSent) {
+        return res.status(500).json({
+          error: err?.message || 'Erro ao preparar o download do vídeo.',
+          fallbackUrl: rawUrl,
+        });
+      }
+    }
+  });
+
   app.get('/api/og-image/:collectionId', async (req, res) => {
     try {
       const idParam = String(req.params.collectionId || '').trim();
@@ -15245,7 +15944,12 @@ ${urls.map(u => `  <url>
         return res.redirect(302, 'https://cdn.plus.framepro.click/uploads/m30bw01epp9ab69/1778538219920-favicon%20fplus.webp');
       }
 
-      const coverHash = crypto.createHash('md5').update(coverUrl).digest('hex').slice(0, 12);
+      const isVideoOg = req.query.kind === 'video' || isCollectionVideoCover(col);
+      const coverHash = crypto
+        .createHash('md5')
+        .update(`${coverUrl}|${isVideoOg ? 'vid1200' : 'img200'}`)
+        .digest('hex')
+        .slice(0, 12);
       const cacheKey = `${col.id}:${coverHash}`;
 
       let cached = ogThumbCache.get(cacheKey);
@@ -15255,25 +15959,37 @@ ${urls.map(u => `  <url>
           return res.redirect(302, 'https://cdn.plus.framepro.click/uploads/m30bw01epp9ab69/1778538219920-favicon%20fplus.webp');
         }
 
-        // Exact replica of the main cover photo resized to 200px at maximum JPEG quality (4:4:4)
-        const { data, info } = await sharp(rawBytes)
-          .rotate()
-          .resize({
-            width: 200,
-            height: 200,
-            fit: 'inside',
-            withoutEnlargement: false,
-          })
-          .jpeg({
-            quality: 100,
-            chromaSubsampling: '4:4:4',
-          })
-          .toBuffer({ resolveWithObject: true });
+        // Video galleries receive a crisp 1200x675 (16:9) WhatsApp/social preview thumbnail;
+        // regular photo galleries preserve the existing 200px high-quality replica.
+        const { data, info } = isVideoOg
+          ? await sharp(rawBytes)
+              .rotate()
+              .resize({
+                width: 1200,
+                height: 675,
+                fit: 'cover',
+                position: 'centre',
+              })
+              .jpeg({ quality: 86, mozjpeg: true })
+              .toBuffer({ resolveWithObject: true })
+          : await sharp(rawBytes)
+              .rotate()
+              .resize({
+                width: 200,
+                height: 200,
+                fit: 'inside',
+                withoutEnlargement: false,
+              })
+              .jpeg({
+                quality: 100,
+                chromaSubsampling: '4:4:4',
+              })
+              .toBuffer({ resolveWithObject: true });
 
         cached = {
           buf: data,
-          width: info.width || 200,
-          height: info.height || 200,
+          width: info.width || (isVideoOg ? 1200 : 200),
+          height: info.height || (isVideoOg ? 675 : 200),
         };
         ogThumbCache.set(cacheKey, cached);
         while (ogThumbCache.size > 150) {
@@ -15317,17 +16033,35 @@ ${urls.map(u => `  <url>
       ownerStudio = String(ownerRec?.studioName || ownerRec?.displayName || '').trim();
     } catch {}
 
+    const hasVideos = Array.isArray(doc.galleryVideos) && doc.galleryVideos.length > 0;
+    const isVideosOnly = doc.videoGalleryMode === 'videos_only';
+    const isVideoOg = isCollectionVideoCover(doc);
+    const kindLabel =
+      doc.type === 'folder'
+        ? `Pasta de galerias ${title}`
+        : isVideosOnly
+          ? `Galeria de vídeos ${title}`
+          : hasVideos
+            ? `Galeria de fotos e vídeos ${title}`
+            : `Galeria de fotos ${title}`;
+
     const dateStr = String(doc.date || '').trim();
     const descParts = [
-      doc.type === 'folder' ? `Pasta de galerias ${title}` : `Galeria de fotos ${title}`,
+      kindLabel,
       dateStr ? dateStr : '',
       ownerStudio ? `por ${ownerStudio}` : '',
     ].filter(Boolean);
     const description = descParts.join(' · ');
 
     const coverUrl = resolveCollectionCoverUrl(doc);
-    const coverHash = crypto.createHash('md5').update(coverUrl || String(doc.updatedAt || doc.id)).digest('hex').slice(0, 12);
-    const ogImageUrl = `${origin}/api/og-image/${encodeURIComponent(String(doc.id))}?v=${coverHash}`;
+    const coverHash = crypto
+      .createHash('md5')
+      .update(`${coverUrl || String(doc.updatedAt || doc.id)}|${isVideoOg ? 'vid1200' : 'img200'}`)
+      .digest('hex')
+      .slice(0, 12);
+    const ogImageUrl = `${origin}/api/og-image/${encodeURIComponent(String(doc.id))}?v=${coverHash}${isVideoOg ? '&kind=video' : ''}`;
+    const ogWidth = isVideoOg ? '1200' : '200';
+    const ogHeight = isVideoOg ? '675' : '200';
 
     const safeTitle = escapeHtmlAttr(title);
     const safeDesc = escapeHtmlAttr(description);
@@ -15343,7 +16077,8 @@ ${urls.map(u => `  <url>
     <meta property="og:image" content="${safeImage}" />
     <meta property="og:image:secure_url" content="${safeImage}" />
     <meta property="og:image:type" content="image/jpeg" />
-    <meta property="og:image:width" content="200" />
+    <meta property="og:image:width" content="${ogWidth}" />
+    <meta property="og:image:height" content="${ogHeight}" />
     <meta property="og:image:alt" content="${safeTitle}" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${safeTitle}" />

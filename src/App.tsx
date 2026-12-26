@@ -15919,18 +15919,41 @@ function PublicGalleryView({
       upsertMeta('name', 'twitter:title', galleryTitle);
     }
     if (collection?.id) {
-      const coverKey = encodeURIComponent(String(collection?.image || collection?.updatedAt || collection.id).slice(-24));
-      const ogImg = `${window.location.origin}/api/og-image/${encodeURIComponent(String(collection.id))}?v=${coverKey}`;
+      const hasVideos = Array.isArray(collection?.galleryVideos) && collection.galleryVideos.length > 0;
+      const isVideosOnly = collection?.videoGalleryMode === 'videos_only';
+      const isVideoOg =
+        isVideosOnly ||
+        ((!collection?.image || isVideoUrl(collection.image, collection.mediaMetadata)) &&
+          Boolean((collection?.coverMediaType === 'video' && collection?.coverVideoUrl) || hasVideos));
+      const coverKey = encodeURIComponent(
+        String(
+          collection?.image ||
+            collection?.videoCoverUrl ||
+            collection?.galleryVideos?.[0]?.posterUrl ||
+            collection?.updatedAt ||
+            collection.id
+        ).slice(-24)
+      );
+      const ogImg = `${window.location.origin}/api/og-image/${encodeURIComponent(String(collection.id))}?v=${coverKey}${isVideoOg ? '&kind=video' : ''}`;
       upsertMeta('property', 'og:image', ogImg);
       upsertMeta('property', 'og:image:secure_url', ogImg);
-      upsertMeta('property', 'og:image:width', '200');
+      upsertMeta('property', 'og:image:width', isVideoOg ? '1200' : '200');
+      upsertMeta('property', 'og:image:height', isVideoOg ? '675' : '200');
       upsertMeta('name', 'twitter:image', ogImg);
     }
 
     return () => {
       document.title = prevTitle;
     };
-  }, [isEditorPreview, collection?.id, collection?.title, collection?.image, collection?.updatedAt]);
+  }, [
+    isEditorPreview,
+    collection?.id,
+    collection?.title,
+    collection?.image,
+    collection?.videoCoverUrl,
+    collection?.videoGalleryMode,
+    collection?.updatedAt,
+  ]);
 
   // Track visible category section while scrolling down OR up when categoryDisplayMode === 'sections'
   useEffect(() => {
@@ -16318,10 +16341,13 @@ function PublicGalleryView({
   }, [lightboxIndex, collection.media?.length]);
 
   // Preconnect CDN + immediately preload 1600px Hero Cover and Category Banners on gallery open
-  const heroCoverCandidates = useMemo(
-    () => (collection?.image ? getClientPreviewCandidateUrls(collection.image, collection, 1600) : []),
-    [collection?.image, collection?.mediaMetadata]
-  );
+  const heroCoverCandidates = useMemo(() => {
+    const rawHero =
+      collection?.image ||
+      collection?.videoCoverUrl ||
+      '';
+    return rawHero ? getClientPreviewCandidateUrls(rawHero, collection, 1600) : [];
+  }, [collection?.image, collection?.videoCoverUrl, collection?.mediaMetadata]);
 
   useEffect(() => {
     ensureImageCdnPreconnect();
@@ -17222,7 +17248,7 @@ function PublicGalleryView({
     return (
       <div className="min-h-screen flex flex-col" style={{ backgroundColor: themeVars.bg, color: themeVars.text }}>
         {QuotaWarning}
-        <div className="flex-1 flex items-center justify-center p-6 bg-cover bg-center bg-no-repeat" style={{ backgroundImage: collection.image ? `linear-gradient(to bottom, rgba(18,18,18,0.85), rgba(18,18,18,0.92)), url(${collection.image})` : 'none' }}>
+        <div className="flex-1 flex items-center justify-center p-6 bg-cover bg-center bg-no-repeat" style={{ backgroundImage: (collection.image || collection.videoCoverUrl || getSafeImageCoverUrl(collection)) ? `linear-gradient(to bottom, rgba(18,18,18,0.85), rgba(18,18,18,0.92)), url(${collection.image || collection.videoCoverUrl || getSafeImageCoverUrl(collection)})` : 'none' }}>
           <div className={`max-w-md w-full p-8 rounded-[2rem] shadow-2xl border text-center animate-in zoom-in-95 duration-300 ${themeVars.isDark ? 'bg-zinc-900 border-white/10 text-white' : 'bg-white border-gray-100 text-gray-900'}`}>
             <div className="w-16 h-16 rounded-3xl bg-amber-500/15 text-amber-500 flex items-center justify-center mx-auto mb-6">
               <Shield className="w-8 h-8 text-amber-500" />
@@ -17291,7 +17317,9 @@ function PublicGalleryView({
   }
 
   const hasCoverMedia = Boolean(
-    collection.image || (collection.coverMediaType === 'video' && collection.coverVideoUrl)
+    collection.image ||
+      collection.videoCoverUrl ||
+      (collection.coverMediaType === 'video' && collection.coverVideoUrl)
   );
   const editorialHeaderEnabled = collection?.editorialHeader !== false;
 
@@ -18795,6 +18823,11 @@ function PublicGalleryView({
                   fullWidthGrid={collection?.gridWidth === 'full'}
                   mode={isVideosOnlyMode ? 'videos_only' : 'integrated'}
                   hudConfig={videoHudConfig}
+                  allowDownload={
+                    collection?.videoAllowDownload !== undefined
+                      ? Boolean(collection.videoAllowDownload)
+                      : collection?.allowDownload !== false
+                  }
                 />
               </div>
             );
