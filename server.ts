@@ -15769,9 +15769,10 @@ ${urls.map(u => `  <url>
           const attempt = ytdlpAttempts[attemptIdx];
           const attemptDir = path.join(tmpSessionDir, `ytdlp-${attemptIdx}`);
           fs.mkdirSync(attemptDir, { recursive: true });
+          // Keep temporary cookies strictly OUTSIDE attemptDir so it can NEVER be matched as output media
           let attemptCookiePath: string | null = null;
           if (attempt.useCookies && preparedCookies.netscapePath && fs.existsSync(preparedCookies.netscapePath)) {
-            attemptCookiePath = path.join(attemptDir, 'cookies.txt');
+            attemptCookiePath = path.join(tmpSessionDir, `attempt-cookies-${attemptIdx}.txt`);
             fs.copyFileSync(preparedCookies.netscapePath, attemptCookiePath);
           }
           const ytdlpOutTemplate = path.join(attemptDir, 'video.%(ext)s');
@@ -15780,7 +15781,9 @@ ${urls.map(u => `  <url>
             '--no-warnings',
             '--no-part',
             '-f',
-            'bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b',
+            'bv*+ba/b',
+            '-S',
+            'res,fps,ext:mp4:m4a',
             '--merge-output-format',
             'mp4',
             ...attempt.extraArgs,
@@ -15792,13 +15795,35 @@ ${urls.map(u => `  <url>
           ];
           const ytdlpRes = await runProcessSafe(ytdlpBin, ytdlpArgs, 240000);
           if (ytdlpRes.code === 0) {
-            const producedFiles = fs.readdirSync(attemptDir).filter((f) => !f.endsWith('.part') && !f.endsWith('.ytdl'));
-            const bestFile = producedFiles[0] ? path.join(attemptDir, producedFiles[0]) : '';
-            if (bestFile && fs.existsSync(bestFile) && fs.statSync(bestFile).size > 0) {
+            const ALLOWED_VIDEO_EXTS = new Set(['.mp4', '.mkv', '.webm', '.mov', '.m4v']);
+            const producedFiles = fs
+              .readdirSync(attemptDir)
+              .filter((f) => {
+                const lower = f.toLowerCase();
+                if (!lower.startsWith('video.')) return false;
+                if (lower.endsWith('.part') || lower.endsWith('.ytdl')) return false;
+                return ALLOWED_VIDEO_EXTS.has(path.extname(lower));
+              })
+              .map((f) => {
+                const full = path.join(attemptDir, f);
+                const size = fs.existsSync(full) ? fs.statSync(full).size : 0;
+                return { full, size };
+              })
+              .filter((entry) => entry.size > 0)
+              .sort((a, b) => b.size - a.size);
+
+            const bestFile = producedFiles[0]?.full || '';
+            if (bestFile) {
               const stat = fs.statSync(bestFile);
               const fileExt = path.extname(bestFile).toLowerCase().replace('.', '') || 'mp4';
               const contentType =
-                fileExt === 'webm' ? 'video/webm' : fileExt === 'mkv' ? 'video/x-matroska' : 'video/mp4';
+                fileExt === 'webm'
+                  ? 'video/webm'
+                  : fileExt === 'mkv'
+                    ? 'video/x-matroska'
+                    : fileExt === 'mov'
+                      ? 'video/quicktime'
+                      : 'video/mp4';
               const dlName = sanitizeDownloadFilename(rawTitle || `youtube-${ytId}`, fileExt);
               res.setHeader('Content-Type', contentType);
               res.setHeader('Content-Length', String(stat.size));
