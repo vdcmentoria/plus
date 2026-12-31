@@ -15607,37 +15607,215 @@ ${urls.map(u => `  <url>
         const safeFilename = sanitizeDownloadFilename(rawTitle || `youtube-${ytId}`, 'mp4');
         fs.mkdirSync(tmpSessionDir, { recursive: true });
 
+        // Helper: parses cookies from YOUTUBE_COOKIES_FILE or YOUTUBE_COOKIES env in ANY common format
+        // (Netscape cookies.txt, Cookie-Editor JSON array, Cobalt cookies.json, or raw "K=V; K2=V2" header)
+        // and writes a writable Netscape copy inside tmpSessionDir (prevents read-only mount errors in Docker/Easypanel).
+        const prepareYoutubeCookies = (): { netscapePath: string | null; cookieHeader: string | null } => {
+          let rawContent = '';
+          const cookiesFileEnv = String(process.env.YOUTUBE_COOKIES_FILE || '').trim();
+          const cookiesInlineEnv = String(process.env.YOUTUBE_COOKIES || '').trim();
+
+          if (cookiesFileEnv && fs.existsSync(cookiesFileEnv)) {
+            try {
+              rawContent = fs.readFileSync(cookiesFileEnv, 'utf8').trim();
+            } catch {}
+          } else if (cookiesInlineEnv) {
+            rawContent = cookiesInlineEnv;
+          } else {
+            // Also check default mount paths commonly used in Easypanel
+            for (const candidatePath of ['/cookies.json', '/cookies.txt', '/app/cookies.txt', '/app/cookies.json']) {
+              if (fs.existsSync(candidatePath)) {
+                try {
+                  rawContent = fs.readFileSync(candidatePath, 'utf8').trim();
+                  if (rawContent) break;
+                } catch {}
+              }
+            }
+          }
+
+          if (!rawContent) return { netscapePath: null, cookieHeader: null };
+
+          const outNetscapePath = path.join(tmpSessionDir, 'yt-cookies.txt');
+          const defaultExpiry = Math.floor(Date.now() / 1000) + 365 * 24 * 3600;
+          const cookiePairs: Array<{
+            domain: string;
+            includeSubdomains: string;
+            path: string;
+            secure: string;
+            expiry: number;
+            name: string;
+            value: string;
+          }> = [];
+
+          const pushHeaderString = (headerStr: string) => {
+            for (const part of headerStr.split(';')) {
+              const idx = part.indexOf('=');
+              if (idx <= 0) continue;
+              const name = part.slice(0, idx).trim();
+              const value = part.slice(idx + 1).trim();
+              if (!name) continue;
+              cookiePairs.push({
+                domain: '.youtube.com',
+                includeSubdomains: 'TRUE',
+                path: '/',
+                secure: 'TRUE',
+                expiry: defaultExpiry,
+                name,
+                value,
+              });
+            }
+          };
+
+          // Case 1: Netscape HTTP Cookie File
+          if (
+            rawContent.startsWith('# Netscape HTTP Cookie File') ||
+            rawContent.startsWith('# HTTP Cookie File') ||
+            rawContent.split(/\r?\n/).some((line) => !line.startsWith('#') && line.split('\t').length >= 7)
+          ) {
+            const headerParts: string[] = [];
+            for (const line of rawContent.split(/\r?\n/)) {
+              const trimmed = line.trim();
+              if (!trimmed || trimmed.startsWith('#')) continue;
+              const cols = trimmed.split('\t');
+              if (cols.length >= 7 && cols[5]) {
+                headerParts.push(`${cols[5]}=${cols[6]}`);
+              }
+            }
+            fs.writeFileSync(outNetscapePath, rawContent + '\n', 'utf8');
+            return {
+              netscapePath: outNetscapePath,
+              cookieHeader: headerParts.length > 0 ? headerParts.join('; ') : null,
+            };
+          }
+
+          // Case 2: JSON (Cookie-Editor array OR Cobalt { "youtube": ["..."] })
+          if (rawContent.startsWith('[') || rawContent.startsWith('{')) {
+            try {
+              const parsed: any = JSON.parse(rawContent);
+              if (Array.isArray(parsed)) {
+                for (const item of parsed) {
+                  if (!item || typeof item.name !== 'string') continue;
+                  const domain = String(item.domain || '.youtube.com').trim() || '.youtube.com';
+                  const normDomain = domain.startsWith('.') ? domain : `.${domain}`;
+                  const exp =
+                    typeof item.expirationDate === 'number' && Number.isFinite(item.expirationDate)
+                      ? Math.floor(item.expirationDate)
+                      : defaultExpiry;
+                  cookiePairs.push({
+                    domain: normDomain,
+                    includeSubdomains: normDomain.startsWith('.') ? 'TRUE' : 'FALSE',
+                    path: String(item.path || '/'),
+                    secure: item.secure === false ? 'FALSE' : 'TRUE',
+                    expiry: exp,
+                    name: item.name,
+                    value: String(item.value ?? ''),
+                  });
+                }
+              } else if (parsed && Array.isArray(parsed.youtube) && typeof parsed.youtube[0] === 'string') {
+                pushHeaderString(parsed.youtube[0]);
+              } else if (parsed && typeof parsed.youtube === 'string') {
+                pushHeaderString(parsed.youtube);
+              }
+            } catch {
+              // Fallback to header string parser below
+            }
+          }
+
+          // Case 3: Plain Cookie Header String ("K=V; K2=V2")
+          if (cookiePairs.length === 0 && rawContent.includes('=')) {
+            pushHeaderString(rawContent);
+          }
+
+          if (cookiePairs.length === 0) {
+            return { netscapePath: null, cookieHeader: null };
+          }
+
+          const netscapeLines = [
+            '# Netscape HTTP Cookie File',
+            ...cookiePairs.map(
+              (c) => `${c.domain}\t${c.includeSubdomains}\t${c.path}\t${c.secure}\t${c.expiry}\t${c.name}\t${c.value}`
+            ),
+          ];
+          fs.writeFileSync(outNetscapePath, netscapeLines.join('\n') + '\n', 'utf8');
+          const cookieHeader = cookiePairs.map((c) => `${c.name}=${c.value}`).join('; ');
+          return { netscapePath: outNetscapePath, cookieHeader };
+        };
+
+        const preparedCookies = prepareYoutubeCookies();
+        const ytProxy = String(process.env.YOUTUBE_PROXY || '').trim();
+
         // Strategy A: yt-dlp binary (highest reliability, pulls absolute maximum upload quality + ffmpeg mux)
         const ytdlpBin = String(process.env.YTDLP_PATH || 'yt-dlp').trim() || 'yt-dlp';
-        const cookiesFile = String(process.env.YOUTUBE_COOKIES_FILE || '').trim();
-        const ytdlpOutTemplate = path.join(tmpSessionDir, 'video.%(ext)s');
-        const ytdlpArgs = [
-          '--no-playlist',
-          '--no-warnings',
-          '-f',
-          'bv*+ba/b',
-          '--merge-output-format',
-          'mp4',
-          '-o',
-          ytdlpOutTemplate,
-          ...(cookiesFile && fs.existsSync(cookiesFile) ? ['--cookies', cookiesFile] : []),
-          canonicalYtUrl,
-        ];
-        const ytdlpRes = await runProcessSafe(ytdlpBin, ytdlpArgs, 240000);
-        if (ytdlpRes.code === 0) {
-          const producedFiles = fs.readdirSync(tmpSessionDir).filter((f) => !f.endsWith('.part'));
-          const bestFile = producedFiles[0] ? path.join(tmpSessionDir, producedFiles[0]) : '';
-          if (bestFile && fs.existsSync(bestFile) && fs.statSync(bestFile).size > 0) {
-            const stat = fs.statSync(bestFile);
-            res.setHeader('Content-Type', 'video/mp4');
-            res.setHeader('Content-Length', String(stat.size));
-            res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
-            res.setHeader('X-Video-Quality', 'Máxima (Original YouTube)');
-            const rs = fs.createReadStream(bestFile);
-            rs.on('close', cleanupTempDir);
-            rs.on('error', cleanupTempDir);
-            res.on('close', cleanupTempDir);
-            return rs.pipe(res);
+        const ytdlpAttempts: Array<{ label: string; useCookies: boolean; extraArgs: string[] }> = [];
+        if (preparedCookies.netscapePath) {
+          ytdlpAttempts.push({
+            label: 'cookies+default',
+            useCookies: true,
+            extraArgs: ['--js-runtimes', 'node'],
+          });
+          ytdlpAttempts.push({
+            label: 'cookies+tv_web',
+            useCookies: true,
+            extraArgs: ['--js-runtimes', 'node', '--extractor-args', 'youtube:player_client=tv,web,mweb'],
+          });
+        }
+        ytdlpAttempts.push({
+          label: 'nocookies+android_vr_tv',
+          useCookies: false,
+          extraArgs: ['--js-runtimes', 'node', '--extractor-args', 'youtube:player_client=android_vr,tv,web'],
+        });
+
+        for (let attemptIdx = 0; attemptIdx < ytdlpAttempts.length; attemptIdx++) {
+          const attempt = ytdlpAttempts[attemptIdx];
+          const attemptDir = path.join(tmpSessionDir, `ytdlp-${attemptIdx}`);
+          fs.mkdirSync(attemptDir, { recursive: true });
+          let attemptCookiePath: string | null = null;
+          if (attempt.useCookies && preparedCookies.netscapePath && fs.existsSync(preparedCookies.netscapePath)) {
+            attemptCookiePath = path.join(attemptDir, 'cookies.txt');
+            fs.copyFileSync(preparedCookies.netscapePath, attemptCookiePath);
+          }
+          const ytdlpOutTemplate = path.join(attemptDir, 'video.%(ext)s');
+          const ytdlpArgs = [
+            '--no-playlist',
+            '--no-warnings',
+            '--no-part',
+            '-f',
+            'bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b',
+            '--merge-output-format',
+            'mp4',
+            ...attempt.extraArgs,
+            ...(ytProxy ? ['--proxy', ytProxy] : []),
+            ...(attemptCookiePath ? ['--cookies', attemptCookiePath] : []),
+            '-o',
+            ytdlpOutTemplate,
+            canonicalYtUrl,
+          ];
+          const ytdlpRes = await runProcessSafe(ytdlpBin, ytdlpArgs, 240000);
+          if (ytdlpRes.code === 0) {
+            const producedFiles = fs.readdirSync(attemptDir).filter((f) => !f.endsWith('.part') && !f.endsWith('.ytdl'));
+            const bestFile = producedFiles[0] ? path.join(attemptDir, producedFiles[0]) : '';
+            if (bestFile && fs.existsSync(bestFile) && fs.statSync(bestFile).size > 0) {
+              const stat = fs.statSync(bestFile);
+              const fileExt = path.extname(bestFile).toLowerCase().replace('.', '') || 'mp4';
+              const contentType =
+                fileExt === 'webm' ? 'video/webm' : fileExt === 'mkv' ? 'video/x-matroska' : 'video/mp4';
+              const dlName = sanitizeDownloadFilename(rawTitle || `youtube-${ytId}`, fileExt);
+              res.setHeader('Content-Type', contentType);
+              res.setHeader('Content-Length', String(stat.size));
+              res.setHeader('Content-Disposition', `attachment; filename="${dlName}"`);
+              res.setHeader('X-Video-Quality', 'Máxima (Original YouTube)');
+              const rs = fs.createReadStream(bestFile);
+              rs.on('close', cleanupTempDir);
+              rs.on('error', cleanupTempDir);
+              res.on('close', cleanupTempDir);
+              return rs.pipe(res);
+            }
+          } else {
+            const shortErr = String(ytdlpRes.stderr || '').trim().slice(0, 300);
+            console.warn(`[VideoDownload] yt-dlp (${attempt.label}) failed [code=${ytdlpRes.code}]: ${shortErr}`);
+            if (ytdlpRes.code === -1 && /ENOENT|spawn_failed/i.test(shortErr)) {
+              break; // yt-dlp binary not installed on this host; skip remaining attempts
+            }
           }
         }
 
@@ -15648,6 +15826,7 @@ ${urls.map(u => `  <url>
           const yt = await InnertubeCls.create({
             retrieve_player: true,
             generate_session_locally: true,
+            ...(preparedCookies.cookieHeader ? { cookie: preparedCookies.cookieHeader } : {}),
           });
           const clientsToTry = ['ANDROID', 'IOS', 'TV', 'WEB', 'MWEB'];
           let info: any = null;
@@ -15791,8 +15970,13 @@ ${urls.map(u => `  <url>
                   return rs.pipe(res);
                 }
               }
+            } else {
+              const errTxt = await cResp.text().catch(() => '');
+              console.warn(`[VideoDownload] Cobalt API error [${cResp.status}]: ${errTxt.slice(0, 200)}`);
             }
-          } catch {}
+          } catch (cobaltErr: any) {
+            console.warn('[VideoDownload] Cobalt API request failed:', cobaltErr?.message || cobaltErr);
+          }
         }
 
         cleanupTempDir();

@@ -19,6 +19,12 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
 
+# Instala ffmpeg e yt-dlp[default] (usa o Node 22 do container como JS runtime para downloads do YouTube e geração de capas)
+RUN apk add --no-cache ffmpeg python3 py3-pip ca-certificates \
+    && apk add --no-cache --virtual .ytdlp-build-deps build-base python3-dev libffi-dev openssl-dev brotli-dev \
+    && (pip3 install --no-cache-dir --break-system-packages -U "yt-dlp[default]" || pip3 install --no-cache-dir --break-system-packages -U yt-dlp yt-dlp-ejs) \
+    && apk del .ytdlp-build-deps
+
 COPY package*.json ./
 RUN npm ci --omit=dev || npm install --omit=dev --no-audit --no-fund
 
