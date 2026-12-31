@@ -242,13 +242,14 @@ export function parseVideoUrl(
   const loop = Boolean(options?.loop);
   const youtubeDeadZone = options?.youtubeDeadZone !== false;
 
-  // 1. YouTube (watch, youtu.be, shorts, embed, live, youtube-nocookie)
+  // 1. YouTube (watch, youtu.be, shorts, embed, live, studio.youtube.com/video/<id>, youtube-nocookie)
   const isShort = /youtube(?:-nocookie)?\.com\/shorts\//i.test(clean);
   const ytMatch = clean.match(
-    /(?:youtube(?:-nocookie)?\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([^"&?/\s]{6,20})/i
+    /studio\.youtube\.com\/video\/([a-zA-Z0-9_-]{6,20})|(?:youtube(?:-nocookie)?\.com\/(?:(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([^"&?/\s]{6,20})/i
   );
-  if (ytMatch?.[1]) {
-    const id = ytMatch[1];
+  const matchedYtId = ytMatch?.[1] || ytMatch?.[2];
+  if (matchedYtId) {
+    const id = matchedYtId;
     // White-label anti-YouTube-logo technique:
     // controls=1 pushes YT title & bottom chrome purely into top/bottom clipped dead-zones
     // with ZERO center overlay icons, while omitting playlist= prevents extra YT playlist UI.
@@ -638,9 +639,9 @@ export function extractYoutubeVideoId(rawUrl?: string | null): string | null {
   const clean = sanitizeVideoSourceUrl(rawUrl);
   if (!clean) return null;
   const m = clean.match(
-    /(?:youtube(?:-nocookie)?\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{6,20})/i
+    /studio\.youtube\.com\/video\/([a-zA-Z0-9_-]{6,20})|(?:youtube(?:-nocookie)?\.com\/(?:(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{6,20})/i
   );
-  return m?.[1] || null;
+  return m?.[1] || m?.[2] || null;
 }
 
 export function extractVimeoVideoId(rawUrl?: string | null): string | null {

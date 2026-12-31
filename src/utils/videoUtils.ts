@@ -107,10 +107,11 @@ function deriveQuickVideoPosterUrl(rawUrl?: string | null): string | null {
   const clean = String(rawUrl || '').trim();
   if (!clean) return null;
   const ytMatch = clean.match(
-    /(?:youtube(?:-nocookie)?\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{6,20})/i
+    /studio\.youtube\.com\/video\/([a-zA-Z0-9_-]{6,20})|(?:youtube(?:-nocookie)?\.com\/(?:(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{6,20})/i
   );
-  if (ytMatch?.[1]) {
-    return `https://i.ytimg.com/vi/${ytMatch[1]}/hqdefault.jpg`;
+  const ytId = ytMatch?.[1] || ytMatch?.[2];
+  if (ytId) {
+    return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
   }
   const vimeoMatch = clean.match(
     /(?:vimeo\.com\/(?:video\/|manage\/videos\/|channels\/[^/]+\/|groups\/[^/]+\/videos\/|showcase\/[^/]+\/video\/)?|player\.vimeo\.com\/video\/)(\d{5,15})/i

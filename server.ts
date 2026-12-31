@@ -14840,9 +14840,9 @@ ${urls.map(u => `  <url>
   const extractYoutubeIdServer = (rawUrl: string): string | null => {
     const clean = String(rawUrl || '').trim();
     const m = clean.match(
-      /(?:youtube(?:-nocookie)?\.com\/(?:[^/]+\/.+\/|(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{6,20})/i
+      /studio\.youtube\.com\/video\/([a-zA-Z0-9_-]{6,20})|(?:youtube(?:-nocookie)?\.com\/(?:(?:v|e(?:mbed)?|shorts|live)\/|.*[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{6,20})/i
     );
-    return m?.[1] || null;
+    return m?.[1] || m?.[2] || null;
   };
 
   const extractVimeoIdServer = (rawUrl: string): string | null => {
@@ -15751,6 +15751,830 @@ ${urls.map(u => `  <url>
     return fs.existsSync(outPath) && fs.statSync(outPath).size > 0;
   };
 
+  // Helper: parses YouTube cookies from env/mounts in ANY common format (Netscape, Cookie-Editor JSON, Cobalt JSON, Header String)
+  const prepareYoutubeCookiesInDir = (targetDir: string): { netscapePath: string | null; cookieHeader: string | null } => {
+    let rawContent = '';
+    const cookiesFileEnv = String(process.env.YOUTUBE_COOKIES_FILE || '').trim();
+    const cookiesInlineEnv = String(process.env.YOUTUBE_COOKIES || '').trim();
+
+    if (cookiesFileEnv && fs.existsSync(cookiesFileEnv)) {
+      try {
+        rawContent = fs.readFileSync(cookiesFileEnv, 'utf8').trim();
+      } catch {}
+    } else if (cookiesInlineEnv) {
+      rawContent = cookiesInlineEnv;
+    } else {
+      for (const candidatePath of ['/cookies.json', '/cookies.txt', '/app/cookies.txt', '/app/cookies.json']) {
+        if (fs.existsSync(candidatePath)) {
+          try {
+            rawContent = fs.readFileSync(candidatePath, 'utf8').trim();
+            if (rawContent) break;
+          } catch {}
+        }
+      }
+    }
+
+    if (!rawContent) return { netscapePath: null, cookieHeader: null };
+
+    const outNetscapePath = path.join(targetDir, 'yt-cookies.txt');
+    const defaultExpiry = Math.floor(Date.now() / 1000) + 365 * 24 * 3600;
+    const cookiePairs: Array<{
+      domain: string;
+      includeSubdomains: string;
+      path: string;
+      secure: string;
+      expiry: number;
+      name: string;
+      value: string;
+    }> = [];
+
+    const pushHeaderString = (headerStr: string) => {
+      for (const part of headerStr.split(';')) {
+        const idx = part.indexOf('=');
+        if (idx <= 0) continue;
+        const name = part.slice(0, idx).trim();
+        const value = part.slice(idx + 1).trim();
+        if (!name) continue;
+        cookiePairs.push({
+          domain: '.youtube.com',
+          includeSubdomains: 'TRUE',
+          path: '/',
+          secure: 'TRUE',
+          expiry: defaultExpiry,
+          name,
+          value,
+        });
+      }
+    };
+
+    if (
+      rawContent.startsWith('# Netscape HTTP Cookie File') ||
+      rawContent.startsWith('# HTTP Cookie File') ||
+      rawContent.split(/\r?\n/).some((line) => !line.startsWith('#') && line.split('\t').length >= 7)
+    ) {
+      const headerParts: string[] = [];
+      for (const line of rawContent.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const cols = trimmed.split('\t');
+        if (cols.length >= 7 && cols[5]) {
+          headerParts.push(`${cols[5]}=${cols[6]}`);
+        }
+      }
+      fs.writeFileSync(outNetscapePath, rawContent + '\n', 'utf8');
+      return {
+        netscapePath: outNetscapePath,
+        cookieHeader: headerParts.length > 0 ? headerParts.join('; ') : null,
+      };
+    }
+
+    if (rawContent.startsWith('[') || rawContent.startsWith('{')) {
+      try {
+        const parsed: any = JSON.parse(rawContent);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (!item || typeof item.name !== 'string') continue;
+            const domain = String(item.domain || '.youtube.com').trim() || '.youtube.com';
+            const normDomain = domain.startsWith('.') ? domain : `.${domain}`;
+            const exp =
+              typeof item.expirationDate === 'number' && Number.isFinite(item.expirationDate)
+                ? Math.floor(item.expirationDate)
+                : defaultExpiry;
+            cookiePairs.push({
+              domain: normDomain,
+              includeSubdomains: normDomain.startsWith('.') ? 'TRUE' : 'FALSE',
+              path: String(item.path || '/'),
+              secure: item.secure === false ? 'FALSE' : 'TRUE',
+              expiry: exp,
+              name: item.name,
+              value: String(item.value ?? ''),
+            });
+          }
+        } else if (parsed && Array.isArray(parsed.youtube) && typeof parsed.youtube[0] === 'string') {
+          pushHeaderString(parsed.youtube[0]);
+        } else if (parsed && typeof parsed.youtube === 'string') {
+          pushHeaderString(parsed.youtube);
+        }
+      } catch {}
+    }
+
+    if (cookiePairs.length === 0 && rawContent.includes('=')) {
+      pushHeaderString(rawContent);
+    }
+
+    if (cookiePairs.length === 0) return { netscapePath: null, cookieHeader: null };
+
+    const netscapeLines = [
+      '# Netscape HTTP Cookie File',
+      ...cookiePairs.map(
+        (c) => `${c.domain}\t${c.includeSubdomains}\t${c.path}\t${c.secure}\t${c.expiry}\t${c.name}\t${c.value}`
+      ),
+    ];
+    fs.writeFileSync(outNetscapePath, netscapeLines.join('\n') + '\n', 'utf8');
+    const cookieHeader = cookiePairs.map((c) => `${c.name}=${c.value}`).join('; ');
+    return { netscapePath: outNetscapePath, cookieHeader };
+  };
+
+  const runProcessWithLineStream = (
+    cmd: string,
+    args: string[],
+    opts: {
+      timeoutMs?: number;
+      onLine?: (line: string) => void;
+      onProc?: (proc: ReturnType<typeof spawn> | null) => void;
+    } = {}
+  ): Promise<{ code: number; stderr: string }> => {
+    const timeoutMs = opts.timeoutMs ?? 600000;
+    return new Promise((resolve) => {
+      let stderr = '';
+      let stdoutBuf = '';
+      let stderrBuf = '';
+      let done = false;
+      let proc: ReturnType<typeof spawn>;
+      try {
+        proc = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      } catch (err: any) {
+        return resolve({ code: -1, stderr: err?.message || 'spawn_failed' });
+      }
+      opts.onProc?.(proc);
+
+      const emitLines = (buf: string, chunk: Buffer, isErr: boolean): string => {
+        const text = chunk.toString('utf8');
+        if (isErr && stderr.length < 4000) stderr += text;
+        const combined = buf + text;
+        const parts = combined.split(/\r?\n|\r/);
+        const rest = parts.pop() || '';
+        if (opts.onLine) {
+          for (const line of parts) {
+            if (line.trim()) opts.onLine(line);
+          }
+        }
+        return rest;
+      };
+
+      const timer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        opts.onProc?.(null);
+        try { proc.kill('SIGKILL'); } catch {}
+        resolve({ code: -2, stderr: 'timeout' });
+      }, timeoutMs);
+
+      proc.stdout?.on('data', (d) => {
+        stdoutBuf = emitLines(stdoutBuf, d, false);
+      });
+      proc.stderr?.on('data', (d) => {
+        stderrBuf = emitLines(stderrBuf, d, true);
+      });
+      proc.on('error', (err) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        opts.onProc?.(null);
+        resolve({ code: -1, stderr: err?.message || 'error' });
+      });
+      proc.on('close', (code) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        opts.onProc?.(null);
+        if (opts.onLine) {
+          if (stdoutBuf.trim()) opts.onLine(stdoutBuf);
+          if (stderrBuf.trim()) opts.onLine(stderrBuf);
+        }
+        resolve({ code: code ?? -1, stderr });
+      });
+    });
+  };
+
+  const probeVideoCodecs = async (
+    filePath: string
+  ): Promise<{ videoCodec: string; audioCodec: string; durationSec: number; height: number }> => {
+    let stdout = '';
+    const code = await new Promise<number>((resolve) => {
+      let proc: ReturnType<typeof spawn>;
+      try {
+        proc = spawn('ffprobe', [
+          '-v', 'error',
+          '-show_entries', 'stream=codec_type,codec_name,height:format=duration',
+          '-of', 'json',
+          filePath,
+        ], { stdio: ['ignore', 'pipe', 'ignore'] });
+      } catch {
+        return resolve(-1);
+      }
+      const timer = setTimeout(() => {
+        try { proc.kill('SIGKILL'); } catch {}
+        resolve(-2);
+      }, 15000);
+      proc.stdout?.on('data', (d) => { stdout += String(d); });
+      proc.on('error', () => { clearTimeout(timer); resolve(-1); });
+      proc.on('close', (c) => { clearTimeout(timer); resolve(c ?? -1); });
+    });
+
+    if (code !== 0 || !stdout) {
+      return { videoCodec: '', audioCodec: '', durationSec: 0, height: 0 };
+    }
+    try {
+      const parsed: any = JSON.parse(stdout);
+      const streams: any[] = Array.isArray(parsed?.streams) ? parsed.streams : [];
+      const vStream = streams.find((s) => s?.codec_type === 'video');
+      const aStream = streams.find((s) => s?.codec_type === 'audio');
+      return {
+        videoCodec: String(vStream?.codec_name || '').toLowerCase(),
+        audioCodec: String(aStream?.codec_name || '').toLowerCase(),
+        height: Number(vStream?.height || 0),
+        durationSec: Number(parsed?.format?.duration || 0),
+      };
+    } catch {
+      return { videoCodec: '', audioCodec: '', durationSec: 0, height: 0 };
+    }
+  };
+
+  const ensureMobilePlayableMp4 = async (
+    inputPath: string,
+    outputPath: string,
+    opts: {
+      onProgress?: (pct: number, etaSec: number | null, message: string) => void;
+      onProc?: (proc: ReturnType<typeof spawn> | null) => void;
+    } = {}
+  ): Promise<{ finalPath: string; qualityLabel: string }> => {
+    const info = await probeVideoCodecs(inputPath);
+    const isH264 = info.videoCodec === 'h264' || info.videoCodec === 'avc1';
+    const isAac = !info.audioCodec || info.audioCodec === 'aac';
+    const heightLabel = info.height ? `${info.height}p` : '';
+
+    // Fast path: already mobile-universal H.264 + AAC → instant remux with +faststart (zero quality loss!)
+    if (isH264 && isAac && info.videoCodec) {
+      opts.onProgress?.(92, 2, 'Finalizando MP4 universal (+faststart) para celular...');
+      const remuxRes = await runProcessWithLineStream(
+        'ffmpeg',
+        ['-hide_banner', '-loglevel', 'error', '-y', '-i', inputPath, '-c', 'copy', '-movflags', '+faststart', outputPath],
+        { timeoutMs: 120000, onProc: opts.onProc }
+      );
+      if (remuxRes.code === 0 && fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0) {
+        return {
+          finalPath: outputPath,
+          qualityLabel: heightLabel ? `${heightLabel} MP4 (compatível com celular)` : 'MP4 (compatível com celular)',
+        };
+      }
+      return {
+        finalPath: inputPath,
+        qualityLabel: heightLabel ? `${heightLabel} MP4` : 'MP4 Original',
+      };
+    }
+
+    // Compatibility path: video is VP9/AV1 or audio is Opus → convert to H.264/AAC so iPhone/Android always plays it!
+    const ffArgs = [
+      '-hide_banner',
+      '-y',
+      '-i',
+      inputPath,
+      ...(isH264
+        ? ['-c:v', 'copy']
+        : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-pix_fmt', 'yuv420p']),
+      ...(isAac ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k']),
+      '-movflags',
+      '+faststart',
+      '-progress',
+      'pipe:1',
+      '-nostats',
+      outputPath,
+    ];
+
+    const startMs = Date.now();
+    opts.onProgress?.(
+      5,
+      info.durationSec > 0 ? Math.max(5, Math.round(info.durationSec * 0.25)) : null,
+      isH264
+        ? 'Convertendo áudio para AAC (compatível com iPhone/Android)...'
+        : 'Convertendo vídeo para MP4 H.264 (compatível com celular)...'
+    );
+
+    const ffRes = await runProcessWithLineStream('ffmpeg', ffArgs, {
+      timeoutMs: 900000,
+      onProc: opts.onProc,
+      onLine: (line) => {
+        if (!line.startsWith('out_time_ms=') && !line.startsWith('out_time_us=')) return;
+        const val = Number(line.split('=')[1] || 0);
+        if (!Number.isFinite(val) || val <= 0 || !info.durationSec) return;
+        const currentSec = val / 1_000_000;
+        const pct = Math.min(99, Math.max(1, Math.round((currentSec / info.durationSec) * 100)));
+        const elapsedSec = Math.max(0.5, (Date.now() - startMs) / 1000);
+        const rate = pct / elapsedSec;
+        const etaSec = rate > 0 ? Math.max(1, Math.round((100 - pct) / rate)) : null;
+        opts.onProgress?.(
+          pct,
+          etaSec,
+          isH264
+            ? `Ajustando áudio para celular (${pct}%)...`
+            : `Renderizando MP4 universal para celular (${pct}%)...`
+        );
+      },
+    });
+
+    if (ffRes.code === 0 && fs.existsSync(outputPath) && fs.statSync(outputPath).size > 0) {
+      return {
+        finalPath: outputPath,
+        qualityLabel: heightLabel ? `${heightLabel} MP4 H.264 (celular e desktop)` : 'MP4 H.264 (celular e desktop)',
+      };
+    }
+
+    return {
+      finalPath: inputPath,
+      qualityLabel: heightLabel ? `${heightLabel} MP4` : 'MP4 Original',
+    };
+  };
+
+  interface VideoDownloadJob {
+    jobId: string;
+    sourceUrl: string;
+    title: string;
+    filename: string;
+    tmpDir: string;
+    filePath: string | null;
+    fileSizeBytes: number;
+    qualityLabel: string;
+    phase: 'queued' | 'analyzing' | 'rendering' | 'remuxing' | 'ready' | 'error' | 'cancelled';
+    percent: number;
+    etaSeconds: number | null;
+    speedText: string;
+    message: string;
+    error: string | null;
+    fallbackUrl: string | null;
+    createdAt: number;
+    updatedAt: number;
+    activeProc: ReturnType<typeof spawn> | null;
+    cancelled: boolean;
+  }
+
+  const videoDownloadJobs = new Map<string, VideoDownloadJob>();
+  const VIDEO_JOB_TTL_MS = 20 * 60 * 1000;
+
+  const cleanupVideoJobDir = (job: VideoDownloadJob) => {
+    try {
+      if (job.activeProc) {
+        try { job.activeProc.kill('SIGTERM'); } catch {}
+        try { job.activeProc.kill('SIGKILL'); } catch {}
+        job.activeProc = null;
+      }
+      if (job.tmpDir && fs.existsSync(job.tmpDir)) {
+        fs.rmSync(job.tmpDir, { recursive: true, force: true });
+      }
+    } catch {}
+  };
+
+  const sweepExpiredVideoJobs = () => {
+    const now = Date.now();
+    for (const [id, job] of videoDownloadJobs.entries()) {
+      const isFinished = job.phase === 'ready' || job.phase === 'error' || job.phase === 'cancelled';
+      const maxAge = isFinished ? VIDEO_JOB_TTL_MS : 40 * 60 * 1000;
+      if (now - job.updatedAt > maxAge) {
+        cleanupVideoJobDir(job);
+        videoDownloadJobs.delete(id);
+      }
+    }
+  };
+  setInterval(sweepExpiredVideoJobs, 5 * 60 * 1000).unref?.();
+
+  const parseEtaTokenToSeconds = (token: string): number | null => {
+    const clean = token.trim();
+    const m = clean.match(/^(?:(\d+):)?(\d{1,2}):(\d{2})$/);
+    if (!m) return null;
+    const hrs = Number(m[1] || 0);
+    const mins = Number(m[2] || 0);
+    const secs = Number(m[3] || 0);
+    return hrs * 3600 + mins * 60 + secs;
+  };
+
+  const runYoutubePrepareJob = async (job: VideoDownloadJob, ytId: string) => {
+    const canonicalYtUrl = `https://www.youtube.com/watch?v=${ytId}`;
+    const ytProxy = String(process.env.YOUTUBE_PROXY || '').trim();
+    const ytdlpBin = String(process.env.YTDLP_PATH || 'yt-dlp').trim() || 'yt-dlp';
+    fs.mkdirSync(job.tmpDir, { recursive: true });
+
+    const setJob = (patch: Partial<VideoDownloadJob>) => {
+      if (job.cancelled) return;
+      Object.assign(job, patch, { updatedAt: Date.now() });
+    };
+
+    try {
+      setJob({
+        phase: 'analyzing',
+        percent: 5,
+        message: 'Analisando vídeo na maior resolução compatível com celular...',
+      });
+
+      const preparedCookies = prepareYoutubeCookiesInDir(job.tmpDir);
+      const attempts: Array<{ label: string; useCookies: boolean; extraArgs: string[] }> = [];
+      if (preparedCookies.netscapePath) {
+        attempts.push({
+          label: 'cookies+default',
+          useCookies: true,
+          extraArgs: ['--js-runtimes', 'node'],
+        });
+        attempts.push({
+          label: 'cookies+tv_web',
+          useCookies: true,
+          extraArgs: ['--js-runtimes', 'node', '--extractor-args', 'youtube:player_client=tv,web,mweb'],
+        });
+      }
+      attempts.push({
+        label: 'nocookies+android_vr_tv',
+        useCookies: false,
+        extraArgs: ['--js-runtimes', 'node', '--extractor-args', 'youtube:player_client=android_vr,tv,web'],
+      });
+
+      let downloadedFile: string | null = null;
+      let streamPass = 0;
+
+      for (let i = 0; i < attempts.length; i++) {
+        if (job.cancelled) return;
+        const attempt = attempts[i];
+        const attemptDir = path.join(job.tmpDir, `ytdlp-${i}`);
+        fs.mkdirSync(attemptDir, { recursive: true });
+        let attemptCookiePath: string | null = null;
+        if (attempt.useCookies && preparedCookies.netscapePath && fs.existsSync(preparedCookies.netscapePath)) {
+          attemptCookiePath = path.join(job.tmpDir, `attempt-cookies-${i}.txt`);
+          fs.copyFileSync(preparedCookies.netscapePath, attemptCookiePath);
+        }
+
+        const outTemplate = path.join(attemptDir, 'video.%(ext)s');
+        const ytdlpArgs = [
+          '--no-playlist',
+          '--no-warnings',
+          '--no-part',
+          '--newline',
+          '--progress',
+          '-f',
+          'bv*[vcodec^=avc1]+ba[acodec^=mp4a]/bv*[ext=mp4][vcodec!*=av01][vcodec!*=vp9][vcodec!*=vp09]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b',
+          '-S',
+          'res,fps,vcodec:h264,acodec:aac',
+          '--merge-output-format',
+          'mp4',
+          '--postprocessor-args',
+          'Merger:-movflags +faststart',
+          ...attempt.extraArgs,
+          ...(ytProxy ? ['--proxy', ytProxy] : []),
+          ...(attemptCookiePath ? ['--cookies', attemptCookiePath] : []),
+          '-o',
+          outTemplate,
+          canonicalYtUrl,
+        ];
+
+        streamPass = 0;
+        const resProc = await runProcessWithLineStream(ytdlpBin, ytdlpArgs, {
+          timeoutMs: 600000,
+          onProc: (p) => { job.activeProc = p; },
+          onLine: (line) => {
+            if (job.cancelled) return;
+            if (/\[download\]\s+Destination:/i.test(line)) {
+              streamPass += 1;
+              return;
+            }
+            if (/\[Merger\]|\[VideoRemuxer\]/i.test(line)) {
+              setJob({
+                phase: 'remuxing',
+                percent: 90,
+                speedText: '',
+                etaSeconds: 4,
+                message: 'Unindo vídeo e áudio em MP4...',
+              });
+              return;
+            }
+            const pctM = line.match(/\[download\]\s+(\d+(?:\.\d+)?)%/i);
+            if (pctM) {
+              const rawPct = Number(pctM[1]);
+              const speedM = line.match(/at\s+([0-9.]+[KMG]i?B\/s)/i);
+              const etaM = line.match(/ETA\s+([0-9:]+)/i);
+              const sizeM = line.match(/of\s+~?\s*([0-9.]+[KMG]i?B)/i);
+              // Map video stream (pass 1) to 8%..78%, audio stream (pass 2) to 78%..88%
+              const mappedPct =
+                streamPass >= 2
+                  ? Math.min(88, Math.round(78 + (rawPct / 100) * 10))
+                  : Math.min(78, Math.max(8, Math.round(8 + (rawPct / 100) * 70)));
+              setJob({
+                phase: 'rendering',
+                percent: mappedPct,
+                speedText: speedM?.[1] || '',
+                etaSeconds: etaM?.[1] ? parseEtaTokenToSeconds(etaM[1]) : null,
+                message:
+                  streamPass >= 2
+                    ? `Preparando faixa de áudio (${Math.round(rawPct)}%)...`
+                    : sizeM?.[1]
+                      ? `Renderizando vídeo (${Math.round(rawPct)}% de ${sizeM[1]})...`
+                      : `Renderizando vídeo para download (${Math.round(rawPct)}%)...`,
+              });
+            }
+          },
+        });
+
+        if (job.cancelled) return;
+
+        if (resProc.code === 0) {
+          const ALLOWED = new Set(['.mp4', '.mkv', '.webm', '.mov', '.m4v']);
+          const produced = fs
+            .readdirSync(attemptDir)
+            .filter((f) => {
+              const lower = f.toLowerCase();
+              if (!lower.startsWith('video.')) return false;
+              if (lower.endsWith('.part') || lower.endsWith('.ytdl')) return false;
+              return ALLOWED.has(path.extname(lower));
+            })
+            .map((f) => ({ full: path.join(attemptDir, f), size: fs.statSync(path.join(attemptDir, f)).size }))
+            .filter((e) => e.size > 0)
+            .sort((a, b) => b.size - a.size);
+          if (produced[0]?.full) {
+            downloadedFile = produced[0].full;
+            break;
+          }
+        } else {
+          const shortErr = String(resProc.stderr || '').trim().slice(0, 300);
+          console.warn(`[VideoDownload Job] yt-dlp (${attempt.label}) failed [code=${resProc.code}]: ${shortErr}`);
+          if (resProc.code === -1 && /ENOENT|spawn_failed/i.test(shortErr)) break;
+        }
+      }
+
+      if (job.cancelled) return;
+
+      if (!downloadedFile) {
+        setJob({
+          phase: 'error',
+          error:
+            'O YouTube bloqueou temporariamente o download direto neste servidor (exige cookies frescos ou proxy residencial). Abra o link original para baixar.',
+          message: 'YouTube bloqueou o download neste servidor.',
+          fallbackUrl: canonicalYtUrl,
+        });
+        return;
+      }
+
+      // Ensure universal mobile-compatible H.264 + AAC + faststart MP4
+      const compatiblePath = path.join(job.tmpDir, 'final-mobile.mp4');
+      setJob({
+        phase: 'remuxing',
+        percent: 90,
+        speedText: '',
+        message: 'Verificando compatibilidade com iPhone e Android...',
+      });
+      const ensured = await ensureMobilePlayableMp4(downloadedFile, compatiblePath, {
+        onProc: (p) => { job.activeProc = p; },
+        onProgress: (pct, etaSec, msg) => {
+          setJob({
+            phase: 'remuxing',
+            percent: Math.min(99, Math.round(90 + (pct / 100) * 9)),
+            etaSeconds: etaSec,
+            message: msg,
+          });
+        },
+      });
+
+      if (job.cancelled) return;
+
+      const stat = fs.statSync(ensured.finalPath);
+      setJob({
+        phase: 'ready',
+        percent: 100,
+        etaSeconds: null,
+        speedText: '',
+        filePath: ensured.finalPath,
+        fileSizeBytes: stat.size,
+        qualityLabel: ensured.qualityLabel,
+        message: 'Pronto para salvar no seu dispositivo!',
+      });
+    } catch (err: any) {
+      if (job.cancelled) return;
+      console.error('[VideoDownload Job] error:', err);
+      setJob({
+        phase: 'error',
+        error: err?.message || 'Erro inesperado ao preparar o vídeo.',
+        message: 'Erro ao preparar o vídeo.',
+        fallbackUrl: canonicalYtUrl,
+      });
+    }
+  };
+
+  // Start background prepare job (YouTube) OR resolve direct user-device URL (Vimeo/Drive/R2/Direct)
+  app.post('/api/video-download/prepare', async (req, res) => {
+    const rawUrl = String(req.body?.url || '').trim();
+    const rawTitle = String(req.body?.title || '').trim();
+    if (!rawUrl) {
+      return res.status(400).json({ error: 'URL do vídeo não informada.' });
+    }
+
+    try {
+      // 1. YouTube → background prepare job with live progress + cancel + mobile H.264/AAC MP4
+      const ytId = extractYoutubeIdServer(rawUrl);
+      if (ytId) {
+        const jobId = `vjob_${Date.now()}_${crypto.randomBytes(5).toString('hex')}`;
+        const tmpDir = path.join(os.tmpdir(), `frameplus-${jobId}`);
+        const filename = sanitizeDownloadFilename(rawTitle || `youtube-${ytId}`, 'mp4');
+        const job: VideoDownloadJob = {
+          jobId,
+          sourceUrl: `https://www.youtube.com/watch?v=${ytId}`,
+          title: rawTitle || `Vídeo ${ytId}`,
+          filename,
+          tmpDir,
+          filePath: null,
+          fileSizeBytes: 0,
+          qualityLabel: 'MP4 compatível com celular',
+          phase: 'queued',
+          percent: 3,
+          etaSeconds: null,
+          speedText: '',
+          message: 'Preparando vídeo em segundo plano...',
+          error: null,
+          fallbackUrl: `https://www.youtube.com/watch?v=${ytId}`,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          activeProc: null,
+          cancelled: false,
+        };
+        videoDownloadJobs.set(jobId, job);
+        void runYoutubePrepareJob(job, ytId);
+        return res.json({ mode: 'job', jobId, filename });
+      }
+
+      // 2. Vimeo → return direct progressive H.264 MP4 URL (user's own device downloads directly!)
+      const vimeoId = extractVimeoIdServer(rawUrl);
+      if (vimeoId) {
+        try {
+          const cfgResp = await fetch(`https://player.vimeo.com/video/${vimeoId}/config`, {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (compatible; FramePlusGallery/1.0)',
+              Referer: 'https://vimeo.com/',
+            },
+            signal: AbortSignal.timeout(12000),
+          });
+          if (cfgResp.ok) {
+            const cfg: any = await cfgResp.json();
+            const progressive: any[] = Array.isArray(cfg?.request?.files?.progressive)
+              ? cfg.request.files.progressive
+              : [];
+            const best = progressive
+              .filter((p) => p?.url)
+              .sort((a, b) => Number(b?.height || 0) * Number(b?.width || 0) - Number(a?.height || 0) * Number(a?.width || 0))[0];
+            if (best?.url && (await isValidSafeHttpUrl(String(best.url)))) {
+              const filename = sanitizeDownloadFilename(rawTitle || cfg?.video?.title || `vimeo-${vimeoId}`, 'mp4');
+              return res.json({
+                mode: 'direct',
+                directUrl: String(best.url),
+                fallbackProxyUrl: `/api/video-download?url=${encodeURIComponent(rawUrl)}&title=${encodeURIComponent(rawTitle)}`,
+                filename,
+                qualityLabel: `${best.quality || `${best.height || ''}p`} MP4 (direto)`,
+              });
+            }
+          }
+        } catch {}
+        return res.status(502).json({
+          error: 'Não foi possível obter o arquivo direto deste vídeo do Vimeo.',
+          fallbackUrl: rawUrl,
+        });
+      }
+
+      // 3. Google Drive → return direct user-device URL (with fallback proxy if CORS blocks fetch)
+      const driveId = extractDriveIdServer(rawUrl);
+      if (driveId) {
+        const directUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(driveId)}&export=download&confirm=t`;
+        const filename = sanitizeDownloadFilename(rawTitle || `drive-${driveId}`, 'mp4');
+        let fileSizeBytes: number | null = null;
+        try {
+          const probe = await fetch(directUrl, {
+            method: 'HEAD',
+            headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FramePlusGallery/1.0)' },
+            redirect: 'follow',
+            signal: AbortSignal.timeout(8000),
+          });
+          const cl = Number(probe.headers.get('content-length') || 0);
+          if (cl > 0) fileSizeBytes = cl;
+        } catch {}
+        return res.json({
+          mode: 'direct',
+          directUrl,
+          fallbackProxyUrl: `/api/video-download?url=${encodeURIComponent(rawUrl)}&title=${encodeURIComponent(rawTitle)}`,
+          filename,
+          fileSizeBytes,
+          qualityLabel: 'Original (Google Drive)',
+        });
+      }
+
+      // 4. Local /uploads/... file
+      if (rawUrl.startsWith('/uploads/')) {
+        const ext = path.extname(rawUrl.split('?')[0]).replace('.', '') || 'mp4';
+        const filename = sanitizeDownloadFilename(rawTitle || 'video', ext);
+        return res.json({
+          mode: 'direct',
+          directUrl: rawUrl,
+          filename,
+          qualityLabel: 'Original',
+        });
+      }
+
+      // 5. Direct HTTP/HTTPS video (R2 / CDN / MP4) → user's own device downloads directly at full speed!
+      const safeTarget = await isValidSafeHttpUrl(rawUrl);
+      if (!safeTarget) {
+        return res.status(400).json({ error: 'URL de vídeo inválida ou não permitida.' });
+      }
+      const extMatch = safeTarget.pathname.match(/\.(mp4|mov|webm|m4v|mkv|avi)$/i);
+      const filename = sanitizeDownloadFilename(rawTitle || 'video', extMatch?.[1]?.toLowerCase() || 'mp4');
+      let fileSizeBytes: number | null = null;
+      try {
+        const head = await fetch(safeTarget.toString(), {
+          method: 'HEAD',
+          redirect: 'follow',
+          signal: AbortSignal.timeout(6000),
+        });
+        const cl = Number(head.headers.get('content-length') || 0);
+        if (cl > 0) fileSizeBytes = cl;
+      } catch {}
+      return res.json({
+        mode: 'direct',
+        directUrl: safeTarget.toString(),
+        fallbackProxyUrl: `/api/video-download?url=${encodeURIComponent(safeTarget.toString())}&title=${encodeURIComponent(rawTitle)}`,
+        filename,
+        fileSizeBytes,
+        qualityLabel: 'Original (direto da CDN)',
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        error: err?.message || 'Erro ao preparar o vídeo para download.',
+        fallbackUrl: rawUrl,
+      });
+    }
+  });
+
+  app.get('/api/video-download/status/:jobId', (req, res) => {
+    const job = videoDownloadJobs.get(String(req.params.jobId || ''));
+    if (!job) {
+      return res.status(404).json({ error: 'Job não encontrado ou expirado.' });
+    }
+    return res.json({
+      jobId: job.jobId,
+      phase: job.phase,
+      percent: job.percent,
+      etaSeconds: job.etaSeconds,
+      speedText: job.speedText,
+      message: job.message,
+      qualityLabel: job.qualityLabel,
+      filename: job.filename,
+      fileSizeBytes: job.fileSizeBytes || null,
+      fileUrl: job.phase === 'ready' ? `/api/video-download/file/${encodeURIComponent(job.jobId)}` : null,
+      error: job.error,
+      fallbackUrl: job.fallbackUrl,
+    });
+  });
+
+  app.delete('/api/video-download/job/:jobId', (req, res) => {
+    const jobId = String(req.params.jobId || '');
+    const job = videoDownloadJobs.get(jobId);
+    if (!job) {
+      return res.json({ ok: true });
+    }
+    job.cancelled = true;
+    job.phase = 'cancelled';
+    job.message = 'Download cancelado.';
+    job.updatedAt = Date.now();
+    cleanupVideoJobDir(job);
+    videoDownloadJobs.delete(jobId);
+    return res.json({ ok: true });
+  });
+
+  // Serves prepared MP4 with full HTTP Range / 206 Partial Content support (required for iOS Safari & mobile)
+  app.get('/api/video-download/file/:jobId', (req, res) => {
+    const job = videoDownloadJobs.get(String(req.params.jobId || ''));
+    if (!job || job.phase !== 'ready' || !job.filePath || !fs.existsSync(job.filePath)) {
+      return res.status(404).json({ error: 'Arquivo de vídeo não encontrado ou expirado.' });
+    }
+    const stat = fs.statSync(job.filePath);
+    const total = stat.size;
+    const range = req.headers.range;
+    job.updatedAt = Date.now();
+
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Disposition', `attachment; filename="${job.filename}"`);
+    res.setHeader('X-Video-Quality', job.qualityLabel || 'MP4');
+
+    if (range) {
+      const m = range.match(/bytes=(\d*)-(\d*)/);
+      if (m) {
+        const start = m[1] ? Number(m[1]) : 0;
+        const end = m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
+        if (Number.isFinite(start) && Number.isFinite(end) && start <= end && start < total) {
+          res.status(206);
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+          res.setHeader('Content-Length', String(end - start + 1));
+          return fs.createReadStream(job.filePath, { start, end }).pipe(res);
+        }
+      }
+      res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+      return;
+    }
+
+    res.setHeader('Content-Length', String(total));
+    return fs.createReadStream(job.filePath).pipe(res);
+  });
+
   app.get('/api/video-download', async (req, res) => {
     const rawUrl = String(req.query.url || '').trim();
     const rawTitle = String(req.query.title || '').trim();
@@ -15952,11 +16776,13 @@ ${urls.map(u => `  <url>
             '--no-warnings',
             '--no-part',
             '-f',
-            'bv*+ba/b',
+            'bv*[vcodec^=avc1]+ba[acodec^=mp4a]/bv*[ext=mp4][vcodec!*=av01][vcodec!*=vp9][vcodec!*=vp09]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b',
             '-S',
-            'res,fps,ext:mp4:m4a',
+            'res,fps,vcodec:h264,acodec:aac',
             '--merge-output-format',
             'mp4',
+            '--postprocessor-args',
+            'Merger:-movflags +faststart',
             ...attempt.extraArgs,
             ...(ytProxy ? ['--proxy', ytProxy] : []),
             ...(attemptCookiePath ? ['--cookies', attemptCookiePath] : []),
