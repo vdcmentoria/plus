@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { get, set } from 'idb-keyval';
+import { getSafeCustomDomain } from '../lib/publicLinks';
 import {
   Link2,
   User as UserIcon,
@@ -140,8 +141,9 @@ function buildDefaultBio(
   const cleanSlug = sanitizeSlug(rawSlugSource) || `studio-${Date.now().toString(36)}`;
 
   const host = typeof window !== 'undefined' ? window.location.origin : 'https://site.framepro.click';
-  const siteUrl = userSite?.customDomain
-    ? `https://${String(userSite.customDomain).replace(/^https?:\/\//, '')}`
+  const safeCustomDomain = getSafeCustomDomain(userSite?.customDomain);
+  const siteUrl = safeCustomDomain
+    ? `https://${safeCustomDomain}`
     : userSite?.slug
       ? `${host}/${userSite.slug}`
       : host;

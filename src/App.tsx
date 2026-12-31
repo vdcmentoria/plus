@@ -161,6 +161,11 @@ import { AIStudioView } from './components/AIStudioView';
 import { PublicBioView } from './components/PublicBioView';
 import { LinkBioBuilderView } from './components/LinkBioBuilderView';
 import { OFFICIAL_ASSOCIATION_SEALS, getAssociationSealLogoUrl } from './components/ScrollytellingThemes';
+import {
+  RESERVED_PUBLIC_SLUGS,
+  RESERVED_SUBDOMAINS,
+  getSafeCustomDomain,
+} from './lib/publicLinks';
 import { 
   SecureCanvasViewer,
   VaultSafeThumb,
@@ -715,27 +720,7 @@ const APP_PATH_TO_TAB: Record<string, string> = {
   editor: 'editor',
 };
 
-const APP_RESERVED_PATHS = [
-  'admin',
-  'hub',
-  'dashboard',
-  'planos',
-  'colecoes',
-  'galerias',
-  'lixeira',
-  'inicio',
-  'editor',
-  'login',
-  'cadastro',
-  'configuracoes',
-  'api',
-  'site',
-  'bio',
-  'link-bio',
-  'link',
-  'ai-studio',
-  'estudio-ia',
-];
+const APP_RESERVED_PATHS = RESERVED_PUBLIC_SLUGS;
 
 function parseAppRouteFromLocation(): { tab: string; collectionId: string | null } {
   if (typeof window === 'undefined') return { tab: 'inicio', collectionId: null };
@@ -19781,14 +19766,14 @@ function AdminView({
 
   const getPublicSiteUrl = (site: any): string => {
     if (!site) return '';
-    if (site.customDomain) {
-      const clean = site.customDomain.replace(/^https?:\/\//, '').trim();
-      return `https://${clean}`;
+    const safeDomain = getSafeCustomDomain(site.customDomain);
+    if (safeDomain) {
+      return `https://${safeDomain}`;
     }
-    const slug = site.slug || site.id || 'default';
+    const slug = site.slug || site.id || '';
     const host = typeof window !== 'undefined' ? window.location.host : '';
     const protocol = typeof window !== 'undefined' ? window.location.protocol : 'https:';
-    return `${protocol}//${host}/${slug}`;
+    return slug ? `${protocol}//${host}/${slug}` : `${protocol}//${host}`;
   };
 
   // Fetch real users, collections and sites for Admin
@@ -22364,7 +22349,21 @@ function MainApp() {
   const pathBioSlug = (!forceMainApp && pathSegment.toLowerCase() === 'bio' && pathSegments[1]) ? pathSegments[1] : '';
   const bioSlug = forceMainApp ? '' : (queryBioSlug || pathBioSlug);
   const reservedPaths = APP_RESERVED_PATHS;
-  const pathSiteSlug = (!forceMainApp && !reservedPaths.includes(pathSegment.toLowerCase()) && pathSegment && !pathSegment.includes('.')) ? pathSegment : '';
+  const pathSiteSlug = (
+    !forceMainApp &&
+    pathSegments.length === 1 &&
+    !reservedPaths.includes(pathSegment.toLowerCase()) &&
+    pathSegment &&
+    !pathSegment.includes('.')
+  ) ? pathSegment : '';
+  const isInvalidMultiSegmentPath = (
+    !forceMainApp &&
+    !gallerySlug &&
+    !bioSlug &&
+    pathSegments.length > 1 &&
+    !reservedPaths.includes(pathSegment.toLowerCase()) &&
+    !pathSegment.includes('.')
+  );
   const currentHost = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
   const customPlatformHost = ((import.meta as any).env?.VITE_PLATFORM_HOST || '').toLowerCase();
 
@@ -22376,14 +22375,13 @@ function MainApp() {
     const parts = currentHost.split('.');
     if (parts.length >= 3) {
       const sub = parts[0];
-      const reservedSubs = ['www', 'app', 'crm', 'cdn', 'plus', 'api', 'admin', 'hub', 'mail', 'site'];
-      if (!reservedSubs.includes(sub)) {
+      if (!RESERVED_SUBDOMAINS.includes(sub)) {
         hostSubdomainSlug = sub;
       }
     }
   }
 
-  const siteSlug = forceMainApp ? '' : (querySiteSlug || pathSiteSlug || hostSubdomainSlug);
+  const siteSlug = forceMainApp ? '' : (querySiteSlug || pathSiteSlug || (!isInvalidMultiSegmentPath ? hostSubdomainSlug : ''));
   
   const isPlatformHost =
     forceMainApp ||
@@ -22405,8 +22403,8 @@ function MainApp() {
     currentHost.endsWith('.netlify.app') ||
     currentHost.endsWith('.fly.dev') ||
     currentHost.endsWith('.pages.dev');
-  const isCustomDomainHost = !isPlatformHost && !gallerySlug && !bioSlug && (!pathSegment || !reservedPaths.includes(pathSegment.toLowerCase()));
-  const isPublicView = !forceMainApp && (!!gallerySlug || !!bioSlug || !!siteSlug || isCustomDomainHost);
+  const isCustomDomainHost = !isPlatformHost && !gallerySlug && !bioSlug && !isInvalidMultiSegmentPath && (!pathSegment || !reservedPaths.includes(pathSegment.toLowerCase()));
+  const isPublicView = !forceMainApp && (!!gallerySlug || !!bioSlug || !!siteSlug || isCustomDomainHost || isInvalidMultiSegmentPath);
 
   useEffect(() => {
     try {
@@ -23796,6 +23794,27 @@ function MainApp() {
     );
   }
 
+  // Reject random multi-segment public paths cleanly instead of falling back to another user's site
+  if (isInvalidMultiSegmentPath) {
+    return (
+      <div className="min-h-screen bg-zinc-950 text-white flex items-center justify-center p-8 text-center">
+        <div>
+          <Globe className="w-16 h-16 text-zinc-600 mx-auto mb-4" />
+          <h1 className="text-2xl font-bold mb-2">Página não encontrada</h1>
+          <p className="text-zinc-400 text-sm max-w-md mx-auto mb-6">
+            O endereço informado não existe ou foi alterado.
+          </p>
+          <button
+            onClick={() => { window.location.href = '/'; }}
+            className="px-6 py-3 bg-[#D05634] text-white font-bold rounded-full text-xs uppercase tracking-widest hover:bg-[#b84a2b] transition-colors cursor-pointer"
+          >
+            Voltar para o Frame+
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // Handle routing
   if (siteSlug || isCustomDomainHost) {
     return (
@@ -23905,11 +23924,11 @@ function MainApp() {
       }
     }
     
-    // If not found in collectionsState, route to PublicWebsiteView!
-    // This allows links like ?gallery=mariaisabelsocial to load the photographer's published website seamlessly
+    // Legacy compatibility: allow ?gallery=<site-slug> only if an exact published site slug matches,
+    // otherwise display a clear "Galeria não encontrada" screen.
     return (
       <>
-        <PublicWebsiteView siteSlug={gallerySlug} collections={collectionsState || []} />
+        <PublicWebsiteView siteSlug={gallerySlug} collections={collectionsState || []} notFoundMode="gallery" />
         <LanguageSelector variant="floating" />
       </>
     );

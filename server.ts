@@ -653,6 +653,54 @@ async function startServer() {
     scheduleR2DbSync('style_profiles', () => styleProfilesCache);
   }
 
+  const RESERVED_PUBLIC_SLUGS = new Set([
+    'admin', 'hub', 'dashboard', 'planos', 'colecoes', 'galerias', 'lixeira',
+    'inicio', 'editor', 'login', 'cadastro', 'configuracoes', 'api', 'site',
+    'sites', 'bio', 'bios', 'link-bio', 'link', 'ai-studio', 'estudio-ia',
+    'folder', 'gallery', 'uploads', 'assets', 'static',
+  ]);
+  const RESERVED_SUBDOMAINS = new Set([
+    'www', 'app', 'crm', 'cdn', 'plus', 'api', 'admin', 'hub', 'mail', 'site',
+    'select', 'cobalt', 'status', 'docs', 'blog', 'help', 'support', 'ftp',
+    'ns1', 'ns2', 'autodiscover',
+  ]);
+  const normalizeDomainHostServer = (raw: string): string =>
+    String(raw || '')
+      .toLowerCase()
+      .trim()
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '')
+      .replace(/[?#].*$/, '')
+      .replace(/:\d+$/, '')
+      .replace(/^www\./, '');
+  const isReservedPlatformDomainServer = (raw: string): boolean => {
+    const host = normalizeDomainHostServer(raw);
+    if (!host) return true;
+    return (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      /^\d+\.\d+\.\d+\.\d+$/.test(host) ||
+      host === 'framepro.click' ||
+      host.endsWith('.framepro.click') ||
+      host === 'framepro.com' ||
+      host.endsWith('.framepro.com') ||
+      host.endsWith('.run.app') ||
+      host.endsWith('.google.com') ||
+      host.endsWith('.googleusercontent.com') ||
+      host.endsWith('.easypanel.host') ||
+      host.includes('easypanel') ||
+      host.endsWith('.railway.app') ||
+      host.endsWith('.render.com') ||
+      host.endsWith('.vercel.app') ||
+      host.endsWith('.netlify.app') ||
+      host.endsWith('.fly.dev') ||
+      host.endsWith('.pages.dev')
+    );
+  };
+  const normalizeSiteSlugKey = (s: string): string =>
+    String(s || '').toLowerCase().trim().replace(/[^a-z0-9]/g, '');
+
   // Helper to read/write JSON db beautifully
   function readSites() {
     if (!sitesCache) {
@@ -730,6 +778,20 @@ async function startServer() {
         sitesCache = seedSite;
         atomicWriteJson(sitesFile, seedSite);
       }
+    }
+    // Auto-heal any site that erroneously stored a reserved platform domain (e.g. site.framepro.click) as customDomain
+    let healed = false;
+    for (const s of sitesCache) {
+      if (s && s.customDomain && isReservedPlatformDomainServer(s.customDomain)) {
+        console.warn(`[Sites Heal] Removendo domínio reservado da plataforma "${s.customDomain}" do site "${s.slug || s.id}".`);
+        s.customDomain = '';
+        s.domainStatus = 'not_connected';
+        healed = true;
+      }
+    }
+    if (healed) {
+      atomicWriteJson(sitesFile, sitesCache);
+      scheduleR2DbSync('sites', () => sitesCache);
     }
     return sitesCache;
   }
@@ -9256,6 +9318,9 @@ async function startServer() {
       if (!cleanSlug) {
         return res.status(400).json({ error: 'Defina um endereço (slug) válido para seu Link na Bio.' });
       }
+      if (RESERVED_PUBLIC_SLUGS.has(cleanSlug)) {
+        return res.status(400).json({ error: `O endereço "/bio/${cleanSlug}" é reservado pelo sistema. Escolha outro.` });
+      }
 
       // Resolve verified email + linked UIDs so Google/CRM logins always share the same Bio
       let resolvedEmail = String(payload.ownerEmail || req.headers['x-user-email'] || '').toLowerCase().trim();
@@ -10012,72 +10077,90 @@ B) Publicar Direto para Galeria Frame+:
     }
   });
 
-  // Lookup site by slug or custom domain
+  // Lookup site by slug or custom domain (strict, conflict-free matching)
   app.get('/api/sites/lookup', (req, res) => {
     try {
-      const rawSlug = (req.query.slug as string || '').toLowerCase().trim();
-      const rawDomain = (req.query.domain as string || '').toLowerCase().trim();
-      const normalizeDomain = (d: string) =>
-        d
-          .toLowerCase()
-          .trim()
-          .replace(/^https?:\/\//, '')
-          .replace(/\/.*$/, '')
-          .replace(/:\d+$/, '')
-          .replace(/^www\./, '');
+      const rawSlug = String(req.query.slug || '').toLowerCase().trim();
+      const rawDomain = String(req.query.domain as string || '').toLowerCase().trim();
+      const normalizedQueryDomain = normalizeDomainHostServer(rawDomain);
 
-      const cleanSlug = rawSlug.replace(/^\/+/, '').split('/')[0];
-      const normalizedQueryDomain = normalizeDomain(rawDomain);
-      
-      // Extract photographer subdomain if visiting subdomain.framepro.click
+      // Strip leading/trailing slashes and reject multi-segment random paths (e.g. "foo/bar")
+      const trimmedSlug = rawSlug.replace(/^\/+|\/+$/g, '');
+      if (trimmedSlug.includes('/')) {
+        return res.status(404).json({ error: 'Site não encontrado.' });
+      }
+      const cleanSlug = trimmedSlug;
+
+      // Extract photographer subdomain only when visiting <slug>.framepro.click or <slug>.framepro.com
       let subdomainSlug = '';
       if (normalizedQueryDomain.endsWith('.framepro.click') || normalizedQueryDomain.endsWith('.framepro.com')) {
         const parts = normalizedQueryDomain.split('.');
         if (parts.length >= 3) {
           const sub = parts[0];
-          const reserved = ['www', 'app', 'crm', 'cdn', 'plus', 'api', 'admin', 'hub', 'mail', 'site'];
-          if (!reserved.includes(sub)) {
+          if (sub && !RESERVED_SUBDOMAINS.has(sub)) {
             subdomainSlug = sub;
           }
         }
       }
 
-      const lookupSlug = cleanSlug || subdomainSlug;
       const sites = readSites();
 
-      const normalizeSlugStr = (s: string) => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const targetNorm = normalizeSlugStr(lookupSlug);
+      const matchSiteBySlug = (candidateSlug: string) => {
+        const targetLower = candidateSlug.toLowerCase().trim();
+        const targetNorm = normalizeSiteSlugKey(targetLower);
+        if (!targetLower || !targetNorm) return null;
+        if (RESERVED_PUBLIC_SLUGS.has(targetLower)) return null;
 
-      const found = sites.find((s: any) => {
-        const sSlugNorm = normalizeSlugStr(s.slug);
-        const sIdNorm = normalizeSlugStr(s.id);
-        
-        // 1. Direct slug or normalized slug match
-        if (lookupSlug && (s.slug?.toLowerCase() === lookupSlug || sSlugNorm === targetNorm)) return true;
-        
-        // 2. ID match
-        if (lookupSlug && (s.id?.toLowerCase() === lookupSlug || sIdNorm === targetNorm)) return true;
-        
-        // 3. Aliases match (e.g. ['mariaisabelsocial', 'felipe-machado'])
-        if (Array.isArray(s.aliases) && lookupSlug) {
-          const hasAlias = s.aliases.some((a: string) => {
-            const aLower = (a || '').toLowerCase().trim();
-            return aLower === lookupSlug || normalizeSlugStr(aLower) === targetNorm;
-          });
-          if (hasAlias) return true;
-        }
+        return (
+          sites.find((s: any) => {
+            if (!s) return false;
+            const sSlugLower = String(s.slug || '').toLowerCase().trim();
+            const sSlugNorm = normalizeSiteSlugKey(sSlugLower);
+            if (sSlugLower && (sSlugLower === targetLower || (sSlugNorm && sSlugNorm === targetNorm))) {
+              return true;
+            }
+            const sIdLower = String(s.id || '').toLowerCase().trim();
+            const sIdNorm = normalizeSiteSlugKey(sIdLower);
+            if (sIdLower && (sIdLower === targetLower || (sIdNorm && sIdNorm === targetNorm))) {
+              return true;
+            }
+            if (Array.isArray(s.aliases)) {
+              const hasAlias = s.aliases.some((a: string) => {
+                const aLower = String(a || '').toLowerCase().trim();
+                const aNorm = normalizeSiteSlugKey(aLower);
+                if (!aLower || !aNorm || RESERVED_PUBLIC_SLUGS.has(aLower)) return false;
+                return aLower === targetLower || aNorm === targetNorm;
+              });
+              if (hasAlias) return true;
+            }
+            return false;
+          }) || null
+        );
+      };
 
-        // 4. Custom domain match
-        if (normalizedQueryDomain && s.customDomain) {
-          const siteNormDomain = normalizeDomain(s.customDomain);
-          if (siteNormDomain && siteNormDomain === normalizedQueryDomain) return true;
-        }
+      // Priority 1: Explicit slug (?site=, /:slug, ?s=, ?gallery=) — NEVER fall back to customDomain!
+      if (cleanSlug) {
+        const foundBySlug = matchSiteBySlug(cleanSlug);
+        if (foundBySlug) return res.json(foundBySlug);
+        return res.status(404).json({ error: 'Site não encontrado.' });
+      }
 
-        return false;
-      });
+      // Priority 2: Valid photographer subdomain (e.g. joaofotos.framepro.click)
+      if (subdomainSlug) {
+        const foundBySub = matchSiteBySlug(subdomainSlug);
+        if (foundBySub) return res.json(foundBySub);
+        return res.status(404).json({ error: 'Site não encontrado.' });
+      }
 
-      if (found) {
-        return res.json(found);
+      // Priority 3: Real, non-reserved custom domain (never platform hosts like site.framepro.click)
+      if (normalizedQueryDomain && !isReservedPlatformDomainServer(normalizedQueryDomain)) {
+        const foundByDomain = sites.find((s: any) => {
+          if (!s || !s.customDomain) return false;
+          if (isReservedPlatformDomainServer(s.customDomain)) return false;
+          const siteNormDomain = normalizeDomainHostServer(s.customDomain);
+          return Boolean(siteNormDomain && siteNormDomain === normalizedQueryDomain);
+        });
+        if (foundByDomain) return res.json(foundByDomain);
       }
 
       return res.status(404).json({ error: 'Site não encontrado.' });
@@ -10106,6 +10189,31 @@ B) Publicar Direto para Galeria Frame+:
           status: 'not_connected',
           statusLabel: 'Não Conectado',
           error: 'Informe um domínio válido (ex: www.seudominio.com.br).'
+        });
+      }
+
+      const normCleanDomain = normalizeDomainHostServer(cleanDomain);
+      if (isReservedPlatformDomainServer(normCleanDomain)) {
+        return res.status(400).json({
+          status: 'not_connected',
+          statusLabel: 'Não Conectado',
+          error: `Não é permitido usar o domínio da plataforma Frame+ (${normCleanDomain}) como domínio próprio. Use seu endereço gratuito (ex: seuslug.framepro.click) ou conecte seu próprio domínio.`
+        });
+      }
+
+      const existingSitesForDomainCheck = readSites();
+      const domainConflict = existingSitesForDomainCheck.find(
+        (s: any) =>
+          s &&
+          s.customDomain &&
+          normalizeDomainHostServer(s.customDomain) === normCleanDomain &&
+          (!siteId || String(s.id) !== String(siteId))
+      );
+      if (domainConflict) {
+        return res.status(409).json({
+          status: 'not_connected',
+          statusLabel: 'Não Conectado',
+          error: `O domínio "${normCleanDomain}" já está conectado a outro site.`
         });
       }
 
@@ -10257,9 +10365,67 @@ B) Publicar Direto para Galeria Frame+:
       if (idx === -1 && (ownerId || resolvedEmail)) {
         idx = sites.findIndex((s: any) => recordMatchesOwner(s, callerIds, callerEmails));
       }
-      if (idx === -1 && (!ownerId || ownerId === 'default') && sites.length > 0) {
-        idx = 0;
+
+      // Normalize & validate slug, aliases, and customDomain to guarantee zero conflicts across sites
+      const incomingSlugRaw = String(siteData.slug || (idx !== -1 ? sites[idx].slug : '') || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9-_]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 60);
+      if (incomingSlugRaw && RESERVED_PUBLIC_SLUGS.has(incomingSlugRaw)) {
+        return res.status(400).json({ error: `O endereço "/${incomingSlugRaw}" é reservado pela plataforma. Escolha outro slug.` });
       }
+      if (incomingSlugRaw) {
+        const incomingNorm = normalizeSiteSlugKey(incomingSlugRaw);
+        const slugConflict = sites.find((s: any, i: number) => {
+          if (i === idx) return false;
+          if (recordMatchesOwner(s, callerIds, callerEmails)) return false;
+          const otherSlug = normalizeSiteSlugKey(s.slug || '');
+          const otherAliases = Array.isArray(s.aliases)
+            ? s.aliases.map((a: string) => normalizeSiteSlugKey(a))
+            : [];
+          return (incomingNorm && otherSlug === incomingNorm) || (incomingNorm && otherAliases.includes(incomingNorm));
+        });
+        if (slugConflict) {
+          return res.status(409).json({ error: `O endereço "/${incomingSlugRaw}" já está em uso por outro estúdio.` });
+        }
+      }
+
+      if (siteData.customDomain !== undefined) {
+        const normCustom = normalizeDomainHostServer(String(siteData.customDomain || ''));
+        if (!normCustom || isReservedPlatformDomainServer(normCustom)) {
+          siteData.customDomain = '';
+          siteData.domainStatus = 'not_connected';
+        } else {
+          const customConflict = sites.find((s: any, i: number) => {
+            if (i === idx) return false;
+            if (recordMatchesOwner(s, callerIds, callerEmails)) return false;
+            return Boolean(s.customDomain && normalizeDomainHostServer(s.customDomain) === normCustom);
+          });
+          if (customConflict) {
+            return res.status(409).json({ error: `O domínio "${normCustom}" já está conectado a outro site.` });
+          }
+          siteData.customDomain = normCustom;
+        }
+      }
+      if (incomingSlugRaw) {
+        siteData.slug = incomingSlugRaw;
+      }
+
+      const otherSitesTakenNormKeys = new Set<string>();
+      sites.forEach((s: any, i: number) => {
+        if (i === idx) return;
+        const sNorm = normalizeSiteSlugKey(s?.slug || '');
+        if (sNorm) otherSitesTakenNormKeys.add(sNorm);
+        if (Array.isArray(s?.aliases)) {
+          s.aliases.forEach((a: string) => {
+            const aNorm = normalizeSiteSlugKey(a || '');
+            if (aNorm) otherSitesTakenNormKeys.add(aNorm);
+          });
+        }
+      });
 
       if (idx !== -1) {
         prevUrls = collectMediaUrlsDeep(sites[idx]);
@@ -10325,7 +10491,12 @@ B) Publicar Direto para Galeria Frame+:
         const incomingAliases = Array.isArray(cleanSiteData.aliases) ? cleanSiteData.aliases : [];
         const mergedAliases = Array.from(
           new Set([...existingAliases, ...incomingAliases, cleanSiteData.slug, sites[idx].slug].filter(Boolean))
-        );
+        ).filter((alias: any) => {
+          const aLower = String(alias || '').toLowerCase().trim();
+          const aNorm = normalizeSiteSlugKey(aLower);
+          if (!aLower || !aNorm || RESERVED_PUBLIC_SLUGS.has(aLower)) return false;
+          return !otherSitesTakenNormKeys.has(aNorm);
+        });
 
         sites[idx] = {
           ...sites[idx],

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { get, set } from 'idb-keyval';
+import { getSafeCustomDomain, isReservedPlatformDomain, normalizeDomainHost } from '../lib/publicLinks';
 import { 
   Globe, 
   Sparkles, 
@@ -1733,6 +1734,17 @@ export function SiteBuilderView({
         message: 'Digite primeiro um domínio válido (ex: www.seudominio.com.br) para testar o apontamento DNS.'
       });
       setSiteData((prev) => ({ ...prev, domainStatus: 'not_connected' }));
+      return;
+    }
+
+    const normRawDomain = normalizeDomainHost(rawDomain);
+    if (isReservedPlatformDomain(normRawDomain)) {
+      setDomainTestResult({
+        status: 'not_connected',
+        statusLabel: 'Não Conectado',
+        message: `Não é permitido usar o domínio da plataforma Frame+ (${normRawDomain}) como domínio próprio. Seu link gratuito já funciona em ${siteData.slug}.framepro.click — ou informe seu próprio domínio (ex: www.seuestudio.com.br).`
+      });
+      setSiteData((prev) => ({ ...prev, customDomain: '', domainStatus: 'not_connected' }));
       return;
     }
 
@@ -8626,7 +8638,7 @@ export function SiteBuilderView({
                               F
                             </div>
                             <div className="text-[10px] text-gray-500 truncate font-mono">
-                              https://{siteData.customDomain || `${siteData.slug}.framepro.click`}
+                              https://{getSafeCustomDomain(siteData.customDomain) || `${siteData.slug}.framepro.click`}
                             </div>
                           </div>
                           <h4 className="text-sm font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer line-clamp-1 leading-snug">
@@ -9997,7 +10009,7 @@ export function SiteBuilderView({
                               {siteData.metaTitle || siteData.title || `${siteData.photographerName} | Fotografia`}
                             </p>
                             <p className="text-[10px] text-gray-400 font-mono truncate">
-                              {siteData.customDomain || `${siteData.slug}.framepro.com`}
+                              {getSafeCustomDomain(siteData.customDomain) || `${siteData.slug}.framepro.click`}
                             </p>
                           </div>
                         </div>
@@ -10746,7 +10758,7 @@ export function SiteBuilderView({
                   "addressCountry": "BR"
                 },
                 "priceRange": "$$$",
-                "url": `https://${siteData.customDomain || `${siteData.slug}.framepro.click`}`
+                "url": `https://${getSafeCustomDomain(siteData.customDomain) || `${siteData.slug}.framepro.click`}`
               }, null, 2)}
             </pre>
 
@@ -10780,7 +10792,7 @@ export function SiteBuilderView({
                         "addressCountry": "BR"
                       },
                       "priceRange": "$$$",
-                      "url": `https://${siteData.customDomain || `${siteData.slug}.framepro.click`}`
+                      "url": `https://${getSafeCustomDomain(siteData.customDomain) || `${siteData.slug}.framepro.click`}`
                     }, null, 2);
                     navigator.clipboard.writeText(code);
                     setIsCopiedJsonLd(true);
