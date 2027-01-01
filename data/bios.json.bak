@@ -92,7 +92,7 @@
         "active": true
       }
     ],
-    "viewsCount": 24,
+    "viewsCount": 25,
     "totalClicks": 1,
     "ownerEmail": "mariaisabelsocial@gmail.com",
     "updatedAt": "2026-12-16T13:33:40.535Z",
@@ -799,15 +799,6 @@
         "active": true
       },
       {
-        "id": "lnk_3",
-        "label": "NOSSO BLOG",
-        "subtitle": "",
-        "url": "https://site.framepro.click",
-        "type": "blog",
-        "icon": "newspaper",
-        "active": true
-      },
-      {
         "id": "lnk_4",
         "label": "PORTAL DO CLIENTE",
         "subtitle": "",
@@ -849,8 +840,223 @@
     "viewsCount": 0,
     "totalClicks": 0,
     "ownerEmail": "karoline.alves.anjos@gmail.com",
-    "updatedAt": "2026-12-18T05:36:55.868Z",
+    "updatedAt": "2026-12-22T04:56:02.589Z",
     "id": "bio_1797429978003_2e2e",
     "createdAt": "2026-12-16T14:06:18.003Z"
+  },
+  {
+    "ownerId": "0f0a7b44-f7d0-4409-90fe-76b4a4f4d88f",
+    "slug": "filmes-sousa",
+    "published": true,
+    "themePreset": "clean-editorial",
+    "headerLayout": "classic",
+    "socialsPosition": "bottom",
+    "displayName": "EURICO SOUSA FILMES",
+    "eyebrow": "FOTOGRAFIA • DIREÇÃO EDITORIAL",
+    "bioText": "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
+    "tagline": "",
+    "avatarUrl": "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80",
+    "avatarSize": "lg",
+    "avatarPosition": "50% 15%",
+    "coverBannerUrl": "",
+    "coverPositionX": 50,
+    "coverPositionY": 50,
+    "bgImageUrl": "",
+    "bgVideoUrl": "",
+    "bgPositionX": 50,
+    "bgPositionY": 50,
+    "bgVideoAutoplay": true,
+    "bgVideoSoundEnabled": false,
+    "bgImageOverlayOpacity": 0.72,
+    "bgColor": "#FFFFFF",
+    "surfaceColor": "#F9FAFB",
+    "textColor": "#101828",
+    "mutedColor": "#667085",
+    "accentColor": "#475467",
+    "buttonTextColor": "#101828",
+    "titleFont": "Raleway",
+    "bodyFont": "Poppins",
+    "buttonStyle": "line",
+    "showNumbers": true,
+    "alignment": "left",
+    "imageEffect": "soft_zoom",
+    "showFooterCredit": true,
+    "footerCreditText": "Criado com Frame+",
+    "cards": [],
+    "links": [
+      {
+        "id": "lnk_1",
+        "label": "RESERVE SUA DATA",
+        "subtitle": "",
+        "url": "https://wa.me/",
+        "type": "whatsapp",
+        "icon": "whatsapp",
+        "active": true,
+        "whatsappPhone": "",
+        "whatsappMessage": "Olá! Gostaria de verificar disponibilidade de data e valores."
+      },
+      {
+        "id": "lnk_2",
+        "label": "NOSSO TRABALHO",
+        "subtitle": "",
+        "url": "https://site.framepro.click/filmes-sousa",
+        "type": "portfolio",
+        "icon": "camera",
+        "active": true
+      },
+      {
+        "id": "lnk_3",
+        "label": "NOSSO BLOG",
+        "subtitle": "",
+        "url": "https://site.framepro.click/filmes-sousa",
+        "type": "blog",
+        "icon": "newspaper",
+        "active": true
+      },
+      {
+        "id": "lnk_4",
+        "label": "PORTAL DO CLIENTE",
+        "subtitle": "",
+        "url": "https://site.framepro.click/filmes-sousa",
+        "type": "portal",
+        "icon": "users",
+        "active": true
+      },
+      {
+        "id": "lnk_5",
+        "label": "ORÇAMENTO & CONTATO",
+        "subtitle": "",
+        "url": "https://site.framepro.click/filmes-sousa#contato",
+        "type": "orcamento",
+        "icon": "briefcase",
+        "active": true
+      }
+    ],
+    "socials": [
+      {
+        "id": "soc_1",
+        "platform": "instagram",
+        "url": "https://instagram.com/",
+        "active": true
+      },
+      {
+        "id": "soc_2",
+        "platform": "whatsapp",
+        "url": "https://wa.me/",
+        "active": true
+      },
+      {
+        "id": "soc_3",
+        "platform": "website",
+        "url": "https://site.framepro.click/filmes-sousa",
+        "active": true
+      }
+    ],
+    "viewsCount": 0,
+    "totalClicks": 0,
+    "ownerEmail": "contatoeuricosousa@gmail.com",
+    "updatedAt": "2026-12-25T23:21:21.370Z",
+    "id": "bio_1798240881370_i22f",
+    "createdAt": "2026-12-25T23:21:21.370Z"
+  },
+  {
+    "ownerId": "6eb6e087-40b0-4d10-8b87-35f2a97584b1",
+    "slug": "isaack-live",
+    "published": true,
+    "themePreset": "clean-editorial",
+    "headerLayout": "classic",
+    "socialsPosition": "bottom",
+    "displayName": "ISAACK LIVE",
+    "eyebrow": "FOTOGRAFIA • DIREÇÃO EDITORIAL",
+    "bioText": "Transformando momentos reais e emoções autênticas em memórias inesquecíveis.",
+    "tagline": "",
+    "avatarUrl": "https://cdn.plus.framepro.click/uploads/WhatsApp_Image_2026-12-28_at_23_16_18-1798511489603-f8b5c7ca.webp",
+    "avatarSize": "lg",
+    "avatarPosition": "50% 15%",
+    "coverBannerUrl": "",
+    "coverPositionX": 50,
+    "coverPositionY": 50,
+    "bgImageUrl": "",
+    "bgVideoUrl": "",
+    "bgPositionX": 50,
+    "bgPositionY": 50,
+    "bgVideoAutoplay": true,
+    "bgVideoSoundEnabled": false,
+    "bgImageOverlayOpacity": 0.72,
+    "bgColor": "#FFFFFF",
+    "surfaceColor": "#F9FAFB",
+    "textColor": "#101828",
+    "mutedColor": "#667085",
+    "accentColor": "#475467",
+    "buttonTextColor": "#101828",
+    "titleFont": "Raleway",
+    "bodyFont": "Poppins",
+    "buttonStyle": "line",
+    "showNumbers": true,
+    "alignment": "left",
+    "imageEffect": "soft_zoom",
+    "showFooterCredit": true,
+    "footerCreditText": "Criado com Frame+",
+    "cards": [],
+    "links": [
+      {
+        "id": "lnk_1",
+        "label": "RESERVE SUA DATA",
+        "subtitle": "",
+        "url": "https://wa.me/",
+        "type": "whatsapp",
+        "icon": "whatsapp",
+        "active": true,
+        "whatsappPhone": "5541998975913",
+        "whatsappMessage": "Olá! Gostaria de verificar disponibilidade de data e valores.",
+        "clicks": 1
+      },
+      {
+        "id": "lnk_2",
+        "label": "NOSSO TRABALHO",
+        "subtitle": "",
+        "url": "https://www.instagram.com/ivsouzaph?utm_source=ig_web_button_share_sheet&evlk=ZDNlZDc0MzIxNw==",
+        "type": "portfolio",
+        "icon": "camera",
+        "active": true,
+        "clicks": 2
+      },
+      {
+        "id": "lnk_5",
+        "label": "ORÇAMENTO & CONTATO",
+        "subtitle": "",
+        "url": "https://site.framepro.click/isaack-live",
+        "type": "orcamento",
+        "icon": "briefcase",
+        "active": true,
+        "clicks": 4
+      }
+    ],
+    "socials": [
+      {
+        "id": "soc_1",
+        "platform": "instagram",
+        "url": "https://www.instagram.com/ivsouzaph?avpt=MTI0ZDIxM3ZoNWlkZA%3D%3D&utm_source=qr",
+        "active": true
+      },
+      {
+        "id": "soc_2",
+        "platform": "whatsapp",
+        "url": "https://wa.me/5541998975913",
+        "active": true
+      },
+      {
+        "id": "soc_3",
+        "platform": "website",
+        "url": "https://site.framepro.click",
+        "active": true
+      }
+    ],
+    "viewsCount": 7,
+    "totalClicks": 8,
+    "ownerEmail": "liveisaack@gmail.com",
+    "updatedAt": "2026-12-29T02:42:07.482Z",
+    "id": "bio_1798472192741_p9z6",
+    "createdAt": "2026-12-28T15:36:32.741Z"
   }
 ]

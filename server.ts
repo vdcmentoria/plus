@@ -1395,6 +1395,9 @@ async function startServer() {
     (trashPurgeTimer as any).unref();
   }
 
+  // Initialize S3 Client lazily to detect errors only when used (must be declared before hydrateDbFromR2 runs)
+  let s3Client: S3Client | null = null;
+
   const fullHydrationPromise = hydrateDbFromR2();
   const dbHydrationPromise = Promise.race([
     fullHydrationPromise,
@@ -1408,8 +1411,6 @@ async function startServer() {
     next();
   });
 
-  // Initialize S3 Client lazily to detect errors only when used
-  let s3Client: S3Client | null = null;
   function getS3Client() {
     if (!s3Client) {
       const accountId = (process.env.R2_ACCOUNT_ID || '').trim();
@@ -15752,32 +15753,54 @@ ${urls.map(u => `  <url>
   };
 
   // Helper: parses YouTube cookies from env/mounts in ANY common format (Netscape, Cookie-Editor JSON, Cobalt JSON, Header String)
-  const prepareYoutubeCookiesInDir = (targetDir: string): { netscapePath: string | null; cookieHeader: string | null } => {
+  const prepareYoutubeCookiesInDir = (targetDir: string): {
+    netscapePath: string | null;
+    cookieHeader: string | null;
+    source: string | null;
+    total: number;
+    expiredNames: string[];
+    hasAuthCookies: boolean;
+  } => {
     let rawContent = '';
+    let source: string | null = null;
     const cookiesFileEnv = String(process.env.YOUTUBE_COOKIES_FILE || '').trim();
     const cookiesInlineEnv = String(process.env.YOUTUBE_COOKIES || '').trim();
 
     if (cookiesFileEnv && fs.existsSync(cookiesFileEnv)) {
       try {
         rawContent = fs.readFileSync(cookiesFileEnv, 'utf8').trim();
+        if (rawContent) source = `env:YOUTUBE_COOKIES_FILE (${cookiesFileEnv})`;
       } catch {}
     } else if (cookiesInlineEnv) {
       rawContent = cookiesInlineEnv;
+      source = 'env:YOUTUBE_COOKIES';
     } else {
       for (const candidatePath of ['/cookies.json', '/cookies.txt', '/app/cookies.txt', '/app/cookies.json']) {
         if (fs.existsSync(candidatePath)) {
           try {
             rawContent = fs.readFileSync(candidatePath, 'utf8').trim();
-            if (rawContent) break;
+            if (rawContent) {
+              source = `file:${candidatePath}`;
+              break;
+            }
           } catch {}
         }
       }
     }
 
-    if (!rawContent) return { netscapePath: null, cookieHeader: null };
+    if (!rawContent) {
+      return { netscapePath: null, cookieHeader: null, source: null, total: 0, expiredNames: [], hasAuthCookies: false };
+    }
 
+    // Handle env panels that flatten multiline Netscape files into literal "\n" / "\t"
+    if (source === 'env:YOUTUBE_COOKIES' && !rawContent.includes('\n') && rawContent.includes('\\n')) {
+      rawContent = rawContent.replace(/\\r\\n/g, '\n').replace(/\\n/g, '\n').replace(/\\t/g, '\t').trim();
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const AUTH_KEYS = new Set(['LOGIN_INFO', 'SID', '__Secure-1PSID', '__Secure-3PSID', 'SAPISID']);
     const outNetscapePath = path.join(targetDir, 'yt-cookies.txt');
-    const defaultExpiry = Math.floor(Date.now() / 1000) + 365 * 24 * 3600;
+    const defaultExpiry = nowSec + 365 * 24 * 3600;
     const cookiePairs: Array<{
       domain: string;
       includeSubdomains: string;
@@ -15807,24 +15830,47 @@ ${urls.map(u => `  <url>
       }
     };
 
+    const logCookieDiag = (count: number, expiredNames: string[], hasAuthCookies: boolean) => {
+      if (expiredNames.length > 0 || !hasAuthCookies) {
+        console.warn(
+          `[VideoDownload Cookies] source=${source} total=${count} hasAuth=${hasAuthCookies} expired=${expiredNames.length}${
+            expiredNames.length > 0 ? ` (${expiredNames.slice(0, 6).join(', ')})` : ''
+          }`
+        );
+      }
+    };
+
     if (
       rawContent.startsWith('# Netscape HTTP Cookie File') ||
       rawContent.startsWith('# HTTP Cookie File') ||
       rawContent.split(/\r?\n/).some((line) => !line.startsWith('#') && line.split('\t').length >= 7)
     ) {
       const headerParts: string[] = [];
+      const expiredNames: string[] = [];
+      let hasAuthCookies = false;
       for (const line of rawContent.split(/\r?\n/)) {
         const trimmed = line.trim();
         if (!trimmed || trimmed.startsWith('#')) continue;
         const cols = trimmed.split('\t');
         if (cols.length >= 7 && cols[5]) {
-          headerParts.push(`${cols[5]}=${cols[6]}`);
+          const exp = Number(cols[4]);
+          const name = cols[5];
+          if (AUTH_KEYS.has(name)) hasAuthCookies = true;
+          if (Number.isFinite(exp) && exp > 0 && exp < nowSec) {
+            expiredNames.push(name);
+          }
+          headerParts.push(`${name}=${cols[6]}`);
         }
       }
       fs.writeFileSync(outNetscapePath, rawContent + '\n', 'utf8');
+      logCookieDiag(headerParts.length, expiredNames, hasAuthCookies);
       return {
         netscapePath: outNetscapePath,
         cookieHeader: headerParts.length > 0 ? headerParts.join('; ') : null,
+        source,
+        total: headerParts.length,
+        expiredNames,
+        hasAuthCookies,
       };
     }
 
@@ -15862,7 +15908,15 @@ ${urls.map(u => `  <url>
       pushHeaderString(rawContent);
     }
 
-    if (cookiePairs.length === 0) return { netscapePath: null, cookieHeader: null };
+    if (cookiePairs.length === 0) {
+      return { netscapePath: null, cookieHeader: null, source, total: 0, expiredNames: [], hasAuthCookies: false };
+    }
+
+    const expiredNames = cookiePairs
+      .filter((c) => Number.isFinite(c.expiry) && c.expiry > 0 && c.expiry < nowSec)
+      .map((c) => c.name);
+    const hasAuthCookies = cookiePairs.some((c) => AUTH_KEYS.has(c.name));
+    logCookieDiag(cookiePairs.length, expiredNames, hasAuthCookies);
 
     const netscapeLines = [
       '# Netscape HTTP Cookie File',
@@ -15872,7 +15926,14 @@ ${urls.map(u => `  <url>
     ];
     fs.writeFileSync(outNetscapePath, netscapeLines.join('\n') + '\n', 'utf8');
     const cookieHeader = cookiePairs.map((c) => `${c.name}=${c.value}`).join('; ');
-    return { netscapePath: outNetscapePath, cookieHeader };
+    return {
+      netscapePath: outNetscapePath,
+      cookieHeader,
+      source,
+      total: cookiePairs.length,
+      expiredNames,
+      hasAuthCookies,
+    };
   };
 
   const runProcessWithLineStream = (
@@ -16298,10 +16359,15 @@ ${urls.map(u => `  <url>
       if (job.cancelled) return;
 
       if (!downloadedFile) {
+        const errorReason =
+          preparedCookies.expiredNames.length > 0
+            ? 'Os cookies do YouTube no servidor expiraram. Atualize os cookies da conta no Easypanel ou use um link direto (Google Drive / Vimeo / R2) para baixar sem bloqueio.'
+            : !preparedCookies.netscapePath
+              ? 'O YouTube exigiu verificação neste servidor (nenhum cookie válido configurado). Abra o link original ou use Google Drive / Vimeo / R2.'
+              : 'O YouTube exigiu nova verificação para o IP deste servidor (cookies expirados ou invalidados). Atualize os cookies ou use um link direto (Google Drive / Vimeo / R2).';
         setJob({
           phase: 'error',
-          error:
-            'O YouTube bloqueou temporariamente o download direto neste servidor (exige cookies frescos ou proxy residencial). Abra o link original para baixar.',
+          error: errorReason,
           message: 'YouTube bloqueou o download neste servidor.',
           fallbackUrl: canonicalYtUrl,
         });

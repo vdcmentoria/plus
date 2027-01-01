@@ -2,16 +2,16 @@
   "test_pay_owner_a": {
     "preferredMethod": "pix_manual",
     "whatsappCredit": {
-      "enabled": true,
-      "phone": "71988887777",
+      "enabled": false,
+      "phone": "",
       "messageTemplate": "Olá! Gostaria de solicitar um link de pagamento no cartão de crédito para o pedido {pedido} da galeria \"{galeria}\" ({qtd_fotos} fotos) no valor de {valor}, em até {parcelas}x.",
       "maxInstallments": 6
     },
     "asaas": {
-      "enabled": true,
+      "enabled": false,
       "environment": "sandbox",
-      "apiKey": "$aact_SUPER_SECRET_TEST_KEY_9876",
-      "webhookToken": "wh_tok_1234",
+      "apiKey": "",
+      "webhookToken": "",
       "walletId": "",
       "maxInstallments": 8,
       "interestFreeInstallments": 3,
@@ -45,11 +45,117 @@
       "currency": "brl"
     },
     "infinitepay": {
-      "enabled": true,
-      "handle": "meu-estudio",
+      "enabled": false,
+      "handle": "",
       "customLinkBase": "",
       "note": ""
     },
-    "updatedAt": "2026-12-20T01:28:32.042Z"
+    "updatedAt": "2026-12-20T01:29:21.780Z"
+  },
+  "admin_mariaisabelsocial": {
+    "preferredMethod": "infinitepay",
+    "whatsappCredit": {
+      "enabled": true,
+      "phone": "+5511978258118",
+      "messageTemplate": "Olá! Gostaria de solicitar um link de pagamento no cartão de crédito para o pedido {pedido} da galeria \"{galeria}\" ({qtd_fotos} fotos) no valor de {valor}, em até {parcelas}x.",
+      "maxInstallments": 12
+    },
+    "asaas": {
+      "enabled": false,
+      "environment": "sandbox",
+      "apiKey": "",
+      "webhookToken": "",
+      "walletId": "",
+      "maxInstallments": 12,
+      "interestFreeInstallments": 3,
+      "minInstallmentValue": 5,
+      "allowCreditCard": true,
+      "allowPix": true,
+      "allowBoleto": false
+    },
+    "mercadopago": {
+      "enabled": false,
+      "environment": "sandbox",
+      "accessToken": "",
+      "publicKey": "",
+      "maxInstallments": 12,
+      "allowCreditCard": true,
+      "allowPix": true
+    },
+    "pagarme": {
+      "enabled": false,
+      "environment": "sandbox",
+      "secretKey": "",
+      "maxInstallments": 12,
+      "allowCreditCard": true,
+      "allowPix": true
+    },
+    "stripe": {
+      "enabled": false,
+      "environment": "sandbox",
+      "secretKey": "",
+      "webhookSecret": "",
+      "currency": "brl"
+    },
+    "infinitepay": {
+      "enabled": false,
+      "handle": "",
+      "customLinkBase": "",
+      "note": ""
+    },
+    "updatedAt": "2026-12-29T13:56:23.555Z"
+  },
+  "587f0858-d609-4def-9829-a4579ea35c1b": {
+    "preferredMethod": "infinitepay",
+    "whatsappCredit": {
+      "enabled": true,
+      "phone": "+5511978258118",
+      "messageTemplate": "Olá! Gostaria de solicitar um link de pagamento no cartão de crédito para o pedido {pedido} da galeria \"{galeria}\" ({qtd_fotos} fotos) no valor de {valor}, em até {parcelas}x.",
+      "maxInstallments": 12
+    },
+    "asaas": {
+      "enabled": false,
+      "environment": "sandbox",
+      "apiKey": "",
+      "webhookToken": "",
+      "walletId": "",
+      "maxInstallments": 12,
+      "interestFreeInstallments": 3,
+      "minInstallmentValue": 5,
+      "allowCreditCard": true,
+      "allowPix": true,
+      "allowBoleto": false
+    },
+    "mercadopago": {
+      "enabled": false,
+      "environment": "sandbox",
+      "accessToken": "",
+      "publicKey": "",
+      "maxInstallments": 12,
+      "allowCreditCard": true,
+      "allowPix": true
+    },
+    "pagarme": {
+      "enabled": false,
+      "environment": "sandbox",
+      "secretKey": "",
+      "maxInstallments": 12,
+      "allowCreditCard": true,
+      "allowPix": true
+    },
+    "stripe": {
+      "enabled": false,
+      "environment": "sandbox",
+      "secretKey": "",
+      "webhookSecret": "",
+      "currency": "brl"
+    },
+    "infinitepay": {
+      "enabled": false,
+      "handle": "",
+      "customLinkBase": "",
+      "note": ""
+    },
+    "updatedAt": "2026-12-29T13:56:23.555Z"
   }
 }

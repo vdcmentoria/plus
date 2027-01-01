@@ -1,13 +1,4 @@
 {
-  "gabriela-e-lucas": {
-    "collectionId": "col_1794181019259_78444dc4",
-    "ownerId": "obFWpjBfW3gKs381QzUw5eWtjS73",
-    "prefix": "",
-    "name": "gabriela-e-lucas",
-    "fullLink": "gabriela-e-lucas",
-    "createdAt": "2026-11-08T23:36:59.260Z",
-    "updatedAt": "2026-12-18T15:15:22.486Z"
-  },
   "rafaela-e-thomas": {
     "collectionId": "col_1794232043085_c8df0b17",
     "ownerId": "obFWpjBfW3gKs381QzUw5eWtjS73",
@@ -134,15 +125,6 @@
     "createdAt": "2026-12-17T14:28:12.282Z",
     "updatedAt": "2026-12-17T19:38:47.514Z"
   },
-  "felipe/lilian-paulo": {
-    "collectionId": "col_1797536676294_427ad5fc",
-    "ownerId": "admin_mariaisabelsocial",
-    "prefix": "felipe",
-    "name": "lilian-paulo",
-    "fullLink": "felipe/lilian-paulo",
-    "createdAt": "2026-12-17T19:44:36.103Z",
-    "updatedAt": "2026-12-18T15:32:32.535Z"
-  },
   "felipe/karol-e-davi": {
     "collectionId": "col_1797685995946_fd4abc3c",
     "ownerId": "admin_mariaisabelsocial",
@@ -179,13 +161,229 @@
     "createdAt": "2026-12-18T14:15:28.494Z",
     "updatedAt": "2026-12-18T14:36:55.549Z"
   },
-  "smoketeste/galeria-1797727103716": {
-    "collectionId": "smoke_trash_col_1797727103716",
-    "ownerId": "trash_smoke_a",
-    "prefix": "smoketeste",
-    "name": "galeria-1797727103716",
-    "fullLink": "smoketeste/galeria-1797727103716",
-    "createdAt": "2026-12-20T00:38:23.719Z",
-    "updatedAt": "2026-12-20T00:38:24.401Z"
+  "gabriela-e-lucas": {
+    "collectionId": "col_1794181019259_78444dc4",
+    "ownerId": "obFWpjBfW3gKs381QzUw5eWtjS73",
+    "prefix": "",
+    "name": "gabriela-e-lucas",
+    "fullLink": "gabriela-e-lucas",
+    "createdAt": "2026-11-08T23:36:59.260Z",
+    "updatedAt": "2026-12-18T15:15:22.486Z"
+  },
+  "felipe/lilian-paulo": {
+    "collectionId": "col_1797536676294_427ad5fc",
+    "ownerId": "admin_mariaisabelsocial",
+    "prefix": "felipe",
+    "name": "lilian-paulo",
+    "fullLink": "felipe/lilian-paulo",
+    "createdAt": "2026-12-17T19:44:36.103Z",
+    "updatedAt": "2026-12-18T15:32:32.535Z"
+  },
+  "hemivieirafotografia/fotos-simone-e-bubble": {
+    "collectionId": "col_1797851106720_f395cd1d",
+    "ownerId": "ab7151bb-ebe2-434f-b3f9-0e1fa3fda849",
+    "prefix": "hemivieirafotografia",
+    "name": "fotos-simone-e-bubble",
+    "fullLink": "hemivieirafotografia/fotos-simone-e-bubble",
+    "createdAt": "2026-12-21T11:04:50.297Z",
+    "updatedAt": "2026-12-21T19:31:44.342Z"
+  },
+  "hemivieirafotografia/elisangela": {
+    "collectionId": "col_1797853637450_3300f594",
+    "ownerId": "ab7151bb-ebe2-434f-b3f9-0e1fa3fda849",
+    "prefix": "hemivieirafotografia",
+    "name": "elisangela",
+    "fullLink": "hemivieirafotografia/elisangela",
+    "createdAt": "2026-12-21T11:47:01.070Z",
+    "updatedAt": "2026-12-21T11:54:32.319Z"
+  },
+  "rharyandersoneguilherme/angelica-wadson-previa": {
+    "collectionId": "col_1797882953726_8a50458d",
+    "ownerId": "98037527-5b33-4290-a570-5d5125a75b91",
+    "prefix": "rharyandersoneguilherme",
+    "name": "angelica-wadson-previa",
+    "fullLink": "rharyandersoneguilherme/angelica-wadson-previa",
+    "createdAt": "2026-12-21T19:55:53.658Z",
+    "updatedAt": "2026-12-21T22:25:36.649Z"
+  },
+  "hemivieirafotografia/casamento-claudia-e-vini": {
+    "collectionId": "col_1797886182256_91c1aa29",
+    "ownerId": "ab7151bb-ebe2-434f-b3f9-0e1fa3fda849",
+    "prefix": "hemivieirafotografia",
+    "name": "casamento-claudia-e-vini",
+    "fullLink": "hemivieirafotografia/casamento-claudia-e-vini",
+    "createdAt": "2026-12-21T20:49:26.214Z",
+    "updatedAt": "2026-12-22T20:56:26.563Z"
+  },
+  "hemivieirafotografia/15-anos-da-belle": {
+    "collectionId": "col_1797895914410_6033f94a",
+    "ownerId": "ab7151bb-ebe2-434f-b3f9-0e1fa3fda849",
+    "prefix": "hemivieirafotografia",
+    "name": "15-anos-da-belle",
+    "fullLink": "hemivieirafotografia/15-anos-da-belle",
+    "createdAt": "2026-12-21T23:31:38.503Z",
+    "updatedAt": "2026-12-22T20:50:58.090Z"
+  },
+  "felipe/karol": {
+    "collectionId": "col_1797899757951_29daaec5",
+    "ownerId": "admin_mariaisabelsocial",
+    "prefix": "felipe",
+    "name": "karol",
+    "fullLink": "felipe/karol",
+    "createdAt": "2026-12-22T00:35:57.828Z",
+    "updatedAt": "2026-12-22T00:40:20.549Z"
+  },
+  "sara/alyne": {
+    "collectionId": "col_1797901045025_1d68e415",
+    "ownerId": "8bc63552-b0e4-4ba4-8e5e-4e428788961e",
+    "prefix": "sara",
+    "name": "alyne",
+    "fullLink": "sara/alyne",
+    "createdAt": "2026-12-22T00:57:24.978Z",
+    "updatedAt": "2026-12-22T01:11:29.665Z"
+  },
+  "guto/viviane-e-gleyson": {
+    "collectionId": "col_1797955414992_e7a00dd4",
+    "ownerId": "6a1ecf4e-dd9f-4841-abef-412357f05a38",
+    "prefix": "guto",
+    "name": "viviane-e-gleyson",
+    "fullLink": "guto/viviane-e-gleyson",
+    "createdAt": "2026-12-22T16:03:34.918Z",
+    "updatedAt": "2026-12-22T16:10:50.196Z"
+  },
+  "guto/04-08-26-rafael-e-sarah-civil": {
+    "collectionId": "col_1797955965948_056d37e8",
+    "ownerId": "6a1ecf4e-dd9f-4841-abef-412357f05a38",
+    "prefix": "guto",
+    "name": "04-08-26-rafael-e-sarah-civil",
+    "fullLink": "guto/04-08-26-rafael-e-sarah-civil",
+    "createdAt": "2026-12-22T16:12:45.875Z",
+    "updatedAt": "2026-12-22T18:56:38.875Z"
+  },
+  "leandro/master-treiner": {
+    "collectionId": "col_1798067865696_017bddac",
+    "ownerId": "admin_mariaisabelsocial",
+    "prefix": "leandro",
+    "name": "master-treiner",
+    "fullLink": "leandro/master-treiner",
+    "createdAt": "2026-12-23T23:17:45.530Z",
+    "updatedAt": "2026-12-29T11:20:39.791Z"
+  },
+  "https-youtu-be-gh4rvh0byfa/15-anos-marias": {
+    "collectionId": "col_1798239796858_f7014cd2",
+    "ownerId": "0f0a7b44-f7d0-4409-90fe-76b4a4f4d88f",
+    "prefix": "https-youtu-be-gh4rvh0byfa",
+    "name": "15-anos-marias",
+    "fullLink": "https-youtu-be-gh4rvh0byfa/15-anos-marias",
+    "createdAt": "2026-12-25T23:03:16.184Z",
+    "updatedAt": "2026-12-26T14:17:54.603Z"
+  },
+  "https-youtu-be-gh4rvh0byfa/casamento-bruna-e-rafa": {
+    "collectionId": "col_1798255633299_c98d60f5",
+    "ownerId": "0f0a7b44-f7d0-4409-90fe-76b4a4f4d88f",
+    "prefix": "https-youtu-be-gh4rvh0byfa",
+    "name": "casamento-bruna-e-rafa",
+    "fullLink": "https-youtu-be-gh4rvh0byfa/casamento-bruna-e-rafa",
+    "createdAt": "2026-12-26T03:27:13.188Z",
+    "updatedAt": "2026-12-26T06:10:59.657Z"
+  },
+  "https-youtu-be-gh4rvh0byfa/helena-15-anos": {
+    "collectionId": "col_1798325635940_df89822b",
+    "ownerId": "0f0a7b44-f7d0-4409-90fe-76b4a4f4d88f",
+    "prefix": "https-youtu-be-gh4rvh0byfa",
+    "name": "helena-15-anos",
+    "fullLink": "https-youtu-be-gh4rvh0byfa/helena-15-anos",
+    "createdAt": "2026-12-26T22:53:56.698Z",
+    "updatedAt": "2026-12-26T23:04:15.397Z"
+  },
+  "https-youtu-be-bzb0vf1ora/julia-video": {
+    "collectionId": "col_1798345724123_0f3b34b3",
+    "ownerId": "0f0a7b44-f7d0-4409-90fe-76b4a4f4d88f",
+    "prefix": "https-youtu-be-bzb0vf1ora",
+    "name": "julia-video",
+    "fullLink": "https-youtu-be-bzb0vf1ora/julia-video",
+    "createdAt": "2026-12-27T04:28:44.235Z",
+    "updatedAt": "2026-12-27T04:41:52.254Z"
+  },
+  "https-youtu-be-bzb0vf1ora/festa-maria-rita": {
+    "collectionId": "col_1798400473151_c811a530",
+    "ownerId": "0f0a7b44-f7d0-4409-90fe-76b4a4f4d88f",
+    "prefix": "https-youtu-be-bzb0vf1ora",
+    "name": "festa-maria-rita",
+    "fullLink": "https-youtu-be-bzb0vf1ora/festa-maria-rita",
+    "createdAt": "2026-12-27T19:41:14.737Z",
+    "updatedAt": "2026-12-27T19:56:14.652Z"
+  },
+  "isaack/manu-galioto": {
+    "collectionId": "col_1798514115518_52b6b70a",
+    "ownerId": "6eb6e087-40b0-4d10-8b87-35f2a97584b1",
+    "prefix": "isaack",
+    "name": "manu-galioto",
+    "fullLink": "isaack/manu-galioto",
+    "createdAt": "2026-12-29T03:15:39.778Z",
+    "updatedAt": "2026-12-29T15:47:50.421Z"
+  },
+  "isaack/pre-wedding": {
+    "collectionId": "col_1798484216927_72bf6563",
+    "ownerId": "6eb6e087-40b0-4d10-8b87-35f2a97584b1",
+    "prefix": "isaack",
+    "name": "pre-wedding",
+    "fullLink": "isaack/pre-wedding",
+    "createdAt": "2026-12-28T18:57:21.314Z",
+    "updatedAt": "2026-12-29T03:23:04.417Z"
+  },
+  "isaack/casamento-no-cartorio": {
+    "collectionId": "col_1798472661131_6f5936cb",
+    "ownerId": "6eb6e087-40b0-4d10-8b87-35f2a97584b1",
+    "prefix": "isaack",
+    "name": "casamento-no-cartorio",
+    "fullLink": "isaack/casamento-no-cartorio",
+    "createdAt": "2026-12-28T15:44:45.512Z",
+    "updatedAt": "2026-12-29T03:23:08.200Z"
+  },
+  "isaack/pre-wedding-praia": {
+    "collectionId": "col_1798483068195_fa4d1df4",
+    "ownerId": "6eb6e087-40b0-4d10-8b87-35f2a97584b1",
+    "prefix": "isaack",
+    "name": "pre-wedding-praia",
+    "fullLink": "isaack/pre-wedding-praia",
+    "createdAt": "2026-12-28T18:38:12.582Z",
+    "updatedAt": "2026-12-29T03:23:11.118Z"
+  },
+  "isaack/casamento-mateus-e-emanuelli": {
+    "collectionId": "col_1798472791272_b139c888",
+    "ownerId": "6eb6e087-40b0-4d10-8b87-35f2a97584b1",
+    "prefix": "isaack",
+    "name": "casamento-mateus-e-emanuelli",
+    "fullLink": "isaack/casamento-mateus-e-emanuelli",
+    "createdAt": "2026-12-28T15:46:55.663Z",
+    "updatedAt": "2026-12-29T03:23:13.164Z"
+  },
+  "isaack/casamento-eriton-e-ana": {
+    "collectionId": "col_1798514741240_cf0bc853",
+    "ownerId": "6eb6e087-40b0-4d10-8b87-35f2a97584b1",
+    "prefix": "isaack",
+    "name": "casamento-eriton-e-ana",
+    "fullLink": "isaack/casamento-eriton-e-ana",
+    "createdAt": "2026-12-29T03:25:39.204Z",
+    "updatedAt": "2026-12-29T03:26:00.161Z"
+  },
+  "hemivieirafotografia/simone-rota": {
+    "collectionId": "col_1798559973749_040c602b",
+    "ownerId": "ab7151bb-ebe2-434f-b3f9-0e1fa3fda849",
+    "prefix": "hemivieirafotografia",
+    "name": "simone-rota",
+    "fullLink": "hemivieirafotografia/simone-rota",
+    "createdAt": "2026-12-29T15:59:56.588Z",
+    "updatedAt": "2026-12-29T16:15:28.144Z"
+  },
+  "hemivieirafotografia/bubble-bliss": {
+    "collectionId": "col_1798561238627_ba93d4f3",
+    "ownerId": "ab7151bb-ebe2-434f-b3f9-0e1fa3fda849",
+    "prefix": "hemivieirafotografia",
+    "name": "bubble-bliss",
+    "fullLink": "hemivieirafotografia/bubble-bliss",
+    "createdAt": "2026-12-29T16:21:01.488Z",
+    "updatedAt": "2026-12-29T16:22:08.134Z"
   }
 }

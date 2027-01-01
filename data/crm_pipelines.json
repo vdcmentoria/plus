@@ -165,7 +165,7 @@
         },
         {
           "id": "lead",
-          "name": "Stories",
+          "name": "Follow",
           "order": 1
         },
         {
@@ -336,6 +336,11 @@
           "id": "descartado",
           "name": "descartado",
           "order": 5
+        },
+        {
+          "id": "col-1797836370043",
+          "name": "Etapa 7",
+          "order": 6
         }
       ]
     },
@@ -424,6 +429,83 @@
           "id": "col-1784122062625",
           "name": "Qualificado",
           "order": 3
+        }
+      ]
+    },
+    {
+      "id": "d15d37bd-3e40-416c-9ec3-1cfc33f12870",
+      "name": "Estrategista",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 1
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 2
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "f205bd4f-812f-4b14-abf1-e3f1774f0f84",
+      "name": "Vanessa",
+      "columns": [
+        {
+          "id": "col-1797830029752",
+          "name": "MentoriaFI",
+          "order": 4
+        },
+        {
+          "id": "col-1797830051164",
+          "name": "MentoriaFI OK",
+          "order": 5
+        },
+        {
+          "id": "col-1797830078370",
+          "name": "Felipeeisabel1",
+          "order": 6
+        },
+        {
+          "id": "col-1797830098518",
+          "name": "Felipeeisabel1 OK",
+          "order": 7
+        },
+        {
+          "id": "col-1797830117918",
+          "name": "Frameprocrm",
+          "order": 8
+        },
+        {
+          "id": "col-1797830139008",
+          "name": "Frameprocrm OK",
+          "order": 9
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 2
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 3
+        },
+        {
+          "id": "col-1798038290335",
+          "name": "Seguidores fotógrafos",
+          "order": 8
         }
       ]
     }
@@ -476,7 +558,7 @@
         },
         {
           "id": "lead",
-          "name": "Stories",
+          "name": "Follow",
           "order": 1
         },
         {
@@ -647,6 +729,11 @@
           "id": "descartado",
           "name": "descartado",
           "order": 5
+        },
+        {
+          "id": "col-1797836370043",
+          "name": "Etapa 7",
+          "order": 6
         }
       ]
     },
@@ -734,6 +821,139 @@
         {
           "id": "col-1784122062625",
           "name": "Qualificado",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "d15d37bd-3e40-416c-9ec3-1cfc33f12870",
+      "name": "Estrategista",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 1
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 2
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 3
+        }
+      ]
+    },
+    {
+      "id": "f205bd4f-812f-4b14-abf1-e3f1774f0f84",
+      "name": "Vanessa",
+      "columns": [
+        {
+          "id": "col-1797830029752",
+          "name": "MentoriaFI",
+          "order": 4
+        },
+        {
+          "id": "col-1797830051164",
+          "name": "MentoriaFI OK",
+          "order": 5
+        },
+        {
+          "id": "col-1797830078370",
+          "name": "Felipeeisabel1",
+          "order": 6
+        },
+        {
+          "id": "col-1797830098518",
+          "name": "Felipeeisabel1 OK",
+          "order": 7
+        },
+        {
+          "id": "col-1797830117918",
+          "name": "Frameprocrm",
+          "order": 8
+        },
+        {
+          "id": "col-1797830139008",
+          "name": "Frameprocrm OK",
+          "order": 9
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 2
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 3
+        },
+        {
+          "id": "col-1798038290335",
+          "name": "Seguidores fotógrafos",
+          "order": 8
+        }
+      ]
+    }
+  ],
+  "liveisaack@gmail.com": [
+    {
+      "id": "596e5e27-a2a6-4fa2-8e12-9c3244200114",
+      "name": "Vendas",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 1
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 2
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
+          "order": 3
+        }
+      ]
+    }
+  ],
+  "6eb6e087-40b0-4d10-8b87-35f2a97584b1": [
+    {
+      "id": "596e5e27-a2a6-4fa2-8e12-9c3244200114",
+      "name": "Vendas",
+      "columns": [
+        {
+          "id": "lead",
+          "name": "Lead",
+          "order": 0
+        },
+        {
+          "id": "em-conversa",
+          "name": "em conversa",
+          "order": 1
+        },
+        {
+          "id": "contrato-fechado",
+          "name": "contrato fechado",
+          "order": 2
+        },
+        {
+          "id": "descartado",
+          "name": "descartado",
           "order": 3
         }
       ]
