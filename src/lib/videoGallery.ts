@@ -52,6 +52,8 @@ export interface GalleryVideoItem {
   placementAfterCount?: number;
   placementCategoryId?: string;
   publicReadable?: boolean;
+  /** Optional direct download URL (Google Drive, Vimeo, MP4/CDN) used when streaming from YouTube */
+  downloadUrl?: string;
 }
 
 export interface VideoPlayingHudConfig {
@@ -694,6 +696,48 @@ export function buildVideoDownloadEndpoint(rawUrl?: string | null, title?: strin
   const qs = new URLSearchParams({ url: clean });
   if (title && title.trim()) qs.set('title', title.trim());
   return `/api/video-download?${qs.toString()}`;
+}
+
+/** Returns true when the video item points to YouTube (including studio.youtube.com/video/<id>/edit). */
+export function isYoutubeVideoItem(
+  item?: Pick<GalleryVideoItem, 'url' | 'provider'> | null
+): boolean {
+  if (!item) return false;
+  if (item.provider === 'youtube') return true;
+  if (!item.url) return false;
+  return parseVideoUrl(item.url).provider === 'youtube';
+}
+
+/**
+ * Resolves the effective download URL for a gallery video item.
+ * - If a custom downloadUrl (Google Drive / Vimeo / direct MP4) is configured, it is always preferred.
+ * - Otherwise, YouTube items are marked as blockedYoutube=true so clients never hit a broken download.
+ */
+export function resolveVideoDownloadTarget(
+  item?: Pick<GalleryVideoItem, 'url' | 'provider' | 'downloadUrl'> | null
+): { url: string | null; isCustomDownloadLink: boolean; blockedYoutube: boolean } {
+  if (!item) {
+    return { url: null, isCustomDownloadLink: false, blockedYoutube: false };
+  }
+  const customRaw = String(item.downloadUrl || '').trim();
+  if (customRaw) {
+    const cleanCustom = sanitizeVideoSourceUrl(customRaw);
+    if (cleanCustom) {
+      const customIsYt = parseVideoUrl(cleanCustom).provider === 'youtube';
+      if (!customIsYt) {
+        return { url: cleanCustom, isCustomDownloadLink: true, blockedYoutube: false };
+      }
+    }
+  }
+  if (isYoutubeVideoItem(item)) {
+    return { url: null, isCustomDownloadLink: false, blockedYoutube: true };
+  }
+  const cleanMain = sanitizeVideoSourceUrl(item.url);
+  return {
+    url: cleanMain || null,
+    isCustomDownloadLink: false,
+    blockedYoutube: false,
+  };
 }
 
 export async function triggerMaxQualityVideoDownload(

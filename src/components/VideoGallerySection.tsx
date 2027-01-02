@@ -20,6 +20,7 @@ import {
   getVideoButtonInk,
   getVideoThumbnailCandidates,
   parseVideoUrl,
+  resolveVideoDownloadTarget,
 } from '../lib/videoGallery';
 import {
   startVideoBackgroundDownload,
@@ -323,11 +324,12 @@ export function VideoFullscreenModal({
   allowDownload?: boolean;
 }) {
   const item = videos[activeIndex];
+  const downloadTarget = useMemo(() => resolveVideoDownloadTarget(item), [item]);
   const activeJobs = useVideoDownloadJobs();
-  const currentJob = item?.url
+  const currentJob = downloadTarget.url
     ? activeJobs.find(
         (j) =>
-          j.sourceUrl === item.url &&
+          j.sourceUrl === downloadTarget.url &&
           j.phase !== 'cancelled' &&
           j.phase !== 'error' &&
           j.phase !== 'done'
@@ -345,11 +347,11 @@ export function VideoFullscreenModal({
 
   useEffect(() => {
     setDownloadKickoffFeedback(null);
-  }, [activeIndex, item?.url]);
+  }, [activeIndex, item?.url, downloadTarget.url]);
 
   const handleDownloadCurrentVideo = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!item?.url) return;
+    if (!downloadTarget.url) return;
     setDownloadKickoffFeedback(
       isCurrentJobBusy
         ? 'Download já em andamento no painel abaixo.'
@@ -357,9 +359,9 @@ export function VideoFullscreenModal({
     );
     window.setTimeout(() => setDownloadKickoffFeedback(null), 2600);
     await startVideoBackgroundDownload({
-      url: item.url,
-      title: item.title,
-      posterUrl: item.posterUrl,
+      url: downloadTarget.url,
+      title: item?.title,
+      posterUrl: item?.posterUrl,
     });
   };
 
@@ -415,7 +417,7 @@ export function VideoFullscreenModal({
         onClick={(e) => e.stopPropagation()}
         className="fixed top-4 right-4 sm:top-6 sm:right-6 z-[220] flex items-center gap-2.5"
       >
-        {allowDownload && (
+        {allowDownload && Boolean(downloadTarget.url) && (
           <button
             type="button"
             onClick={handleDownloadCurrentVideo}

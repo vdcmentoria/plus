@@ -1,8 +1,10 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
+  CheckCircle2,
   Download,
   ExternalLink,
   Film,
@@ -42,9 +44,12 @@ import {
   fetchVideoLinkMetadata,
   formatVideoDurationSec,
   getVideoThumbnailCandidates,
+  isYoutubeVideoItem,
   parseVideoUrl,
+  resolveVideoDownloadTarget,
   resolveVideoEffectivePlacement,
   resolveVideoPlayingHudConfig,
+  sanitizeVideoSourceUrl,
   triggerMaxQualityVideoDownload,
 } from '../lib/videoGallery';
 import {
@@ -277,6 +282,9 @@ export function VideoGallerySettingsPanel({
   const [linkUrl, setLinkUrl] = useState('');
   const [linkTitle, setLinkTitle] = useState('');
   const [linkSubtitle, setLinkSubtitle] = useState('');
+  const [linkDownloadUrl, setLinkDownloadUrl] = useState('');
+  const [inlineDownloadDrafts, setInlineDownloadDrafts] = useState<Record<string, string>>({});
+  const [savingDownloadForId, setSavingDownloadForId] = useState<string | null>(null);
   const [resolvingLink, setResolvingLink] = useState(false);
   const [uploadingVideo, setUploadingVideo] = useState(false);
   const [uploadPct, setUploadPct] = useState(0);
@@ -290,6 +298,12 @@ export function VideoGallerySettingsPanel({
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
   const toggleSection = (key: string) =>
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
+
+  const isLinkUrlYoutube = useMemo(() => {
+    const trimmed = linkUrl.trim();
+    if (!trimmed) return false;
+    return parseVideoUrl(trimmed).provider === 'youtube';
+  }, [linkUrl]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const posterInputRef = useRef<HTMLInputElement | null>(null);
@@ -364,6 +378,30 @@ export function VideoGallerySettingsPanel({
     setResolvingLink(true);
     try {
       const parsed = parseVideoUrl(clean);
+      const rawDownload = linkDownloadUrl.trim();
+      let cleanDownloadUrl = '';
+      if (rawDownload) {
+        const sanitizedDl = sanitizeVideoSourceUrl(rawDownload);
+        if (!sanitizedDl) {
+          setAddError('Link para download inválido. Informe uma URL completa (https://...).');
+          return;
+        }
+        if (parseVideoUrl(sanitizedDl).provider === 'youtube') {
+          setAddError(
+            'O link para download não pode ser do YouTube. Use Google Drive, Vimeo ou um link MP4 direto.'
+          );
+          return;
+        }
+        cleanDownloadUrl = sanitizedDl;
+        const dlDriveId = extractGoogleDriveFileId(cleanDownloadUrl);
+        if (dlDriveId && isDriveConnected()) {
+          try {
+            await ensureDriveAccessToken();
+            await ensureDrivePublicRead(dlDriveId);
+          } catch {}
+        }
+      }
+
       const meta = await fetchVideoLinkMetadata(clean);
       let isPublicReadable = meta.publicReadable;
 
@@ -383,6 +421,7 @@ export function VideoGallerySettingsPanel({
         } catch {}
       }
 
+      const isYt = parsed.provider === 'youtube';
       const newVideo: GalleryVideoItem = {
         id: `vid_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         title: linkTitle.trim() || meta.title || `Filme ${videos.length + 1}`,
@@ -393,20 +432,68 @@ export function VideoGallerySettingsPanel({
         durationLabel: meta.durationLabel,
         orientation: meta.orientation || 'auto',
         ...(parsed.provider === 'drive' ? { publicReadable: isPublicReadable !== false } : {}),
+        ...(cleanDownloadUrl ? { downloadUrl: cleanDownloadUrl } : {}),
       };
       updateVideos([...videos, newVideo]);
       if (parsed.provider === 'drive' && isPublicReadable === false) {
         setAddError(
           'Este link do Google Drive parece restrito ("Privado"). Clique em "Liberar acesso público no Drive" no cartão do vídeo abaixo para liberar para qualquer pessoa.'
         );
+      } else if (isYt && !cleanDownloadUrl) {
+        setAddNotice(
+          'Vídeo do YouTube adicionado! O download ficará desativado até você informar um link do Google Drive ou de outro local.'
+        );
+      } else if (isYt && cleanDownloadUrl) {
+        setAddNotice('Vídeo do YouTube adicionado com link externo para download liberado!');
       }
       setLinkUrl('');
       setLinkTitle('');
       setLinkSubtitle('');
+      setLinkDownloadUrl('');
     } catch (err: any) {
       setAddError(err?.message || 'Não foi possível adicionar este link.');
     } finally {
       setResolvingLink(false);
+    }
+  };
+
+  const handleSaveInlineDownloadUrl = async (videoId: string) => {
+    const raw = (inlineDownloadDrafts[videoId] || '').trim();
+    if (!raw) return;
+    setAddError(null);
+    setAddNotice(null);
+    const cleanDl = sanitizeVideoSourceUrl(raw);
+    if (!cleanDl) {
+      setVideoActionNotice({ text: 'Link inválido. Cole uma URL completa (https://...).' });
+      return;
+    }
+    if (parseVideoUrl(cleanDl).provider === 'youtube') {
+      setVideoActionNotice({
+        text: 'O YouTube não permite download. Use um link do Google Drive, Vimeo ou MP4 direto.',
+      });
+      return;
+    }
+    setSavingDownloadForId(videoId);
+    try {
+      const dlDriveId = extractGoogleDriveFileId(cleanDl);
+      if (dlDriveId && isDriveConnected()) {
+        try {
+          await ensureDriveAccessToken();
+          await ensureDrivePublicRead(dlDriveId);
+        } catch {}
+      }
+      updateVideos(
+        videos.map((v) => (v.id === videoId ? { ...v, downloadUrl: cleanDl } : v))
+      );
+      setInlineDownloadDrafts((prev) => {
+        const next = { ...prev };
+        delete next[videoId];
+        return next;
+      });
+      setVideoActionNotice({ text: 'Link para download salvo e liberado para os clientes!' });
+      window.setTimeout(() => setVideoActionNotice(null), 3500);
+    } finally {
+      setSavingDownloadForId(null);
     }
   };
 
@@ -527,9 +614,17 @@ export function VideoGallerySettingsPanel({
 
   const handleDownloadVideoItem = async (vid: GalleryVideoItem) => {
     if (!vid.url || downloadingVideoId) return;
+    const target = resolveVideoDownloadTarget(vid);
+    if (target.blockedYoutube || !target.url) {
+      setExpandedVideoId(vid.id);
+      setVideoActionNotice({
+        text: 'O YouTube não permite download direto. Adicione um link do Google Drive ou de outro local no vídeo para liberar o download.',
+      });
+      return;
+    }
     setDownloadingVideoId(vid.id);
     setVideoActionNotice({ text: 'Preparando download em qualidade máxima...' });
-    const res = await triggerMaxQualityVideoDownload(vid.url, vid.title);
+    const res = await triggerMaxQualityVideoDownload(target.url, vid.title);
     setDownloadingVideoId(null);
     if (res.ok) {
       setVideoActionNotice({
@@ -854,6 +949,27 @@ export function VideoGallerySettingsPanel({
                   placeholder="Cole link do Drive, YouTube, Vimeo ou MP4..."
                   className="w-full px-3 py-2 text-xs rounded-lg border border-gray-200 dark:border-zinc-700 bg-transparent focus:outline-none focus:border-[#D05634]"
                 />
+                {isLinkUrlYoutube && (
+                  <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 space-y-2">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <div className="text-[11px] leading-snug text-amber-900 dark:text-amber-200">
+                        <p className="font-semibold">O YouTube não permite download direto.</p>
+                        <p className="text-amber-800/90 dark:text-amber-300/90 mt-0.5">
+                          O vídeo toca normalmente no player. Para liberar o download aos clientes,
+                          informe abaixo um link do Google Drive ou de outro local (Vimeo, MP4 direto).
+                        </p>
+                      </div>
+                    </div>
+                    <input
+                      type="url"
+                      value={linkDownloadUrl}
+                      onChange={(e) => setLinkDownloadUrl(e.target.value)}
+                      placeholder="Link para download (Google Drive ou outro local)"
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-zinc-900 text-gray-800 dark:text-zinc-100 placeholder:text-gray-400 focus:outline-none focus:border-[#D05634]"
+                    />
+                  </div>
+                )}
                 <input
                   type="text"
                   value={linkTitle}
@@ -953,6 +1069,11 @@ export function VideoGallerySettingsPanel({
             isOpen={Boolean(openSections['list'])}
             onToggle={() => toggleSection('list')}
           >
+            {videoActionNotice && (
+              <div className="mb-2.5 p-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-200">
+                <p>{videoActionNotice.text}</p>
+              </div>
+            )}
             <div className="divide-y divide-gray-100 dark:divide-zinc-800">
               {videos.map((vid, idx) => {
                 const isOpen = expandedVideoId === vid.id;
@@ -1028,8 +1149,16 @@ export function VideoGallerySettingsPanel({
                         type="button"
                         disabled={downloadingVideoId === vid.id}
                         onClick={() => handleDownloadVideoItem(vid)}
-                        className="p-1 text-gray-400 hover:text-[#D05634] disabled:opacity-40 cursor-pointer"
-                        title="Baixar vídeo na qualidade máxima (inclui YouTube)"
+                        className={`p-1 disabled:opacity-40 cursor-pointer ${
+                          resolveVideoDownloadTarget(vid).blockedYoutube
+                            ? 'text-amber-500 hover:text-amber-600'
+                            : 'text-gray-400 hover:text-[#D05634]'
+                        }`}
+                        title={
+                          resolveVideoDownloadTarget(vid).blockedYoutube
+                            ? 'O YouTube não permite download. Adicione um link do Google Drive ou MP4.'
+                            : 'Baixar vídeo na qualidade máxima'
+                        }
                       >
                         {downloadingVideoId === vid.id ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1083,6 +1212,63 @@ export function VideoGallerySettingsPanel({
                           <Unlock className="w-3 h-3" />
                         )}
                         <span>Liberar no Drive</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {isYoutubeVideoItem(vid) && !resolveVideoDownloadTarget(vid).isCustomDownloadLink && (
+                    <div className="mt-2 p-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 space-y-1.5">
+                      <div className="flex items-start gap-1.5 text-[10px] font-medium text-amber-800 dark:text-amber-200 leading-snug">
+                        <AlertTriangle className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                        <span>
+                          O YouTube não permite download. Envie um link do Google Drive ou de outro
+                          local para liberar o download aos clientes:
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="url"
+                          value={inlineDownloadDrafts[vid.id] || ''}
+                          onChange={(e) =>
+                            setInlineDownloadDrafts((prev) => ({
+                              ...prev,
+                              [vid.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Link do Drive, Vimeo ou MP4..."
+                          className="flex-1 min-w-0 px-2 py-1 text-[11px] rounded-md border border-amber-300 dark:border-amber-700 bg-white dark:bg-zinc-900 text-gray-800 dark:text-zinc-100 focus:outline-none focus:border-[#D05634]"
+                        />
+                        <button
+                          type="button"
+                          disabled={
+                            savingDownloadForId === vid.id ||
+                            !(inlineDownloadDrafts[vid.id] || '').trim()
+                          }
+                          onClick={() => void handleSaveInlineDownloadUrl(vid.id)}
+                          className="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-[10px] font-bold shrink-0 cursor-pointer flex items-center gap-1"
+                        >
+                          {savingDownloadForId === vid.id ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <span>Salvar</span>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {isYoutubeVideoItem(vid) && resolveVideoDownloadTarget(vid).isCustomDownloadLink && (
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-emerald-700 dark:text-emerald-400">
+                      <span className="inline-flex items-center gap-1 font-medium">
+                        <CheckCircle2 className="w-3 h-3 shrink-0" />
+                        <span>Download liberado via link externo</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedVideoId(isOpen ? null : vid.id)}
+                        className="text-[10px] font-semibold underline hover:opacity-80 cursor-pointer"
+                      >
+                        Editar link
                       </button>
                     </div>
                   )}
@@ -1267,6 +1453,40 @@ export function VideoGallerySettingsPanel({
                           )}
                           <span>Capa</span>
                         </button>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block text-[10px] font-semibold text-gray-500 dark:text-zinc-400">
+                          Link para download (Google Drive, Vimeo ou MP4)
+                        </label>
+                        <input
+                          type="url"
+                          value={vid.downloadUrl || ''}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            updateVideos(
+                              videos.map((v) =>
+                                v.id === vid.id
+                                  ? { ...v, downloadUrl: nextVal.trim() ? nextVal : undefined }
+                                  : v
+                              )
+                            );
+                          }}
+                          placeholder={
+                            isYoutubeVideoItem(vid)
+                              ? 'Obrigatório para liberar download do YouTube...'
+                              : 'Opcional (sobrescreve o link padrão ao baixar)'
+                          }
+                          className={`w-full px-2.5 py-1.5 text-[11px] rounded-lg border bg-white dark:bg-zinc-900 focus:outline-none focus:border-[#D05634] ${
+                            isYoutubeVideoItem(vid) && !vid.downloadUrl
+                              ? 'border-amber-300 dark:border-amber-700'
+                              : 'border-gray-200 dark:border-zinc-700'
+                          }`}
+                        />
+                        {vid.downloadUrl && parseVideoUrl(vid.downloadUrl).provider === 'youtube' && (
+                          <p className="text-[10px] text-amber-700 dark:text-amber-400 font-medium">
+                            O YouTube não permite download. Use Google Drive, Vimeo ou MP4 direto.
+                          </p>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -1684,7 +1904,8 @@ export function VideoGallerySettingsPanel({
                   Permitir download dos vídeos
                 </p>
                 <p className="text-[10.5px] text-gray-500">
-                  Qualidade máxima original (incluindo YouTube, Vimeo e Drive).
+                  Via Google Drive, Vimeo ou MP4 direto. Para vídeos do YouTube, informe um link
+                  externo para download.
                 </p>
               </div>
               <button
